@@ -82,6 +82,8 @@ def do_raise(raise_to, allin=False):
     else:
         sizes = {k: v for k, v in presets.items() if k not in ("cancel", "allin") and v[0]}
     if not sizes:
+        if "cancel" not in presets and not vision.panel_open(vision.grab()):
+            return "panel not opened; cancelled"  # nothing to close; Cancel's spot would hit the Call button
         _, x, y = presets.get("cancel", (None, *vision.PANEL_CANCEL))
         subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
         time.sleep(0.5)
@@ -100,7 +102,7 @@ def do_raise(raise_to, allin=False):
 
 
 def can_check(info):
-    return "check" in " ".join(t for t, x, _ in info["buttons"] if 380 < x < 700).lower()
+    return "check" in vision.mid_button_text(info).lower()
 
 
 def button_for(action, info):
@@ -130,8 +132,10 @@ def collect_step(templates):
 
 PRE_DONE = {"sig": None}
 # Per-hand state. aggressor: were we the last preflop raiser. start: our stack (incl. posted blind) when the
-# hand was dealt, used for hands.csv. observed: opponent stats already recorded for this hand.
-HAND = {"hole": None, "aggressor": False, "start": None, "pos": None, "bb": None, "observed": False}
+# hand was dealt, used for hands.csv. start_pending: a new hand was seen but its start isn't recorded yet
+# (survives retries when a frame isn't usable). observed: opponent stats already recorded for this hand.
+HAND = {"hole": None, "aggressor": False, "start": None, "pos": None, "bb": None, "observed": False,
+        "start_pending": False}
 PLAYERS = players.load()
 
 
@@ -142,19 +146,33 @@ def track_hand(hole):
         return False
     if tuple(hole) != HAND["hole"]:
         HAND["hole"], HAND["aggressor"], HAND["observed"] = tuple(hole), False, False
+        HAND["start_pending"] = True
         return True
     return False
+
+
+def effective_stack(info, in_hand):
+    """Chips that can still be played between us and the deepest opponent in the hand: everyone's stack
+    behind plus what they already have in front this street. None if any of those stacks didn't read -
+    an unknown depth must never look short (that would allow an All-in)."""
+    me = info.get("ME", {})
+    if me.get("stack") is None or not in_hand:
+        return None
+    totals = []
+    for seat in in_hand:
+        rec = info.get(seat, {})
+        if rec.get("stack") is None:
+            return None
+        totals.append(rec["stack"] + rec.get("bet", 0))
+    return min(me["stack"] + me.get("bet", 0), max(totals))
 
 
 def table_context(s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
     seats = vision.table_layout(s)
     info = vision.read_seats(items, seats)
-    in_hand = vision.in_hand_seats(s)
-    me = info.get("ME", {}).get("stack")
-    opp = [info[n]["stack"] for n in in_hand if info.get(n, {}).get("stack")]
-    eff = min(me, max(opp)) if me and opp else None
-    return seats, info, in_hand, eff
+    in_hand = vision.in_hand_seats(s, seats)
+    return seats, info, in_hand, effective_stack(info, in_hand)
 
 
 def record_hand_start(info, bb, pos):
@@ -162,6 +180,7 @@ def record_hand_start(info, bb, pos):
     me = info.get("ME", {})
     if me.get("stack") is None:
         HAND["start"] = None
+        HAND["start_pending"] = False
         return
     now = me["stack"] + me.get("bet", 0)
     prev_bb = HAND["bb"] or bb
@@ -172,24 +191,31 @@ def record_hand_start(info, bb, pos):
                       "bb": prev_bb, "stack_start": HAND["start"], "stack_end": now,
                       "delta": delta, "delta_bb": round(delta / prev_bb, 2)})
     HAND["start"], HAND["bb"], HAND["pos"], HAND["prev_hole"] = now, bb, pos, HAND["hole"]
+    HAND["start_pending"] = False
 
 
 def observe_opponents(s, seats, info, in_hand, bb):
     """Item 4: one VPIP/PFR sample per opponent who has already acted when we first decide preflop."""
     occ = vision.occupied(s, seats)
     btn = vision.dealer_seat(s, seats)
-    blind = {}
-    if btn in occ and len(occ) >= 2:
-        i = occ.index(btn)
-        sb, bbs = (occ[i], occ[(i + 1) % len(occ)]) if len(occ) == 2 else (occ[(i + 1) % len(occ)], occ[(i + 2) % len(occ)])
-        blind = {sb: bb / 2, bbs: bb}
+    if btn not in occ or len(occ) < 2:
+        return  # without the button we can't tell posted blinds from voluntary bets: skip this hand
+    i = occ.index(btn)
+    sb, bbs = (occ[i], occ[(i + 1) % len(occ)]) if len(occ) == 2 else (occ[(i + 1) % len(occ)], occ[(i + 2) % len(occ)])
+    blind = {sb: bb / 2, bbs: bb}
+    bets = {seat: info.get(seat, {}).get("bet", 0) for seat in occ if seat != "ME"}
+    top = max(bets.values(), default=0)
+    # The raiser is the one who has the most in front, if nobody matched it. A seat that only called a raise
+    # holds the same amount as the raiser, so equal maxima mean we can't tell who raised: no PFR for anyone.
+    raiser = next((seat for seat, b in bets.items() if b == top), None) \
+        if top > bb and list(bets.values()).count(top) == 1 else None
     for seat in occ:
         if seat == "ME" or not info.get(seat, {}).get("name"):
             continue
-        bet, has_cards, posted = info[seat]["bet"], seat in in_hand, blind.get(seat, 0)
+        bet, has_cards, posted = bets[seat], seat in in_hand, blind.get(seat, 0)
         if has_cards and bet <= posted:
             continue  # hasn't acted yet (or only posted the blind)
-        players.observe(PLAYERS, info[seat]["name"], vpip=bet > posted, pfr=bet > bb)
+        players.observe(PLAYERS, info[seat]["name"], vpip=bet > posted, pfr=seat == raiser)
     players.save(PLAYERS)
 
 
@@ -198,9 +224,11 @@ def villain_kind(board, info, in_hand):
     if len(in_hand) == 1:
         seat = in_hand[0]
     elif not board and in_hand:
-        seat = max(in_hand, key=lambda n: info.get(n, {}).get("bet", 0))
-        if not info.get(seat, {}).get("bet"):
-            return None
+        bets = {n: info.get(n, {}).get("bet", 0) for n in in_hand}
+        top = max(bets.values())
+        if not top or list(bets.values()).count(top) > 1:
+            return None  # nobody bet, or a raiser and a caller hold the same amount: ambiguous
+        seat = next(n for n, b in bets.items() if b == top)
     else:
         return None
     return players.kind(PLAYERS, info.get(seat, {}).get("name"))
@@ -213,12 +241,15 @@ def pre_step(s, args, templates):
     hole, board, unknown = vision.read_cards(s, templates)
     if len(hole) != 2 or any(c[0] == "?" for c in hole + board):
         return
+    if len(board) not in (0, 3, 4, 5):
+        return  # flop still being dealt card by card: wait, or the toggle would be pressed twice per street
     sig = (tuple(hole), tuple(board))
     if sig == PRE_DONE["sig"]:
         return
     PRE_DONE["sig"] = sig
     pos, _, size = vision.position(s)
-    if track_hand(hole):
+    track_hand(hole)
+    if HAND["start_pending"]:
         items = vision.read_table(vision.grab_png())["items"]
         _, info, _, _ = table_context(s, items)
         record_hand_start(info, vision.read_table_bb(items), pos)
@@ -242,7 +273,7 @@ def turn_step(args, templates):
         return False
     hole, board, unknown = vision.read_cards(s, templates)
     pos, n_players, size = vision.position(s)
-    new_hand = track_hand(hole)
+    track_hand(hole)
     png = vision.grab_png()
     info = vision.read_table(png)
     state = vision.button_state(info)
@@ -251,7 +282,7 @@ def turn_step(args, templates):
     bb = info["bb"] or args.bb
     seats, seat_info, in_hand, eff = table_context(s, info["items"])
     opp = len(in_hand)
-    if new_hand:
+    if HAND["start_pending"]:
         record_hand_start(seat_info, bb, pos)
     if not board and not HAND["observed"] and bb:
         observe_opponents(s, seats, seat_info, in_hand, bb)
@@ -275,6 +306,8 @@ def turn_step(args, templates):
     wanted = f" wanted {target}" if aggressive and args.dry_run else ""
     log(f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={HAND['aggressor']} eff={eff} vs={ctx['villain']} pot={info['pot']} call={call} bb={bb} -> {final} ({why}){wanted}"
         + (" [dry-run]" if args.dry_run else ""))
+    if not board and final == "call":
+        HAND["aggressor"] = False  # we called someone's (re)raise: they are the last preflop aggressor now
     if args.dry_run:
         if aggressive and not board:
             HAND["aggressor"] = True  # so c-bet logic can be checked in dry-run too
@@ -285,7 +318,10 @@ def turn_step(args, templates):
             HAND["aggressor"] = True
         if result.endswith("cancelled"):
             time.sleep(0.5)
-            tap(button)  # fall back to check/call
+            if vision.our_turn(vision.grab()):  # only if the turn is still ours, never into the next street
+                tap(button)  # fall back to check/call
+                if not board and button == "mid" and call:
+                    HAND["aggressor"] = False
         # "still open": don't tap through the panel; the turn timer will act for us
     else:
         tap(button)

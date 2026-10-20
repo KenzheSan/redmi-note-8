@@ -45,12 +45,12 @@ def set_labels(labels):
     labels = [l.strip().upper().replace("10", "T") for l in labels.split(",")]
     if len(labels) != len(items):
         sys.exit(f"got {len(labels)} labels for {len(items)} glyphs")
-    templates = vision.load_templates()
+    templates = list(vision.load_templates())  # a copy: load_templates() returns a shared cache
     for it, lab in zip(items, labels):
         if lab == "-":
             continue
-        if lab not in vision.RANKS:
-            sys.exit(f"bad label {lab}")
+        if len(lab) != 1 or lab not in vision.RANKS:  # exactly one rank character, not a substring like "KA"
+            sys.exit(f"bad label {lab!r}: use one of {' '.join(vision.RANKS)} or '-'")
         templates.append({"rank": lab, "grid": it["grid"], "aspect": it["aspect"]})
     json.dump(templates, open(vision.TEMPLATES, "w"))
     os.remove(UNKNOWN)

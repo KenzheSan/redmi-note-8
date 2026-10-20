@@ -1,0 +1,194 @@
+"""Regression tests for the second code review and the pasted findings (one test per finding)."""
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import bot  # noqa: E402
+import label  # noqa: E402
+import players  # noqa: E402
+import strategy as st  # noqa: E402
+import vision  # noqa: E402
+
+
+class TestEffectiveStack(unittest.TestCase):
+    def test_unread_opponent_stack_makes_depth_unknown(self):
+        info = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": 100, "bet": 0}, "TR": {"stack": None, "bet": 0}}
+        self.assertIsNone(bot.effective_stack(info, ["TL", "TR"]))
+        # ...so a short-stack push is impossible: A4o UTG plays the normal (deep) strategy.
+        self.assertEqual(st.preflop(["As", "4d"], 10, 10, "UTG", 5, 30, {"eff": None})[0], "fold")
+
+    def test_unread_own_stack(self):
+        self.assertIsNone(bot.effective_stack({"ME": {"stack": None}, "TL": {"stack": 500, "bet": 0}}, ["TL"]))
+
+    def test_chips_in_front_count(self):
+        # Opponent bet 900 and has 100 behind; we have 1000: 1000 chips are in play, not 100.
+        info = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": 100, "bet": 900}}
+        self.assertEqual(bot.effective_stack(info, ["TL"]), 1000)
+        self.assertEqual(st.preflop(["Ah", "Qd"], 900, 10, "CO", 5, 915, {"eff": 1000})[0], "fold")
+
+    def test_deepest_opponent_and_our_blind(self):
+        info = {"ME": {"stack": 590, "bet": 10}, "TL": {"stack": 100, "bet": 0}, "TR": {"stack": 3000, "bet": 20}}
+        self.assertEqual(bot.effective_stack(info, ["TL", "TR"]), 600)
+
+
+class TestPreActionKeepsShortStackHands(unittest.TestCase):
+    def test_push_hands_not_pre_folded(self):
+        self.assertFalse(st.pre_check_fold(["As", "4d"], [], "CO", 5))
+        self.assertFalse(st.pre_check_fold(["As", "5d"], [], "UTG", 5))
+        self.assertFalse(st.pre_check_fold(["Ks", "5s"], [], "SB", 5))
+        self.assertTrue(st.pre_check_fold(["7s", "2d"], [], "UTG", 5))
+
+
+class TestExactOuts(unittest.TestCase):
+    def test_counts(self):
+        cases = [(["Ah", "Kd"], ["Qc", "Js", "5h"], 4),   # J-Q-K-A: only tens
+                 (["Ah", "Kd"], ["Qc", "Js", "2d"], 4),
+                 (["Jh", "9c"], ["8d", "7s", "5c"], 8),   # sixes and tens
+                 (["6h", "Kd"], ["5c", "6s", "7h", "8d"], 0),  # the straight would be on the board
+                 (["9h", "8h"], ["7h", "6h", "2c"], 15)]
+        for hole, board, want in cases:
+            self.assertEqual(st.outs(hole, board), want, (hole, board))
+
+    def test_board_only_draw_is_not_ours(self):
+        self.assertEqual(st.classify(["6h", "Kd"], ["5c", "6s", "7h", "8d"]), "weak")
+        self.assertEqual(st.decide(["6h", "Kd"], ["5c", "6s", "7h", "8d"], 20, 120, 10)[0], "fold")
+
+    def test_gutshot_to_broadway_is_priced_as_four_outs(self):
+        # 90 into 400 (pot shows 490): fine for 8 outs, too much for 4.
+        self.assertEqual(st.postflop(["Ah", "Kd"], ["Qc", "Js", "2d"], 90, 490, False, 1)[0], "fold")
+
+
+class TestUnbeatableSplit(unittest.TestCase):
+    def test_broadway_board_calls(self):
+        self.assertEqual(st.postflop(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], 10, 1010, False, 1)[0], "call")
+
+    def test_beatable_board_still_folds(self):
+        self.assertFalse(st.unbeatable(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "2h"]))
+
+
+class TestVillainAndPfr(unittest.TestCase):
+    def test_equal_bets_are_ambiguous(self):
+        info = {"TL": {"name": "Station", "bet": 30}, "TR": {"name": "Nit", "bet": 30}}
+        with mock.patch.object(players, "kind", side_effect=lambda db, name: name):
+            self.assertIsNone(bot.villain_kind([], info, ["TL", "TR"]))
+
+    def test_unique_raiser_is_the_villain(self):
+        info = {"TL": {"name": "Nit", "bet": 30}, "TR": {"name": "Other", "bet": 10}}
+        with mock.patch.object(players, "kind", side_effect=lambda db, name: name):
+            self.assertEqual(bot.villain_kind([], info, ["TL", "TR"]), "Nit")
+
+    def observe(self, info, in_hand, dealer="BL"):
+        seen = []
+        occ = ["TL", "TR", "BR", "ME", "BL"]
+        with mock.patch.object(vision, "occupied", return_value=occ), \
+                mock.patch.object(vision, "dealer_seat", return_value=dealer), \
+                mock.patch.object(players, "observe", side_effect=lambda db, n, vpip, pfr: seen.append((n, vpip, pfr))), \
+                mock.patch.object(players, "save"):
+            bot.observe_opponents(None, vision.SEATS_5, info, in_hand, 10)
+        return seen
+
+    def test_caller_of_a_raise_gets_no_pfr(self):
+        # Dealer BL -> SB TL (5), BB TR (10). BR raised to 30, nobody matched: BR is the raiser.
+        info = {"TL": {"name": "sb", "bet": 5}, "TR": {"name": "bb", "bet": 10}, "BR": {"name": "r", "bet": 30}}
+        self.assertIn(("r", True, True), self.observe(info, ["TL", "TR", "BR"]))
+        # Raiser and caller both at 30: can't tell who raised -> nobody gets PFR, both get VPIP.
+        info["TL"] = {"name": "sb", "bet": 30}
+        seen = self.observe(info, ["TL", "TR", "BR"])
+        self.assertIn(("r", True, False), seen)
+        self.assertIn(("sb", True, False), seen)
+
+    def test_no_dealer_button_no_stats(self):
+        info = {"TL": {"name": "a", "bet": 5}, "TR": {"name": "b", "bet": 10}}
+        self.assertEqual(self.observe(info, ["TL", "TR"], dealer=None), [])
+
+
+class TestHandFlags(unittest.TestCase):
+    def setUp(self):
+        bot.HAND.update(hole=None, aggressor=False, start_pending=False)
+
+    def test_new_hand_start_survives_unusable_frames(self):
+        bot.track_hand(["Ah", "Kd"])
+        self.assertTrue(bot.HAND["start_pending"])
+        bot.track_hand(["Ah", "Kd"])            # retry of the same hand
+        self.assertTrue(bot.HAND["start_pending"])
+        with mock.patch.object(bot.stats, "append"):
+            bot.record_hand_start({"ME": {"stack": 500, "bet": 0}}, 10, "BTN")
+        self.assertFalse(bot.HAND["start_pending"])
+
+    def turn(self, decision, board=()):
+        info = {"bb": 10, "pot": 75, "call": 20, "items": [], "texts": [],
+                "buttons": [("Fold", 140, 2150), ("Call", 514, 2131), ("20", 519, 2160), ("Raise", 835, 2150)]}
+        args = mock.Mock(dry_run=False, bb=None)
+        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
+                mock.patch.object(vision, "read_cards", return_value=(["Ah", "Qd"], list(board), [])), \
+                mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
+                mock.patch.object(vision, "grab_png"), mock.patch.object(vision, "read_table", return_value=info), \
+                mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
+                mock.patch.object(bot, "observe_opponents"), mock.patch.object(bot, "record_hand_start"), \
+                mock.patch.object(bot.strategy, "decide", return_value=decision), \
+                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap"), mock.patch.object(bot.time, "sleep"):
+            bot.turn_step(args, [])
+
+    def test_calling_a_3bet_drops_the_aggressor_flag(self):
+        bot.HAND.update(hole=("Ah", "Qd"), aggressor=True)
+        self.turn(("call", "AQo CO", 0))
+        self.assertFalse(bot.HAND["aggressor"])
+
+
+class TestPanelNotOpened(unittest.TestCase):
+    def test_no_blind_cancel_tap(self):
+        taps = []
+        with mock.patch.object(bot, "tap"), mock.patch.object(vision, "grab_png"), mock.patch.object(vision, "grab"), \
+                mock.patch.object(vision, "read_panel", return_value={}), \
+                mock.patch.object(vision, "panel_open", return_value=False), \
+                mock.patch.object(bot.subprocess, "run", side_effect=lambda cmd, **kw: taps.append(cmd)), \
+                mock.patch.object(bot.time, "sleep"):
+            result = bot.do_raise(50)
+        self.assertEqual((result, taps), ("panel not opened; cancelled", []))
+
+
+class TestButtonsText(unittest.TestCase):
+    def test_call_is_not_all_in(self):
+        pre = {"buttons": [("Check/Fold", 132, 2132), ("Call 20", 509, 2140)]}
+        self.assertIsNone(vision.button_state(pre))
+        self.assertEqual(vision.button_state({"buttons": [("Fold", 140, 2150), ("All-in", 835, 2150)]}), "active")
+
+    def test_call_amount_read_together(self):
+        with mock.patch.object(vision, "ocr", return_value=[{"t": "Call 20", "x": 500, "y": 2140, "w": 90, "h": 30}]):
+            self.assertEqual(vision.read_table("x")["call"], 20)
+
+
+class TestLabelValidation(unittest.TestCase):
+    def run_set(self, labels):
+        with mock.patch.object(label, "load_unknown", return_value=[{"grid": [], "aspect": 1}] * 3), \
+                mock.patch.object(label.json, "dump") as dump, mock.patch.object(label.os, "remove"), \
+                mock.patch("builtins.open", mock.mock_open()), mock.patch("builtins.print"):
+            label.set_labels(labels)
+        return dump
+
+    def test_bad_labels_rejected(self):
+        for bad in ("A,,K", "A,KA,K", "A,X,K"):
+            with self.assertRaises(SystemExit, msg=bad):
+                self.run_set(bad)
+
+    def test_good_labels(self):
+        dump = self.run_set("A,10,-")
+        self.assertEqual([t["rank"] for t in dump.call_args.args[0][-2:]], ["A", "T"])
+
+
+class TestPreStepBoardDealing(unittest.TestCase):
+    def test_partial_flop_is_ignored(self):
+        bot.PRE_DONE["sig"] = None
+        with mock.patch.object(vision, "pre_buttons", return_value=True), \
+                mock.patch.object(vision, "read_cards", return_value=(["7s", "2d"], ["Kc"], [])), \
+                mock.patch.object(bot, "tap") as tap:
+            bot.pre_step(None, mock.Mock(dry_run=False), [])
+        tap.assert_not_called()
+        self.assertIsNone(bot.PRE_DONE["sig"])
+
+
+if __name__ == "__main__":
+    unittest.main()

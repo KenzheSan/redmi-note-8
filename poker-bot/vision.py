@@ -22,6 +22,8 @@ BOARD_W = 92
 RING_LEFT = [(452, 1700), (452, 1755), (452, 1810)]
 RING_RIGHT = [(626, 1700), (626, 1755), (626, 1810)]
 BUTTONS = {"left": (179, 2106), "mid": (540, 2106), "right": (899, 2106)}
+BUTTONS_Y = 2020          # OCR text below this line belongs to the action buttons
+MID_BUTTON_X = (380, 700)  # x-range of the middle button (Check / Call + amount)
 
 GRID_W, GRID_H = 8, 12
 RANKS = "23456789TJQKA"
@@ -94,10 +96,9 @@ def suit_of(p):
     return None
 
 
-def card_present(s, left, y0, y1, w):
+def card_present(s, left, on_board):
     """A card face is mostly white over its whole body; an empty slot is table blue."""
-    board = y0 < 1500
-    cw, top, bottom = (190, 885, 1150) if board else (100, 1862, 2008)
+    cw, top, bottom = (190, 885, 1150) if on_board else (100, 1862, 2008)
     pts = [(x, y) for x in range(left + 6, left + cw, 8) for y in range(top, bottom, 10)]
     white = sum(is_white(s.px(x, y)) for x, y in pts)
     return white > len(pts) * 0.3
@@ -182,7 +183,7 @@ def read_cards(s, templates):
     hole, board, unknown = [], [], []
     slots = [(l, HOLE_Y, HOLE_W, hole) for l in HOLE_LEFT] + [(l, BOARD_Y, BOARD_W, board) for l in BOARD_LEFT]
     for left, (y0, y1), w, out in slots:
-        if not card_present(s, left, y0, y1, w):
+        if not card_present(s, left, out is board):
             continue
         g = glyph(s, left, y0, y1, w)
         if not g:
@@ -224,22 +225,24 @@ def parse_amount(t):
 def read_table(png):
     """OCR the parts we need: blinds, pot, button labels and the amount on the call button."""
     items = ocr(png)
-    info = {"bb": None, "pot": None, "buttons": [], "call": 0, "texts": [i["t"] for i in items], "items": items}
+    info = {"bb": read_table_bb(items), "pot": None, "buttons": [], "call": 0,
+            "texts": [i["t"] for i in items], "items": items}
     for i in items:
         t, x, y = i["t"], i["x"], i["y"]
-        if y < 200 and "/" in t and info["bb"] is None:
-            parts = t.split("/")
-            if len(parts) == 2:
-                info["bb"] = parse_amount(parts[1])
-        elif t.lower().startswith("pot"):
+        if t.lower().startswith("pot"):
             info["pot"] = parse_amount(t.split(":")[-1])
-        elif y > 2020:
+        elif y > BUTTONS_Y:
             info["buttons"].append((t, x, y))
-    # Amount printed under "Call" in the middle button.
+    # Amount on the middle button: printed under "Call", or read together with it as "Call 20".
     for t, x, y in info["buttons"]:
-        if 380 < x < 700 and re.fullmatch(r"[\d.,KkMm ]+", t):
-            info["call"] = parse_amount(t) or 0
+        if MID_BUTTON_X[0] < x < MID_BUTTON_X[1]:
+            if re.fullmatch(r"[\d.,KkMm ]+", t) or re.fullmatch(r"(?i)call\s*[\d.,]+[KkMm]?", t.strip()):
+                info["call"] = parse_amount(t) or 0
     return info
+
+
+def mid_button_text(info):
+    return " ".join(t for t, x, _ in info["buttons"] if MID_BUTTON_X[0] < x < MID_BUTTON_X[1])
 
 
 def read_table_bb(items):
@@ -259,7 +262,7 @@ def button_state(info):
         return None
     if "any" in words:
         return "pre"
-    if "raise" in words or "bet" in words or "all" in words:
+    if "raise" in words or "bet" in words or re.search(r"\ball[- ]?in\b", words):  # not the "all" in "Call"
         return "active"
     return None
 
@@ -430,11 +433,11 @@ def read_seats(items, seats):
     return out
 
 
-def in_hand_seats(s):
+def in_hand_seats(s, seats=None):
     """Opponent seat names still holding cards (red card backs under the avatar)."""
     red = lambda p: p[0] > 170 and p[1] < 90 and p[2] < 90
     res = []
-    for name, cx, cy in table_layout(s):
+    for name, cx, cy in seats or table_layout(s):
         if name == "ME":
             continue
         pts = [(int(x * K), int(y * K)) for x in range(cx - 55, cx + 55, 4) for y in range(cy + 78, cy + 105, 3)]

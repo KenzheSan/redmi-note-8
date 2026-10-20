@@ -189,41 +189,50 @@ def classify(hole, board):
     if bv[0] in hv:
         return "pair_top"  # top pair
 
-    if len(board) < 5:
-        for s in "hdcs":  # flush draw: four of a suit including one of ours
-            if sum(c[1] == s for c in allc) == 4 and any(c[1] == s for c in hole):
-                return "draw"
-        vals = {RV[c[0]] for c in allc}
-        for lo in range(2, 11):  # open-ended: 4 in a row, both ends possible, uses our card
-            run = {lo, lo + 1, lo + 2, lo + 3}
-            if run <= vals and run & set(hv) and lo + 3 < 14:
-                return "draw"
+    if outs(hole, board) >= 8:
+        return "draw"
     return "weak"
 
 
+DECK = [r + su for r in RANKS for su in "hdcs"]
+
+
 def outs(hole, board):
-    """Clean-ish outs to improve: flush draw 9, open-ender 8, gutshot 4 (combined draws add up,
-    minus overlap). 0 on the river or when nothing uses our cards."""
-    if len(board) >= 5:
+    """Exact count of unseen cards that give us a straight or flush (or better) that beats what the board
+    alone would show. Board-only draws, J-Q-K-A "open-enders" and the like count correctly by construction.
+    0 on the river or before the flop."""
+    if len(board) not in (3, 4):
         return 0
-    allc = hole + board
-    flush = any(sum(c[1] == s for c in allc) == 4 and any(c[1] == s for c in hole) for s in "hdcs")
-    vals = {RV[c[0]] for c in allc} | ({1} if any(c[0] == "A" for c in allc) else set())
-    ours = {RV[c[0]] for c in hole} | ({1} if any(c[0] == "A" for c in hole) else set())
-    oesd = gut = False
-    for lo in range(1, 11):
-        window = set(range(lo, lo + 5))  # five consecutive ranks
-        have = window & vals
-        if len(have) == 4 and have & ours and not ({v for v in vals if v > lo + 4 or v < lo} >= window):
-            missing = (window - have).pop()
-            if missing in (lo, lo + 4) and lo + 4 <= 14 and lo >= 2 and len({lo + 1, lo + 2, lo + 3} & have) == 3:
-                oesd = True
-            else:
-                gut = True
-    n = (9 if flush else 0) + (8 if oesd else 4 if gut else 0)
-    if flush and (oesd or gut):
-        n -= 2  # flush cards that also complete the straight
+    now = best(hole + board)[0] if len(hole + board) >= 5 else 0
+    if now >= 4:
+        return 0  # already made
+    seen = set(hole + board)
+    n = 0
+    for c in DECK:
+        if c in seen:
+            continue
+        mine = best(hole + board + [c])
+        if mine[0] < 4:
+            continue
+        nb = board + [c]
+        if len(nb) >= 5 and best(nb) >= mine:
+            continue  # the board itself makes it: everyone has it
+        n += 1
     return n
+
+
+def unbeatable(hole, board):
+    """River: no two unseen cards beat our hand (ties allowed) - e.g. a Broadway board nobody can improve."""
+    if len(board) != 5:
+        return False
+    ours = best(hole + board)
+    seen = set(hole + board)
+    rest = [c for c in DECK if c not in seen]
+    for i, a in enumerate(rest):
+        for b in rest[i + 1:]:
+            if best(board + [a, b]) > ours:
+                return False
+    return True
 
 
 def suits_on(board):
@@ -309,6 +318,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         if street != "river":
             return bet(why + " raise for value", 3 * call)
         return "call", why, 0
+    if street == "river" and unbeatable(hole, board):
+        return "call", why + " unbeatable (at least a split)", 0
     if kind == "pair_top":
         limit = before / 3 if villain == "nit" else before
         if call <= limit and affordable:
@@ -338,7 +349,8 @@ def playable_preflop(hole, pos, size):
     """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
     import ranges
     code = hand_code(*hole)
-    keep = open_range(pos, size) | LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE
+    # The pre-action happens before we know the effective stack, so keep the short-stack ranges as well.
+    keep = open_range(pos, size) | LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE | ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
     if pos == "BB":
         keep |= ranges.BB_DEFEND
     return code in keep
