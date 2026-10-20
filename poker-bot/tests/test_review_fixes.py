@@ -65,6 +65,19 @@ class TestUnbeatableSplit(unittest.TestCase):
     def test_broadway_board_calls(self):
         self.assertEqual(st.postflop(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], 10, 1010, False, 1)[0], "call")
 
+    def test_pre_action_does_not_fold_an_unbeatable_hand(self):
+        self.assertFalse(st.pre_check_fold(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], "BTN", 5))
+        # And through pre_step: the river came before our turn, Check/Fold must not be pressed.
+        bot.PRE_DONE["sig"] = None
+        with mock.patch.object(vision, "pre_buttons", return_value=True), \
+                mock.patch.object(vision, "read_cards", return_value=(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], [])), \
+                mock.patch.object(vision, "position", return_value=("BTN", 5, 5)), \
+                mock.patch.object(vision, "opponents_in_hand", return_value=1), \
+                mock.patch.object(bot, "track_hand"), mock.patch.dict(bot.HAND, {"start_pending": False}), \
+                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap:
+            bot.pre_step(None, mock.Mock(dry_run=False), [])
+        tap.assert_not_called()
+
     def test_beatable_board_still_folds(self):
         self.assertFalse(st.unbeatable(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "2h"]))
 
@@ -153,8 +166,37 @@ class TestPanelNotOpened(unittest.TestCase):
 class TestButtonsText(unittest.TestCase):
     def test_call_is_not_all_in(self):
         pre = {"buttons": [("Check/Fold", 132, 2132), ("Call 20", 509, 2140)]}
-        self.assertIsNone(vision.button_state(pre))
+        self.assertEqual(vision.button_state(pre), "pre")  # the "all" inside "Call" must not make it active
         self.assertEqual(vision.button_state({"buttons": [("Fold", 140, 2150), ("All-in", 835, 2150)]}), "active")
+
+    def test_fold_call_only_panel_is_active(self):
+        # Facing an all-in there is no Raise button: Fold + Call must still be our decision.
+        panel = {"buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("100", 519, 2160)]}
+        self.assertEqual(vision.button_state(panel), "active")
+
+    def test_real_pre_action_panel(self):
+        # OCR of a real pre-action bar: "Check/Fold" is read as two lines on the left.
+        pre = {"buttons": [("/x", 115, 2037), ("Check", 132, 2132), ("Fold", 146, 2159), ("Call", 509, 2132),
+                           ("10", 516, 2159), ("Call Any", 835, 2152)]}
+        self.assertEqual(vision.button_state(pre), "pre")
+        self.assertEqual(vision.button_state({"buttons": [("Check", 132, 2132), ("Fold", 146, 2159)]}), "pre")
+
+    def test_aa_calls_an_all_in_with_fold_call_panel(self):
+        info = {"bb": 10, "pot": 1015, "call": 1000, "items": [], "texts": [],
+                "buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("1K", 519, 2160)]}
+        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
+                mock.patch.object(vision, "read_cards", return_value=(["As", "Ad"], [], [])), \
+                mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
+                mock.patch.object(vision, "grab_png"), mock.patch.object(vision, "read_table", return_value=info), \
+                mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
+                mock.patch.object(bot, "observe_opponents"), mock.patch.object(bot, "record_hand_start"), \
+                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap, \
+                mock.patch.object(bot, "do_raise") as do_raise, mock.patch.object(bot.time, "sleep"):
+            acted = bot.turn_step(mock.Mock(dry_run=False, bb=None), [])
+        self.assertTrue(acted)
+        # AA wants to re-raise, but there is no Raise button: it calls straight away - never a timeout.
+        do_raise.assert_not_called()
+        self.assertEqual([c.args[0] for c in tap.call_args_list], ["mid"])
 
     def test_call_amount_read_together(self):
         with mock.patch.object(vision, "ocr", return_value=[{"t": "Call 20", "x": 500, "y": 2140, "w": 90, "h": 30}]):

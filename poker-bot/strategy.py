@@ -362,4 +362,6 @@ def pre_check_fold(hole, board, pos, size, aggressor=False, opponents=1, ctx=Non
         return not playable_preflop(hole, pos, size)
     if would_bet_first(hole, board, aggressor, opponents, ctx):
         return False
+    if unbeatable(hole, board):
+        return False  # river nobody can beat (e.g. Broadway board): postflop() calls for the split
     return classify(hole, board) == "weak" and outs(hole, board) == 0

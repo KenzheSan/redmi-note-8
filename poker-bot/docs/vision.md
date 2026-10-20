@@ -19,8 +19,8 @@
 
 | Состояние | Признак | Функция |
 |---|---|---|
-| Наш ход | OCR видит `Raise`, `Bet` или `All-in` целым словом (не «all» внутри «Call») | `button_state(info) == "active"` |
-| Предварительные кнопки | OCR видит `Call Any` | `button_state(info) == "pre"` |
+| Наш ход | Слева просто `Fold`, или есть `Raise` / `Bet` / `All-in` целым словом (не «all» внутри «Call»). Против олл-ина панель бывает только `Fold` + `Call` — это тоже наш ход | `button_state(info) == "active"` |
+| Предварительные кнопки | Слева `Check/Fold` (OCR читает как `Check` + `Fold`) или справа `Call Any` | `button_state(info) == "pre"` |
 | Предварительные кнопки (по пикселям) | Красная иконка у левой кнопки | `pre_buttons(s)` |
 
 Координаты кнопок (`BUTTONS`): левая `(179, 2106)` — Fold / Check-Fold, средняя `(540, 2106)` — Check / Call, правая `(899, 2106)` — Raise / Bet / Call Any.

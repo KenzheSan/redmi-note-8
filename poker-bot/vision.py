@@ -241,6 +241,12 @@ def read_table(png):
     return info
 
 
+def can_raise(info):
+    """A Raise / Bet / All-in button is on the bar (facing an all-in there may be none)."""
+    words = " ".join(t for t, _, _ in info["buttons"]).lower()
+    return bool("raise" in words or "bet" in words or re.search(r"\ball[- ]?in\b", words))
+
+
 def mid_button_text(info):
     return " ".join(t for t, x, _ in info["buttons"] if MID_BUTTON_X[0] < x < MID_BUTTON_X[1])
 
@@ -256,13 +262,18 @@ def read_table_bb(items):
 
 
 def button_state(info):
-    """'active' when it's our decision, 'pre' for pre-action buttons, None otherwise."""
+    """'active' when it's our decision, 'pre' for pre-action buttons, None otherwise.
+
+    The pre-action bar has "Check/Fold" on the left (OCR reads it as "Check" + "Fold") and "Call Any" on the
+    right. The active bar has a plain "Fold" on the left, or Raise/Bet/All-in - but facing an all-in it can
+    be just Fold + Call, so a raise button must not be required."""
     words = " ".join(t for t, _, _ in info["buttons"]).lower()
     if not words:
         return None
-    if "any" in words:
+    left = " ".join(t for t, x, _ in info["buttons"] if x < MID_BUTTON_X[0]).lower()
+    if "any" in words or "check" in left:
         return "pre"
-    if "raise" in words or "bet" in words or re.search(r"\ball[- ]?in\b", words):  # not the "all" in "Call"
+    if "fold" in left or "raise" in words or "bet" in words or re.search(r"\ball[- ]?in\b", words):
         return "active"
     return None
 

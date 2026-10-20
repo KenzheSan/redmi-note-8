@@ -299,7 +299,8 @@ def turn_step(args, templates):
     else:
         action, why, raise_to = strategy.decide(hole, board, call, info["pot"], bb, pos, size, HAND["aggressor"], opp, ctx)
     button, final = button_for(action, info)
-    aggressive = action in ("raise", "allin") and raise_to
+    # No Raise/Bet/All-in button (e.g. facing an all-in): go straight to the fallback check/call.
+    aggressive = action in ("raise", "allin") and raise_to and vision.can_raise(info)
     target = "ALL-IN" if action == "allin" else f"raise to ~{raise_to}"
     if aggressive and not args.dry_run:
         final = f"{target} (fallback {final})"
