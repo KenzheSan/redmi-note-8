@@ -41,6 +41,12 @@ class TestPreActionKeepsShortStackHands(unittest.TestCase):
         self.assertFalse(st.pre_check_fold(["Ks", "5s"], [], "SB", 5))
         self.assertTrue(st.pre_check_fold(["7s", "2d"], [], "UTG", 5))
 
+    def test_known_deep_stack_pre_folds_short_stack_hands(self):
+        # K9s CO facing a limp with 100bb: not an open, so pre-select Check/Fold instead of waiting.
+        self.assertTrue(st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 50000, "bb": 500}))
+        self.assertFalse(st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 5000, "bb": 500}))  # 10bb
+        self.assertFalse(st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": None, "bb": 500}))  # unknown
+
 
 class TestExactOuts(unittest.TestCase):
     def test_counts(self):
@@ -73,7 +79,8 @@ class TestUnbeatableSplit(unittest.TestCase):
                 mock.patch.object(vision, "read_cards", return_value=(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], [])), \
                 mock.patch.object(vision, "position", return_value=("BTN", 5, 5)), \
                 mock.patch.object(vision, "opponents_in_hand", return_value=1), \
-                mock.patch.object(bot, "track_hand"), mock.patch.dict(bot.HAND, {"start_pending": False}), \
+                mock.patch.object(bot, "track_hand", return_value=False), \
+                mock.patch.dict(bot.HAND, {"start_pending": False}), \
                 mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap:
             bot.pre_step(None, mock.Mock(dry_run=False), [])
         tap.assert_not_called()
@@ -136,9 +143,10 @@ class TestHandFlags(unittest.TestCase):
                 "buttons": [("Fold", 140, 2150), ("Call", 514, 2131), ("20", 519, 2160), ("Raise", 835, 2150)]}
         args = mock.Mock(dry_run=False, bb=None)
         with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
+                mock.patch.object(vision, "panel_open", return_value=False), \
                 mock.patch.object(vision, "read_cards", return_value=(["Ah", "Qd"], list(board), [])), \
                 mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
-                mock.patch.object(vision, "grab_png"), mock.patch.object(vision, "read_table", return_value=info), \
+                mock.patch.object(vision, "png_from"), mock.patch.object(vision, "read_table", return_value=info), \
                 mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
                 mock.patch.object(bot, "observe_opponents"), mock.patch.object(bot, "record_hand_start"), \
                 mock.patch.object(bot.strategy, "decide", return_value=decision), \
@@ -151,10 +159,44 @@ class TestHandFlags(unittest.TestCase):
         self.assertFalse(bot.HAND["aggressor"])
 
 
+class TestNotInHand(unittest.TestCase):
+    """Live: our cards were already flying to the muck (green ring still on, buttons faded) and the bot
+    pressed Fold again - that tap could land on the next hand's pre-action bar."""
+
+    def test_no_hole_cards_no_tap(self):
+        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=False), \
+                mock.patch.object(vision, "our_turn", return_value=True), \
+                mock.patch.object(vision, "read_cards", return_value=([], [], [])), \
+                mock.patch.object(bot, "tap") as tap, mock.patch.object(bot, "do_raise") as do_raise:
+            acted = bot.turn_step(mock.Mock(dry_run=False, bb=None), [])
+        self.assertFalse(acted)
+        tap.assert_not_called()
+        do_raise.assert_not_called()
+
+
+class TestPanelLeftOpen(unittest.TestCase):
+    def test_confirmed_on_next_frame(self):
+        taps = []
+        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=True), \
+                mock.patch.object(vision, "our_turn", return_value=True), mock.patch.object(bot, "log"), \
+                mock.patch.object(bot.subprocess, "run", side_effect=lambda cmd, **kw: taps.append(tuple(cmd[-2:]))), \
+                mock.patch.object(bot.time, "sleep"):
+            acted = bot.turn_step(mock.Mock(dry_run=False, bb=None), [])
+        self.assertTrue(acted)
+        self.assertEqual(taps, [tuple(map(str, vision.PANEL_CONFIRM))])
+
+    def test_not_in_dry_run(self):
+        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=True), \
+                mock.patch.object(vision, "our_turn", return_value=False), \
+                mock.patch.object(bot, "pre_step"), mock.patch.object(bot.subprocess, "run") as run:
+            bot.turn_step(mock.Mock(dry_run=True, bb=None), [])
+        run.assert_not_called()
+
+
 class TestPanelNotOpened(unittest.TestCase):
     def test_no_blind_cancel_tap(self):
         taps = []
-        with mock.patch.object(bot, "tap"), mock.patch.object(vision, "grab_png"), mock.patch.object(vision, "grab"), \
+        with mock.patch.object(bot, "tap"), mock.patch.object(vision, "png_from"), mock.patch.object(vision, "grab"), \
                 mock.patch.object(vision, "read_panel", return_value={}), \
                 mock.patch.object(vision, "panel_open", return_value=False), \
                 mock.patch.object(bot.subprocess, "run", side_effect=lambda cmd, **kw: taps.append(cmd)), \
@@ -185,9 +227,10 @@ class TestButtonsText(unittest.TestCase):
         info = {"bb": 10, "pot": 1015, "call": 1000, "items": [], "texts": [],
                 "buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("1K", 519, 2160)]}
         with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
+                mock.patch.object(vision, "panel_open", return_value=False), \
                 mock.patch.object(vision, "read_cards", return_value=(["As", "Ad"], [], [])), \
                 mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
-                mock.patch.object(vision, "grab_png"), mock.patch.object(vision, "read_table", return_value=info), \
+                mock.patch.object(vision, "png_from"), mock.patch.object(vision, "read_table", return_value=info), \
                 mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
                 mock.patch.object(bot, "observe_opponents"), mock.patch.object(bot, "record_hand_start"), \
                 mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap, \
@@ -230,6 +273,96 @@ class TestPreStepBoardDealing(unittest.TestCase):
             bot.pre_step(None, mock.Mock(dry_run=False), [])
         tap.assert_not_called()
         self.assertIsNone(bot.PRE_DONE["sig"])
+
+
+class TestPreActionButtonSafety(unittest.TestCase):
+    """Live 23:21 hand: Jd2c on 5d2s6h; use the separate Check, never the Check/Fold toggle."""
+
+    # OCR recorded from debug/check-fold-reported.png, including the separate middle Check.
+    PRE_CHECK_BUTTONS = [("/x", 118, 2037), ("Check", 132, 2132), ("Fold", 146, 2159),
+                         ("Check", 492, 2152), ("Call Any", 835, 2152)]
+
+    def run_pre(self, buttons, repeat=False, dry_run=False):
+        frame, fresh = object(), object()
+        hole, board = ["Jd", "2c"], ["5d", "2s", "6h"]
+        with mock.patch.dict(bot.PRE_DONE, {"sig": None}), \
+                mock.patch.dict(bot.HAND, {"hole": tuple(hole), "aggressor": False, "start_pending": False}), \
+                mock.patch.object(vision, "pre_buttons", return_value=True), \
+                mock.patch.object(vision, "our_turn", return_value=False), \
+                mock.patch.object(vision, "read_cards", return_value=(hole, board, [])), \
+                mock.patch.object(vision, "position", return_value=("BTN", 2, 5)), \
+                mock.patch.object(vision, "opponents_in_hand", return_value=1), \
+                mock.patch.object(vision, "grab", return_value=fresh), \
+                mock.patch.object(vision, "png_from", return_value="fresh.png"), \
+                mock.patch.object(vision, "read_table", return_value={"buttons": buttons}), \
+                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap:
+            bot.pre_step(frame, mock.Mock(dry_run=dry_run), [])
+            if repeat:
+                bot.pre_step(frame, mock.Mock(dry_run=dry_run), [])
+            return [c.args[0] for c in tap.call_args_list], bot.PRE_DONE["sig"]
+
+    def test_free_check_is_not_pressed_as_pre_fold_when_timer_is_missed(self):
+        buttons = [("Fold", 140, 2150), ("Check", 509, 2132), ("Raise", 835, 2150)]
+        self.assertEqual(self.run_pre(buttons), ([], None))
+
+    def test_active_call_bar_is_not_pressed_as_pre_fold(self):
+        buttons = [("Fold", 140, 2150), ("Call", 514, 2131), ("50", 519, 2160), ("Raise", 835, 2150)]
+        self.assertEqual(self.run_pre(buttons), ([], None))
+
+    def test_unread_bar_is_not_pressed(self):
+        self.assertEqual(self.run_pre([]), ([], None))
+
+    def test_separate_pre_check_is_selected_only_once(self):
+        taps, sig = self.run_pre(self.PRE_CHECK_BUTTONS, repeat=True)
+        self.assertEqual(taps, ["mid"])
+        self.assertEqual(sig, (("Jd", "2c"), ("5d", "2s", "6h")))
+
+    def test_pre_action_call_bar_waits_for_our_turn(self):
+        buttons = [("Check", 132, 2132), ("Fold", 146, 2159), ("Call", 509, 2132),
+                   ("50", 516, 2159), ("Call Any", 835, 2152)]
+        self.assertEqual(self.run_pre(buttons), ([], None))
+
+    def test_unread_middle_does_not_select_check_fold(self):
+        buttons = [("Check", 132, 2132), ("Fold", 146, 2159), ("Call Any", 835, 2152)]
+        self.assertEqual(self.run_pre(buttons), ([], None))
+
+    def test_dry_run_never_presses_pre_action(self):
+        self.assertEqual(self.run_pre(self.PRE_CHECK_BUTTONS, dry_run=True)[0], [])
+
+
+class TestHiddenStackDigits(unittest.TestCase):
+    """Live table: OCR read '.87K' (digit under the action badge) and '.8K' (avatar glow) as 87K / 8K."""
+
+    def test_leading_dot_is_unknown(self):
+        self.assertIsNone(vision.parse_amount(".87K"))
+        self.assertIsNone(vision.parse_amount(".8K"))
+        self.assertEqual(vision.parse_amount("5.78K"), 5780)
+
+    def test_stack_under_badge_is_dropped(self):
+        items = [{"t": "5.78K", "x": 961, "y": 238, "w": 95, "h": 30}]
+        with mock.patch.object(vision, "badge", side_effect=lambda s, cx, cy: cx == 845 and cy == 290):
+            self.assertIsNone(vision.read_seats(items, vision.SEATS_5, s=object())["TR"]["stack"])
+        self.assertEqual(vision.read_seats(items, vision.SEATS_5)["TR"]["stack"], 5780)
+
+    def test_cached_clean_stack_is_used(self):
+        bot.HAND["stacks"] = {}
+        clean = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": 400, "bet": 100}}
+        hidden = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": None, "bet": 100}}
+        with mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
+                mock.patch.object(vision, "in_hand_seats", return_value=["TL"]):
+            with mock.patch.object(vision, "read_seats", return_value=clean):
+                bot.table_context(None, [])
+            with mock.patch.object(vision, "read_seats", return_value=hidden):
+                _, info, _, eff = bot.table_context(None, [])
+        self.assertEqual((info["TL"]["stack"], eff), (500, 500))
+
+    def test_no_clean_reading_means_unknown(self):
+        bot.HAND["stacks"] = {}
+        hidden = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": None, "bet": 100}}
+        with mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
+                mock.patch.object(vision, "in_hand_seats", return_value=["TL"]), \
+                mock.patch.object(vision, "read_seats", return_value=hidden):
+            self.assertIsNone(bot.table_context(None, [])[3])
 
 
 if __name__ == "__main__":

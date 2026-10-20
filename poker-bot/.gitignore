@@ -1,0 +1,10 @@
+# Local runtime data
+*.log
+/hands.csv
+/players.json
+/debug/
+
+# Python and macOS files
+__pycache__/
+*.py[cod]
+.DS_Store

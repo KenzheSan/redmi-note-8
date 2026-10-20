@@ -72,8 +72,8 @@ def keep_debug(tag):
 def do_raise(raise_to, allin=False):
     """Open the raise/bet panel, pick All-in or the preset closest to raise_to, confirm. Returns a log string."""
     tap("right")
-    time.sleep(0.7)
-    png = vision.grab_png()
+    time.sleep(0.5)
+    png = vision.png_from(vision.grab())
     presets = vision.read_panel(png)
     if allin:
         if not presets:  # nothing read at all: the panel may not be open, don't tap blindly
@@ -92,13 +92,19 @@ def do_raise(raise_to, allin=False):
         return f"panel unreadable {presets}; cancelled"
     key, (amount, x, y) = min(sizes.items(), key=lambda kv: abs((kv[1][0] or 0) - raise_to))
     subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
-    time.sleep(0.6)
-    confirmed = ""
-    if vision.panel_open(vision.grab()):
+    # The panel closes by itself once a size is chosen. If it ever stays open, the main loop confirms it on
+    # the next frame (confirm_open_panel) - no extra 1s screenshot here.
+    return f"raised via {key}={amount}"
+
+
+def confirm_open_panel(s):
+    """A raise panel left open on our turn: press the confirm arrow. Returns True if it did."""
+    if vision.panel_open(s) and vision.our_turn(s):
         x, y = vision.PANEL_CONFIRM
         subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
-        confirmed = " +confirm"
-    return f"raised via {key}={amount}{confirmed}"
+        log("  panel was left open: confirmed")
+        return True
+    return False
 
 
 def can_check(info):
@@ -135,7 +141,7 @@ PRE_DONE = {"sig": None}
 # hand was dealt, used for hands.csv. start_pending: a new hand was seen but its start isn't recorded yet
 # (survives retries when a frame isn't usable). observed: opponent stats already recorded for this hand.
 HAND = {"hole": None, "aggressor": False, "start": None, "pos": None, "bb": None, "observed": False,
-        "start_pending": False}
+        "start_pending": False, "stacks": {}}
 PLAYERS = players.load()
 
 
@@ -146,7 +152,7 @@ def track_hand(hole):
         return False
     if tuple(hole) != HAND["hole"]:
         HAND["hole"], HAND["aggressor"], HAND["observed"] = tuple(hole), False, False
-        HAND["start_pending"] = True
+        HAND["start_pending"], HAND["stacks"], HAND["eff"], HAND["eff_bb"] = True, {}, None, None
         return True
     return False
 
@@ -170,7 +176,15 @@ def effective_stack(info, in_hand):
 def table_context(s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
     seats = vision.table_layout(s)
-    info = vision.read_seats(items, seats)
+    info = vision.read_seats(items, seats, s)
+    # A stack hidden under an action badge right now falls back to its last clean reading in this hand
+    # (stack + chips in front then). That can only overstate the depth, so it never makes an All-in look safe.
+    cache = HAND.setdefault("stacks", {})
+    for seat, rec in info.items():
+        if rec["stack"] is not None:
+            cache[seat] = rec["stack"] + rec.get("bet", 0)
+        elif seat in cache:
+            rec["stack"], rec["bet"] = cache[seat], 0
     in_hand = vision.in_hand_seats(s, seats)
     return seats, info, in_hand, effective_stack(info, in_hand)
 
@@ -235,7 +249,7 @@ def villain_kind(board, info, in_hand):
 
 
 def pre_step(s, args, templates):
-    """Before our turn: pre-select Check/Fold for hands we won't continue with (once per street)."""
+    """Before our turn: select the separate free Check for passive hands, once per street."""
     if not vision.pre_buttons(s):
         return
     hole, board, unknown = vision.read_cards(s, templates)
@@ -248,33 +262,47 @@ def pre_step(s, args, templates):
         return
     PRE_DONE["sig"] = sig
     pos, _, size = vision.position(s)
-    track_hand(hole)
-    if HAND["start_pending"]:
-        items = vision.read_table(vision.grab_png())["items"]
-        _, info, _, _ = table_context(s, items)
-        record_hand_start(info, vision.read_table_bb(items), pos)
+    if track_hand(hole) or HAND["start_pending"]:
+        items = vision.read_table(vision.png_from(s))["items"]
+        _, info, _, eff = table_context(s, items)
+        bb = vision.read_table_bb(items)
+        HAND["eff"], HAND["eff_bb"] = eff, bb  # depth at the start of the hand, for the pre-action
+        if HAND["start_pending"]:
+            record_hand_start(info, bb, pos)
     opp = vision.opponents_in_hand(s)
-    if strategy.pre_check_fold(hole, board, pos, size, HAND["aggressor"], opp):
+    pre_ctx = {"eff": HAND.get("eff"), "bb": HAND.get("eff_bb")} if not board else None
+    if strategy.pre_check_fold(hole, board, pos, size, HAND["aggressor"], opp, pre_ctx):
         # The analysis above takes a while; re-check on a fresh frame that the pre-action bar is still
         # up, otherwise the left button may already be a real Fold (e.g. a free check in the BB).
         fresh = vision.grab()
         if vision.our_turn(fresh) or not vision.pre_buttons(fresh):
             PRE_DONE["sig"] = None
             return
-        log(f"pre: hole={hole} board={board} pos={pos} -> Check/Fold" + (" [dry-run]" if args.dry_run else ""))
+        # The left Check/Fold can give the hand up before we get another decision. Select only the
+        # separate middle Check; if a bet is pending, wait for our turn and the normal decision path.
+        fresh_info = vision.read_table(vision.png_from(fresh))
+        if vision.button_state(fresh_info) != "pre" or not can_check(fresh_info):
+            PRE_DONE["sig"] = None
+            return
+        log(f"pre: hole={hole} board={board} pos={pos} -> Check" + (" [dry-run]" if args.dry_run else ""))
         if not args.dry_run:
-            tap("left")
+            tap("mid")
 
 
 def turn_step(args, templates):
     s = vision.grab()
+    if not args.dry_run and confirm_open_panel(s):
+        time.sleep(1.0)
+        return True
     if not vision.our_turn(s):
         pre_step(s, args, templates)
         return False
     hole, board, unknown = vision.read_cards(s, templates)
+    if not hole:
+        return False  # no cards of ours on screen: folding animation or between hands, not a decision
     pos, n_players, size = vision.position(s)
     track_hand(hole)
-    png = vision.grab_png()
+    png = vision.png_from(s)  # same frame the cards were read from, encoded on the Mac (fast)
     info = vision.read_table(png)
     state = vision.button_state(info)
     if state != "active":

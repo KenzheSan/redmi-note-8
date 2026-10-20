@@ -52,6 +52,24 @@ def grab():
     raise IOError("screencap failed 5 times (phone disconnected?)")
 
 
+def png_from(s, path=SHOT_PNG):
+    """Write the raw frame we already have as a PNG on the Mac (~0.2s). `screencap -p` makes the phone
+    compress it instead, which takes ~3s - too slow for the turn timer."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    row = s.w * 4
+    raw = b"".join(b"\x00" + s.data[s.header + y * row:s.header + (y + 1) * row] for y in range(s.h))
+
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", s.w, s.h, 8, 6, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+    return path
+
+
 def grab_png(path=SHOT_PNG):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
@@ -213,6 +231,8 @@ def ocr(png, region=None):
 def parse_amount(t):
     """'1.42K' -> 1420, '593' -> 593, '2.5K/5K' not handled here."""
     t = re.sub(r"(?<=\d)O|O(?=\d)", "0", t.replace(" ", "").upper())  # OCR reads 0 as O next to digits
+    if t[:1] in (".", ","):
+        return None  # ".87K": leading digits are hidden (badge, glow) - the real value is unknown, not 87K
     t = re.sub(r"(\d),(\d{3})(?!\d)", r"\1\2", t)  # 1,420 -> 1420 (thousands separator)
     t = t.replace(",", ".")                          # 1,5K -> 1.5K (decimal comma)
     m = re.search(r"(\d+(?:\.\d+)?)([KM]?)", t)
@@ -419,23 +439,36 @@ NAME_BOX = (-100, 100, 40, 115)
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 
 
+BADGE_BOX = (-58, -22, -95, -50)  # display px from the avatar centre: the action badge (red X / check)
+
+
+def badge(s, cx, cy):
+    """An action badge sits on the left of the stack label and can hide its first digits."""
+    red = lambda p: p[0] > 180 and p[1] < 100 and p[2] < 100
+    x0, x1, y0, y1 = BADGE_BOX
+    n = sum(red(s.px(int(x * K), int(y * K))) for x in range(cx + x0, cx + x1, 2) for y in range(cy + y0, cy + y1, 2))
+    return n >= 10
+
+
 def _in_box(item, cx, cy, box):
     ix, iy = item["x"] + item["w"] / 2, item["y"] + item["h"] / 2
     return box[0] <= ix - cx <= box[1] and box[2] <= iy - cy <= box[3]
 
 
-def read_seats(items, seats):
-    """{seat: {"stack": int|None, "bet": int, "name": str|None}} from full-screen OCR items."""
+def read_seats(items, seats, s=None):
+    """{seat: {"stack": int|None, "bet": int, "name": str|None}} from full-screen OCR items.
+    With the raw frame `s`, a stack under an action badge is dropped (None): its first digits may be hidden."""
     out = {}
     for name, dx, dy in seats:
         cx, cy = dx * K, dy * K
         top = dy < 1000
+        covered = s is not None and badge(s, dx, dy)
         rec = {"stack": None, "bet": 0, "name": None}
         for it in items:
             t = it["t"].strip()
             if NUMERIC.match(t):
                 if it["h"] >= 26 and _in_box(it, cx, cy, STACK_BOX) and rec["stack"] is None:
-                    rec["stack"] = parse_amount(t)
+                    rec["stack"] = None if covered else parse_amount(t)
                 elif _in_box(it, cx, cy, BET_BOX_TOP if top else BET_BOX_BOTTOM):
                     rec["bet"] = max(rec["bet"], parse_amount(t) or 0)
             elif name != "ME" and it["h"] >= 20 and _in_box(it, cx, cy, NAME_BOX) and len(t) >= 2:

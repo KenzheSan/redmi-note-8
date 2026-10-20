@@ -27,7 +27,7 @@
 ```
 21:26:21 hole=['Ks', 'Jc'] board=[] pos=BTN/4of5 opp=3 aggr=False pot=25 call=10 bb=10 -> raise to ~40 (fallback call) (KJo BTN)
 21:26:27   raised via pot=45
-21:26:34 pre: hole=['Ks', 'Jc'] board=['4s', '3s', '3h'] pos=BTN -> Check/Fold
+23:21:22 pre: hole=['Jd', '2c'] board=['5d', '2s', '6h'] pos=BTN -> Check
 ```
 
 | Поле | Значение |

@@ -54,7 +54,7 @@ class TestDoRaise(unittest.TestCase):
 
     def run_raise(self, raise_to, allin, presets):
         taps = []
-        with mock.patch.object(bot, "tap"), mock.patch.object(vision, "grab_png"), \
+        with mock.patch.object(bot, "tap"), mock.patch.object(vision, "png_from"), \
                 mock.patch.object(vision, "read_panel", return_value=presets), \
                 mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=False), \
                 mock.patch.object(bot.subprocess, "run", side_effect=lambda cmd, **kw: taps.append(tuple(cmd[-2:]))), \
@@ -125,9 +125,10 @@ class TestUnreadSafety(unittest.TestCase):
                 "buttons": [("Fold", 140, 2150), ("Call", 514, 2131), ("10", 519, 2160), ("Raise", 835, 2150)]}
         args = mock.Mock(dry_run=False, bb=None)
         with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
+                mock.patch.object(vision, "panel_open", return_value=False), \
                 mock.patch.object(vision, "read_cards", return_value=(["As", "Ad"], list(board), [])), \
                 mock.patch.object(vision, "position", return_value=("BTN", 5, 5)), \
-                mock.patch.object(vision, "grab_png"), mock.patch.object(vision, "read_table", return_value=info), \
+                mock.patch.object(vision, "png_from"), mock.patch.object(vision, "read_table", return_value=info), \
                 mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
                 mock.patch.object(bot, "keep_debug", return_value="x.png"), mock.patch.object(bot, "log"), \
                 mock.patch.object(bot, "tap") as tap, mock.patch.object(bot, "do_raise") as do_raise, \
@@ -143,6 +144,22 @@ class TestUnreadSafety(unittest.TestCase):
 
     def test_unread_board_card_folds(self):
         self.assertEqual(self.turn(pot=40, board=("Ac", "7d", "??")), (["left"], 0))
+
+
+class TestPngFrom(unittest.TestCase):
+    def test_raw_frame_becomes_valid_png(self):
+        import struct, tempfile, zlib
+        w, h = 3, 2
+        pixels = bytes([10, 20, 30, 255] * (w * h))
+        s = vision.Screen(b"\0" * 16 + pixels, w, h, 16)
+        path = os.path.join(tempfile.mkdtemp(), "x.png")
+        vision.png_from(s, path)
+        data = open(path, "rb").read()
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", data[16:24]), (w, h))
+        idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+        rows = zlib.decompress(idat)
+        self.assertEqual(rows, (b"\x00" + bytes([10, 20, 30, 255] * w)) * h)
 
 
 class TestTemplates(unittest.TestCase):

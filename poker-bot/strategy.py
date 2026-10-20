@@ -345,12 +345,14 @@ def decide(hole, board, call, pot, bb, pos=None, size=5, aggressor=False, oppone
     return postflop(hole, board, call, pot or 0, aggressor, opponents, dict(ctx or {}, bb=bb))
 
 
-def playable_preflop(hole, pos, size):
+def playable_preflop(hole, pos, size, eff=None, bb=None):
     """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
     import ranges
     code = hand_code(*hole)
-    # The pre-action happens before we know the effective stack, so keep the short-stack ranges as well.
-    keep = open_range(pos, size) | LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE | ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
+    keep = open_range(pos, size) | LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE
+    # Short-stack push/re-shove hands stay playable unless we know the stack is deep.
+    if not (eff and bb and eff > ranges.SHORT_BB * bb):
+        keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
     if pos == "BB":
         keep |= ranges.BB_DEFEND
     return code in keep
@@ -359,7 +361,8 @@ def playable_preflop(hole, pos, size):
 def pre_check_fold(hole, board, pos, size, aggressor=False, opponents=1, ctx=None):
     """True when we already know we'd only check or fold this street."""
     if not board:
-        return not playable_preflop(hole, pos, size)
+        ctx = ctx or {}
+        return not playable_preflop(hole, pos, size, ctx.get("eff"), ctx.get("bb"))
     if would_bet_first(hole, board, aggressor, opponents, ctx):
         return False
     if unbeatable(hole, board):
