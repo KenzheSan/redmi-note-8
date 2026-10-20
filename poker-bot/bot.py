@@ -1,0 +1,335 @@
+"""Poker bot for com.rstgames.poker over adb.
+
+python3 bot.py            play (presses buttons)
+python3 bot.py --dry-run  only log what it would do
+python3 bot.py --collect  collect unknown card glyphs for labelling (no presses)
+Options: --bb 50  big blind if OCR can't read it.
+Stop with Ctrl+C.
+"""
+import argparse
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+import players
+import stats
+import strategy
+import vision
+
+LOG = os.path.join(vision.HERE, "bot.log")
+UNKNOWN = os.path.join(vision.HERE, "debug", "unknown.json")
+
+
+def log(msg):
+    line = f"{datetime.datetime.now():%H:%M:%S} {msg}"
+    print(line, flush=True)
+    with open(LOG, "a") as f:
+        f.write(line + "\n")
+
+
+def setting(ns, key, value=None):
+    """Read (value=None) or write an Android setting."""
+    if value is None:
+        return subprocess.run(["adb", "shell", "settings", "get", ns, key], capture_output=True, text=True).stdout.strip()
+    subprocess.run(["adb", "shell", "settings", "put", ns, key, value])
+
+
+def tap(name):
+    x, y = vision.BUTTONS[name]
+    subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+
+
+def save_unknown(glyphs):
+    try:
+        items = json.load(open(UNKNOWN))
+    except (OSError, ValueError):
+        items = []
+    for g in glyphs:
+        if all(vision.distance(g, it) > 0.12 for it in items):
+            items.append(g)
+    json.dump(items, open(UNKNOWN, "w"))
+    return len(items)
+
+
+KEEP_SHOTS = 20  # newest debug screenshots to keep; older ones are deleted
+
+
+def keep_debug(tag):
+    folder = os.path.join(vision.HERE, "debug")
+    dst = os.path.join(folder, f"{datetime.datetime.now():%H%M%S}-{tag}.png")
+    shutil.copy(vision.SHOT_PNG, dst)
+    shots = sorted((f for f in os.listdir(folder) if f.endswith(f"-{tag}.png")),
+                   key=lambda f: os.path.getmtime(os.path.join(folder, f)))
+    for old in shots[:-KEEP_SHOTS]:
+        os.remove(os.path.join(folder, old))
+    return dst
+
+
+def do_raise(raise_to, allin=False):
+    """Open the raise/bet panel, pick All-in or the preset closest to raise_to, confirm. Returns a log string."""
+    tap("right")
+    time.sleep(0.7)
+    png = vision.grab_png()
+    presets = vision.read_panel(png)
+    if allin:
+        if not presets:  # nothing read at all: the panel may not be open, don't tap blindly
+            return "panel unreadable; still open" if vision.panel_open(vision.grab()) else "panel unreadable; cancelled"
+        sizes = {"allin": presets.get("allin", (None, *vision.PANEL_ALLIN))}
+    else:
+        sizes = {k: v for k, v in presets.items() if k not in ("cancel", "allin") and v[0]}
+    if not sizes:
+        _, x, y = presets.get("cancel", (None, *vision.PANEL_CANCEL))
+        subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+        time.sleep(0.5)
+        if vision.panel_open(vision.grab()):
+            return f"panel unreadable {presets}; still open"
+        return f"panel unreadable {presets}; cancelled"
+    key, (amount, x, y) = min(sizes.items(), key=lambda kv: abs((kv[1][0] or 0) - raise_to))
+    subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+    time.sleep(0.6)
+    confirmed = ""
+    if vision.panel_open(vision.grab()):
+        x, y = vision.PANEL_CONFIRM
+        subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+        confirmed = " +confirm"
+    return f"raised via {key}={amount}{confirmed}"
+
+
+def can_check(info):
+    return "check" in " ".join(t for t, x, _ in info["buttons"] if 380 < x < 700).lower()
+
+
+def button_for(action, info):
+    """Map a decision to a button: never fold when checking is free, never 'check' into a Call button."""
+    free = can_check(info)
+    if action == "fold" and free:
+        action = "check"
+    if action == "check" and not free:
+        action = "fold"
+    if action in ("raise", "allin"):  # fallback button if the raise panel can't be used
+        action = "check" if free else "call"
+    return {"fold": "left", "check": "mid", "call": "mid"}[action], action
+
+
+def collect_step(templates):
+    try:
+        s = vision.grab()
+    except IOError as e:
+        log(f"capture error: {e}; retrying")
+        time.sleep(2)
+        return
+    _, _, unknown = vision.read_cards(s, templates)
+    if unknown:
+        n = save_unknown(unknown)
+        log(f"collect: {n} unknown glyphs stored")
+
+
+PRE_DONE = {"sig": None}
+# Per-hand state. aggressor: were we the last preflop raiser. start: our stack (incl. posted blind) when the
+# hand was dealt, used for hands.csv. observed: opponent stats already recorded for this hand.
+HAND = {"hole": None, "aggressor": False, "start": None, "pos": None, "bb": None, "observed": False}
+PLAYERS = players.load()
+
+
+def track_hand(hole):
+    """Reset per-hand state when new hole cards are dealt; returns True on a new hand. Ignores partial or
+    unrecognised reads, otherwise one bad frame mid-hand would wipe the aggressor flag."""
+    if len(hole) != 2 or any(c[0] == "?" for c in hole):
+        return False
+    if tuple(hole) != HAND["hole"]:
+        HAND["hole"], HAND["aggressor"], HAND["observed"] = tuple(hole), False, False
+        return True
+    return False
+
+
+def table_context(s, items):
+    """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
+    seats = vision.table_layout(s)
+    info = vision.read_seats(items, seats)
+    in_hand = vision.in_hand_seats(s)
+    me = info.get("ME", {}).get("stack")
+    opp = [info[n]["stack"] for n in in_hand if info.get(n, {}).get("stack")]
+    eff = min(me, max(opp)) if me and opp else None
+    return seats, info, in_hand, eff
+
+
+def record_hand_start(info, bb, pos):
+    """Item 5: close the previous hand in hands.csv using our stack now, then start the new one."""
+    me = info.get("ME", {})
+    if me.get("stack") is None:
+        HAND["start"] = None
+        return
+    now = me["stack"] + me.get("bet", 0)
+    prev_bb = HAND["bb"] or bb
+    if HAND["start"] is not None and prev_bb:
+        delta = now - HAND["start"]
+        stats.append({"time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                      "hole": "".join(HAND.get("prev_hole") or ()), "pos": HAND["pos"] or "",
+                      "bb": prev_bb, "stack_start": HAND["start"], "stack_end": now,
+                      "delta": delta, "delta_bb": round(delta / prev_bb, 2)})
+    HAND["start"], HAND["bb"], HAND["pos"], HAND["prev_hole"] = now, bb, pos, HAND["hole"]
+
+
+def observe_opponents(s, seats, info, in_hand, bb):
+    """Item 4: one VPIP/PFR sample per opponent who has already acted when we first decide preflop."""
+    occ = vision.occupied(s, seats)
+    btn = vision.dealer_seat(s, seats)
+    blind = {}
+    if btn in occ and len(occ) >= 2:
+        i = occ.index(btn)
+        sb, bbs = (occ[i], occ[(i + 1) % len(occ)]) if len(occ) == 2 else (occ[(i + 1) % len(occ)], occ[(i + 2) % len(occ)])
+        blind = {sb: bb / 2, bbs: bb}
+    for seat in occ:
+        if seat == "ME" or not info.get(seat, {}).get("name"):
+            continue
+        bet, has_cards, posted = info[seat]["bet"], seat in in_hand, blind.get(seat, 0)
+        if has_cards and bet <= posted:
+            continue  # hasn't acted yet (or only posted the blind)
+        players.observe(PLAYERS, info[seat]["name"], vpip=bet > posted, pfr=bet > bb)
+    players.save(PLAYERS)
+
+
+def villain_kind(board, info, in_hand):
+    """Type of the opponent we're up against: the only one left, or preflop the biggest bettor."""
+    if len(in_hand) == 1:
+        seat = in_hand[0]
+    elif not board and in_hand:
+        seat = max(in_hand, key=lambda n: info.get(n, {}).get("bet", 0))
+        if not info.get(seat, {}).get("bet"):
+            return None
+    else:
+        return None
+    return players.kind(PLAYERS, info.get(seat, {}).get("name"))
+
+
+def pre_step(s, args, templates):
+    """Before our turn: pre-select Check/Fold for hands we won't continue with (once per street)."""
+    if not vision.pre_buttons(s):
+        return
+    hole, board, unknown = vision.read_cards(s, templates)
+    if len(hole) != 2 or any(c[0] == "?" for c in hole + board):
+        return
+    sig = (tuple(hole), tuple(board))
+    if sig == PRE_DONE["sig"]:
+        return
+    PRE_DONE["sig"] = sig
+    pos, _, size = vision.position(s)
+    if track_hand(hole):
+        items = vision.read_table(vision.grab_png())["items"]
+        _, info, _, _ = table_context(s, items)
+        record_hand_start(info, vision.read_table_bb(items), pos)
+    opp = vision.opponents_in_hand(s)
+    if strategy.pre_check_fold(hole, board, pos, size, HAND["aggressor"], opp):
+        # The analysis above takes a while; re-check on a fresh frame that the pre-action bar is still
+        # up, otherwise the left button may already be a real Fold (e.g. a free check in the BB).
+        fresh = vision.grab()
+        if vision.our_turn(fresh) or not vision.pre_buttons(fresh):
+            PRE_DONE["sig"] = None
+            return
+        log(f"pre: hole={hole} board={board} pos={pos} -> Check/Fold" + (" [dry-run]" if args.dry_run else ""))
+        if not args.dry_run:
+            tap("left")
+
+
+def turn_step(args, templates):
+    s = vision.grab()
+    if not vision.our_turn(s):
+        pre_step(s, args, templates)
+        return False
+    hole, board, unknown = vision.read_cards(s, templates)
+    pos, n_players, size = vision.position(s)
+    new_hand = track_hand(hole)
+    png = vision.grab_png()
+    info = vision.read_table(png)
+    state = vision.button_state(info)
+    if state != "active":
+        return False
+    bb = info["bb"] or args.bb
+    seats, seat_info, in_hand, eff = table_context(s, info["items"])
+    opp = len(in_hand)
+    if new_hand:
+        record_hand_start(seat_info, bb, pos)
+    if not board and not HAND["observed"] and bb:
+        observe_opponents(s, seats, seat_info, in_hand, bb)
+        HAND["observed"] = True
+    ctx = {"eff": eff, "villain": villain_kind(board, seat_info, in_hand)}
+    call = info["call"]
+    if unknown:
+        save_unknown(unknown)
+    call_unread = call == 0 and not can_check(info)  # a Call button whose amount OCR didn't read
+    pot_unread = info["pot"] is None
+    if len(hole) != 2 or any(c[0] == "?" for c in hole + board) or not bb or call_unread or pot_unread:
+        action, why, raise_to = ("check" if can_check(info) else "fold"), "unsure", 0
+        log(f"UNSURE hole={hole} board={board} bb={bb} call={call} pot={info['pot']} -> safe {action}; shot {keep_debug('unsure')}")
+    else:
+        action, why, raise_to = strategy.decide(hole, board, call, info["pot"], bb, pos, size, HAND["aggressor"], opp, ctx)
+    button, final = button_for(action, info)
+    aggressive = action in ("raise", "allin") and raise_to
+    target = "ALL-IN" if action == "allin" else f"raise to ~{raise_to}"
+    if aggressive and not args.dry_run:
+        final = f"{target} (fallback {final})"
+    wanted = f" wanted {target}" if aggressive and args.dry_run else ""
+    log(f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={HAND['aggressor']} eff={eff} vs={ctx['villain']} pot={info['pot']} call={call} bb={bb} -> {final} ({why}){wanted}"
+        + (" [dry-run]" if args.dry_run else ""))
+    if args.dry_run:
+        if aggressive and not board:
+            HAND["aggressor"] = True  # so c-bet logic can be checked in dry-run too
+    elif aggressive:
+        result = do_raise(raise_to, allin=action == "allin")
+        log(f"  {result}")
+        if not board and result.startswith("raised"):
+            HAND["aggressor"] = True
+        if result.endswith("cancelled"):
+            time.sleep(0.5)
+            tap(button)  # fall back to check/call
+        # "still open": don't tap through the panel; the turn timer will act for us
+    else:
+        tap(button)
+    time.sleep(2.5)  # let the table move on before looking again
+    return True
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--collect", action="store_true")
+    p.add_argument("--bb", type=int, default=None)
+    args = p.parse_args()
+
+    subprocess.run(["adb", "shell", "svc", "power", "stayon", "usb"])
+    # Layout is calibrated for portrait: lock rotation while running, restore the user's settings on exit.
+    saved_rotation = {k: setting("system", k) for k in ("accelerometer_rotation", "user_rotation")}
+    setting("system", "accelerometer_rotation", "0")
+    setting("system", "user_rotation", "0")
+    log(f"start {'collect' if args.collect else 'dry-run' if args.dry_run else 'PLAY'}")
+    try:
+        while True:
+            templates = vision.load_templates()
+            if args.collect:
+                collect_step(templates)
+                time.sleep(1.0)
+            else:
+                try:
+                    acted = turn_step(args, templates)
+                except IOError as e:
+                    log(f"capture error: {e}; retrying in 3s")
+                    time.sleep(3)
+                    continue
+                if not acted:
+                    time.sleep(0.4)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        subprocess.run(["adb", "shell", "svc", "power", "stayon", "false"])
+        for k, v in saved_rotation.items():
+            if v not in ("", "null"):
+                setting("system", k, v)
+        log("stop")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
