@@ -29,6 +29,9 @@ def valid_amount(value: object, positive: bool = False) -> bool:
 OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
 LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
 VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
+# Air c-bets only on dry boards topped by this rank or higher: they favour the preflop raiser, while low
+# boards hit loose callers (agreed with the user).
+CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
 
 
 def open_range(pos, size):
@@ -314,7 +317,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             return bet(why + " thin value", int(pot * value_frac))
         if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
             has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
-            if tex == "dry" and villain != "station":
+            high = max(hand_codes.RV[c[0]] for c in board) >= CBET_AIR_MIN_RANK
+            if tex == "dry" and villain != "station" and (high or has_something):
                 return "raise", why + " c-bet", int(pot / 3)
             if has_something:
                 return bet(why + " c-bet", int(pot * 2 / 3))

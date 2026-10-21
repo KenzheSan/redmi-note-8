@@ -124,7 +124,7 @@ class TestClassify(unittest.TestCase):
 
 class TestPostflop(unittest.TestCase):
     def test_cbet_heads_up_only_as_aggressor(self):
-        board = ["4s", "3s", "3h"]
+        board = ["Qs", "4h", "4d"]
         self.assertEqual(st.postflop(["Ks", "Jc"], board, 0, 90, True, 1)[0], "raise")
         self.assertEqual(st.postflop(["Ks", "Jc"], board, 0, 90, True, 3)[0], "check")
         self.assertEqual(st.postflop(["Ks", "Jc"], board, 0, 90, False, 1)[0], "check")
@@ -175,6 +175,10 @@ class TestPostflop(unittest.TestCase):
         self.assertTrue(st.pre_check_fold(["Kc", "3h"], ["Qd", "Ac", "As"], "BB", 5))
         # Would c-bet, so must not pre-select Check/Fold.
         self.assertFalse(
+            st.pre_check_fold(["Ks", "Jc"], ["Qs", "4h", "4d"], "BTN", 5, True, 1)
+        )
+        # Low dry board: no air c-bet, so Check/Fold may be pre-selected.
+        self.assertTrue(
             st.pre_check_fold(["Ks", "Jc"], ["4s", "3s", "3h"], "BTN", 5, True, 1)
         )
 
@@ -345,6 +349,26 @@ class TestTexture(unittest.TestCase):
         )  # wet, air
         action, _, size = st.postflop(["Ah", "Qh"], ["9h", "8h", "6c"], 0, 90, True, 1)
         self.assertEqual((action, size), ("raise", 60))  # wet with a draw: 2/3 pot
+
+    def test_air_cbet_only_on_high_dry_boards(self):
+        # Real hands ecbf3f69eeaf:7 and :14 (BTN, heads-up, Q-high dry flop): still c-bet 1/3.
+        for hole, board, eff in (
+            (["9s", "8d"], ["9c", "Qd", "3s"], 66700),
+            (["Kh", "4h"], ["5h", "2d", "Qd"], 93900),
+        ):
+            self.assertEqual(
+                st.decide(hole, board, 0, 14000, 2000, "BTN", 5, True, 1, {"eff": eff}),
+                ("raise", "weak flop dry vs1 c-bet", 4666),
+            )
+        # Low dry boards hit loose callers: air and weak pairs check, draws still bet 1/3.
+        for hole, board in (
+            (["Ks", "Jc"], ["4s", "3s", "3h"]),
+            (["As", "Kd"], ["8c", "4h", "2s"]),
+            (["As", "5d"], ["8c", "5h", "2s"]),
+        ):
+            self.assertEqual(st.postflop(hole, board, 0, 90, True, 1)[0], "check")
+        action, _, size = st.postflop(["7s", "6d"], ["8c", "5h", "2s"], 0, 90, True, 1)
+        self.assertEqual((action, size), ("raise", 30))
 
     def test_top_pair_on_scary_board(self):
         board = ["Kh", "7h", "2h"]
