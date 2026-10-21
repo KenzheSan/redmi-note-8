@@ -301,6 +301,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         + (f" {villain}" if villain else "")
     )
     value_frac = 0.75 if villain == "station" else 0.5
+    # Play-money tables are mostly loose: unknown opponents pay 3/4 on the flop/turn like stations. The river
+    # keeps value_frac, since only made hands call there (agreed with the user).
+    early_value_frac = 0.5 if villain == "nit" else 0.75
 
     def bet(reason, size):
         """A bet/raise of `size`; anything above half the stack goes All-in instead."""
@@ -308,13 +311,19 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             return "allin", reason + " allin", eff
         return "raise", reason, size
 
+    def one_pair_size(size):
+        """One pair stops at bet()'s All-in threshold unless the stack is already no bigger than the pot."""
+        if eff and eff > pot:
+            return min(size, eff // 2)
+        return size
+
     if call == 0:
         if kind == "strong":  # value: 3/4 pot every street
             return bet(why + " value", int(pot * 0.75))
         if kind == "pair_top" and opponents <= 2 and street != "river":
-            return bet(why + " value", int(pot * value_frac))
+            return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
         if kind == "pair_top" and opponents == 1:
-            return bet(why + " thin value", int(pot * value_frac))
+            return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
         if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
             has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
             high = max(hand_codes.RV[c[0]] for c in board) >= CBET_AIR_MIN_RANK

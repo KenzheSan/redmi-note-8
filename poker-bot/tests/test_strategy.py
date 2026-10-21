@@ -137,7 +137,9 @@ class TestPostflop(unittest.TestCase):
         action, _, size = st.postflop(
             ["Ah", "7h"], ["Ad", "9c", "4d"], 0, 200, False, 2
         )
-        self.assertEqual((action, size), ("raise", 100))
+        self.assertEqual(
+            (action, size), ("raise", 150)
+        )  # unknown: 3/4 pot like a station
         self.assertEqual(
             st.postflop(["Ah", "7h"], ["Ad", "9c", "4d", "2c", "Js"], 0, 200, False, 2)[
                 0
@@ -395,6 +397,63 @@ class TestVillainTypes(unittest.TestCase):
             ["Ah", "7h"], ["Ad", "9c", "4s"], 0, 200, False, 1, {"villain": "station"}
         )
         self.assertEqual(size, 150)
+
+    def test_unknown_value_sizes_and_one_pair_stack_cap(self):
+        hole, ctx = ["Ah", "7h"], {"eff": 86200}
+        # Real hand from bot.log (SB, heads-up, we raised preflop): flop 2-9-A pays 3/4 pot vs unknown.
+        self.assertEqual(
+            st.decide(
+                hole,
+                ["2s", "9c", "Ad"],
+                0,
+                30000,
+                2000,
+                "SB",
+                5,
+                True,
+                1,
+                {"eff": 101000},
+            ),
+            ("raise", "pair_top flop dry vs1 value", 22500),
+        )
+        # Same hand on the turn: 3/4 pot (45000) would cross half the stack, so it stops at 43100, not All-in.
+        turn = ["2s", "9c", "Ad", "9h"]
+        self.assertEqual(
+            st.decide(hole, turn, 0, 60000, 2000, "SB", 5, True, 1, ctx),
+            ("raise", "pair_top turn dry vs1 outs4 value", 43100),
+        )
+        # Stack no bigger than the pot: we're committed, the general All-in rule applies.
+        self.assertEqual(
+            st.decide(hole, turn, 0, 60000, 2000, "SB", 5, True, 1, {"eff": 50000})[0],
+            "allin",
+        )
+        # A nit keeps 1/2 pot on the flop/turn.
+        self.assertEqual(
+            st.decide(
+                hole, turn, 0, 60000, 2000, "SB", 5, True, 1, dict(ctx, villain="nit")
+            )[2],
+            30000,
+        )
+        # River: unknown stays at 1/2 pot; a station's 3/4 pot is capped at half the stack too.
+        river, deep = ["2s", "9c", "Ad", "5h", "Kc"], {"eff": 80000}
+        self.assertEqual(
+            st.decide(hole, river, 0, 60000, 2000, "SB", 5, True, 1, deep)[2], 30000
+        )
+        self.assertEqual(
+            st.decide(
+                hole,
+                river,
+                0,
+                60000,
+                2000,
+                "SB",
+                5,
+                True,
+                1,
+                dict(deep, villain="station"),
+            ),
+            ("raise", "pair_top river wet vs1 station thin value", 40000),
+        )
 
     def test_nit_bets_respected(self):
         board = ["Kc", "7d", "2s"]
