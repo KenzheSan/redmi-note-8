@@ -4,7 +4,7 @@ import time
 
 from pokerbot.adapters.vision import image, table
 from pokerbot.engine import events
-from pokerbot.poker import strategy
+from pokerbot.poker import amounts, strategy
 from pokerbot.settings import HISTORY_INTERVAL
 
 
@@ -46,7 +46,10 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         and dealer in raw
         and len(raw) >= 2
         and all(
-            rec["bet"] is not None and rec.get("cards") is True for rec in raw.values()
+            rec["bet"] is not None
+            and rec.get("bet_exact", True)
+            and rec.get("cards") is True
+            for rec in raw.values()
         )
         and sum(rec["bet"] for rec in raw.values()) == bb * 1.5
     )
@@ -66,4 +69,111 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             "at_start": bool(at_start),
         },
     )
+    hand = session.history.hand
+    if hand is not None:
+        try:
+            s._bot_amounts = {
+                "hand": hand,
+                "history_id": session.hand.history_id,
+                "snapshot": hand.pot_ledger.resolved,
+            }
+        except (AttributeError, TypeError):
+            pass
     session.history_last_at = time.monotonic()
+
+
+def current_amounts(session, s):
+    """Return only the observation belonging to this exact frame and current hand."""
+    captured = getattr(s, "__dict__", {}).get("_bot_amounts")
+    if (
+        not isinstance(captured, dict)
+        or not {"hand", "history_id", "snapshot"} <= captured.keys()
+        or session.history is None
+        or session.history.hand is not captured["hand"]
+        or session.history.key != session.hand.history_id
+        or captured["history_id"] != session.hand.history_id
+        or captured["snapshot"] is not captured["hand"].pot_ledger.resolved
+    ):
+        return None
+    return captured
+
+
+def _fits_display(value, step, exact):
+    interval = amounts.bounds(value, step)
+    return interval is not None and interval[0] <= exact <= interval[1]
+
+
+def _exact_displayed_call(ledger, money, info):
+    """Both full debt and the stack-capped payment are accepted UI representations."""
+    if ledger is None or not info.get("call_known", True):
+        return None
+    obligations = money.get("obligations", {})
+    costs = [row.get("call_cost") for row in obligations.values()]
+    ours = money.get("street_bets", {}).get("ME")
+    if (
+        not costs
+        or not all(strategy.valid_amount(v) for v in costs)
+        or not strategy.valid_amount(ours)
+    ):
+        return None
+    cost = max(costs)
+    owed = max(max(0, row["street_bet"] - ours) for row in obligations.values())
+    candidates = {
+        value
+        for value in (cost, owed)
+        if cost > 0 and _fits_display(info.get("call"), info.get("call_step"), value)
+    }
+    if len(candidates) != 1:
+        return None
+    value = candidates.pop()
+    return value if ledger.context(value)["known"] else None
+
+
+def decision_table(session, s, info):
+    """Use proven current amounts; unread labels never become inferred permission to call."""
+    view, recoveries = dict(info), []
+    captured = current_amounts(session, s)
+    ledger = captured["hand"].pot_ledger if captured is not None else None
+    money = ledger.context(info.get("call")) if ledger is not None else {}
+    call_step = info.get("call_step", 1)
+    if type(call_step) is not int or call_step != 1:
+        expected = _exact_displayed_call(ledger, money, info)
+        if expected is not None:
+            recoveries.append(
+                dict(
+                    seat=None,
+                    field="call",
+                    before=info["call"],
+                    value=expected,
+                    step=call_step,
+                    reason="exact_opponent_obligations",
+                )
+            )
+            view.update(call=expected, call_step=1)
+            money = ledger.context(expected)
+        else:
+            view["call_known"] = False
+    pot_step = info.get("pot_step", 1)
+    if type(pot_step) is not int or pot_step != 1:
+        exact_pot = (
+            sum(money.get("contributions", {}).values()) if money.get("known") else None
+        )
+        if exact_pot is not None and _fits_display(
+            info.get("pot"), pot_step, exact_pot
+        ):
+            recoveries.append(
+                dict(
+                    seat=None,
+                    field="pot",
+                    before=info["pot"],
+                    value=exact_pot,
+                    step=pot_step,
+                    reason="exact_contribution_sum",
+                )
+            )
+            view.update(pot=exact_pot, pot_step=1)
+        else:
+            view["pot"] = None
+    if recoveries:
+        events.emit_history(session, "amount_resolution", recoveries=recoveries)
+    return view

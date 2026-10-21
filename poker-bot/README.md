@@ -80,6 +80,7 @@ poker-bot/
 | Диапазон по позиции, размер изоляции; обозначения рук | [poker/ranges.py](pokerbot/poker/ranges.py), [poker/hand_codes.py](pokerbot/poker/hand_codes.py) |
 | Вклады, побочные банки, возвраты; подтверждение all-in | [poker/pots.py](pokerbot/poker/pots.py), [poker/allin.py](pokerbot/poker/allin.py) |
 | Equity, диапазоны соперников, закрытие торговли | [poker/equity.py](pokerbot/poker/equity.py), [poker/opponent_ranges.py](pokerbot/poker/opponent_ranges.py), [poker/analysis.py](pokerbot/poker/analysis.py) |
+| Восстановление сумм K/M по принятым наблюдениям | [poker/amounts.py](pokerbot/poker/amounts.py), [poker/pots.py](pokerbot/poker/pots.py), [engine/observations.py](pokerbot/engine/observations.py) |
 | Смысл пропусков наблюдения и игровые поля для seed | [poker/history_events.py](pokerbot/poker/history_events.py) |
 | Диагностика линии соперника, срезы и офлайн-проверка вскрытий | [poker/range_lines.py](pokerbot/poker/range_lines.py), [poker/range_predictions.py](pokerbot/poker/range_predictions.py), [poker/range_replay.py](pokerbot/poker/range_replay.py), [engine/range_diagnostics.py](pokerbot/engine/range_diagnostics.py), [cli/ranges.py](pokerbot/cli/ranges.py) |
 | Порядок обработки кадра и ожидания | [engine/loop.py](pokerbot/engine/loop.py), [engine/observations.py](pokerbot/engine/observations.py) |

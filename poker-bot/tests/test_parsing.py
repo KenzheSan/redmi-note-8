@@ -135,6 +135,82 @@ class TestParseAmount(unittest.TestCase):
                 self.assertEqual(info["call"], 0)
                 self.assertFalse(info["call_known"])
 
+    def test_call_display_retains_resolution_without_changing_numeric_knownness(self):
+        for labels, value, step in (
+            (("Call 1200",), 1200, 1),
+            (("Call", "1.2K"), 1200, 100),
+            (("Call 1.2M",), 1200000, 100000),
+            (("Call 1.000K",), 1000, 1),
+            (("Call 0",), 0, 1),
+            (("Check",), 0, 1),
+        ):
+            with (
+                self.subTest(labels=labels),
+                mock.patch.object(
+                    android,
+                    "ocr",
+                    return_value=[
+                        {"t": label, "x": 510, "y": 2140} for label in labels
+                    ],
+                ) as ocr,
+            ):
+                info = table_vision.read_table("unused")
+                self.assertEqual((info["call"], info.get("call_step")), (value, step))
+                self.assertTrue(info["call_known"])
+                ocr.assert_called_once_with("unused")
+
+    def test_same_valued_call_tokens_keep_the_coarsest_step(self):
+        for labels in (("Call 1000", "1K"), ("Call 1K", "1000")):
+            with (
+                self.subTest(labels=labels),
+                mock.patch.object(
+                    android,
+                    "ocr",
+                    return_value=[
+                        {"t": label, "x": 510, "y": 2140} for label in labels
+                    ],
+                ),
+            ):
+                info = table_vision.read_table("unused")
+                self.assertEqual((info["call"], info.get("call_step")), (1000, 1000))
+                self.assertTrue(info["call_known"])
+
+    def test_unknown_or_conflicting_call_has_no_step(self):
+        for labels in (
+            (),
+            ("Call",),
+            ("Call 1000", "2000"),
+            ("Call .87K",),
+            ("Call 1000", "2..5K"),
+            ("Call 37.50",),
+        ):
+            with (
+                self.subTest(labels=labels),
+                mock.patch.object(
+                    android,
+                    "ocr",
+                    return_value=[
+                        {"t": label, "x": 510, "y": 2140} for label in labels
+                    ],
+                ),
+            ):
+                info = table_vision.read_table("unused")
+                self.assertEqual(info.get("call_step"), 0)
+                self.assertFalse(info["call_known"])
+
+    def test_conflicting_check_label_does_not_change_legacy_numeric_knownness(self):
+        with mock.patch.object(
+            android,
+            "ocr",
+            return_value=[
+                {"t": label, "x": 510, "y": 2140} for label in ("Check", "1000")
+            ],
+        ):
+            info = table_vision.read_table("unused")
+        self.assertEqual(info["call"], 1000)
+        self.assertTrue(info["call_known"])
+        self.assertEqual(info.get("call_step"), 0)
+
     def test_fractional_big_blind_is_not_rounded_into_a_known_blind(self):
         with mock.patch.object(
             android, "ocr", return_value=[{"t": "5 / 10.49", "x": 400, "y": 100}]

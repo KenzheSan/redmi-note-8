@@ -4,6 +4,7 @@ import datetime
 
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import table
+from pokerbot.engine import observations
 from pokerbot.poker import players, strategy
 
 
@@ -60,12 +61,18 @@ def effective_stack(info, in_hand):
     behind plus what they already have in front this street. None if any of those stacks didn't read -
     an unknown depth must never look short (that would allow an All-in)."""
     me = info.get("ME", {})
-    if me.get("stack") is None or not in_hand:
+    if (
+        not strategy.valid_amount(me.get("stack"))
+        or not strategy.valid_amount(me.get("bet", 0))
+        or not in_hand
+    ):
         return None
     totals = []
     for seat in in_hand:
         rec = info.get(seat, {})
-        if rec.get("stack") is None:
+        if not strategy.valid_amount(rec.get("stack")) or not strategy.valid_amount(
+            rec.get("bet", 0)
+        ):
             return None
         totals.append(rec["stack"] + rec.get("bet", 0))
     return min(me["stack"] + me.get("bet", 0), max(totals))
@@ -74,12 +81,32 @@ def effective_stack(info, in_hand):
 def table_context(session, s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
     seats = table.table_layout(s)
-    info = table.read_seats(items, seats, s)
+    info = table.read_seats(items, seats, s, precision=True)
+    for rec in info.values():
+        for field in ("bet", "stack"):
+            if not rec.get(field + "_exact", True):
+                rec[field] = None
+    captured = observations.current_amounts(session, s)
+    if captured is not None and isinstance(captured["snapshot"], dict):
+        for seat, raw in captured["snapshot"].get("seats", {}).items():
+            if seat not in info:
+                continue
+            for field in ("bet", "stack"):
+                info[seat][field] = (
+                    raw.get(field) if raw.get(field + "_exact", True) else None
+                )
     # A stack hidden under an action badge right now falls back to its last clean reading in this hand
     # (stack + chips in front then). That can only overstate the depth, so it never makes an All-in look safe.
     cache = session.hand.stacks
+    if captured is not None and captured["hand"].pot_ledger.permanent & {
+        "seat_changed",
+        "player_changed",
+    }:
+        cache.clear()
     for seat, rec in info.items():
-        if rec["stack"] is not None:
+        if strategy.valid_amount(rec["stack"]) and strategy.valid_amount(
+            rec.get("bet")
+        ):
             cache[seat] = rec["stack"] + rec.get("bet", 0)
         elif seat in cache:
             rec["stack"], rec["bet"] = cache[seat], 0
@@ -94,7 +121,11 @@ def record_hand_start(session, info, bb, pos, board=(), persist=True):
         session.hand.start_pending = False
         return
     me = info.get("ME", {})
-    if me.get("stack") is None or not bb:
+    if (
+        not strategy.valid_amount(me.get("stack"))
+        or not strategy.valid_amount(me.get("bet", 0))
+        or not bb
+    ):
         return
     now = me["stack"] + me.get("bet", 0)
     prev_bb = session.hand.bb or bb
@@ -135,6 +166,8 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
     )
     blind = {sb: bb / 2, bbs: bb}
     bets = {seat: info.get(seat, {}).get("bet", 0) for seat in occ if seat != "ME"}
+    if any(not strategy.valid_amount(value) for value in bets.values()):
+        return
     top = max(bets.values(), default=0)
     # The raiser is the one who has the most in front, if nobody matched it. A seat that only called a raise
     # holds the same amount as the raiser, so equal maxima mean we can't tell who raised: no PFR for anyone.
@@ -161,6 +194,8 @@ def villain_kind(session, board, info, in_hand):
         seat = in_hand[0]
     elif not board and in_hand:
         bets = {n: info.get(n, {}).get("bet", 0) for n in in_hand}
+        if any(not strategy.valid_amount(value) for value in bets.values()):
+            return None
         top = max(bets.values())
         if not top or list(bets.values()).count(top) > 1:
             return None  # nobody bet, or a raiser and a caller hold the same amount: ambiguous

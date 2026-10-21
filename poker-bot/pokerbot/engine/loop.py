@@ -131,6 +131,7 @@ def turn_step(session, args, templates):
     state = table.button_state(info)
     if state != "active":
         return False
+    info = observations.decision_table(session, s, info)
     bb = info["bb"] or args.bb
     seats, seat_info, in_hand, eff = tracking.table_context(session, s, info["items"])
     opp = len(in_hand)

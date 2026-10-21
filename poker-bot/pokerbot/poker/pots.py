@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 from pokerbot.poker.allin import AllInTracker
+from pokerbot.poker.amounts import AmountTracker
 
 
 def amount(value):
@@ -106,6 +107,9 @@ class PotLedger:
         self.permanent, self.errors, self.returns = set(), set(), []
         self.initialized, self.required = False, False
         self.awaiting_close = False
+        self.amounts = AmountTracker()
+        self.resolved = None
+        self.amount_recovery = {"recoveries": [], "conflicts": []}
 
     @property
     def all_in(self):
@@ -120,6 +124,7 @@ class PotLedger:
     def invalidate(self, reason):
         """An externally confirmed participant change cannot inherit the previous player's money."""
         self.permanent.add(reason)
+        self.amounts.clear()
 
     @staticmethod
     def _matches(total, snapshot):
@@ -142,6 +147,7 @@ class PotLedger:
             or self.awaiting_close
             or s.get("actor") is not None
             or not all(self.precise.values())
+            or self.amount_recovery["recoveries"]
         ):
             return False
         if s.get("pot_step", 1) != 1 or old.get("pot_step", 1) != 1:
@@ -195,6 +201,13 @@ class PotLedger:
         return False
 
     def observe(self, snapshot):
+        """Publish only accepted recovery values; all-in evidence remains the raw frame."""
+        self.resolved = deepcopy(snapshot)
+        self.amount_recovery = {"recoveries": [], "conflicts": []}
+        self._observe(snapshot)
+        return deepcopy(self.resolved)
+
+    def _observe(self, snapshot):
         s = deepcopy(snapshot)
         board, seats = s.get("board", []), s.get("seats", {})
         self.errors = set()
@@ -223,6 +236,7 @@ class PotLedger:
             self.board is not None and board[: len(self.board)] != self.board
         ):
             self.errors.add("unread_board")
+            self.amounts.clear()
             return
         first = self.board is None
         new_street = not first and board != self.board
@@ -273,6 +287,22 @@ class PotLedger:
             if n not in self.folded:
                 self.errors.add("seat_missing")
             self.stacks[n] = None
+        if self.permanent:
+            self.amounts.clear()
+        else:
+            prior = (
+                self.prior
+                if self.initialized
+                and not self.awaiting_close
+                and all(self.precise.values())
+                and self.prior.keys() == seats.keys()
+                else None
+            )
+            s, self.amount_recovery = self.amounts.resolve(s, prior)
+            if self.amount_recovery["conflicts"]:
+                self.errors.add("amount_conflict")
+                return
+            seats = s.get("seats", {})
         for n, rec in seats.items():
             if rec.get("badge") == "fold" and rec.get("cards") is False:
                 self.folded.add(n)
@@ -286,6 +316,7 @@ class PotLedger:
         raw = {n: seats[n]["bet"] if n in seats else self.bets[n] for n in self.bets}
         decreased = any(raw[n] < self.bets[n] for n in raw)
         refunded = False
+        pending_return = False
         if decreased and not new_street:
             refunded = self._refund(s, raw)
             if not refunded:
@@ -300,7 +331,7 @@ class PotLedger:
         if not self._matches(total, s):
             self.errors.add("pot_mismatch" if amount(s.get("pot")) else "pot_unread")
             return
-        if self.awaiting_close and s.get("pot_step", 1) == 1:
+        if self.awaiting_close and snapshot.get("pot_step", 1) == 1:
             self.awaiting_close = False
         if not decreased or refunded:
             pending_return = not refunded and self._pending_return(s, candidate)
@@ -310,7 +341,7 @@ class PotLedger:
                     self.precise[n] = rec.get("bet_exact", True)
             self.initialized = True
             self.all_in_status.accept(
-                s, self._totals(), {self.returns[-1]["seat"]} if refunded else ()
+                snapshot, self._totals(), {self.returns[-1]["seat"]} if refunded else ()
             )
             # A later unread card display cannot erase accepted participation on this street.
             self.street_all_in_participants.update(self.all_in)
@@ -325,6 +356,10 @@ class PotLedger:
             self.errors.add("card_state_unknown")
         if not all(self.precise.values()):
             self.errors.add("imprecise_contribution")
+        if not self.errors and not self.permanent and not self.awaiting_close:
+            if not pending_return:
+                self.amounts.accept(snapshot)
+            self.resolved = deepcopy(s)
 
     def context(self, displayed_call, hero="ME"):
         totals = self._totals()

@@ -58,9 +58,10 @@ def read_table(png):
     info = {
         "bb": read_table_bb(items),
         "pot": None,
-        "pot_step": 1,
+        "pot_step": 0,
         "buttons": [],
         "call": 0,
+        "call_step": 0,
         "texts": [i["t"] for i in items],
         "items": items,
     }
@@ -81,20 +82,28 @@ def read_table(png):
         info["pot_step"] = max(step for _, step in pots_seen)
     # Amount on the middle button: printed under "Call", or read together with it as "Call 20".
     amounts = []
+    call_steps = []
+    check_seen = False
     for t, x, y in info["buttons"]:
         if layout.MID_BUTTON_X[0] < x < layout.MID_BUTTON_X[1]:
+            check_seen = check_seen or t.strip().lower() == "check"
             if (
                 re.fullmatch(r"[\d.,KkMmOo ]+", t)
                 or re.search(r"\d", t)
                 or (t.strip().lower() != "call" and re.match(r"(?i)^call\b", t.strip()))
             ):
-                amounts.append(parse_amount(t) if amount_step(t) else None)
+                step = amount_step(t)
+                amounts.append(parse_amount(t) if step else None)
+                call_steps.append(step)
     check = mid_button_text(info).strip().lower() == "check"
     info["call_known"] = (
         bool(amounts) and None not in amounts and len(set(amounts)) == 1 and not check
     ) or (check and not amounts)
     if amounts and info["call_known"]:
         info["call"] = amounts[0]
+        info["call_step"] = 0 if check_seen else max(call_steps)
+    elif info["call_known"]:
+        info["call_step"] = 1
     return info
 
 
@@ -435,9 +444,77 @@ def _in_box(item, cx, cy, box):
     return box[0] <= ix - cx <= box[1] and box[2] <= iy - cy <= box[3]
 
 
-def read_seats(items, seats, s=None):
+def _matching_amount_step(value, items):
+    """Keep precision only when every printed numeric token agrees with the selected value."""
+    if value is None or not items:
+        return 0
+    observations = [(parse_amount(it["t"]), amount_step(it["t"])) for it in items]
+    if any(number != value or step == 0 for number, step in observations):
+        return 0
+    return max(step for _, step in observations)
+
+
+def _seat_bet(items, cx, cy, box, s):
+    """An empty sampled bet region proves zero; missing OCR alone does not."""
+    printed_numbers = [
+        it
+        for it in items
+        if NUMERIC.fullmatch(it["t"].strip()) and _in_box(it, cx, cy, box)
+    ]
+    if printed_numbers:
+        numbers = [parse_amount(it["t"]) for it in printed_numbers]
+        bet = numbers[0] if None not in numbers and len(set(numbers)) == 1 else None
+        return bet, _matching_amount_step(bet, printed_numbers)
+    printed = s is None or any(
+        cards.is_white(s.px(x, y))
+        for x in range(int(cx + box[0]), int(cx + box[1]), layout.HISTORY_BET_STEP)
+        for y in range(int(cy + box[2]), int(cy + box[3]), layout.HISTORY_BET_STEP)
+    )
+    return (None, 0) if printed else (0, 1)
+
+
+def _seat_precision(items, dx, dy, s, stack, *, allin=False):
+    """Shared current-frame amount observations for runtime seats and history."""
+    cx, cy = dx * layout.K, dy * layout.K
+    box = layout.BET_BOX_TOP if dy < layout.TOP_SEAT_Y_MAX else layout.BET_BOX_BOTTOM
+    bet, bet_step = _seat_bet(items, cx, cy, box, s)
+    stack_items = [
+        it
+        for it in items
+        if NUMERIC.fullmatch(it["t"].strip())
+        and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
+        and _in_box(it, cx, cy, layout.STACK_BOX)
+    ]
+    if (
+        allin
+        and _matching_amount_step(0, stack_items) > 0
+        and any(
+            it["t"].strip() == "0" and it["x"] > (dx + layout.BADGE_BOX[1]) * layout.K
+            for it in stack_items
+        )
+    ):
+        stack = 0
+    stack_step = _matching_amount_step(stack, stack_items)
+    if stack_items and stack_step == 0 and (stack == 0 or stack is None):
+        # A positive token vetoes badge-only all-in proof even if the badge hides its leading digits.
+        numbers = [parse_amount(it["t"]) for it in stack_items]
+        stack = next(
+            (number for number in numbers if number is not None and number > 0), None
+        )
+    return {
+        "bet": bet,
+        "bet_step": bet_step,
+        "bet_exact": bet_step == 1,
+        "stack": stack,
+        "stack_step": stack_step,
+        "stack_exact": stack_step == 1,
+    }
+
+
+def read_seats(items, seats, s=None, *, precision=False):
     """{seat: {"stack": int|None, "bet": int, "name": str|None}} from full-screen OCR items.
-    With the raw frame `s`, a stack under an action badge is dropped (None): its first digits may be hidden."""
+    By default, `s` drops stacks under badges because their leading digits may be hidden.
+    Precision mode adds display steps and exactness, retaining hidden positives as inexact hints."""
     out = {}
     for name, dx, dy in seats:
         cx, cy = dx * layout.K, dy * layout.K
@@ -464,6 +541,8 @@ def read_seats(items, seats, s=None):
                 and len(t) >= 2
             ):
                 rec["name"] = t
+        if precision:
+            rec.update(_seat_precision(items, dx, dy, s, rec["stack"]))
         out[name] = rec
     return out
 
@@ -477,16 +556,6 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
     for name, dx, dy in seats:
         if name not in occ or name not in info:
             continue
-        cx, cy = dx * layout.K, dy * layout.K
-        box = (
-            layout.BET_BOX_TOP if dy < layout.TOP_SEAT_Y_MAX else layout.BET_BOX_BOTTOM
-        )
-        printed_numbers = [
-            it
-            for it in items
-            if NUMERIC.fullmatch(it["t"].strip()) and _in_box(it, cx, cy, box)
-        ]
-        numbers = [parse_amount(it["t"]) for it in printed_numbers]
         rec = dict(info[name])
         if (
             rec["name"]
@@ -496,41 +565,12 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
             rec["name"] = (
                 None  # an avatar decoration such as '25K.' is not the player's name
             )
-        if numbers:
-            rec["bet"] = max(numbers) if all(n is not None for n in numbers) else None
-            rec["bet_exact"] = rec["bet"] is not None and all(
-                amount_step(it["t"]) == 1 for it in printed_numbers
-            )
-        else:
-            printed = any(
-                cards.is_white(s.px(x, y))
-                for x in range(
-                    int(cx + box[0]), int(cx + box[1]), layout.HISTORY_BET_STEP
-                )
-                for y in range(
-                    int(cy + box[2]), int(cy + box[3]), layout.HISTORY_BET_STEP
-                )
-            )
-            rec["bet"] = None if printed else 0
-            rec["bet_exact"] = not printed
         rec["cards"] = hero_cards if name == "ME" else name in in_hand
         rec["badge"] = action_badge(s, dx, dy, include_allin=True, cache=cache)
-        stack_items = [
-            it
-            for it in items
-            if NUMERIC.fullmatch(it["t"].strip())
-            and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
-            and _in_box(it, cx, cy, layout.STACK_BOX)
-        ]
-        if rec["badge"] == "allin" and any(
-            it["t"].strip() == "0" and it["x"] > (dx + layout.BADGE_BOX[1]) * layout.K
-            for it in stack_items
-        ):
-            rec["stack"] = 0
-        rec["stack_exact"] = (
-            rec["stack"] is not None
-            and bool(stack_items)
-            and all(amount_step(it["t"]) == 1 for it in stack_items)
+        rec.update(
+            _seat_precision(
+                items, dx, dy, s, rec["stack"], allin=rec["badge"] == "allin"
+            )
         )
         out[name] = rec
     return out

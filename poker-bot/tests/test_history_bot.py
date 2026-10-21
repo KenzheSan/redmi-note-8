@@ -19,6 +19,7 @@ from pokerbot.cli import history as history_cli
 from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import opponent_ranges, range_lines, strategy
+from tests.test_amount_accounting import opening, rounded
 from tests.test_history import frame, seat
 from tests.test_pots import snapshot
 
@@ -211,6 +212,59 @@ class TestHistoryBot(unittest.TestCase):
     def test_same_hole_new_dealer_gets_new_history_key(self):
         tracking.track_hand(self.session, ["Qd", "Td"], [], "ME")
         self.assertEqual(self.session.hand.history_id, 2)
+
+    def test_proven_k_amounts_reach_strategy_without_an_extra_capture(self):
+        self.journal.observe(1, ["Qd", "Td"], opening())
+        after = opening()
+        after["seats"]["TR"].update(bet=12345, stack=87655)
+        raw = rounded(after, "TR", "bet", 12000, 1000)["seats"]
+        info = dict(
+            items=[],
+            bb=2000,
+            pot=13000,
+            pot_step=1000,
+            call=11000,
+            call_step=1000,
+            call_known=True,
+            buttons=[("Fold", 140, 2150), ("Call 11K", 500, 2140)],
+        )
+        with mock.patch.object(
+            strategy, "decide", return_value=("call", "test", 0)
+        ) as decide:
+            rows = self.run_pot_turn(["Qd", "Td"], [], raw, info)
+        self.assertEqual(decide.call_args.args[2:4], (11345, 13345))
+        self.assertEqual(
+            [row for row in rows if row["type"] == "decision"][-1]["action"], "call"
+        )
+
+    def test_unproved_k_amounts_use_safe_fold_or_free_check(self):
+        raw = rounded(opening(), "TR", "bet", 2000, 1000)["seats"]
+        for label, call, step, expected in (
+            ("Call 1K", 1000, 1000, "fold"),
+            ("Check", 0, 1, "check"),
+        ):
+            self.session.action_ready_at = 0
+            info = dict(
+                items=[],
+                bb=2000,
+                pot=3000,
+                pot_step=1000,
+                call=call,
+                call_step=step,
+                call_known=True,
+                buttons=[("Fold", 140, 2150), (label, 500, 2140)],
+            )
+            with (
+                self.subTest(label=label),
+                mock.patch.object(strategy, "decide") as decide,
+                mock.patch.object(loop.storage, "keep_debug", return_value="offline"),
+            ):
+                rows = self.run_pot_turn(["Qd", "Td"], [], raw, info)
+                decide.assert_not_called()
+                self.assertEqual(
+                    [row for row in rows if row["type"] == "decision"][-1]["action"],
+                    expected,
+                )
 
     def run_pot_turn(self, hole, board, raw, info, dry_run=True, our_turns=None):
         s = SimpleNamespace()

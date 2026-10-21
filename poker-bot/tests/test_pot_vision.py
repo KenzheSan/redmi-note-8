@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
+from pokerbot.poker import pots
 from tests import test_history as history_tests
 
 
@@ -44,9 +45,24 @@ class TestPotVision(unittest.TestCase):
     def test_pot_display_retains_resolution(self):
         with mock.patch.object(
             android, "ocr", return_value=[{"t": "Pot: 1.2K", "x": 440, "y": 815}]
-        ):
+        ) as ocr:
             info = table_vision.read_table("same.png")
         self.assertEqual((info["pot"], info["pot_step"]), (1200, 100))
+        ocr.assert_called_once_with("same.png")
+
+    def test_missing_malformed_or_conflicting_pot_has_no_step(self):
+        for labels in ((), ("Pot: 2..5K",), ("Pot: 1000", "Pot: 2000")):
+            with (
+                self.subTest(labels=labels),
+                mock.patch.object(
+                    android,
+                    "ocr",
+                    return_value=[{"t": label, "x": 440, "y": 815} for label in labels],
+                ),
+            ):
+                info = table_vision.read_table("same.png")
+                self.assertIsNone(info["pot"])
+                self.assertEqual(info["pot_step"], 0)
 
     def read(self, items, raw, badge=None):
         with (
@@ -75,6 +91,264 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(r["bet"], 1200)
         self.assertFalse(r["bet_exact"])
         self.assertFalse(r["stack_exact"])
+        self.assertEqual((r.get("bet_step"), r.get("stack_step")), (100, 1000))
+
+    def test_exact_and_million_displays_retain_their_steps(self):
+        for bet, stack, values, steps in (
+            ("1200", "120000", (1200, 120000), (1, 1)),
+            ("1.000K", "1.000000M", (1000, 1000000), (1, 1)),
+            ("1.2M", "2.3M", (1200000, 2300000), (100000, 100000)),
+        ):
+            items = [
+                {"t": bet, "x": 530, "y": 1570, "w": 70, "h": 30},
+                {"t": stack, "x": 546, "y": 1652, "w": 61, "h": 30},
+            ]
+            with self.subTest(bet=bet, stack=stack):
+                r = self.read(
+                    items,
+                    {"ME": {"stack": values[1], "bet": values[0], "name": None}},
+                )["ME"]
+                self.assertEqual((r["bet"], r["stack"]), values)
+                self.assertEqual((r.get("bet_step"), r.get("stack_step")), steps)
+                self.assertEqual(r["bet_exact"], steps[0] == 1)
+                self.assertEqual(r["stack_exact"], steps[1] == 1)
+
+    def test_matching_duplicate_displays_keep_the_coarsest_step(self):
+        items = [
+            {"t": text, "x": 530, "y": y, "w": 70, "h": 30}
+            for text, y in (
+                ("1000", 1570),
+                ("1K", 1570),
+                ("1M", 1652),
+                ("1000000", 1652),
+            )
+        ]
+        r = self.read(items, {"ME": {"stack": 1000000, "bet": 1000, "name": None}})[
+            "ME"
+        ]
+        self.assertEqual((r.get("bet_step"), r.get("stack_step")), (1000, 1000000))
+        self.assertFalse(r["bet_exact"])
+        self.assertFalse(r["stack_exact"])
+
+    def test_conflicting_duplicate_bets_are_unknown(self):
+        items = [
+            {"t": text, "x": 530, "y": 1570, "w": 70, "h": 30}
+            for text in ("1000", "2000")
+        ]
+        r = self.read(items, {"ME": {"stack": None, "bet": 2000, "name": None}})["ME"]
+        self.assertIsNone(r["bet"])
+        self.assertEqual(r.get("bet_step"), 0)
+        self.assertFalse(r["bet_exact"])
+
+    def test_conflicting_or_malformed_stack_tokens_are_inexact(self):
+        for tokens in (("1000", "2000"), ("1000", "2..5K"), ("2000",)):
+            items = [
+                {"t": text, "x": 546, "y": 1652, "w": 61, "h": 30} for text in tokens
+            ]
+            with self.subTest(tokens=tokens):
+                r = self.read(items, {"ME": {"stack": 1000, "bet": 0, "name": None}})[
+                    "ME"
+                ]
+                self.assertEqual(r["stack"], 1000)
+                self.assertEqual(r.get("stack_step"), 0)
+                self.assertFalse(r["stack_exact"])
+
+    def test_conflicting_stack_preserves_positive_counterevidence_against_all_in(self):
+        for selected, tokens in ((1000, ("1000", "2000")), (0, ("0", "1000"))):
+            items = [
+                {"t": text, "x": 546, "y": 1652, "w": 61, "h": 30} for text in tokens
+            ]
+            with self.subTest(selected=selected, tokens=tokens):
+                rec = self.read(
+                    items,
+                    {"ME": {"stack": selected, "bet": 0, "name": None}},
+                    "allin",
+                )["ME"]
+                ledger = pots.PotLedger()
+                ledger.observe(
+                    {
+                        "board": [],
+                        "seats": {"ME": rec},
+                        "pot": 0,
+                        "pot_step": 1,
+                        "bb": 10,
+                    }
+                )
+                self.assertEqual(ledger.context(0)["all_in_states"]["ME"], "pending")
+                self.assertNotIn("ME", ledger.all_in)
+                self.assertEqual(rec["stack"], 1000)
+                self.assertEqual(rec["stack_step"], 0)
+                self.assertFalse(rec["stack_exact"])
+
+    def test_missing_stack_tokens_do_not_invent_precision(self):
+        r = self.read([], {"ME": {"stack": 120000, "bet": 0, "name": None}})["ME"]
+        self.assertEqual(r["stack"], 120000)
+        self.assertEqual(r.get("stack_step"), 0)
+        self.assertFalse(r["stack_exact"])
+        self.assertEqual((r["bet"], r.get("bet_step"), r["bet_exact"]), (0, 1, True))
+
+    def test_unread_printed_bet_has_no_step(self):
+        with mock.patch.object(table_vision.cards, "is_white", return_value=True):
+            r = self.read([], {"ME": {"stack": None, "bet": 0, "name": None}})["ME"]
+        self.assertIsNone(r["bet"])
+        self.assertEqual(r.get("bet_step"), 0)
+        self.assertFalse(r["bet_exact"])
+
+    def test_legacy_seat_reader_keeps_its_values_and_dictionary_contract(self):
+        items = [
+            {"t": "1.2K", "x": 530, "y": 1570, "w": 70, "h": 30},
+            {"t": "1300", "x": 530, "y": 1570, "w": 70, "h": 30},
+            {"t": "120K", "x": 546, "y": 1652, "w": 61, "h": 30},
+        ]
+        self.assertEqual(
+            table_vision.read_seats(items, [layout.SEATS_5[3]]),
+            {"ME": {"stack": 120000, "bet": 1300, "name": None}},
+        )
+
+    def test_explicitly_disabled_precision_keeps_the_legacy_dictionary(self):
+        self.assertEqual(
+            table_vision.read_seats([], [layout.SEATS_5[3]], precision=False),
+            {"ME": {"stack": None, "bet": 0, "name": None}},
+        )
+
+    def test_opt_in_seat_precision_uses_current_items_without_history_work(self):
+        items = [
+            {"t": "1.2K", "x": 530, "y": 1570, "w": 70, "h": 30},
+            {"t": "120K", "x": 546, "y": 1652, "w": 61, "h": 30},
+        ]
+        screen = SimpleNamespace(px=lambda x, y: (71, 107, 141))
+        with (
+            mock.patch.object(table_vision, "badge", return_value=False),
+            mock.patch.object(android, "ocr") as ocr,
+            mock.patch.object(table_vision, "occupied") as occupied,
+            mock.patch.object(table_vision, "in_hand_seats") as in_hand,
+            mock.patch.object(table_vision, "action_badge") as action_badge,
+        ):
+            rec = table_vision.read_seats(
+                items, [layout.SEATS_5[3]], screen, precision=True
+            )["ME"]
+        self.assertEqual(
+            rec,
+            {
+                "stack": 120000,
+                "bet": 1200,
+                "name": None,
+                "stack_step": 1000,
+                "bet_step": 100,
+                "stack_exact": False,
+                "bet_exact": False,
+            },
+        )
+        for unnecessary in (ocr, occupied, in_hand, action_badge):
+            unnecessary.assert_not_called()
+
+    def test_opt_in_seat_precision_marks_exact_values(self):
+        items = [
+            {"t": "1200", "x": 530, "y": 1570, "w": 70, "h": 30},
+            {"t": "120000", "x": 546, "y": 1652, "w": 61, "h": 30},
+        ]
+        rec = table_vision.read_seats(items, [layout.SEATS_5[3]], precision=True)["ME"]
+        self.assertEqual((rec["bet_step"], rec["stack_step"]), (1, 1))
+        self.assertTrue(rec["bet_exact"])
+        self.assertTrue(rec["stack_exact"])
+
+    def test_opt_in_seat_precision_keeps_hidden_positive_as_inexact_hint(self):
+        items = [{"t": "120K", "x": 546, "y": 1652, "w": 61, "h": 30}]
+        screen = SimpleNamespace(px=lambda x, y: (71, 107, 141))
+        with mock.patch.object(table_vision, "badge", return_value=True):
+            raw = table_vision.read_seats(items, [layout.SEATS_5[3]], screen)["ME"]
+            self.assertEqual(raw, {"stack": None, "bet": 0, "name": None})
+            rec = table_vision.read_seats(
+                items, [layout.SEATS_5[3]], screen, precision=True
+            )["ME"]
+        self.assertEqual(rec["stack"], 120000)
+        self.assertEqual(rec["stack_step"], 0)
+        self.assertFalse(rec["stack_exact"])
+
+    def test_opt_in_seat_precision_rejects_conflicting_or_malformed_tokens(self):
+        for tokens in (("1000", "2000"), ("1000", "2..5K")):
+            items = [
+                {"t": text, "x": 530, "y": y, "w": 70, "h": 30}
+                for y in (1570, 1652)
+                for text in tokens
+            ]
+            with self.subTest(tokens=tokens):
+                rec = table_vision.read_seats(
+                    items, [layout.SEATS_5[3]], precision=True
+                )["ME"]
+                self.assertIsNone(rec["bet"])
+                self.assertEqual(rec["stack"], 1000)
+                self.assertEqual((rec["bet_step"], rec["stack_step"]), (0, 0))
+                self.assertFalse(rec["bet_exact"])
+                self.assertFalse(rec["stack_exact"])
+
+    def test_hidden_positive_under_check_call_badge_revokes_previous_all_in(self):
+        screen = SimpleNamespace(px=lambda x, y: (71, 107, 141))
+        zero = [{"t": "0", "x": 1030, "y": 238, "w": 30, "h": 30}]
+        positive = [{"t": "1000", "x": 1030, "y": 238, "w": 30, "h": 30}]
+        with (
+            mock.patch.object(table_vision, "badge", return_value=True),
+            mock.patch.object(table_vision, "occupied", return_value=["TR"]),
+            mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+            mock.patch.object(
+                table_vision, "action_badge", side_effect=["allin", "check_call"]
+            ),
+        ):
+            initial = table_vision.read_history_seats(
+                zero, layout.SEATS_5, screen, False
+            )["TR"]
+            current = table_vision.read_history_seats(
+                positive, layout.SEATS_5, screen, False
+            )["TR"]
+        ledger = pots.PotLedger()
+        snapshot = {
+            "board": [],
+            "seats": {"TR": initial},
+            "pot": 0,
+            "pot_step": 1,
+            "bb": 10,
+        }
+        ledger.observe(snapshot)
+        self.assertIn("TR", ledger.all_in)
+        snapshot["seats"] = {"TR": current}
+        ledger.observe(snapshot)
+        self.assertNotIn("TR", ledger.all_in)
+        self.assertEqual(ledger.context(0)["all_in_states"]["TR"], "active")
+        self.assertEqual(current["stack"], 1000)
+        self.assertEqual(current["stack_step"], 0)
+        self.assertFalse(current["stack_exact"])
+
+    def test_opt_in_seat_precision_requires_pixels_to_prove_absent_bet(self):
+        for screen, value, step in (
+            (None, None, 0),
+            (SimpleNamespace(px=lambda x, y: (255, 255, 255)), None, 0),
+            (SimpleNamespace(px=lambda x, y: (71, 107, 141)), 0, 1),
+        ):
+            with (
+                self.subTest(value=value, step=step),
+                mock.patch.object(table_vision, "badge", return_value=False),
+            ):
+                rec = table_vision.read_seats(
+                    [], [layout.SEATS_5[3]], screen, precision=True
+                )["ME"]
+                self.assertEqual((rec["bet"], rec["bet_step"]), (value, step))
+                self.assertEqual(rec["bet_exact"], step == 1)
+
+    def test_opt_in_seat_precision_keeps_matching_duplicate_steps(self):
+        items = [
+            {"t": text, "x": 530, "y": y, "w": 70, "h": 30}
+            for text, y in (
+                ("1000", 1570),
+                ("1K", 1570),
+                ("1M", 1652),
+                ("1000000", 1652),
+            )
+        ]
+        rec = table_vision.read_seats(items, [layout.SEATS_5[3]], precision=True)["ME"]
+        self.assertEqual((rec["bet"], rec["stack"]), (1000, 1000000))
+        self.assertEqual((rec["bet_step"], rec["stack_step"]), (1000, 1000000))
+        self.assertFalse(rec["bet_exact"])
+        self.assertFalse(rec["stack_exact"])
 
     def test_literal_zero_to_the_right_of_all_in_badge_is_readable(self):
         items = [{"t": "0", "x": 1030, "y": 238, "w": 30, "h": 30}]
@@ -83,13 +357,54 @@ class TestPotVision(unittest.TestCase):
         ]
         self.assertEqual(r["stack"], 0)
         self.assertTrue(r["stack_exact"])
+        self.assertEqual(r.get("stack_step"), 1)
         self.assertEqual(r["badge"], "allin")
+
+    def test_conflicting_stack_beside_all_in_badge_cannot_prove_exact_zero(self):
+        for tokens in (
+            ("0", "1000"),
+            ("1000", "2000"),
+            ("1000", "2..5K"),
+            ("1000",),
+        ):
+            items = [
+                {"t": text, "x": 1030, "y": 238, "w": 30, "h": 30} for text in tokens
+            ]
+            screen = SimpleNamespace(px=lambda x, y: (71, 107, 141))
+            with (
+                self.subTest(tokens=tokens),
+                mock.patch.object(table_vision, "badge", return_value=True),
+                mock.patch.object(table_vision, "occupied", return_value=["TR"]),
+                mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+                mock.patch.object(table_vision, "action_badge", return_value="allin"),
+            ):
+                raw = table_vision.read_seats(items, layout.SEATS_5, screen)
+                self.assertIsNone(raw["TR"]["stack"])
+                rec = table_vision.read_history_seats(
+                    items, layout.SEATS_5, screen, False
+                )["TR"]
+                ledger = pots.PotLedger()
+                ledger.observe(
+                    {
+                        "board": [],
+                        "seats": {"TR": rec},
+                        "pot": 0,
+                        "pot_step": 1,
+                        "bb": 10,
+                    }
+                )
+                self.assertEqual(ledger.context(0)["all_in_states"]["TR"], "pending")
+                self.assertNotIn("TR", ledger.all_in)
+                self.assertEqual(rec["stack"], 1000)
+                self.assertEqual(rec["stack_step"], 0)
+                self.assertFalse(rec["stack_exact"])
 
     def test_no_zero_is_inferred_from_all_in_badge_alone(self):
         r = self.read([], {"TR": {"stack": None, "bet": 0, "name": None}}, "allin")[
             "TR"
         ]
         self.assertIsNone(r["stack"])
+        self.assertEqual(r.get("stack_step"), 0)
 
 
 if __name__ == "__main__":

@@ -81,7 +81,9 @@ class HandHistory:
         returns_before = len(self.pot_ledger.returns)
         previous_all_in = self.pot_ledger.all_in
         previous_states = dict(self.pot_ledger.all_in_status.states)
-        self.pot_ledger.observe(s)
+        s = self.pot_ledger.observe(s)
+        if any(self.pot_ledger.amount_recovery.values()):
+            s["amount_recovery"] = deepcopy(self.pot_ledger.amount_recovery)
         refunds = self.pot_ledger.returns[returns_before:]
         now, board = s["time"], s.get("board", [])
         valid = len(board) in STREETS and all(
@@ -155,7 +157,11 @@ class HandHistory:
             ):
                 self._gap(now, "skipped_street")
             self.bets = {n: rec["bet"] for n, rec in seats.items()}
-            self.uncertain = {n for n, bet in self.bets.items() if bet is None}
+            self.uncertain = {
+                n
+                for n, bet in self.bets.items()
+                if bet is None or not seats[n].get("bet_exact", True)
+            }
             # An already visible action belongs to an unobserved part of the new street.
             for n, rec in seats.items():
                 if rec.get("badge") == "fold" and rec.get("cards") is False:
@@ -168,7 +174,9 @@ class HandHistory:
                 replaced | {r["seat"] for r in refunds},
                 financial_known
                 and not self.pot_ledger.permanent
-                and not self.pot_ledger.errors,
+                and not self.pot_ledger.errors
+                and not s.get("amount_recovery", {}).get("recoveries")
+                and not self.previous.get("amount_recovery", {}).get("recoveries"),
             )
         for refund in refunds:
             self.record(
@@ -206,6 +214,11 @@ class HandHistory:
             seats=seats,
             all_in=sorted(self.pot_ledger.all_in),
             all_in_states=dict(states),
+            **(
+                {"amount_recovery": deepcopy(self.pot_ledger.amount_recovery)}
+                if any(self.pot_ledger.amount_recovery.values())
+                else {}
+            ),
         )
         self.previous = s
         return self.events[start:]
@@ -245,7 +258,9 @@ class HandHistory:
         changed = []
         price = max((v for v in self.bets.values() if v is not None), default=0)
         known_price = (
-            all(v is not None for v in self.bets.values()) and not self.uncertain
+            all(v is not None for v in self.bets.values())
+            and not self.uncertain
+            and all(rec.get("bet_exact", True) for rec in old.values())
         )
         for n, rec in seats.items():
             if n in replaced:
@@ -267,6 +282,8 @@ class HandHistory:
             else:
                 self.bets[n] = bet
                 self.uncertain.discard(n)
+            if not rec.get("bet_exact", True):
+                self.uncertain.add(n)
         known_price = known_price and not self.uncertain and not replaced
         if len(changed) > 1:
             self._gap(now, "ambiguous_actions", seats=[n for n, _, _ in changed])
