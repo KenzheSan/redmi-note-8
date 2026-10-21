@@ -6,6 +6,7 @@ from unittest import mock
 import analysis
 import history
 import pots
+import strategy
 import vision
 from tests.test_pots import snapshot
 
@@ -109,6 +110,47 @@ class TestAnalysisContext(unittest.TestCase):
         h.observe(snapshot({"ME": 0, "A": 100}, {"ME": 200, "A": None}, board=self.board, pot=300))
         corrected = analysis.context(h, self.hole, self.board, 100)
         self.assertFalse(corrected["required"])
+
+    def test_corrected_opponent_all_in_blocks_full_runout_equity_on_flop_and_turn(self):
+        for board in (self.board, self.board + ["8c"]):
+            with self.subTest(board=board):
+                h = history.HandHistory("s:1", self.hole)
+                h.observe(snapshot({"ME": 100, "A": 100}, {"ME": 1000, "A": 100}))
+                if len(board) == 4:
+                    h.observe(snapshot({"ME": 0, "A": 0}, {"ME": 1000, "A": 100}, board=self.board, pot=200))
+                h.observe(snapshot({"ME": 0, "A": 100}, {"ME": 1000, "A": 0}, board=board, pot=300))
+                original = analysis.context(h, self.hole, board, 100)
+                self.assertTrue(original["known"] and original["required"])
+                h.observe(snapshot({"ME": 0, "A": 100}, {"ME": 1000, "A": 2000}, board=board, pot=300))
+                money = h.pot_ledger.context(100)
+                self.assertFalse(analysis.closed_call(board, money, h.pot_ledger.stacks))
+                with mock.patch.object(analysis.equity, "estimate") as estimate:
+                    corrected = analysis.context(h, self.hole, board, 100)
+                estimate.assert_not_called()
+                self.assertFalse(corrected["known"])
+                self.assertIn("all_in_stack_conflict", corrected["reasons"])
+                action, why, _ = strategy.decide(self.hole, board, 100, 300, 10,
+                                                ctx={"pots": money, "equity": corrected})
+                self.assertEqual(action, "fold")
+                self.assertIn("side_pot_unknown", why)
+
+    def test_conflicting_all_in_allows_only_free_check_with_no_owed_chips(self):
+        h = history.HandHistory("s:1", self.hole)
+        h.observe(snapshot({"ME": 100, "A": 100}, {"ME": 1000, "A": 0}))
+        h.observe(snapshot({"ME": 0, "A": 0}, {"ME": 1000, "A": 2000}, board=self.board, pot=200))
+        money = h.pot_ledger.context(0)
+        e = analysis.context(h, self.hole, self.board, 0)
+        action, why, _ = strategy.decide(self.hole, self.board, 0, 200, 10, ctx={"pots": money, "equity": e})
+        self.assertFalse(money["known"])
+        self.assertEqual(action, "check")
+        self.assertIn("side_pot_unknown", why)
+
+    def test_new_hand_does_not_inherit_conflicting_all_in(self):
+        h = self.hand()
+        h.observe(snapshot({"ME": 0, "A": 100}, {"ME": 1000, "A": 2000}, board=self.board, pot=300))
+        self.assertFalse(h.pot_ledger.context(100)["known"])
+        next_hand = self.hand()
+        self.assertTrue(next_hand.pot_ledger.context(100)["known"])
 
     def test_unknown_money_has_reason_and_no_simulation(self):
         h = history.HandHistory("s:1", self.hole)

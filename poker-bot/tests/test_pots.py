@@ -184,6 +184,83 @@ class TestPotLedger(unittest.TestCase):
         self.assertEqual(self.ledger.context(0)["all_in"], ["A"])
         self.assertEqual(self.ledger.context(0)["folded"], [])
 
+    def test_positive_stack_contradicts_saved_all_in_at_unchanged_bet(self):
+        for badge in (None, "allin"):
+            with self.subTest(badge=badge):
+                ledger = pots.PotLedger()
+                ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": 0}))
+                s = snapshot({"ME": 100, "A": 100}, {"A": 2000})
+                s["seats"]["A"]["badge"] = badge
+                ledger.observe(s)
+                r = ledger.context(0)
+                self.assertTrue(r["required"])
+                self.assertFalse(r["known"])
+                self.assertIn("all_in_stack_conflict", r["reasons"])
+                self.assertNotIn("A", r["all_in"])
+                self.assertEqual(r["contributions"], {"ME": 100, "A": 100})
+                self.assertEqual(r["returns"], [])
+
+    def test_same_frame_all_in_badge_and_positive_stack_are_unknown(self):
+        self.ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": 2000}, all_in={"A"}))
+        r = self.ledger.context(0)
+        self.assertTrue(r["required"])
+        self.assertFalse(r["known"])
+        self.assertIn("all_in_stack_conflict", r["reasons"])
+
+    def test_all_in_conflict_survives_unread_or_zero_stack_and_street_change(self):
+        for later_stack in (None, 0):
+            with self.subTest(later_stack=later_stack):
+                ledger = pots.PotLedger()
+                ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": 0}))
+                ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": 2000}))
+                ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": later_stack}))
+                ledger.observe(snapshot({"ME": 0, "A": 0}, {"A": later_stack},
+                                        board=["Qh", "Jh", "2c"], pot=200))
+                self.assertFalse(ledger.context(0)["known"])
+                self.assertIn("all_in_stack_conflict", ledger.context(0)["reasons"])
+
+    def test_unread_board_does_not_hide_a_positive_stack_contradiction(self):
+        self.ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": 0}))
+        self.ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": 2000}, board=["?h"]))
+        self.ledger.observe(snapshot({"ME": 100, "A": 100}, {"A": None}))
+        self.assertFalse(self.ledger.context(0)["known"])
+        self.assertIn("all_in_stack_conflict", self.ledger.context(0)["reasons"])
+
+    def test_refund_of_another_player_does_not_erase_all_in_conflict(self):
+        self.ledger.observe(snapshot({"ME": 50, "A": 100, "B": 200}, {"ME": 0, "A": 0, "B": 0}))
+        self.ledger.observe(snapshot({"ME": 50, "A": 100, "B": 200}, {"ME": 0, "A": 2000, "B": 0}))
+        self.ledger.observe(snapshot({"ME": 50, "A": 100, "B": 100}, {"ME": 0, "A": 2000, "B": 100}, pot=250))
+        r = self.ledger.context(0)
+        self.assertEqual(r["returns"], [{"seat": "B", "amount": 100}])
+        self.assertFalse(r["known"])
+        self.assertIn("all_in_stack_conflict", r["reasons"])
+
+    def test_later_refund_does_not_explain_an_earlier_unbalanced_stack_increase(self):
+        self.ledger.observe(snapshot({"ME": 50, "A": 100}, {"ME": 0, "A": 0}))
+        self.ledger.observe(snapshot({"ME": 50, "A": 100}, {"ME": 0, "A": 2000}))
+        self.ledger.observe(snapshot({"ME": 50, "A": 50}, {"ME": 0, "A": 2050}, pot=100))
+        r = self.ledger.context(0)
+        self.assertEqual(r["returns"], [{"seat": "A", "amount": 50}])
+        self.assertFalse(r["known"])
+        self.assertIn("all_in_stack_conflict", r["reasons"])
+
+    def test_refund_from_nonzero_baseline_cannot_clear_a_new_all_in_conflict(self):
+        for bad_frame in ("board", "bet"):
+            with self.subTest(bad_frame=bad_frame):
+                ledger = pots.PotLedger()
+                ledger.observe(snapshot({"ME": 50, "A": 100}, {"ME": 1000, "A": 2000}))
+                s = snapshot({"ME": 50, "A": 100}, {"ME": 1000, "A": 0})
+                if bad_frame == "board":
+                    s["board"] = ["?h"]
+                else:
+                    s["seats"]["A"]["bet"] = None
+                ledger.observe(s)
+                ledger.observe(snapshot({"ME": 50, "A": 50}, {"ME": 1000, "A": 2050}, pot=100))
+                r = ledger.context(0)
+                self.assertEqual(r["returns"], [{"seat": "A", "amount": 50}])
+                self.assertFalse(r["known"])
+                self.assertIn("all_in_stack_conflict", r["reasons"])
+
     def test_unexplained_card_disappearance_is_unknown(self):
         self.ledger.observe(snapshot({"ME": 100, "A": 100}))
         s = snapshot({"ME": 100, "A": 100})

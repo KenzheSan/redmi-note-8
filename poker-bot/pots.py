@@ -69,6 +69,7 @@ class PotLedger:
     def __init__(self):
         self.prior, self.bets, self.precise, self.stacks = {}, {}, {}, {}
         self.folded, self.all_in = set(), set()
+        self.all_in_conflicts = set()
         self.board, self.last_good = None, None
         self.permanent, self.errors, self.returns = set(), set(), []
         self.initialized, self.required = False, False
@@ -123,11 +124,15 @@ class PotLedger:
         s = deepcopy(snapshot)
         board, seats = s.get("board", []), s.get("seats", {})
         self.errors = set()
+        previous_conflicts = set(self.all_in_conflicts)
         # Detect the need for side-pot safety even if the frame's amounts cannot be trusted.
         for n, rec in seats.items():
             if rec.get("badge") == "allin" or (rec.get("stack") == 0 and rec.get("cards") is True):
                 self.all_in.add(n)
-        self.required = self.required or bool(self.all_in) or bool(s.get("side_pots"))
+            if n in self.all_in and amount(rec.get("stack")) and rec["stack"] > 0:
+                self.all_in.discard(n)
+                self.all_in_conflicts.add(n)
+        self.required = self.required or bool(self.all_in) or bool(self.all_in_conflicts) or bool(s.get("side_pots"))
         valid = (len(board) in (0, 3, 4, 5) and len(set(board)) == len(board)
                  and all(isinstance(c, str) and len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs" for c in board))
         if not valid or (self.board is not None and board[:len(self.board)] != self.board):
@@ -184,6 +189,11 @@ class PotLedger:
         refunded = False
         if decreased and not new_street:
             refunded = self._refund(s, raw)
+            if refunded:
+                returned = self.returns[-1]
+                # The entire positive remainder must come from this return, not an older nonzero stack.
+                if returned["seat"] not in previous_conflicts and seats[returned["seat"]]["stack"] == returned["amount"]:
+                    self.all_in_conflicts.discard(returned["seat"])
             if not refunded:
                 self.errors.add("bet_regressed")
         candidate = raw if refunded else {n: max(b, raw[n]) for n, b in self.bets.items()}
@@ -210,6 +220,8 @@ class PotLedger:
         totals = self._totals()
         r = call_context(totals, self.bets, self.stacks, self.folded, hero, displayed_call, self.all_in)
         reasons = self.permanent | self.errors | set(r["reasons"])
+        if self.all_in_conflicts:
+            reasons.add("all_in_stack_conflict")
         if not self.initialized:
             reasons.add("contributions_unknown")
         if self.awaiting_close:
