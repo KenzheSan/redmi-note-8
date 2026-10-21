@@ -49,6 +49,7 @@ def track_hand(session, hole, board=None, dealer=None):
         )
         session.hand.history_id = session.hand.history_id + 1
         session.hand.raise_aggressor_before = None
+        session.hand.raised_board = None
         session.pre_sig = None
         return True
     if board == [] and dealer is not None:

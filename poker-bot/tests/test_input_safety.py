@@ -151,6 +151,58 @@ class TestRuntimeInputSafety(unittest.TestCase):
         tap.assert_not_called()
         self.assertEqual(grab.call_count, 1)
 
+    def test_postflop_raise_attempt_marks_the_street_until_next_street_or_hand(self):
+        info = {
+            "items": [],
+            "bb": 10,
+            "pot": 100,
+            "call": 20,
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Call", 500, 2140),
+                ("Raise", 835, 2150),
+            ],
+        }
+        river = ["7d", "Ks", "8h", "2c", "3d"]
+        frames = [
+            (["7c", "7s"], river),  # we raise the river
+            (["7c", "7s"], river),  # re-raised: the street is marked
+            (["7c", "7s"], river[:4] + ["Qd"]),  # another board: not marked
+            (["Ac", "Ad"], river),  # new hand: reset
+        ]
+        with (
+            mock.patch.object(self.session, "history", None),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(
+                card_vision, "read_cards", side_effect=[(h, b, []) for h, b in frames]
+            ),
+            mock.patch.object(table_vision, "position", return_value=("BTN", 5, 5)),
+            mock.patch.object(observations, "read_frame_table", return_value=info),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, {}, ["TL"], 1000),
+            ),
+            mock.patch.object(tracking, "record_hand_start"),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(logger, "safe_log"),
+            mock.patch.object(
+                strategy, "decide", return_value=("raise", "value", 50)
+            ) as decide,
+            mock.patch.object(actions, "do_raise", return_value="raised via half=50"),
+            mock.patch.object(actions, "tap"),
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            marked = []
+            for _ in frames:
+                loop.turn_step(
+                    self.session, SimpleNamespace(dry_run=False, bb=None), []
+                )
+                marked.append(decide.call_args.args[9]["raised_this_street"])
+        self.assertEqual(marked, [False, True, False, False])
+
     def test_partial_or_duplicate_board_does_not_reach_strategy(self):
         for board in (["7c"], ["7c", "8d"], ["As", "7c", "8d"], ["7c", "7c", "8d"]):
             for call, label, expected in ((0, "Check", "mid"), (10, "Call 10", "left")):

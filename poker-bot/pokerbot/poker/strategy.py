@@ -25,7 +25,8 @@ def valid_amount(value: object, positive: bool = False) -> bool:
     )
 
 
-# Ranges agreed with the user.
+# Ranges agreed with the user. OPEN_RAISE is our open/isolation range in every position (tight play);
+# open_range() keeps the wider position charts as the model of how opponents open.
 OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
 LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
 VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
@@ -54,7 +55,6 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     """
     ctx = ctx or {}
     code = hand_codes.hand_code(*hole)
-    opens = open_range(pos, size)
     limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
     iso_to = ranges.iso_size(bb, limpers)
     tag = f"{code} {pos or '?'}"
@@ -83,7 +83,7 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     # Unraised pot: open / isolate, overlimp speculative hands, else fold. In the big blind any call
     # means someone raised (a min-raise costs exactly 1bb more), so the BB goes to the raise branch.
     if unraised:
-        if code in opens:
+        if code in OPEN_RAISE:
             return "raise", tag, iso_to
         if code in LIMP_CALL:
             return "call", tag, 0
@@ -318,8 +318,16 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return size
 
     if call == 0:
-        if kind == "strong":  # value: 3/4 pot every street
-            return bet(why + " value", int(pot * 0.75))
+        if kind == "strong":
+            # Loose callers pay a pot-sized bet as often as 3/4; a station gets a 1.25 pot river overbet.
+            # Scary boards keep 3/4: there mostly better hands call (agreed with the user).
+            if scary(board):
+                frac = 0.75
+            elif street == "river" and villain == "station":
+                frac = 1.25
+            else:
+                frac = 1.0
+            return bet(why + " value", int(pot * frac))
         if kind == "pair_top" and opponents <= 2 and street != "river":
             return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
         if kind == "pair_top" and opponents == 1:
@@ -347,6 +355,15 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if kind == "strong":
         if street != "river":
             return bet(why + " raise for value", 3 * call)
+        # River: amateurs rarely bluff, so raise only with a set or better (two pair just calls), never vs a
+        # nit, on a scary board or against a re-raise of our own river raise (agreed with the user).
+        if (
+            best(hole + board)[0] >= 3
+            and not scary(board)
+            and villain != "nit"
+            and not ctx.get("raised_this_street")
+        ):
+            return bet(why + " river raise for value", int(call * 2.5))
         return "call", why, 0
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
@@ -436,7 +453,7 @@ def decide(
 def playable_preflop(hole, pos, size, eff=None, bb=None):
     """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
     code = hand_codes.hand_code(*hole)
-    keep = open_range(pos, size) | LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE
+    keep = LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE
     # Short-stack push/re-shove hands stay playable unless we know the stack is deep.
     if not (eff and bb and eff > ranges.SHORT_BB * bb):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL

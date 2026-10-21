@@ -146,6 +146,7 @@ def turn_step(session, args, templates):
     ctx = {
         "eff": eff,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
+        "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
     }
     call = info["call"]
     money_note = ""
@@ -255,6 +256,9 @@ def turn_step(session, args, templates):
         f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={session.hand.aggressor} eff={eff} vs={ctx['villain']} pot={info['pot']} call={call} bb={bb}{money_note} -> {final} ({why}){wanted}"
         + (" [dry-run]" if args.dry_run else "")
     )
+    if aggressive and board:
+        # Marked on the attempt, even if cancelled: facing a re-raise afterwards we only call, never re-raise.
+        session.hand.raised_board = tuple(board)
     if not board and final == "call":
         session.hand.aggressor = False  # we called someone's (re)raise: they are the last preflop aggressor now
     if args.dry_run:

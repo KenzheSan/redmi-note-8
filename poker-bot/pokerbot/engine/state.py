@@ -26,6 +26,8 @@ class HandState:
     eff_bb: Optional[int] = None
     prev_hole: Optional[Tuple[str, ...]] = None
     raise_aggressor_before: Optional[bool] = None
+    # Board of the last postflop street we tried to raise.
+    raised_board: Optional[Tuple[str, ...]] = None
 
 
 @dataclass

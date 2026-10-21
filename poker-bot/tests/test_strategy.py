@@ -39,9 +39,41 @@ class TestPreflop(unittest.TestCase):
     def act(self, hole, call, pos, pot, bb=10, size=5):
         return st.preflop(hole, call, bb, pos, size, pot)[0]
 
-    def test_open_by_position(self):
-        self.assertEqual(self.act(["Ah", "5h"], 10, "BTN", 30), "raise")
-        self.assertEqual(self.act(["Ah", "5h"], 10, "UTG", 30), "fold")
+    def test_tight_blue_chart_in_every_position(self):
+        # Real hands: 98o and K4s on the BTN (ecbf3f69eeaf:7, :14) were opened, now fold;
+        # A8s CO (ecbf3f69eeaf:3) folded, now opens.
+        for hole, pot, pos, expected in (
+            (["9s", "8d"], 3000, "BTN", "fold"),
+            (["Ks", "4s"], 3000, "BTN", "fold"),
+            (["As", "8s"], 5000, "CO", "raise"),
+        ):
+            with self.subTest(hole=hole, pos=pos):
+                self.assertEqual(
+                    st.decide(hole, [], 2000, pot, 2000, pos, 5)[0], expected
+                )
+        for size in (5, 9):
+            for pos in ("UTG", "MP", "CO", "BTN", "SB"):
+                for hole, expected in (
+                    (["Ah", "8h"], "raise"),
+                    (["Ad", "Tc"], "raise"),
+                    (["7c", "7d"], "raise"),
+                    (["Kd", "Qc"], "raise"),
+                    (["Ah", "5h"], "fold"),
+                    (["Kd", "Jc"], "fold"),
+                    (["Ah", "7h"], "fold"),
+                    (["6c", "6d"], "call"),  # not blue: limp-call keeps small pairs
+                    (["5h", "4h"], "call"),  # and suited connectors
+                ):
+                    with self.subTest(hole=hole, pos=pos, size=size):
+                        self.assertEqual(
+                            self.act(hole, 10, pos, 15, size=size), expected
+                        )
+
+    def test_opponent_open_model_keeps_the_wide_chart(self):
+        # Amateurs open wider than we do: the opponent model still assumes A5o / 98o in a BTN open.
+        self.assertIn("A5o", st.open_range("BTN", 5))
+        self.assertIn("98o", st.open_range("BTN", 9))
+        self.assertNotIn("A5o", st.OPEN_RAISE)
 
     def test_limp_speculative(self):
         self.assertEqual(self.act(["7c", "6c"], 10, "UTG", 40), "call")
@@ -133,7 +165,7 @@ class TestPostflop(unittest.TestCase):
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 0, 200, False, 3
         )
-        self.assertEqual((action, size), ("raise", 150))
+        self.assertEqual((action, size), ("raise", 200))  # strong: pot-sized
         action, _, size = st.postflop(
             ["Ah", "7h"], ["Ad", "9c", "4d"], 0, 200, False, 2
         )
@@ -235,7 +267,7 @@ class TestStackCommitment(unittest.TestCase):
         )  # committed
 
     def test_big_bets_go_all_in(self):
-        # Value bet 3/4 pot = 150 > half of a 200 stack -> All-in.
+        # Pot-sized value bet = 200 > half of a 200 stack -> All-in.
         self.assertEqual(
             st.postflop(
                 ["5h", "5d"], ["5c", "Kd", "2s"], 0, 200, False, 1, {"eff": 200}
@@ -245,7 +277,7 @@ class TestStackCommitment(unittest.TestCase):
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 0, 200, False, 1, {"eff": 1000}
         )
-        self.assertEqual((action, size), ("raise", 150))
+        self.assertEqual((action, size), ("raise", 200))
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 300, 600, False, 1, {"eff": 1000}
         )
@@ -397,6 +429,94 @@ class TestVillainTypes(unittest.TestCase):
             ["Ah", "7h"], ["Ad", "9c", "4s"], 0, 200, False, 1, {"villain": "station"}
         )
         self.assertEqual(size, 150)
+
+    def test_strong_pot_sized_value(self):
+        # Real hand from bot.log: trips with T kicker on K-8-7-7, BB, two opponents -> pot (was 3/4 = 12375).
+        hole = ["Tc", "7s"]
+        self.assertEqual(
+            st.decide(
+                hole,
+                ["7d", "Ks", "8s", "7h"],
+                0,
+                16500,
+                2000,
+                "BB",
+                5,
+                False,
+                2,
+                {"eff": 82500},
+            ),
+            ("raise", "strong turn dry vs2 outs10 value", 16500),
+        )
+        # Same hand on the paired river: scary board keeps 3/4 pot, even vs a station.
+        paired = ["7d", "Ks", "8s", "7h", "3c"]
+        deep = {"eff": 200000, "villain": "station"}
+        self.assertEqual(
+            st.decide(hole, paired, 0, 20000, 2000, "BB", 5, False, 1, deep)[2], 15000
+        )
+        # A set on a plain river: pot vs unknown and nit, 1.25 pot overbet vs a station.
+        hole, river = ["7c", "7s"], ["7d", "Ks", "8h", "2c", "3d"]
+        for villain, size in ((None, 20000), ("nit", 20000), ("station", 25000)):
+            self.assertEqual(
+                st.decide(
+                    hole,
+                    river,
+                    0,
+                    20000,
+                    2000,
+                    "BB",
+                    5,
+                    False,
+                    1,
+                    dict(deep, villain=villain),
+                )[2],
+                size,
+            )
+        # Three hearts on the turn: scary, 3/4 pot.
+        self.assertEqual(
+            st.decide(
+                hole, ["7d", "Kh", "8h", "2h"], 0, 20000, 2000, "BB", 5, False, 1, deep
+            )[2],
+            15000,
+        )
+
+    def test_river_raise_for_value(self):
+        river, deep = ["7d", "Ks", "8h", "2c", "3d"], {"eff": 200000}
+        # Set facing a 10000 bet (pot shown 30000 with it): raise to 2.5x.
+        self.assertEqual(
+            st.decide(["7c", "7s"], river, 10000, 30000, 2000, "BB", 5, False, 1, deep),
+            ("raise", "strong river wet vs1 river raise for value", 25000),
+        )
+        # Raise above half the stack goes All-in through the general rule.
+        self.assertEqual(
+            st.decide(
+                ["7c", "7s"],
+                river,
+                10000,
+                30000,
+                2000,
+                "BB",
+                5,
+                False,
+                1,
+                {"eff": 40000},
+            )[0],
+            "allin",
+        )
+        # Only calls: two pair, a nit, our own river raise re-raised, a scary (paired) river.
+        for hole, board, ctx in (
+            (["Kc", "7c"], river, deep),
+            (["7c", "7s"], river, dict(deep, villain="nit")),
+            (["7c", "7s"], river, dict(deep, raised_this_street=True)),
+            (["Tc", "7s"], ["7d", "Ks", "8s", "7h", "3c"], deep),
+        ):
+            with self.subTest(hole=hole, board=board, ctx=ctx):
+                self.assertEqual(
+                    st.decide(hole, board, 10000, 30000, 2000, "BB", 5, False, 1, ctx)[
+                        0
+                    ],
+                    "call",
+                )
 
     def test_unknown_value_sizes_and_one_pair_stack_cap(self):
         hole, ctx = ["Ah", "7h"], {"eff": 86200}
