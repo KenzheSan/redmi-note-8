@@ -141,19 +141,32 @@ PRE_DONE = {"sig": None}
 # hand was dealt, used for hands.csv. start_pending: a new hand was seen but its start isn't recorded yet
 # (survives retries when a frame isn't usable). observed: opponent stats already recorded for this hand.
 HAND = {"hole": None, "aggressor": False, "start": None, "pos": None, "bb": None, "observed": False,
-        "start_pending": False, "stacks": {}}
+        "start_pending": False, "stacks": {}, "dealer": None, "empty_frames": 0, "between_hands": False}
 PLAYERS = players.load()
 
 
-def track_hand(hole):
-    """Reset per-hand state when new hole cards are dealt; returns True on a new hand. Ignores partial or
-    unrecognised reads, otherwise one bad frame mid-hand would wipe the aggressor flag."""
+def track_hand(hole, board=None, dealer=None):
+    """Track every frame; a confirmed cardless gap or a new preflop dealer also separates identical hands.
+    Partial/unknown cards and a single missing frame never wipe the preflop aggressor flag."""
     if len(hole) != 2 or any(c[0] == "?" for c in hole):
+        HAND["empty_frames"] = HAND.get("empty_frames", 0) + 1 if not hole and board == [] else 0
+        if HAND["empty_frames"] >= 2:
+            HAND["between_hands"] = True
         return False
-    if tuple(hole) != HAND["hole"]:
+    HAND["empty_frames"] = 0
+    if board and HAND.get("start_pending"):
+        HAND["start"] = None  # preflop was missed even if this frame has no action panel/OCR
+    dealer_changed = board == [] and dealer is not None and HAND.get("dealer") is not None and dealer != HAND["dealer"]
+    if tuple(hole) != HAND["hole"] or HAND.get("between_hands", False) or dealer_changed:
+        if HAND.get("start_pending") or board:
+            HAND["start"] = None  # an unmeasured deal must not merge several hands into one CSV result
         HAND["hole"], HAND["aggressor"], HAND["observed"] = tuple(hole), False, False
         HAND["start_pending"], HAND["stacks"], HAND["eff"], HAND["eff_bb"] = True, {}, None, None
+        HAND["dealer"], HAND["between_hands"] = dealer if board == [] else None, False
+        PRE_DONE["sig"] = None
         return True
+    if board == [] and dealer is not None:
+        HAND["dealer"] = dealer
     return False
 
 
@@ -189,16 +202,18 @@ def table_context(s, items):
     return seats, info, in_hand, effective_stack(info, in_hand)
 
 
-def record_hand_start(info, bb, pos):
-    """Item 5: close the previous hand in hands.csv using our stack now, then start the new one."""
-    me = info.get("ME", {})
-    if me.get("stack") is None:
+def record_hand_start(info, bb, pos, board=(), persist=True):
+    """Close the previous deal using our preflop total. Retry unread stacks; never invent a late start."""
+    if board:
         HAND["start"] = None
         HAND["start_pending"] = False
         return
+    me = info.get("ME", {})
+    if me.get("stack") is None or not bb:
+        return
     now = me["stack"] + me.get("bet", 0)
     prev_bb = HAND["bb"] or bb
-    if HAND["start"] is not None and prev_bb:
+    if persist and HAND["start"] is not None and prev_bb:
         delta = now - HAND["start"]
         stats.append({"time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                       "hole": "".join(HAND.get("prev_hole") or ()), "pos": HAND["pos"] or "",
@@ -258,17 +273,16 @@ def pre_step(s, args, templates):
     if len(board) not in (0, 3, 4, 5):
         return  # flop still being dealt card by card: wait, or the toggle would be pressed twice per street
     sig = (tuple(hole), tuple(board))
-    if sig == PRE_DONE["sig"]:
-        return
-    PRE_DONE["sig"] = sig
     pos, _, size = vision.position(s)
-    if track_hand(hole) or HAND["start_pending"]:
+    if track_hand(hole, board) or HAND["start_pending"]:
         items = vision.read_table(vision.png_from(s))["items"]
         _, info, _, eff = table_context(s, items)
-        bb = vision.read_table_bb(items)
+        bb = vision.read_table_bb(items) or args.bb
         HAND["eff"], HAND["eff_bb"] = eff, bb  # depth at the start of the hand, for the pre-action
         if HAND["start_pending"]:
-            record_hand_start(info, bb, pos)
+            record_hand_start(info, bb, pos, board=board, persist=not args.dry_run)
+    if sig == PRE_DONE["sig"]:
+        return
     opp = vision.opponents_in_hand(s)
     pre_ctx = {"eff": HAND.get("eff"), "bb": HAND.get("eff_bb")} if not board else None
     if strategy.pre_check_fold(hole, board, pos, size, HAND["aggressor"], opp, pre_ctx):
@@ -285,6 +299,7 @@ def pre_step(s, args, templates):
             PRE_DONE["sig"] = None
             return
         log(f"pre: hole={hole} board={board} pos={pos} -> Check" + (" [dry-run]" if args.dry_run else ""))
+        PRE_DONE["sig"] = sig
         if not args.dry_run:
             tap("mid")
 
@@ -294,14 +309,15 @@ def turn_step(args, templates):
     if not args.dry_run and confirm_open_panel(s):
         time.sleep(1.0)
         return True
+    hole, board, unknown = vision.read_cards(s, templates)
+    dealer = vision.dealer_seat(s, vision.table_layout(s)) if len(hole) == 2 and not board else None
+    track_hand(hole, board, dealer)
     if not vision.our_turn(s):
         pre_step(s, args, templates)
         return False
-    hole, board, unknown = vision.read_cards(s, templates)
     if not hole:
         return False  # no cards of ours on screen: folding animation or between hands, not a decision
     pos, n_players, size = vision.position(s)
-    track_hand(hole)
     png = vision.png_from(s)  # same frame the cards were read from, encoded on the Mac (fast)
     info = vision.read_table(png)
     state = vision.button_state(info)
@@ -311,9 +327,10 @@ def turn_step(args, templates):
     seats, seat_info, in_hand, eff = table_context(s, info["items"])
     opp = len(in_hand)
     if HAND["start_pending"]:
-        record_hand_start(seat_info, bb, pos)
+        record_hand_start(seat_info, bb, pos, board=board, persist=not args.dry_run)
     if not board and not HAND["observed"] and bb:
-        observe_opponents(s, seats, seat_info, in_hand, bb)
+        if not args.dry_run:
+            observe_opponents(s, seats, seat_info, in_hand, bb)
         HAND["observed"] = True
     ctx = {"eff": eff, "villain": villain_kind(board, seat_info, in_hand)}
     call = info["call"]

@@ -154,7 +154,8 @@ class TestPngFrom(unittest.TestCase):
         s = vision.Screen(b"\0" * 16 + pixels, w, h, 16)
         path = os.path.join(tempfile.mkdtemp(), "x.png")
         vision.png_from(s, path)
-        data = open(path, "rb").read()
+        with open(path, "rb") as f:
+            data = f.read()
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", data[16:24]), (w, h))
         idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]

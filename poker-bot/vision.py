@@ -274,10 +274,11 @@ def mid_button_text(info):
 def read_table_bb(items):
     """Big blind from the '5 / 10' header in OCR items, or None."""
     for i in items:
-        if i["y"] < 200 and "/" in i["t"]:
-            parts = i["t"].split("/")
-            if len(parts) == 2:
-                return parse_amount(parts[1])
+        text = i["t"].replace(" ", "")
+        if i["y"] < 200 and re.fullmatch(r"[\d.,]+[KkMm]?/[\d.,]+[KkMm]?", text):
+            small, big = (parse_amount(part) for part in text.split("/"))
+            if small and big:
+                return big
     return None
 
 
@@ -317,16 +318,34 @@ K = 1.17  # display px -> original px (layout was measured on 923x2000 screensho
 SEATS_5 = [("TL", 78, 290), ("TR", 845, 290), ("BR", 845, 1440), ("ME", 461, 1490), ("BL", 78, 1440)]
 SEATS_9 = [("TL", 78, 290), ("T2", 270, 240), ("T3", 653, 240), ("TR", 845, 290), ("BR", 845, 1440),
            ("B4", 653, 1470), ("ME", 461, 1490), ("B2", 270, 1470), ("BL", 78, 1440)]
+TABLE_SAMPLE = (420, 1210, 660, 1340)  # clear felt below the board, away from pot chips and player bets
+TABLE_SAMPLE_STEP = 12
+TABLE_COLOR_MARGIN = 15
 
 
-def is_table(p):
-    r, g, b = p
-    return abs(r - 71) < 30 and abs(g - 107) < 30 and abs(b - 141) < 30
+def table_color_bounds(s):
+    """Learn the textured felt colour once per frame, independently of the selected theme."""
+    if not hasattr(s, "_table_color_bounds"):
+        x0, y0, x1, y1 = TABLE_SAMPLE
+        pixels = [s.px(x, y) for x in range(x0, x1 + 1, TABLE_SAMPLE_STEP)
+                  for y in range(y0, y1 + 1, TABLE_SAMPLE_STEP)]
+        channels = [sorted(p[c] for p in pixels) for c in range(3)]
+        trim = len(pixels) // 20
+        s._table_color_bounds = [(c[trim] - TABLE_COLOR_MARGIN, c[-trim - 1] + TABLE_COLOR_MARGIN)
+                                 for c in channels]
+    return s._table_color_bounds
+
+
+def is_table(p, bounds=None):
+    if bounds is None:
+        bounds = [(41, 101), (77, 137), (111, 171)]  # original blue theme
+    return all(lo <= value <= hi for value, (lo, hi) in zip(p, bounds))
 
 
 def non_table_share(s, cx, cy, half=45):
+    bounds = table_color_bounds(s)
     pts = [(int(x * K), int(y * K)) for x in range(cx - half, cx + half, 6) for y in range(cy - half, cy + half, 6)]
-    return sum(not is_table(s.px(x, y)) for x, y in pts) / len(pts)
+    return sum(not is_table(s.px(x, y), bounds) for x, y in pts) / len(pts)
 
 
 def table_layout(s):

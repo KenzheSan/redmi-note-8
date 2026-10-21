@@ -145,6 +145,8 @@ class TestHandFlags(unittest.TestCase):
         with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
                 mock.patch.object(vision, "panel_open", return_value=False), \
                 mock.patch.object(vision, "read_cards", return_value=(["Ah", "Qd"], list(board), [])), \
+                mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
+                mock.patch.object(vision, "dealer_seat", return_value=None), \
                 mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
                 mock.patch.object(vision, "png_from"), mock.patch.object(vision, "read_table", return_value=info), \
                 mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
@@ -188,6 +190,7 @@ class TestPanelLeftOpen(unittest.TestCase):
     def test_not_in_dry_run(self):
         with mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=True), \
                 mock.patch.object(vision, "our_turn", return_value=False), \
+                mock.patch.object(vision, "read_cards", return_value=([], [], [])), \
                 mock.patch.object(bot, "pre_step"), mock.patch.object(bot.subprocess, "run") as run:
             bot.turn_step(mock.Mock(dry_run=True, bb=None), [])
         run.assert_not_called()
@@ -229,6 +232,8 @@ class TestButtonsText(unittest.TestCase):
         with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
                 mock.patch.object(vision, "panel_open", return_value=False), \
                 mock.patch.object(vision, "read_cards", return_value=(["As", "Ad"], [], [])), \
+                mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
+                mock.patch.object(vision, "dealer_seat", return_value=None), \
                 mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
                 mock.patch.object(vision, "png_from"), mock.patch.object(vision, "read_table", return_value=info), \
                 mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
@@ -286,7 +291,8 @@ class TestPreActionButtonSafety(unittest.TestCase):
         frame, fresh = object(), object()
         hole, board = ["Jd", "2c"], ["5d", "2s", "6h"]
         with mock.patch.dict(bot.PRE_DONE, {"sig": None}), \
-                mock.patch.dict(bot.HAND, {"hole": tuple(hole), "aggressor": False, "start_pending": False}), \
+                mock.patch.dict(bot.HAND, {"hole": tuple(hole), "aggressor": False, "start_pending": False,
+                                           "between_hands": False, "empty_frames": 0}), \
                 mock.patch.object(vision, "pre_buttons", return_value=True), \
                 mock.patch.object(vision, "our_turn", return_value=False), \
                 mock.patch.object(vision, "read_cards", return_value=(hole, board, [])), \
