@@ -104,6 +104,7 @@ class PotLedger:
         self.all_in_closures: set[str] = set()
         self.street_all_in_participants: set[str] = set()
         self.board, self.last_good = None, None
+        self.last_good_raw = None
         self.permanent, self.errors, self.returns = set(), set(), []
         self.initialized, self.required = False, False
         self.awaiting_close = False
@@ -140,7 +141,7 @@ class PotLedger:
 
     def _refund(self, s, candidate):
         """A lower bet alone never proves a refund; require exact balancing chip movements."""
-        old = self.last_good
+        old = self.last_good_raw
         if (
             old is None
             or self.permanent
@@ -166,6 +167,8 @@ class PotLedger:
             or not amount(after.get("stack"))
             or not before.get("stack_exact", True)
             or not after.get("stack_exact", True)
+            or not before.get("bet_exact", True)
+            or not after.get("bet_exact", True)
             or after["stack"] - before["stack"] != delta
             or not amount(s.get("pot"))
             or old["pot"] - s["pot"] != delta
@@ -177,7 +180,7 @@ class PotLedger:
 
     def _pending_return(self, s, candidate):
         """Keep the financial baseline when only the stack part of an exact return has arrived."""
-        old = self.last_good
+        old = self.last_good_raw
         if (
             old is None
             or candidate != self.bets
@@ -277,6 +280,7 @@ class PotLedger:
             self.bets = {n: 0 for n in self.bets}
             self.precise = {n: True for n in self.bets}
             self.last_good = None
+            self.last_good_raw = None
             self.street_all_in_participants = set()
             self.awaiting_close = True
         self.board = list(board)
@@ -347,6 +351,7 @@ class PotLedger:
             self.street_all_in_participants.update(self.all_in)
             if not pending_return:
                 self.last_good = s
+                self.last_good_raw = deepcopy(snapshot)
         if any(
             rec.get("cards") is not True
             and n not in self.folded

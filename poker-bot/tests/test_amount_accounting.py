@@ -175,6 +175,58 @@ class TestAmountAccounting(unittest.TestCase):
                 self.assertEqual(ledger.stacks["TR"], 97500)
                 self.assertEqual(ledger.resolved["pot"], 3500)
 
+    def refund_frames(self):
+        base = opening()
+        base.update(pot=4000, actor=None)
+        base["seats"]["ME"].update(bet=2000, stack=98000)
+        base["seats"]["TR"].update(bet=2000, stack=11000)
+        before = deepcopy(base)
+        before["seats"]["TR"].update(bet=2500, stack=10500)
+        before["pot"] = 4500
+        return base, before, deepcopy(base)
+
+    def imprecise_refund_frame(self, value, field):
+        if field == "pot":
+            value = deepcopy(value)
+            value.update(pot=4000, pot_step=1000)
+            return value
+        displayed = (
+            10000
+            if field == "stack" and value["seats"]["TR"][field] == 10500
+            else value["seats"]["TR"][field]
+        )
+        if field == "bet":
+            displayed = 2000
+        return rounded(value, "TR", field, displayed, 1000)
+
+    def test_refund_requires_original_precision_in_both_frames(self):
+        for place in ("before", "after"):
+            for field in ("stack", "bet", "pot"):
+                with self.subTest(place=place, field=field):
+                    base, before, after = self.refund_frames()
+                    if place == "before":
+                        before = self.imprecise_refund_frame(before, field)
+                    else:
+                        after = self.imprecise_refund_frame(after, field)
+                    ledger = pots.PotLedger()
+                    ledger.observe(base)
+                    ledger.observe(before)
+                    self.assertTrue(ledger.context(500)["known"])
+                    ledger.observe(after)
+                    self.assertEqual(ledger.returns, [])
+                    self.assertFalse(ledger.context(0)["known"])
+                    self.assertEqual(ledger.bets["TR"], 2500)
+
+    def test_an_exact_repeat_restores_original_refund_proof(self):
+        base, before, after = self.refund_frames()
+        ledger = pots.PotLedger()
+        ledger.observe(base)
+        ledger.observe(self.imprecise_refund_frame(before, "stack"))
+        ledger.observe(before)
+        ledger.observe(after)
+        self.assertEqual(ledger.returns, [{"seat": "TR", "amount": 500}])
+        self.assertTrue(ledger.context(0)["known"])
+
 
 if __name__ == "__main__":
     unittest.main()

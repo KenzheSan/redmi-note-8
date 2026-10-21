@@ -239,6 +239,54 @@ class TestAmountDecisions(unittest.TestCase):
         self.assertIsNone(effective)
         self.assertNotIn("TR", self.session.hand.stacks)
 
+    def test_cached_depth_preserves_unknown_current_bet_and_villain(self):
+        self.session.hand.stacks = {"TR": 100000}
+        raw = {
+            "ME": {"stack": 99000, "bet": 1000},
+            "TR": {
+                "stack": 88000,
+                "bet": 12000,
+                "bet_exact": False,
+                "bet_step": 1000,
+                "name": "Nico",
+            },
+            "BR": {"stack": 96000, "bet": 4000, "name": "Other"},
+        }
+        with (
+            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
+            mock.patch.object(table, "read_seats", return_value=deepcopy(raw)),
+            mock.patch.object(table, "in_hand_seats", return_value=["TR", "BR"]),
+            mock.patch.object(
+                tracking.players, "kind", return_value="wrong-profile"
+            ) as kind,
+        ):
+            _, current, opponents, depth = tracking.table_context(
+                self.session, SimpleNamespace(), []
+            )
+            self.assertIsNone(
+                tracking.villain_kind(self.session, [], current, opponents)
+            )
+            kind.assert_not_called()
+        self.assertIsNone(current["TR"]["bet"])
+        self.assertEqual(current["TR"]["stack"], 88000)
+        self.assertEqual(depth, 100000)
+        with (
+            mock.patch.object(table, "occupied", return_value=["ME", "TR", "BR"]),
+            mock.patch.object(table, "dealer_seat", return_value="ME"),
+            mock.patch.object(tracking.players, "observe") as observe,
+            mock.patch.object(tracking.storage, "save_players") as save,
+        ):
+            tracking.observe_opponents(
+                self.session,
+                SimpleNamespace(),
+                layout.SEATS_5,
+                current,
+                opponents,
+                2000,
+            )
+        observe.assert_not_called()
+        save.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

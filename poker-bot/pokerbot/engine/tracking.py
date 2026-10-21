@@ -95,23 +95,23 @@ def table_context(session, s, items):
                 info[seat][field] = (
                     raw.get(field) if raw.get(field + "_exact", True) else None
                 )
-    # A stack hidden under an action badge right now falls back to its last clean reading in this hand
-    # (stack + chips in front then). That can only overstate the depth, so it never makes an All-in look safe.
+    # Cached totals are conservative depth bounds, never observations of the current bet or stack.
     cache = session.hand.stacks
     if captured is not None and captured["hand"].pot_ledger.permanent & {
         "seat_changed",
         "player_changed",
     }:
         cache.clear()
+    depth_info = {seat: dict(rec) for seat, rec in info.items()}
     for seat, rec in info.items():
         if strategy.valid_amount(rec["stack"]) and strategy.valid_amount(
             rec.get("bet")
         ):
             cache[seat] = rec["stack"] + rec.get("bet", 0)
         elif seat in cache:
-            rec["stack"], rec["bet"] = cache[seat], 0
+            depth_info[seat]["stack"], depth_info[seat]["bet"] = cache[seat], 0
     in_hand = table.in_hand_seats(s, seats)
-    return seats, info, in_hand, effective_stack(info, in_hand)
+    return seats, info, in_hand, effective_stack(depth_info, in_hand)
 
 
 def record_hand_start(session, info, bb, pos, board=(), persist=True):

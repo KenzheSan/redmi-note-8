@@ -609,7 +609,9 @@ class TestHiddenStackDigits(unittest.TestCase):
                 tracking.table_context(self.session, None, [])
             with mock.patch.object(table_vision, "read_seats", return_value=hidden):
                 _, info, _, eff = tracking.table_context(self.session, None, [])
-        self.assertEqual((info["TL"]["stack"], eff), (500, 500))
+        self.assertEqual(
+            (info["TL"]["stack"], info["TL"]["bet"], eff), (None, 100, 500)
+        )
 
     def test_no_clean_reading_means_unknown(self):
         self.session.hand.stacks = {}
