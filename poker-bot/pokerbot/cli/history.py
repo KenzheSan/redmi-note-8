@@ -121,6 +121,11 @@ def main():
         help="воспроизвести диапазоны офлайн по сохранённым входам",
     )
     parser.add_argument(
+        "--range-sizing",
+        action="store_true",
+        help="добавить офлайн-модель с размерами ставок; требует --replay-ranges",
+    )
+    parser.add_argument(
         "--reveal",
         nargs=3,
         action="append",
@@ -128,6 +133,8 @@ def main():
         help="проверить прогноз по вручную указанным картам вскрытия; можно повторять",
     )
     args = parser.parse_args()
+    if args.range_sizing and not args.replay_ranges:
+        parser.error("--range-sizing требует --replay-ranges")
     rows = journal.load(
         args.file or (journal.DRY_PATH if args.dry_run else journal.PATH)
     )
@@ -140,7 +147,11 @@ def main():
     chosen = [e for e in rows if e["hand_id"] in selected]
     try:
         if args.replay_ranges:
-            chosen = ranges.replay_rows(chosen)
+            chosen = (
+                ranges.replay_rows(chosen, include_sizing=True)
+                if args.range_sizing
+                else ranges.replay_rows(chosen)
+            )
         output = render(chosen) or "История пока пуста"
         if args.reveal:
             output += "\n" + ranges.reveal_report(chosen, args.reveal)

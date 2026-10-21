@@ -353,7 +353,7 @@ def _check_prefix_boards(context, prefix, start_index):
         raise ValueError("replay prefix is missing the captured decision board")
 
 
-def replay(request_event, rows):
+def replay(request_event, rows, *, include_sizing=False):
     """Build an explicitly offline comparison from the verified frozen decision prefix."""
     try:
         context = _request(request_event)
@@ -388,12 +388,17 @@ def replay(request_event, rows):
                 if _model_summary(baseline) != request_event["baseline_summary"]:
                     raise ValueError("replay baseline summary mismatch")
         candidate = range_lines.build(*inputs, prefix, **options)
+        models = {opponent_ranges.VERSION: baseline, range_lines.VERSION: candidate}
+        if include_sizing:
+            models[range_lines.SIZED_VERSION] = range_lines.build(
+                *inputs, prefix, **options, version=range_lines.SIZED_VERSION
+            )
         result = range_predictions.freeze(
             context["hand_id"],
             context["through_seq"],
             context["hole"],
             context["board"],
-            {opponent_ranges.VERSION: baseline, range_lines.VERSION: candidate},
+            models,
         )
         for key in ("seq", "session_id", "frame", "time", "street", "dry_run"):
             if key in request_event:

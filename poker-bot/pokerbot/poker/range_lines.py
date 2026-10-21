@@ -4,11 +4,12 @@ from collections import Counter
 from copy import deepcopy
 from itertools import combinations
 
-from pokerbot.poker import hand_codes, opponent_ranges, strategy
+from pokerbot.poker import hand_codes, opponent_ranges, range_sizing, strategy
 from pokerbot.poker import ranges as preflop_ranges
 from pokerbot.poker.history_events import is_observation_gap
 
 VERSION = "sequential-actions-v2"
+SIZED_VERSION = "sequential-actions-v3"
 TAIL = opponent_ranges.TAIL
 STREETS = opponent_ranges.STREETS
 ACTIONS = {"bet", "raise", "call", "check"}
@@ -193,8 +194,20 @@ def _supported(combos, event, label, boards, position, table_size):
     return supported, label
 
 
-def build(hole, board, seats, events, profiles=None, positions=None, table_size=5):
+def build(
+    hole,
+    board,
+    seats,
+    events,
+    profiles=None,
+    positions=None,
+    table_size=5,
+    *,
+    version=VERSION,
+):
     """Return diagnostic weighted combos and the chronological evidence for each seat."""
+    if version not in (VERSION, SIZED_VERSION):
+        raise ValueError("unsupported diagnostic range version")
     known = hole + board
     if (
         len(hole) != 2
@@ -239,15 +252,23 @@ def build(hole, board, seats, events, profiles=None, positions=None, table_size=
             if label is None:
                 skipped.append(_metadata(event, reason="board_unknown"))
                 continue
+            details = _metadata(event, group=label)
+            penalty = tail
+            if version == SIZED_VERSION:
+                effect = range_sizing.describe(event, label)
+                if effect["known"]:
+                    penalty = tail ** effect["exponent"]
+                effect["penalty"] = penalty if supported is not None else 1.0
+                details["size_effect"] = effect
             if supported is not None:
                 weights = [
-                    max(tail**2, w * (1 if ok else tail))
+                    max(tail**2, w * (1 if ok else penalty))
                     for w, ok in zip(weights, supported)
                 ]
-            applied.append(_metadata(event, group=label))
+            applied.append(details)
         result["ranges"][seat] = list(zip(combos, weights))
         result["assumptions"][seat] = {
-            "model": VERSION,
+            "model": version,
             "profile": profile,
             "position": positions.get(seat),
             "table_size": table_size,

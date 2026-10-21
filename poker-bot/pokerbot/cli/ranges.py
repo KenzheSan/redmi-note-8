@@ -1,5 +1,7 @@
 """Explain recorded forecasts and compare them with manually supplied showdown cards."""
 
+from math import isfinite
+
 from pokerbot.poker import range_predictions, range_replay
 
 
@@ -10,12 +12,37 @@ def describe_request(request):
     )
 
 
-def replay_rows(rows):
+def replay_rows(rows, *, include_sizing=False):
     """Replace saved requests with explicitly offline results; preserve source rows."""
+    options = {"include_sizing": True} if include_sizing else {}
     return [
-        range_replay.replay(e, rows) if e["type"] == "range_request" else e
+        range_replay.replay(e, rows, **options) if e["type"] == "range_request" else e
         for e in rows
     ]
+
+
+def _describe_size(effect):
+    damaged = "повреждённые признаки размера"
+    if not isinstance(effect, dict):
+        return damaged
+    if effect.get("known") is False and isinstance(effect.get("reason"), str):
+        return f"размер пропущен: {effect['reason']}"
+    if effect.get("known") is not True or not isinstance(effect.get("basis"), str):
+        return damaged
+    values = [effect.get(key) for key in ("ratio", "exponent", "penalty")]
+    if any(type(value) not in (int, float) for value in values):
+        return damaged
+    try:
+        valid = all(isfinite(value) for value in values)
+    except OverflowError:
+        return damaged
+    ratio, exponent, penalty = values
+    if not valid or ratio < 0 or exponent <= 0 or not 0 < penalty <= 1:
+        return damaged
+    return (
+        f"{effect['basis']}={ratio:.3g}; exponent={exponent:.3g}; "
+        f"штраф вне группы ×{penalty:.4g}"
+    )
 
 
 def describe(prediction):
@@ -46,6 +73,12 @@ def describe(prediction):
                 or "нет подтверждённых действий"
             )
             lines.append(f"      {model} {seat}: {line}")
+            for event in assumption.get("actions", []):
+                if "size_effect" in event:
+                    detail = _describe_size(event["size_effect"])
+                    lines.append(
+                        f"        {event['street']}:{event['action']}: {detail}"
+                    )
     return "\n".join(lines)
 
 
