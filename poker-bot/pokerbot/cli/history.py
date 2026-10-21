@@ -1,0 +1,121 @@
+"""Read the recorded hand history.
+
+python3 history.py                 show the latest recorded hand
+python3 history.py --last 3        show the last three hands
+python3 history.py --dry-run       read the separate diagnostic journal
+"""
+
+import argparse
+
+from pokerbot.adapters import journal
+
+
+def render(rows):
+    streets = {"preflop": "префлоп", "flop": "флоп", "turn": "тёрн", "river": "ривер"}
+    names = {
+        "fold": "фолд",
+        "check": "чек",
+        "call": "колл",
+        "bet": "ставка",
+        "raise": "рейз",
+        "contribution": "вклад (действие неизвестно)",
+        "allin": "олл-ин",
+    }
+    lines = []
+    for e in rows:
+        kind = e["type"]
+        if kind == "hand_start":
+            mode = "dry-run" if e.get("dry_run") else "игра"
+            lines.append(
+                f"Раздача {e['hand_id']} | {' '.join(e.get('hole', []))} | {mode}"
+                + (" | начало неполное" if e.get("partial") else "")
+            )
+        elif kind == "street":
+            lines.append(
+                f"  {streets.get(e['street'], e['street'])}: {' '.join(e.get('board', []))}"
+            )
+        elif kind in ("action", "decision", "input_sent"):
+            who = e.get("name") or e.get("seat") or "ME"
+            action = names.get(e.get("action"), e.get("action", ""))
+            to = e.get("to", e.get("actual_to", e.get("requested_to")))
+            size = f" до {to}" if to else ""
+            label = {
+                "action": "",
+                "decision": "решение: ",
+                "input_sent": "отправлено: ",
+            }[kind]
+            uncertain = " [неизвестно]" if e.get("certainty") == "unknown" else ""
+            allin = " ALL-IN" if e.get("allin") else ""
+            lines.append(f"    {who}: {label}{action}{size}{allin}{uncertain}")
+        elif kind == "gap":
+            lines.append(
+                f"    ? неизвестно: {e.get('reason')} {e.get('seat', '')}".rstrip()
+            )
+        elif kind == "pot_context" and e.get("required"):
+            if e.get("known"):
+                lines.append(
+                    f"    Банки: доступно после колла {e['eligible_pot_after_call']}; доплата {e['call_cost']}"
+                )
+                for p in e["pots"]:
+                    lines.append(f"      {p['amount']}: {', '.join(p['eligible'])}")
+            else:
+                lines.append(
+                    f"    ? побочные банки неизвестны: {', '.join(e.get('reasons', []))}"
+                )
+        elif kind == "uncalled_return":
+            lines.append(f"    {e['seat']}: возврат неуравнённой ставки {e['amount']}")
+        elif kind == "all_in_status":
+            labels = {
+                "active": "есть фишки",
+                "pending": "не подтверждён",
+                "all_in": "подтверждён",
+                "folded": "фолд",
+            }
+            for seat, state in e.get("states", {}).items():
+                lines.append(
+                    f"    {seat}: статус All-in — {labels.get(state, state)} ({e.get('reasons', {}).get(seat, '')})"
+                )
+        elif kind == "equity_context":
+            scope = "решение" if e.get("required") else "диагностика"
+            if e.get("known"):
+                lines.append(
+                    f"    Шансы ({scope}): доля {e['equity']:.1%}; цена {e['pot_odds']:.1%}; "
+                    f"EV {e['call_ev']:.1f}; погрешность выплаты {e['stderr_return']:.1f}; "
+                    f"{e['method']} n={e['samples']}"
+                )
+                for p in e["per_pot"]:
+                    lines.append(
+                        f"      {p['amount']}: {', '.join(p['eligible'])}; победа {p['win']:.1%}; "
+                        f"делёж {p['tie']:.1%}; доля {p['equity']:.1%}"
+                    )
+                for seat, assumption in e.get("assumptions", {}).items():
+                    lines.append(f"      {seat}: предположение {assumption}")
+            else:
+                lines.append(
+                    f"    ? шансы неизвестны ({scope}): {', '.join(e.get('reasons', []))}"
+                )
+        elif kind == "hand_end":
+            lines.append(
+                f"  Конец записи: {e.get('reason')}"
+                + ("; история неполная" if e.get("partial") else "")
+            )
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Просмотр локальной истории раздач")
+    parser.add_argument("--file", default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--last", type=int, default=1)
+    parser.add_argument("--hand", default=None)
+    args = parser.parse_args()
+    rows = journal.load(
+        args.file or (journal.DRY_PATH if args.dry_run else journal.PATH)
+    )
+    ids = list(dict.fromkeys(e["hand_id"] for e in rows))
+    selected = (
+        {i for i in ids if args.hand in i}
+        if args.hand
+        else set(ids[-max(1, args.last) :])
+    )
+    print(render([e for e in rows if e["hand_id"] in selected]) or "История пока пуста")

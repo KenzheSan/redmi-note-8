@@ -1,0 +1,49 @@
+"""Existing command-line options and paths anchored to the project directory."""
+
+import argparse
+import os
+from dataclasses import dataclass
+from typing import Optional
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TEMPLATES = os.path.join(HERE, "templates.json")
+BADGE_TEMPLATES = os.path.join(HERE, "badge_templates.json")
+OCR_BIN = os.path.join(HERE, "ocr")
+SHOT_PNG = os.path.join(HERE, "debug", "last.png")
+LOG = os.path.join(HERE, "bot.log")
+UNKNOWN = os.path.join(HERE, "debug", "unknown.json")
+PLAYERS_PATH = os.path.join(HERE, "players.json")
+HANDS_PATH = os.path.join(HERE, "hands.csv")
+HISTORY_PATH = os.path.join(HERE, "history.jsonl")
+HISTORY_DRY_PATH = os.path.join(HERE, "debug", "history-dry-run.jsonl")
+IO_TIMEOUT = 5.0
+HISTORY_INTERVAL = 0.8
+KEEP_SHOTS = 20
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Options for one invocation; strategic thresholds remain in the poker modules."""
+
+    dry_run: bool = False
+    collect: bool = False
+    bb: Optional[int] = None
+
+
+def positive_int(value: str) -> int:
+    """Reject an invalid fallback blind before any phone I/O."""
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--collect", action="store_true")
+    parser.add_argument("--bb", type=positive_int, default=None)
+    return Settings(**vars(parser.parse_args()))

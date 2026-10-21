@@ -1,0 +1,564 @@
+"""Amounts, table state, seats and calibrated betting controls."""
+
+import json
+import re
+from decimal import ROUND_CEILING, Decimal
+from typing import Dict, NamedTuple, Optional, Tuple
+
+from pokerbot.adapters import android
+from pokerbot.adapters.vision import cards, layout
+from pokerbot.adapters.vision.cache import VisionCache
+from pokerbot.settings import BADGE_TEMPLATES
+
+NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
+
+
+def our_turn(s):
+    left = sum(cards.is_green(s.px(x, y)) for x, y in layout.RING_LEFT)
+    right = sum(cards.is_green(s.px(x, y)) for x, y in layout.RING_RIGHT)
+    return left >= 2 and right >= 2
+
+
+def _amount_value(t: str) -> Optional[Tuple[Decimal, int]]:
+    """Normalize a complete token once so its value and display precision cannot disagree."""
+    t = re.sub(r"^(?:pot|call)\s*:?\s*", "", t.strip(), flags=re.IGNORECASE)
+    t = re.sub(r"(?<=\d)O|O(?=\d)", "0", t.replace(" ", "").upper())
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?[KM]?", t):
+        t = t.replace(",", "")
+    else:
+        t = t.replace(",", ".")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([KM]?)", t)
+    if not m:
+        return None
+    scale = {"": 1, "K": 1000, "M": 1000000}[m[2]]
+    digits = len(m[1].split(".")[1]) if "." in m[1] else 0
+    return Decimal(m[1]) * scale, max(1, scale // (10**digits))
+
+
+def parse_amount(t: str) -> Optional[int]:
+    """Accept a complete amount, optionally preceded by the known Pot/Call label."""
+    parsed = _amount_value(t)
+    return round(parsed[0]) if parsed is not None else None
+
+
+def amount_step(text: str) -> int:
+    """Display resolution in chips; '1.2K' cannot establish the missing unit digits."""
+    parsed = _amount_value(text)
+    if parsed is None:
+        return 0
+    value, step = parsed
+    if value != value.to_integral_value():
+        return 0  # fractional chips cannot be represented by this integer ledger
+    return step
+
+
+def read_table(png):
+    """OCR the parts we need: blinds, pot, button labels and the amount on the call button."""
+    items = android.ocr(png)
+    info = {
+        "bb": read_table_bb(items),
+        "pot": None,
+        "pot_step": 1,
+        "buttons": [],
+        "call": 0,
+        "texts": [i["t"] for i in items],
+        "items": items,
+    }
+    pots_seen = []
+    for i in items:
+        t, x, y = i["t"], i["x"], i["y"]
+        if t.lower().startswith("pot"):
+            token = re.sub(r"(?i)^pot\s*:?\s*", "", t.strip())
+            pots_seen.append((parse_amount(t), amount_step(token)))
+        elif y > layout.BUTTONS_Y:
+            info["buttons"].append((t, x, y))
+    if (
+        pots_seen
+        and all(v is not None and step > 0 for v, step in pots_seen)
+        and len({v for v, _ in pots_seen}) == 1
+    ):
+        info["pot"] = pots_seen[0][0]
+        info["pot_step"] = max(step for _, step in pots_seen)
+    # Amount on the middle button: printed under "Call", or read together with it as "Call 20".
+    amounts = []
+    for t, x, y in info["buttons"]:
+        if layout.MID_BUTTON_X[0] < x < layout.MID_BUTTON_X[1]:
+            if (
+                re.fullmatch(r"[\d.,KkMmOo ]+", t)
+                or re.search(r"\d", t)
+                or (t.strip().lower() != "call" and re.match(r"(?i)^call\b", t.strip()))
+            ):
+                amounts.append(parse_amount(t) if amount_step(t) else None)
+    check = mid_button_text(info).strip().lower() == "check"
+    info["call_known"] = (
+        bool(amounts) and None not in amounts and len(set(amounts)) == 1 and not check
+    ) or (check and not amounts)
+    if amounts and info["call_known"]:
+        info["call"] = amounts[0]
+    return info
+
+
+def can_raise(info):
+    """A Raise / Bet / All-in button is on the bar (facing an all-in there may be none)."""
+    words = " ".join(t for t, _, _ in info["buttons"]).lower()
+    return bool(
+        "raise" in words or "bet" in words or re.search(r"\ball[- ]?in\b", words)
+    )
+
+
+def mid_button_text(info):
+    return " ".join(
+        t
+        for t, x, _ in info["buttons"]
+        if layout.MID_BUTTON_X[0] < x < layout.MID_BUTTON_X[1]
+    )
+
+
+def read_table_bb(items):
+    """Big blind from the '5 / 10' header in OCR items, or None."""
+    for i in items:
+        text = i["t"].replace(" ", "")
+        if i["y"] < layout.BLINDS_HEADER_Y_MAX and re.fullmatch(
+            r"[\d.,]+[KkMm]?/[\d.,]+[KkMm]?", text
+        ):
+            small, big = (parse_amount(part) for part in text.split("/"))
+            if small and big and amount_step(text.split("/")[1]) > 0:
+                return big
+    return None
+
+
+def button_state(info):
+    """'active' when it's our decision, 'pre' for pre-action buttons, None otherwise.
+
+    The pre-action bar has "Check/Fold" on the left (OCR reads it as "Check" + "Fold") and "Call Any" on the
+    right. The active bar has a plain "Fold" on the left, or Raise/Bet/All-in - but facing an all-in it can
+    be just Fold + Call, so a raise button must not be required."""
+    words = " ".join(t for t, _, _ in info["buttons"]).lower()
+    if not words:
+        return None
+    left = " ".join(
+        t for t, x, _ in info["buttons"] if x < layout.MID_BUTTON_X[0]
+    ).lower()
+    if "any" in words or "check" in left:
+        return "pre"
+    if (
+        "fold" in left
+        or "raise" in words
+        or "bet" in words
+        or re.search(r"\ball[- ]?in\b", words)
+    ):
+        return "active"
+    return None
+
+
+def table_color_bounds(s):
+    """Learn the textured felt colour once per frame, independently of the selected theme."""
+    if not hasattr(s, "_table_color_bounds"):
+        x0, y0, x1, y1 = layout.TABLE_SAMPLE
+        pixels = [
+            s.px(x, y)
+            for x in range(x0, x1 + 1, layout.TABLE_SAMPLE_STEP)
+            for y in range(y0, y1 + 1, layout.TABLE_SAMPLE_STEP)
+        ]
+        channels = [sorted(p[c] for p in pixels) for c in range(3)]
+        trim = len(pixels) // 20
+        s._table_color_bounds = [
+            (
+                c[trim] - layout.TABLE_COLOR_MARGIN,
+                c[-trim - 1] + layout.TABLE_COLOR_MARGIN,
+            )
+            for c in channels
+        ]
+    return s._table_color_bounds
+
+
+def is_table(p, bounds=None):
+    if bounds is None:
+        bounds = [(41, 101), (77, 137), (111, 171)]  # original blue theme
+    return all(lo <= value <= hi for value, (lo, hi) in zip(p, bounds))
+
+
+def non_table_share(s, cx, cy, half=layout.AVATAR_PROBE_HALF):
+    bounds = table_color_bounds(s)
+    pts = [
+        (int(x * layout.K), int(y * layout.K))
+        for x in range(cx - half, cx + half, layout.AVATAR_SAMPLE_STEP)
+        for y in range(cy - half, cy + half, layout.AVATAR_SAMPLE_STEP)
+    ]
+    return sum(not is_table(s.px(x, y), bounds) for x, y in pts) / len(pts)
+
+
+def table_layout(s):
+    """9-max tables have seats at the T2/T3/B2/B4 spots (occupied or an empty dashed box)."""
+    extra = [
+        non_table_share(s, cx, cy)
+        for name, cx, cy in layout.SEATS_9
+        if name in ("T2", "T3", "B2", "B4")
+    ]
+    return layout.SEATS_9 if max(extra) > 0.12 else layout.SEATS_5
+
+
+def is_gold(p):
+    r, g, b = p
+    return r > 190 and 140 < g < 215 and b < 90 and r - b > 120
+
+
+def dealer_seat(s, seats):
+    """Seat whose dealer-chip spot (lower-left of the avatar) is gold."""
+    best, best_n = None, 0
+    for name, cx, cy in seats:
+        dx, dy = cx - layout.DEALER_LEFT_OFFSET, cy + layout.DEALER_DOWN_OFFSET
+        n = sum(
+            is_gold(s.px(int(x * layout.K), int(y * layout.K)))
+            for x in range(
+                dx - layout.DEALER_PROBE_HALF,
+                dx + layout.DEALER_PROBE_HALF,
+                layout.DEALER_SAMPLE_STEP,
+            )
+            for y in range(
+                dy - layout.DEALER_PROBE_HALF,
+                dy + layout.DEALER_PROBE_HALF,
+                layout.DEALER_SAMPLE_STEP,
+            )
+        )
+        if n > best_n:
+            best, best_n = name, n
+    return best if best_n >= 15 else None
+
+
+def occupied(s, seats):
+    """Seats with a player (avatar fills the box; empty seats are a dashed outline on table blue)."""
+    return [
+        name
+        for name, cx, cy in seats
+        if name == "ME" or non_table_share(s, cx, cy, layout.OCCUPIED_PROBE_HALF) > 0.6
+    ]
+
+
+def position(s):
+    """Return (position_name, players, layout_size) or (None, players, size) when the button isn't found."""
+    seats = table_layout(s)
+    size = len(seats)
+    occ = occupied(s, seats)
+    btn = dealer_seat(s, seats)
+    n = len(occ)
+    if btn not in occ or n < 2:
+        return None, n, size
+    k = (occ.index("ME") - occ.index(btn)) % n  # 0 = button, 1 = SB, 2 = BB, ...
+    if n == 2:
+        return ("BTN" if k == 0 else "BB"), n, size
+    if k == 0:
+        return "BTN", n, size
+    if k == 1:
+        return "SB", n, size
+    if k == 2:
+        return "BB", n, size
+    from_end = n - 1 - k  # 0 = cutoff
+    if from_end == 0:
+        return "CO", n, size
+    if size == 9 and n >= 7:
+        return ("MP" if from_end <= 2 else "EP"), n, size
+    return ("MP" if from_end == 1 else "UTG"), n, size
+
+
+def panel_open(s):
+    return sum(cards.is_white(s.px(x, y)) for x, y in layout.PANEL_PROBE) >= 2
+
+
+class PanelPreset(NamedTuple):
+    amount: Optional[int]
+    x: int
+    y: int
+    max_amount: Optional[int]
+
+
+def read_panel(png: str) -> Dict[str, PanelPreset]:
+    """Include a conservative upper amount for rounded presets; coordinates remain the label centre."""
+    items = android.ocr(png, layout.PANEL)
+    labels = {
+        "all-in": "allin",
+        "all in": "allin",
+        "pot 100%": "pot",
+        "pot 50%": "half",
+        "+2 bb": "plus2",
+        "min": "min",
+        "отмена": "cancel",
+    }
+    found = {}
+    for it in items:
+        key = labels.get(it["t"].strip().lower())
+        if not key:
+            continue
+        cx, cy = it["x"] + it["w"] // 2, it["y"] + it["h"] // 2
+        below = [
+            o
+            for o in items  # value printed right under the label (closest one, not a label)
+            if layout.PANEL_AMOUNT_Y_GAP[0]
+            < o["y"] - it["y"]
+            < layout.PANEL_AMOUNT_Y_GAP[1]
+            and abs((o["x"] + o["w"] // 2) - cx) < layout.PANEL_AMOUNT_X_TOLERANCE
+            and o["t"].strip().lower() not in labels
+        ]
+        values = [parse_amount(o["t"]) for o in below]
+        amount = (
+            values[0]
+            if values and None not in values and len(set(values)) == 1
+            else None
+        )
+        raw_amounts = [_amount_value(o["t"]) for o in below]
+        upper = (
+            max(
+                int((value + step - 1).to_integral_value(rounding=ROUND_CEILING))
+                for value, step in raw_amounts
+            )
+            if amount is not None
+            else None
+        )
+        if key in found and found[key][0] != amount:
+            amount, upper = None, None
+        elif key in found and amount is not None:
+            upper = max(found[key].max_amount, upper)
+        found[key] = PanelPreset(amount, cx, cy, upper)
+    return found
+
+
+def pre_buttons(s):
+    """Pre-action bar visible (not our turn yet): red Check/Fold icon at the left button."""
+    x0, y0 = layout.BUTTONS["left"]
+    red = sum(
+        1
+        for x in range(
+            x0 - layout.PRE_BUTTON_HALF_WIDTH,
+            x0 + layout.PRE_BUTTON_HALF_WIDTH,
+            layout.PRE_BUTTON_SAMPLE_STEP,
+        )
+        for y in range(
+            y0 - layout.PRE_BUTTON_TOP_OFFSET,
+            y0 - layout.PRE_BUTTON_BOTTOM_OFFSET,
+            layout.PRE_BUTTON_SAMPLE_STEP,
+        )
+        if (lambda p: p[0] > 180 and p[1] < 90 and p[2] < 90)(s.px(x, y))
+    )
+    return red >= 8
+
+
+def opponents_in_hand(s):
+    """Number of opponents still holding cards."""
+    return len(in_hand_seats(s))
+
+
+def badge(s, cx, cy):
+    """An action badge sits on the left of the stack label and can hide its first digits."""
+
+    def red(p):
+        return p[0] > 180 and p[1] < 100 and p[2] < 100
+
+    x0, x1, y0, y1 = layout.BADGE_BOX
+    n = sum(
+        red(s.px(int(x * layout.K), int(y * layout.K)))
+        for x in range(cx + x0, cx + x1, layout.BADGE_SAMPLE_STEP)
+        for y in range(cy + y0, cy + y1, layout.BADGE_SAMPLE_STEP)
+    )
+    return n >= 10
+
+
+def action_badge(s, cx, cy, include_allin=False, *, cache=None):
+    """Recognise only calibrated red X / tick shapes. A tick alone does not distinguish Check from Call."""
+    cache = cache if cache is not None else VisionCache()
+    if cache.action_templates is None:
+        try:
+            with open(BADGE_TEMPLATES) as f:
+                cache.action_templates = json.load(f)
+        except (OSError, ValueError):
+            cache.action_templates = []
+    x0, x1, y0, y1 = layout.BADGE_BOX
+    ink = []
+    for x in range(cx + x0, cx + x1):
+        for y in range(cy + y0, cy + y1):
+            xx, yy = int(x * layout.K), int(y * layout.K)
+            r, g, b = s.px(xx, yy)
+            if r > 180 and g < 100 and b < 100:
+                ink.append((xx, yy))
+    if len(ink) < 30 or not cache.action_templates:
+        return None
+    left, right = min(x for x, _ in ink), max(x for x, _ in ink) + 1
+    top, bottom = min(y for _, y in ink), max(y for _, y in ink) + 1
+    w, h = right - left, bottom - top
+    grid = [0] * (layout.BADGE_GRID**2)
+    for x, y in ink:
+        gx, gy = (
+            min(layout.BADGE_GRID - 1, (x - left) * layout.BADGE_GRID // w),
+            min(layout.BADGE_GRID - 1, (y - top) * layout.BADGE_GRID // h),
+        )
+        grid[gy * layout.BADGE_GRID + gx] += 1
+    feat = {
+        "aspect": round(w / h, 3),
+        "grid": [round(min(1, n / (w * h / layout.BADGE_GRID**2)), 3) for n in grid],
+    }
+    scores = {}
+    for template in cache.action_templates:
+        if template["kind"] == "allin" and not include_allin:
+            continue
+        d = cards.distance(feat, template)
+        scores[template["kind"]] = min(d, scores.get(template["kind"], 9))
+    ordered = sorted(scores, key=scores.get)
+    if not ordered:
+        return None
+    if scores[ordered[0]] > 0.12 or (
+        len(ordered) > 1 and scores[ordered[1]] - scores[ordered[0]] < 0.08
+    ):
+        return None
+    return ordered[0]
+
+
+def acting_seat(s, seats):
+    """Translate our calibrated avatar ring probes to equal-sized seat avatars; require one clear actor."""
+    mx, my = next(
+        (int(x * layout.K), int(y * layout.K)) for n, x, y in seats if n == "ME"
+    )
+    found = []
+    for name, cx, cy in seats:
+        ax, ay = int(cx * layout.K), int(cy * layout.K)
+        left = sum(
+            cards.is_green(s.px(ax + x - mx, ay + y - my)) for x, y in layout.RING_LEFT
+        )
+        right = sum(
+            cards.is_green(s.px(ax + x - mx, ay + y - my)) for x, y in layout.RING_RIGHT
+        )
+        if left >= 2 and right >= 2:
+            found.append(name)
+    return found[0] if len(found) == 1 else None
+
+
+def _in_box(item, cx, cy, box):
+    ix, iy = item["x"] + item["w"] / 2, item["y"] + item["h"] / 2
+    return box[0] <= ix - cx <= box[1] and box[2] <= iy - cy <= box[3]
+
+
+def read_seats(items, seats, s=None):
+    """{seat: {"stack": int|None, "bet": int, "name": str|None}} from full-screen OCR items.
+    With the raw frame `s`, a stack under an action badge is dropped (None): its first digits may be hidden."""
+    out = {}
+    for name, dx, dy in seats:
+        cx, cy = dx * layout.K, dy * layout.K
+        top = dy < layout.TOP_SEAT_Y_MAX
+        covered = s is not None and badge(s, dx, dy)
+        rec = {"stack": None, "bet": 0, "name": None}
+        for it in items:
+            t = it["t"].strip()
+            if NUMERIC.match(t):
+                if (
+                    it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
+                    and _in_box(it, cx, cy, layout.STACK_BOX)
+                    and rec["stack"] is None
+                ):
+                    rec["stack"] = None if covered else parse_amount(t)
+                elif _in_box(
+                    it, cx, cy, layout.BET_BOX_TOP if top else layout.BET_BOX_BOTTOM
+                ):
+                    rec["bet"] = max(rec["bet"], parse_amount(t) or 0)
+            elif (
+                name != "ME"
+                and it["h"] >= layout.NAME_TEXT_MIN_HEIGHT
+                and _in_box(it, cx, cy, layout.NAME_BOX)
+                and len(t) >= 2
+            ):
+                rec["name"] = t
+        out[name] = rec
+    return out
+
+
+def read_history_seats(items, seats, s, hero_cards, *, cache=None):
+    """Raw history observations, without stack cache. Unread printed bets stay None rather than zero."""
+    cache = cache if cache is not None else VisionCache()
+    info = read_seats(items, seats, s)
+    occ, in_hand = set(occupied(s, seats)), set(in_hand_seats(s, seats))
+    out = {}
+    for name, dx, dy in seats:
+        if name not in occ or name not in info:
+            continue
+        cx, cy = dx * layout.K, dy * layout.K
+        box = (
+            layout.BET_BOX_TOP if dy < layout.TOP_SEAT_Y_MAX else layout.BET_BOX_BOTTOM
+        )
+        printed_numbers = [
+            it
+            for it in items
+            if NUMERIC.fullmatch(it["t"].strip()) and _in_box(it, cx, cy, box)
+        ]
+        numbers = [parse_amount(it["t"]) for it in printed_numbers]
+        rec = dict(info[name])
+        if (
+            rec["name"]
+            and re.fullmatch(r"[\d., KkMm]+", rec["name"])
+            and any(c.isdigit() for c in rec["name"])
+        ):
+            rec["name"] = (
+                None  # an avatar decoration such as '25K.' is not the player's name
+            )
+        if numbers:
+            rec["bet"] = max(numbers) if all(n is not None for n in numbers) else None
+            rec["bet_exact"] = rec["bet"] is not None and all(
+                amount_step(it["t"]) == 1 for it in printed_numbers
+            )
+        else:
+            printed = any(
+                cards.is_white(s.px(x, y))
+                for x in range(
+                    int(cx + box[0]), int(cx + box[1]), layout.HISTORY_BET_STEP
+                )
+                for y in range(
+                    int(cy + box[2]), int(cy + box[3]), layout.HISTORY_BET_STEP
+                )
+            )
+            rec["bet"] = None if printed else 0
+            rec["bet_exact"] = not printed
+        rec["cards"] = hero_cards if name == "ME" else name in in_hand
+        rec["badge"] = action_badge(s, dx, dy, include_allin=True, cache=cache)
+        stack_items = [
+            it
+            for it in items
+            if NUMERIC.fullmatch(it["t"].strip())
+            and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
+            and _in_box(it, cx, cy, layout.STACK_BOX)
+        ]
+        if rec["badge"] == "allin" and any(
+            it["t"].strip() == "0" and it["x"] > (dx + layout.BADGE_BOX[1]) * layout.K
+            for it in stack_items
+        ):
+            rec["stack"] = 0
+        rec["stack_exact"] = (
+            rec["stack"] is not None
+            and bool(stack_items)
+            and all(amount_step(it["t"]) == 1 for it in stack_items)
+        )
+        out[name] = rec
+    return out
+
+
+def in_hand_seats(s, seats=None):
+    """Opponent seat names still holding cards (red card backs under the avatar)."""
+
+    def red(p):
+        return p[0] > 170 and p[1] < 90 and p[2] < 90
+
+    res = []
+    for name, cx, cy in seats or table_layout(s):
+        if name == "ME":
+            continue
+        pts = [
+            (int(x * layout.K), int(y * layout.K))
+            for x in range(
+                cx - layout.IN_HAND_HALF_WIDTH,
+                cx + layout.IN_HAND_HALF_WIDTH,
+                layout.IN_HAND_X_STEP,
+            )
+            for y in range(
+                cy + layout.IN_HAND_Y_OFFSETS[0],
+                cy + layout.IN_HAND_Y_OFFSETS[1],
+                layout.IN_HAND_Y_STEP,
+            )
+        ]
+        if sum(red(s.px(x, y)) for x, y in pts) / len(pts) > 0.08:
+            res.append(name)
+    return res

@@ -6,6 +6,8 @@
 /debug/
 
 # Python and macOS files
+.venv/
+.ruff_cache/
 __pycache__/
 *.py[cod]
 .DS_Store

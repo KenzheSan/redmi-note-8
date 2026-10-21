@@ -1,0 +1,97 @@
+"""Android settings, screen capture, OCR process and raw input commands."""
+
+import json
+import os
+import subprocess
+import time
+from typing import Optional, Tuple
+
+from pokerbot.adapters.vision import layout
+from pokerbot.adapters.vision.image import Screen
+from pokerbot.settings import IO_TIMEOUT, OCR_BIN, SHOT_PNG
+
+
+def setting(
+    ns: str, key: str, value: Optional[str] = None, *, delete: bool = False
+) -> Optional[str]:
+    """Read, write or delete an Android setting, rejecting unconfirmed results."""
+    operation = "delete" if delete else "get" if value is None else "put"
+    command = ["adb", "shell", "settings", operation, ns, key]
+    if value is not None and not delete:
+        command.append(value)
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=IO_TIMEOUT
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise IOError(f"settings {operation} {ns}.{key} timed out") from exc
+    if result.returncode != 0:
+        raise IOError(
+            f"settings {operation} {ns}.{key} failed (exit {result.returncode})"
+        )
+    if operation == "get":
+        original = result.stdout.strip()
+        if not original:
+            raise IOError(f"settings get {ns}.{key} returned no value")
+        return original
+    return None
+
+
+def grab() -> Screen:
+    """Raw RGBA screenshot; retries when adb returns a truncated or empty frame."""
+    for _ in range(5):
+        try:
+            result = subprocess.run(
+                ["adb", "exec-out", "screencap"],
+                capture_output=True,
+                timeout=IO_TIMEOUT,
+            )
+            data = result.stdout if result.returncode == 0 else b""
+        except subprocess.TimeoutExpired:
+            data = b""
+        if len(data) >= 16:
+            w = int.from_bytes(data[0:4], "little")
+            h = int.from_bytes(data[4:8], "little")
+            header = len(data) - w * h * 4
+            if (
+                w == layout.SCREEN_SIZE[0]
+                and h == layout.SCREEN_SIZE[1]
+                and 12 <= header <= 16
+            ):
+                return Screen(data, w, h, header)
+        time.sleep(0.5)
+    raise IOError("screencap failed 5 times (phone disconnected?)")
+
+
+def grab_png(path: str = SHOT_PNG) -> str:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        try:
+            result = subprocess.run(
+                ["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=IO_TIMEOUT
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise IOError("PNG screencap timed out") from exc
+    if result.returncode != 0:
+        raise IOError(f"PNG screencap failed (exit {result.returncode})")
+    return path
+
+
+def ocr(png: str, region: Optional[Tuple[int, int, int, int]] = None) -> list:
+    cmd = [OCR_BIN, png] + ([str(v) for v in region] if region else [])
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=IO_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise IOError("OCR timed out") from exc
+    if result.returncode != 0:
+        raise IOError(f"OCR failed (exit {result.returncode})")
+    try:
+        return json.loads(result.stdout)
+    except ValueError:
+        return []
+
+
+def tap(x, y):
+    return subprocess.run(
+        ["adb", "shell", "input", "tap", str(x), str(y)], timeout=IO_TIMEOUT
+    )

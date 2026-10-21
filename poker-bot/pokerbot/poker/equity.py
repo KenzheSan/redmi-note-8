@@ -1,19 +1,22 @@
 """Pure weighted-range showdown equity with a shared outcome for all pot layers."""
+
 from bisect import bisect_right
 from math import isfinite, sqrt
 from numbers import Real
 from random import Random
 from time import monotonic
 
-
-_CARDS = {r + s: i * 4 + j for i, r in enumerate('23456789TJQKA')
-          for j, s in enumerate('hdcs')}
+_CARDS = {
+    r + s: i * 4 + j
+    for i, r in enumerate("23456789TJQKA")
+    for j, s in enumerate("hdcs")
+}
 _DECK = tuple(range(52))
 
 
 def _straight(mask):
     runs = mask & (mask >> 1) & (mask >> 2) & (mask >> 3) & (mask >> 4)
-    return runs.bit_length() + 5 if runs else (5 if mask & 0x100f == 0x100f else 0)
+    return runs.bit_length() + 5 if runs else (5 if mask & 0x100F == 0x100F else 0)
 
 
 def _rank(cards):
@@ -60,12 +63,12 @@ def _rank(cards):
 
 def _cards(cards, lengths):
     if not isinstance(cards, (list, tuple)) or len(cards) not in lengths:
-        raise ValueError('invalid_cards')
+        raise ValueError("invalid_cards")
     if any(not isinstance(card, str) or card not in _CARDS for card in cards):
-        raise ValueError('invalid_cards')
+        raise ValueError("invalid_cards")
     encoded = tuple(_CARDS[card] for card in cards)
     if len(set(encoded)) != len(encoded):
-        raise ValueError('duplicate_cards')
+        raise ValueError("duplicate_cards")
     return encoded
 
 
@@ -80,7 +83,7 @@ class _Unknown(Exception):
 
 def _check(deadline):
     if monotonic() >= deadline:
-        raise _Unknown('time_budget')
+        raise _Unknown("time_budget")
 
 
 def _number(value):
@@ -93,52 +96,57 @@ def _prepare(hole, board, ranges, pots, hero, call_cost, deadline):
     board = _cards(board, (3, 4, 5))
     seen = hole + board
     if len(set(seen)) != len(seen):
-        raise _Unknown('duplicate_cards')
+        raise _Unknown("duplicate_cards")
     if not _number(call_cost) or call_cost < 0:
-        raise _Unknown('invalid_call_cost')
+        raise _Unknown("invalid_call_cost")
     if not isinstance(ranges, dict):
-        raise _Unknown('invalid_ranges')
+        raise _Unknown("invalid_ranges")
     if not isinstance(pots, (list, tuple)):
-        raise _Unknown('invalid_pots')
+        raise _Unknown("invalid_pots")
     layers = []
     required = set()
     for pot in pots:
         _check(deadline)
         if not isinstance(pot, dict):
-            raise _Unknown('invalid_pots')
-        amount, eligible = pot.get('amount'), pot.get('eligible')
-        if (not isinstance(amount, int) or isinstance(amount, bool) or amount < 0
-                or not isinstance(eligible, (list, tuple)) or not eligible
-                or len(set(eligible)) != len(eligible)):
-            raise _Unknown('invalid_pots')
+            raise _Unknown("invalid_pots")
+        amount, eligible = pot.get("amount"), pot.get("eligible")
+        if (
+            not isinstance(amount, int)
+            or isinstance(amount, bool)
+            or amount < 0
+            or not isinstance(eligible, (list, tuple))
+            or not eligible
+            or len(set(eligible)) != len(eligible)
+        ):
+            raise _Unknown("invalid_pots")
         if hero in eligible:
-            layers.append({'amount': amount, 'eligible': list(eligible)})
+            layers.append({"amount": amount, "eligible": list(eligible)})
             required.update(seat for seat in eligible if seat != hero)
-    if not layers or not sum(p['amount'] for p in layers):
-        raise _Unknown('no_eligible_pots')
+    if not layers or not sum(p["amount"] for p in layers):
+        raise _Unknown("no_eligible_pots")
     for seat in required:
         if seat not in ranges:
-            raise _Unknown('missing_range:' + str(seat))
+            raise _Unknown("missing_range:" + str(seat))
     blocked = sum(1 << card for card in seen)
     prepared = []
     for seat, entries in ranges.items():
         _check(deadline)
         if seat == hero or not isinstance(entries, (list, tuple)):
-            raise _Unknown('invalid_range')
+            raise _Unknown("invalid_range")
         valid = []
         for entry in entries:
             _check(deadline)
             if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-                raise _Unknown('invalid_range')
+                raise _Unknown("invalid_range")
             cards, weight = entry
             combo = tuple(sorted(_cards(cards, (2,))))
             if not _number(weight) or weight < 0:
-                raise _Unknown('invalid_weight')
+                raise _Unknown("invalid_weight")
             bits = (1 << combo[0]) | (1 << combo[1])
             if weight > 0 and not bits & blocked:
                 valid.append((combo, bits, float(weight)))
         if not valid:
-            raise _Unknown('empty_range:' + str(seat))
+            raise _Unknown("empty_range:" + str(seat))
         # Scaling before merging avoids overflow when finite duplicate weights add.
         scale = max(w for _, _, w in valid)
         merged = {}
@@ -154,7 +162,7 @@ def _prepare(hole, board, ranges, pots, hero, call_cost, deadline):
             cumulative.append(total)
         prepared.append((seat, combos, cumulative, total))
     if 2 * len(prepared) + len(seen) + 5 - len(board) > 52:
-        raise _Unknown('impossible_ranges')
+        raise _Unknown("impossible_ranges")
     _check(deadline)
     return hole, board, blocked, prepared, layers
 
@@ -167,7 +175,7 @@ def _possible(ranges, blocked, deadline):
         for _, bits, _ in combos:
             _check(deadline)
             union |= bits
-    if bin(union).count('1') < 2 * len(ordered):
+    if bin(union).count("1") < 2 * len(ordered):
         return False
 
     def visit(index, used):
@@ -189,13 +197,14 @@ def _outcome(hole, board, hands, layers, hero):
     outcomes = []
     payout = 0.0
     for pot in layers:
-        top = max(ranks[seat] for seat in pot['eligible'])
-        winners = [seat for seat in pot['eligible'] if ranks[seat] == top]
+        top = max(ranks[seat] for seat in pot["eligible"])
+        winners = [seat for seat in pot["eligible"] if ranks[seat] == top]
         won = hero in winners
         share = 1.0 / len(winners) if won else 0.0
-        outcomes.append((int(won and len(winners) == 1),
-                         int(won and len(winners) > 1), share))
-        payout += pot['amount'] * share
+        outcomes.append(
+            (int(won and len(winners) == 1), int(won and len(winners) > 1), share)
+        )
+        payout += pot["amount"] * share
     return outcomes, payout
 
 
@@ -204,18 +213,36 @@ def _finish(result, totals, layers, denominator, stderr, method):
     expected = 0.0
     for pot, values in zip(layers, totals):
         win, tie, share = (value / denominator for value in values)
-        payout = pot['amount'] * share
-        per_pot.append(dict(pot, win=win, tie=tie, equity=share,
-                            expected_return=payout))
+        payout = pot["amount"] * share
+        per_pot.append(
+            dict(pot, win=win, tie=tie, equity=share, expected_return=payout)
+        )
         expected += payout
-    result.update(known=True, reasons=[], method=method, per_pot=per_pot,
-                  expected_return=expected, equity=expected / result['eligible_pot_after_call'],
-                  call_ev=expected - result['call_cost'], stderr_return=stderr)
+    result.update(
+        known=True,
+        reasons=[],
+        method=method,
+        per_pot=per_pot,
+        expected_return=expected,
+        equity=expected / result["eligible_pot_after_call"],
+        call_ev=expected - result["call_cost"],
+        stderr_return=stderr,
+    )
     return result
 
 
-def estimate(hole, board, ranges, pots, hero='ME', call_cost=0, seed=0,
-             max_samples=4096, min_samples=512, time_budget=0.35):
+def estimate(
+    hole,
+    board,
+    ranges,
+    pots,
+    hero="ME",
+    call_cost=0,
+    seed=0,
+    max_samples=4096,
+    min_samples=512,
+    time_budget=0.35,
+):
     """Estimate weighted joint showdowns; unknown results never expose partial EV.
 
     Monte Carlo independently draws every opponent, rejects the entire tuple on
@@ -223,25 +250,42 @@ def estimate(hole, board, ranges, pots, hero='ME', call_cost=0, seed=0,
     error of total payout, including covariance between pot layers.
     """
     started = monotonic()
-    result = {'known': False, 'reasons': [], 'method': 'unknown', 'samples': 0,
-              'per_pot': [], 'expected_return': None, 'eligible_pot_after_call': None,
-              'equity': None, 'call_cost': call_cost, 'call_ev': None,
-              'stderr_return': None}
+    result = {
+        "known": False,
+        "reasons": [],
+        "method": "unknown",
+        "samples": 0,
+        "per_pot": [],
+        "expected_return": None,
+        "eligible_pot_after_call": None,
+        "equity": None,
+        "call_cost": call_cost,
+        "call_ev": None,
+        "stderr_return": None,
+    }
     try:
         if not _number(time_budget) or time_budget < 0:
-            raise _Unknown('invalid_time_budget')
+            raise _Unknown("invalid_time_budget")
         deadline = started + time_budget
-        if (not isinstance(max_samples, int) or isinstance(max_samples, bool)
-                or not isinstance(min_samples, int) or isinstance(min_samples, bool)
-                or min_samples <= 0 or max_samples < min_samples):
-            raise _Unknown('invalid_sampling')
+        if (
+            not isinstance(max_samples, int)
+            or isinstance(max_samples, bool)
+            or not isinstance(min_samples, int)
+            or isinstance(min_samples, bool)
+            or min_samples <= 0
+            or max_samples < min_samples
+        ):
+            raise _Unknown("invalid_sampling")
         hole, board, blocked, prepared, layers = _prepare(
-            hole, board, ranges, pots, hero, call_cost, deadline)
-        result['eligible_pot_after_call'] = sum(p['amount'] for p in layers)
-        result['per_pot'] = [dict(p, win=None, tie=None, equity=None, expected_return=None)
-                             for p in layers]
+            hole, board, ranges, pots, hero, call_cost, deadline
+        )
+        result["eligible_pot_after_call"] = sum(p["amount"] for p in layers)
+        result["per_pot"] = [
+            dict(p, win=None, tie=None, equity=None, expected_return=None)
+            for p in layers
+        ]
         if not _possible(prepared, blocked, deadline):
-            raise _Unknown('impossible_ranges')
+            raise _Unknown("impossible_ranges")
         totals = [[0.0, 0.0, 0.0] for _ in layers]
         if len(board) == 5 and len(prepared) <= 1:
             if prepared:
@@ -256,13 +300,13 @@ def estimate(hole, board, ranges, pots, hero='ME', call_cost=0, seed=0,
                 for total, values in zip(totals, outcomes):
                     for i in range(3):
                         total[i] += weight * values[i]
-                result['samples'] += 1
+                result["samples"] += 1
             _check(deadline)
-            return _finish(result, totals, layers, denominator, 0.0, 'exact')
+            return _finish(result, totals, layers, denominator, 0.0, "exact")
 
         rng = Random(seed)
         count, mean, squared_deviations = 0, 0.0, 0.0
-        result['method'] = 'monte_carlo'
+        result["method"] = "monte_carlo"
         try:
             while count < max_samples:
                 _check(deadline)
@@ -277,14 +321,20 @@ def estimate(hole, board, ranges, pots, hero='ME', call_cost=0, seed=0,
                 if collision:
                     continue
                 remaining = 5 - len(board)
-                runout = tuple(rng.sample([c for c in _DECK if not used & (1 << c)], remaining)) if remaining else ()
+                runout = (
+                    tuple(
+                        rng.sample([c for c in _DECK if not used & (1 << c)], remaining)
+                    )
+                    if remaining
+                    else ()
+                )
                 outcomes, payout = _outcome(hole, board + runout, hands, layers, hero)
                 _check(deadline)
                 count += 1
-                result['samples'] = count
+                result["samples"] = count
                 # Accumulate bounded payout fractions so squaring large, valid
                 # integer chip amounts cannot overflow the sample variance.
-                fraction = payout / result['eligible_pot_after_call']
+                fraction = payout / result["eligible_pot_after_call"]
                 delta = fraction - mean
                 mean += delta / count
                 squared_deviations += delta * (fraction - mean)
@@ -295,10 +345,16 @@ def estimate(hole, board, ranges, pots, hero='ME', call_cost=0, seed=0,
             if count < min_samples:
                 raise
         if count < min_samples:
-            raise _Unknown('insufficient_samples')
-        stderr = (sqrt(max(0.0, squared_deviations / (count - 1) / count))
-                  * result['eligible_pot_after_call']) if count > 1 else 0.0
-        return _finish(result, totals, layers, count, stderr, 'monte_carlo')
+            raise _Unknown("insufficient_samples")
+        stderr = (
+            (
+                sqrt(max(0.0, squared_deviations / (count - 1) / count))
+                * result["eligible_pot_after_call"]
+            )
+            if count > 1
+            else 0.0
+        )
+        return _finish(result, totals, layers, count, stderr, "monte_carlo")
     except (_Unknown, ValueError, TypeError, OverflowError) as error:
-        result['reasons'] = [str(error) or 'invalid_data']
+        result["reasons"] = [str(error) or "invalid_data"]
         return result

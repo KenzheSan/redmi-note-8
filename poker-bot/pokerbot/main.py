@@ -1,0 +1,99 @@
+"""Compose a fresh session and restore Android settings on exit."""
+
+import sys
+import time
+
+from pokerbot import settings
+from pokerbot.adapters import android, journal, storage
+from pokerbot.adapters import logging as logger
+from pokerbot.adapters.vision import cards
+from pokerbot.engine import actions, events, loop
+from pokerbot.engine.state import SessionState
+
+
+def main() -> int:
+    args = settings.parse_args()
+    session = SessionState()
+    saved_settings = []
+    mutations_started = False
+    exit_code = 0
+    try:
+        session.players = storage.load_players()
+        # Save every original value before the first write, including an unset (null) key.
+        saved_settings = [
+            (ns, key, android.setting(ns, key))
+            for ns, key in (
+                ("system", "accelerometer_rotation"),
+                ("system", "user_rotation"),
+                ("global", "stay_on_while_plugged_in"),
+            )
+        ]
+        mutations_started = True
+        android.setting(
+            "global", "stay_on_while_plugged_in", "2"
+        )  # Android's USB power bit.
+        # Layout is calibrated for portrait; restore the user's exact settings on exit.
+        android.setting("system", "accelerometer_rotation", "0")
+        android.setting("system", "user_rotation", "0")
+        logger.log(
+            f"start {'collect' if args.collect else 'dry-run' if args.dry_run else 'PLAY'}"
+        )
+        if not args.collect:
+            session.history = journal.Journal(
+                journal.DRY_PATH if args.dry_run else journal.PATH,
+                dry_run=args.dry_run,
+                on_error=logger.safe_log,
+            )
+            logger.log(f"history: {session.history.path}")
+        while True:
+            templates = cards.load_templates(session.vision)
+            if args.collect:
+                loop.collect_step(templates)
+                time.sleep(1.0)
+            else:
+                try:
+                    acted = loop.turn_step(session, args, templates)
+                except IOError as e:
+                    events.emit_history(
+                        session, "gap", reason="capture_error", certainty="unknown"
+                    )
+                    logger.log(f"capture error: {e}; retrying in 3s")
+                    time.sleep(3)
+                    continue
+                if not acted:
+                    time.sleep(0.4)
+    except KeyboardInterrupt:
+        pass
+    except actions.InputUncertain as exc:
+        exit_code = 1
+        logger.safe_log(str(exc))
+    except Exception as exc:
+        logger.safe_log(f"bot error: {exc}")
+        raise
+    finally:
+        if session.history is not None:
+            closing_journal = session.history
+            session.history = None
+            try:
+                closing_journal.close("stop", events.timestamp())
+            except Exception as exc:
+                exit_code = 1
+                logger.safe_log(f"history close failed: {exc}")
+        if mutations_started:
+            for ns, key, original in saved_settings:
+                try:
+                    android.setting(
+                        ns,
+                        key,
+                        original if original != "null" else None,
+                        delete=original == "null",
+                    )
+                except Exception as exc:
+                    exit_code = 1
+                    logger.safe_log(f"restore {ns}.{key} failed: {exc}")
+        logger.safe_log("stop")
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

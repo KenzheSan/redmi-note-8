@@ -4,6 +4,8 @@
 
 Ранг карты бот определяет, сравнивая символ в углу карты с образцами из `templates.json`. На карманных картах и на борде символы разного размера, поэтому для одного ранга нужно несколько образцов. Сейчас собраны все 13 рангов, около 25 образцов.
 
+Чтение и сравнение шаблонов — [vision/cards.py](../pokerbot/adapters/vision/cards.py), кеш одной сессии — [vision/cache.py](../pokerbot/adapters/vision/cache.py), подпись — [cli/label.py](../pokerbot/cli/label.py). Корневой `label.py` запускает эту утилиту. Пути к файлам заданы в [settings.py](../pokerbot/settings.py).
+
 ## Когда нужно подписывать
 
 - В логе появляется `UNSURE` с `?` вместо ранга.
@@ -37,9 +39,9 @@ python3 -c "import json; print(sorted({t['rank'] for t in json.load(open('templa
 
 ```bash
 python3 -c "
-import vision as v
-t = v.load_templates()
-bad = [(x['rank'], v.match(x, t[:i] + t[i+1:])[0]) for i, x in enumerate(t)]
+from pokerbot.adapters.vision import cards
+t = cards.load_templates()
+bad = [(x['rank'], cards.match(x, t[:i] + t[i+1:])[0]) for i, x in enumerate(t)]
 print([b for b in bad if b[1] not in (None, b[0])] or 'ok')"
 ```
 

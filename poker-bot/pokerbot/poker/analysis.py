@@ -1,23 +1,25 @@
 """Assemble bounded equity analysis from one hand; no screen, game actions or file I/O."""
-from copy import deepcopy
+
 import hashlib
 import json
 import time
+from copy import deepcopy
 
-import equity
-import opponent_ranges
-import pots
-import strategy
+from pokerbot.poker import equity, opponent_ranges, pots, strategy
 
 
 def closed_call(board, money, stacks, hero="ME"):
     """Prove that our call needs no future contribution to the projected eligible pots."""
-    if len(board) not in (3, 4, 5) or not money.get("known") or not money.get("call_cost"):
+    if (
+        len(board) not in (3, 4, 5)
+        or not money.get("known")
+        or not money.get("call_cost")
+    ):
         return False
     opponents = set(money.get("obligations", {}))
     if not opponents:
         return False
-    all_in = set(money.get("all_in", [])) | {n for n in opponents if stacks.get(n) == 0}
+    all_in = set(money.get("all_in", []))
     if opponents <= all_in:
         return True
     if len(opponents) == 1 and stacks.get(hero) == money["call_cost"]:
@@ -35,7 +37,7 @@ def _positions(hand, seat_order):
     dealer = start.get("dealer")
     if dealer not in occupied or len(occupied) < 2:
         return {}
-    order = occupied[occupied.index(dealer):] + occupied[:occupied.index(dealer)]
+    order = occupied[occupied.index(dealer) :] + occupied[: occupied.index(dealer)]
     if len(order) == 2:
         return dict(zip(order, ("BTN", "BB")))
     labels = ["BTN", "SB", "BB"]
@@ -56,12 +58,23 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
         return None
     started = time.monotonic()
     money = hand.pot_ledger.context(call)
-    result = {"known": False, "required": closed_call(board, money, hand.pot_ledger.stacks),
-              "reasons": [], "hole": list(hole), "board": list(board),
-              "call_cost": money.get("call_cost"), "assumptions": {}}
-    if (len(hole) != 2 or len(board) not in (3, 4, 5) or len(set(hole + board)) != len(hole + board)
-            or any(c not in strategy.DECK for c in hole + board) or hole != hand.hole
-            or board != hand.pot_ledger.board):
+    result = {
+        "known": False,
+        "required": closed_call(board, money, hand.pot_ledger.stacks),
+        "reasons": [],
+        "hole": list(hole),
+        "board": list(board),
+        "call_cost": money.get("call_cost"),
+        "assumptions": {},
+    }
+    if (
+        len(hole) != 2
+        or len(board) not in (3, 4, 5)
+        or len(set(hole + board)) != len(hole + board)
+        or any(c not in strategy.DECK for c in hole + board)
+        or hole != hand.hole
+        or board != hand.pot_ledger.board
+    ):
         result["reasons"] = ["cards_mismatch"]
         return result
     if not money["known"]:
@@ -72,18 +85,45 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
     positions = _positions(hand, seat_order)
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
     table_size = start.get("table_size") or (9 if len(seat_order) == 9 else 5)
-    state = json.dumps({"hole": hole, "board": board, "money": money, "events": events,
-                        "stacks": hand.pot_ledger.stacks, "profiles": profiles or {},
-                        "positions": positions, "table_size": table_size, "version": opponent_ranges.VERSION}, sort_keys=True)
+    state = json.dumps(
+        {
+            "hole": hole,
+            "board": board,
+            "money": money,
+            "events": events,
+            "stacks": hand.pot_ledger.stacks,
+            "profiles": profiles or {},
+            "positions": positions,
+            "table_size": table_size,
+            "version": opponent_ranges.VERSION,
+        },
+        sort_keys=True,
+    )
     cached = getattr(hand, "equity_cache", None)
     if cached is not None and cached[0] == state:
         return deepcopy(cached[1])
-    model = opponent_ranges.build(hole, board, opponents, events, profiles, positions, table_size=table_size)
+    model = opponent_ranges.build(
+        hole, board, opponents, events, profiles, positions, table_size=table_size
+    )
     seed = int.from_bytes(hashlib.sha256(state.encode()).digest()[:8], "big")
-    estimated = equity.estimate(hole, board, model["ranges"], money["pots"], call_cost=money["call_cost"],
-                                seed=seed, time_budget=max(0.0, min(.35, .5 - (time.monotonic() - started))))
-    result.update(estimated, required=result["required"], assumptions=model["assumptions"],
-                  hole=list(hole), board=list(board),
-                  pot_odds=money["call_cost"] / money["eligible_pot_after_call"] if money["eligible_pot_after_call"] else None)
+    estimated = equity.estimate(
+        hole,
+        board,
+        model["ranges"],
+        money["pots"],
+        call_cost=money["call_cost"],
+        seed=seed,
+        time_budget=max(0.0, min(0.35, 0.5 - (time.monotonic() - started))),
+    )
+    result.update(
+        estimated,
+        required=result["required"],
+        assumptions=model["assumptions"],
+        hole=list(hole),
+        board=list(board),
+        pot_odds=money["call_cost"] / money["eligible_pot_after_call"]
+        if money["eligible_pot_after_call"]
+        else None,
+    )
     hand.equity_cache = state, deepcopy(result)
     return result

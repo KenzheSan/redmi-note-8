@@ -1,0 +1,206 @@
+"""Invalid observations cannot reach an aggressive decision or a paid action."""
+
+import io
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.adapters import android, storage
+from pokerbot.adapters import logging as logger
+from pokerbot.adapters.vision import cards as card_vision
+from pokerbot.adapters.vision import layout
+from pokerbot.adapters.vision import table as table_vision
+from pokerbot.engine import actions, loop, observations, tracking
+from pokerbot.engine import events as engine_events
+from pokerbot.engine.state import SessionState
+from pokerbot.poker import strategy
+
+
+class TestDecisionInputSafety(unittest.TestCase):
+    def test_partial_duplicate_or_invalid_cards_never_continue(self):
+        cases = [
+            (["As", "Ad"], ["7c"]),
+            (["As", "Ad"], ["7c", "8d"]),
+            (["Ah", "Ah"], []),
+            (["As", "Ad"], ["As", "7c", "8d"]),
+            (["As", "?d"], []),
+            (["As", ""], []),
+            (["As"], []),
+            (["As", "Ad"], ["7x", "8d", "9c"]),
+        ]
+        for hole, board in cases:
+            for call, expected in ((0, "check"), (10, "fold")):
+                with self.subTest(hole=hole, board=board, call=call):
+                    result = strategy.decide(hole, board, call, 100, 10)
+                    self.assertEqual((result[0], result[2]), (expected, 0))
+
+    def test_unknown_or_invalid_amounts_never_continue(self):
+        for field in ("call", "pot", "bb"):
+            for invalid in (None, -1, True, float("nan"), float("inf")):
+                values = dict(call=10, pot=100, bb=10)
+                values[field] = invalid
+                with self.subTest(field=field, value=invalid):
+                    self.assertEqual(
+                        strategy.decide(["As", "Ad"], [], **values)[0], "fold"
+                    )
+        self.assertEqual(strategy.decide(["As", "Ad"], [], 0, None, 10)[0], "check")
+        self.assertEqual(strategy.decide(["As", "Ad"], [], 10, 100, 0)[0], "fold")
+
+    def test_valid_observation_keeps_the_existing_value_raise(self):
+        self.assertEqual(
+            strategy.decide(["As", "Ad"], ["Ac", "7d", "2s"], 0, 100, 10)[0], "raise"
+        )
+
+
+class TestRuntimeInputSafety(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState()
+
+    def test_failed_log_after_a_sent_raise_preserves_the_cooldown(self):
+        info = {
+            "items": [],
+            "bb": 10,
+            "pot": 100,
+            "call": 0,
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Check", 500, 2140),
+                ("Raise", 835, 2150),
+            ],
+        }
+        with (
+            mock.patch.object(self.session, "history", SimpleNamespace(hand=None)),
+            mock.patch.object(self.session, "action_ready_at", 0.0),
+            mock.patch.object(observations, "observe_history"),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(
+                card_vision,
+                "read_cards",
+                return_value=(["As", "Ad"], ["Ac", "7d", "2s"], []),
+            ),
+            mock.patch.object(table_vision, "position", return_value=("BTN", 5, 5)),
+            mock.patch.object(observations, "read_frame_table", return_value=info),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, {}, ["TL"], 1000),
+            ),
+            mock.patch.object(tracking, "record_hand_start"),
+            mock.patch.object(engine_events, "emit_history"),
+            mock.patch.object(
+                logger, "log", side_effect=[None, IOError("log full after sent raise")]
+            ),
+            mock.patch.object(strategy, "decide", return_value=("raise", "value", 50)),
+            mock.patch.object(
+                actions, "do_raise", return_value="raised via half=50"
+            ) as raise_action,
+            mock.patch.object(sys, "stderr", new_callable=io.StringIO),
+            mock.patch.object(actions, "tap") as tap,
+        ):
+            self.assertTrue(
+                loop.turn_step(
+                    self.session, SimpleNamespace(dry_run=False, bb=None), []
+                )
+            )
+            self.assertGreater(self.session.action_ready_at, 0)
+        raise_action.assert_called_once()
+        tap.assert_not_called()
+
+    def test_cancelled_raise_waits_for_a_new_decision(self):
+        info = {
+            "items": [],
+            "bb": 10,
+            "pot": 100,
+            "call": 0,
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Check", 500, 2140),
+                ("Raise", 835, 2150),
+            ],
+        }
+        with (
+            mock.patch.object(self.session, "history", None),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()) as grab,
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(
+                card_vision,
+                "read_cards",
+                return_value=(["As", "Ad"], ["Ac", "7d", "2s"], []),
+            ),
+            mock.patch.object(table_vision, "position", return_value=("BTN", 5, 5)),
+            mock.patch.object(observations, "read_frame_table", return_value=info),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, {}, ["TL"], 1000),
+            ),
+            mock.patch.object(tracking, "record_hand_start"),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(strategy, "decide", return_value=("raise", "value", 50)),
+            mock.patch.object(
+                actions, "do_raise", return_value="panel command rejected; cancelled"
+            ),
+            mock.patch.object(actions, "tap") as tap,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            loop.turn_step(self.session, SimpleNamespace(dry_run=False, bb=None), [])
+        tap.assert_not_called()
+        self.assertEqual(grab.call_count, 1)
+
+    def test_partial_or_duplicate_board_does_not_reach_strategy(self):
+        for board in (["7c"], ["7c", "8d"], ["As", "7c", "8d"], ["7c", "7c", "8d"]):
+            for call, label, expected in ((0, "Check", "mid"), (10, "Call 10", "left")):
+                info = {
+                    "items": [],
+                    "bb": 10,
+                    "pot": 100,
+                    "call": call,
+                    "buttons": [
+                        ("Fold", 140, 2150),
+                        (label, 500, 2140),
+                        ("Raise", 835, 2150),
+                    ],
+                }
+                with (
+                    self.subTest(board=board, call=call),
+                    mock.patch.object(self.session, "history", None),
+                    mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+                    mock.patch.object(table_vision, "our_turn", return_value=True),
+                    mock.patch.object(table_vision, "panel_open", return_value=False),
+                    mock.patch.object(
+                        card_vision,
+                        "read_cards",
+                        return_value=(["As", "Ad"], board, []),
+                    ),
+                    mock.patch.object(
+                        table_vision, "position", return_value=("BTN", 5, 5)
+                    ),
+                    mock.patch.object(
+                        observations, "read_frame_table", return_value=info
+                    ),
+                    mock.patch.object(
+                        tracking,
+                        "table_context",
+                        return_value=(layout.SEATS_5, {}, ["TL"], None),
+                    ),
+                    mock.patch.object(tracking, "observe_opponents"),
+                    mock.patch.object(tracking, "record_hand_start"),
+                    mock.patch.object(storage, "keep_debug", return_value="unused"),
+                    mock.patch.object(logger, "log"),
+                    mock.patch.object(loop.time, "sleep"),
+                    mock.patch.object(
+                        strategy, "decide", return_value=("raise", "unsafe", 50)
+                    ) as decide,
+                    mock.patch.object(actions, "tap") as tap,
+                    mock.patch.object(actions, "do_raise") as raise_action,
+                ):
+                    loop.turn_step(
+                        self.session, SimpleNamespace(dry_run=False, bb=None), []
+                    )
+                decide.assert_not_called()
+                raise_action.assert_not_called()
+                self.assertEqual(tap.call_args.args[1], expected)

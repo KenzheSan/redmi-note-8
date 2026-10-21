@@ -1,28 +1,11 @@
-"""Opponent stats (item 4): rough VPIP / PFR per player name, persisted in players.json.
+"""Pure opponent statistics from observed preflop actions.
 
 Only actions taken before our first preflop decision are visible, so numbers are approximate.
 """
-import json
-import os
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-PATH = os.path.join(HERE, "players.json")
-MIN_HANDS = 20       # don't label anyone before this many observed hands
+MIN_HANDS = 20  # don't label anyone before this many observed hands
 STATION_VPIP = 0.50  # plays more than half of hands
-NIT_VPIP = 0.15      # plays fewer than 15% of hands
-
-
-def load():
-    try:
-        with open(PATH) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
-
-
-def save(db):
-    with open(PATH, "w") as f:
-        json.dump(db, f, ensure_ascii=False, indent=1)
+NIT_VPIP = 0.15  # plays fewer than 15% of hands
 
 
 def key(name):
@@ -58,5 +41,7 @@ def summary(db):
     out = []
     for name, p in rows:
         h = p["hands"]
-        out.append(f"{name:12} hands={h:4}  VPIP={p['vpip'] / h:5.0%}  PFR={p['pfr'] / h:5.0%}  {kind(db, name) or ''}")
+        out.append(
+            f"{name:12} hands={h:4}  VPIP={p['vpip'] / h:5.0%}  PFR={p['pfr'] / h:5.0%}  {kind(db, name) or ''}"
+        )
     return "\n".join(out)

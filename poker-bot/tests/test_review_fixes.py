@@ -1,4 +1,5 @@
 """Regression tests for the second code review and the pasted findings (one test per finding)."""
+
 import os
 import sys
 import unittest
@@ -6,32 +7,54 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import bot  # noqa: E402
-import label  # noqa: E402
-import players  # noqa: E402
-import strategy as st  # noqa: E402
-import vision  # noqa: E402
+from pokerbot.adapters import android, storage
+from pokerbot.adapters import logging as logger
+from pokerbot.adapters.vision import cards as card_vision
+from pokerbot.adapters.vision import image as screen_image
+from pokerbot.adapters.vision import layout
+from pokerbot.adapters.vision import table as table_vision
+from pokerbot.cli import label
+from pokerbot.engine import actions, loop, tracking
+from pokerbot.engine.state import SessionState  # noqa: E402
+from pokerbot.poker import players, strategy
+from pokerbot.poker import strategy as st
 
 
 class TestEffectiveStack(unittest.TestCase):
     def test_unread_opponent_stack_makes_depth_unknown(self):
-        info = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": 100, "bet": 0}, "TR": {"stack": None, "bet": 0}}
-        self.assertIsNone(bot.effective_stack(info, ["TL", "TR"]))
+        info = {
+            "ME": {"stack": 1000, "bet": 0},
+            "TL": {"stack": 100, "bet": 0},
+            "TR": {"stack": None, "bet": 0},
+        }
+        self.assertIsNone(tracking.effective_stack(info, ["TL", "TR"]))
         # ...so a short-stack push is impossible: A4o UTG plays the normal (deep) strategy.
-        self.assertEqual(st.preflop(["As", "4d"], 10, 10, "UTG", 5, 30, {"eff": None})[0], "fold")
+        self.assertEqual(
+            st.preflop(["As", "4d"], 10, 10, "UTG", 5, 30, {"eff": None})[0], "fold"
+        )
 
     def test_unread_own_stack(self):
-        self.assertIsNone(bot.effective_stack({"ME": {"stack": None}, "TL": {"stack": 500, "bet": 0}}, ["TL"]))
+        self.assertIsNone(
+            tracking.effective_stack(
+                {"ME": {"stack": None}, "TL": {"stack": 500, "bet": 0}}, ["TL"]
+            )
+        )
 
     def test_chips_in_front_count(self):
         # Opponent bet 900 and has 100 behind; we have 1000: 1000 chips are in play, not 100.
         info = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": 100, "bet": 900}}
-        self.assertEqual(bot.effective_stack(info, ["TL"]), 1000)
-        self.assertEqual(st.preflop(["Ah", "Qd"], 900, 10, "CO", 5, 915, {"eff": 1000})[0], "fold")
+        self.assertEqual(tracking.effective_stack(info, ["TL"]), 1000)
+        self.assertEqual(
+            st.preflop(["Ah", "Qd"], 900, 10, "CO", 5, 915, {"eff": 1000})[0], "fold"
+        )
 
     def test_deepest_opponent_and_our_blind(self):
-        info = {"ME": {"stack": 590, "bet": 10}, "TL": {"stack": 100, "bet": 0}, "TR": {"stack": 3000, "bet": 20}}
-        self.assertEqual(bot.effective_stack(info, ["TL", "TR"]), 600)
+        info = {
+            "ME": {"stack": 590, "bet": 10},
+            "TL": {"stack": 100, "bet": 0},
+            "TR": {"stack": 3000, "bet": 20},
+        }
+        self.assertEqual(tracking.effective_stack(info, ["TL", "TR"]), 600)
 
 
 class TestPreActionKeepsShortStackHands(unittest.TestCase):
@@ -43,46 +66,79 @@ class TestPreActionKeepsShortStackHands(unittest.TestCase):
 
     def test_known_deep_stack_pre_folds_short_stack_hands(self):
         # K9s CO facing a limp with 100bb: not an open, so pre-select Check/Fold instead of waiting.
-        self.assertTrue(st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 50000, "bb": 500}))
-        self.assertFalse(st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 5000, "bb": 500}))  # 10bb
-        self.assertFalse(st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": None, "bb": 500}))  # unknown
+        self.assertTrue(
+            st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 50000, "bb": 500})
+        )
+        self.assertFalse(
+            st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 5000, "bb": 500})
+        )  # 10bb
+        self.assertFalse(
+            st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": None, "bb": 500})
+        )  # unknown
 
 
 class TestExactOuts(unittest.TestCase):
     def test_counts(self):
-        cases = [(["Ah", "Kd"], ["Qc", "Js", "5h"], 4),   # J-Q-K-A: only tens
-                 (["Ah", "Kd"], ["Qc", "Js", "2d"], 4),
-                 (["Jh", "9c"], ["8d", "7s", "5c"], 8),   # sixes and tens
-                 (["6h", "Kd"], ["5c", "6s", "7h", "8d"], 0),  # the straight would be on the board
-                 (["9h", "8h"], ["7h", "6h", "2c"], 15)]
+        cases = [
+            (["Ah", "Kd"], ["Qc", "Js", "5h"], 4),  # J-Q-K-A: only tens
+            (["Ah", "Kd"], ["Qc", "Js", "2d"], 4),
+            (["Jh", "9c"], ["8d", "7s", "5c"], 8),  # sixes and tens
+            (
+                ["6h", "Kd"],
+                ["5c", "6s", "7h", "8d"],
+                0,
+            ),  # the straight would be on the board
+            (["9h", "8h"], ["7h", "6h", "2c"], 15),
+        ]
         for hole, board, want in cases:
             self.assertEqual(st.outs(hole, board), want, (hole, board))
 
     def test_board_only_draw_is_not_ours(self):
         self.assertEqual(st.classify(["6h", "Kd"], ["5c", "6s", "7h", "8d"]), "weak")
-        self.assertEqual(st.decide(["6h", "Kd"], ["5c", "6s", "7h", "8d"], 20, 120, 10)[0], "fold")
+        self.assertEqual(
+            st.decide(["6h", "Kd"], ["5c", "6s", "7h", "8d"], 20, 120, 10)[0], "fold"
+        )
 
     def test_gutshot_to_broadway_is_priced_as_four_outs(self):
         # 90 into 400 (pot shows 490): fine for 8 outs, too much for 4.
-        self.assertEqual(st.postflop(["Ah", "Kd"], ["Qc", "Js", "2d"], 90, 490, False, 1)[0], "fold")
+        self.assertEqual(
+            st.postflop(["Ah", "Kd"], ["Qc", "Js", "2d"], 90, 490, False, 1)[0], "fold"
+        )
 
 
 class TestUnbeatableSplit(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState()
+
     def test_broadway_board_calls(self):
-        self.assertEqual(st.postflop(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], 10, 1010, False, 1)[0], "call")
+        self.assertEqual(
+            st.postflop(
+                ["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], 10, 1010, False, 1
+            )[0],
+            "call",
+        )
 
     def test_pre_action_does_not_fold_an_unbeatable_hand(self):
-        self.assertFalse(st.pre_check_fold(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], "BTN", 5))
+        self.assertFalse(
+            st.pre_check_fold(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], "BTN", 5)
+        )
         # And through pre_step: the river came before our turn, Check/Fold must not be pressed.
-        bot.PRE_DONE["sig"] = None
-        with mock.patch.object(vision, "pre_buttons", return_value=True), \
-                mock.patch.object(vision, "read_cards", return_value=(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], [])), \
-                mock.patch.object(vision, "position", return_value=("BTN", 5, 5)), \
-                mock.patch.object(vision, "opponents_in_hand", return_value=1), \
-                mock.patch.object(bot, "track_hand", return_value=False), \
-                mock.patch.dict(bot.HAND, {"start_pending": False}), \
-                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap:
-            bot.pre_step(None, mock.Mock(dry_run=False), [])
+        self.session.pre_sig = None
+        with (
+            mock.patch.object(table_vision, "pre_buttons", return_value=True),
+            mock.patch.object(
+                card_vision,
+                "read_cards",
+                return_value=(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], []),
+            ),
+            mock.patch.object(table_vision, "position", return_value=("BTN", 5, 5)),
+            mock.patch.object(table_vision, "opponents_in_hand", return_value=1),
+            mock.patch.object(tracking, "track_hand", return_value=False),
+            mock.patch.multiple(self.session.hand, start_pending=False),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(actions, "tap") as tap,
+        ):
+            loop.pre_step(self.session, None, mock.Mock(dry_run=False), [])
         tap.assert_not_called()
 
     def test_beatable_board_still_folds(self):
@@ -90,29 +146,48 @@ class TestUnbeatableSplit(unittest.TestCase):
 
 
 class TestVillainAndPfr(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState()
+
     def test_equal_bets_are_ambiguous(self):
         info = {"TL": {"name": "Station", "bet": 30}, "TR": {"name": "Nit", "bet": 30}}
         with mock.patch.object(players, "kind", side_effect=lambda db, name: name):
-            self.assertIsNone(bot.villain_kind([], info, ["TL", "TR"]))
+            self.assertIsNone(
+                tracking.villain_kind(self.session, [], info, ["TL", "TR"])
+            )
 
     def test_unique_raiser_is_the_villain(self):
         info = {"TL": {"name": "Nit", "bet": 30}, "TR": {"name": "Other", "bet": 10}}
         with mock.patch.object(players, "kind", side_effect=lambda db, name: name):
-            self.assertEqual(bot.villain_kind([], info, ["TL", "TR"]), "Nit")
+            self.assertEqual(
+                tracking.villain_kind(self.session, [], info, ["TL", "TR"]), "Nit"
+            )
 
     def observe(self, info, in_hand, dealer="BL"):
         seen = []
         occ = ["TL", "TR", "BR", "ME", "BL"]
-        with mock.patch.object(vision, "occupied", return_value=occ), \
-                mock.patch.object(vision, "dealer_seat", return_value=dealer), \
-                mock.patch.object(players, "observe", side_effect=lambda db, n, vpip, pfr: seen.append((n, vpip, pfr))), \
-                mock.patch.object(players, "save"):
-            bot.observe_opponents(None, vision.SEATS_5, info, in_hand, 10)
+        with (
+            mock.patch.object(table_vision, "occupied", return_value=occ),
+            mock.patch.object(table_vision, "dealer_seat", return_value=dealer),
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.append((n, vpip, pfr)),
+            ),
+            mock.patch.object(storage, "save_players"),
+        ):
+            tracking.observe_opponents(
+                self.session, None, layout.SEATS_5, info, in_hand, 10
+            )
         return seen
 
     def test_caller_of_a_raise_gets_no_pfr(self):
         # Dealer BL -> SB TL (5), BB TR (10). BR raised to 30, nobody matched: BR is the raiser.
-        info = {"TL": {"name": "sb", "bet": 5}, "TR": {"name": "bb", "bet": 10}, "BR": {"name": "r", "bet": 30}}
+        info = {
+            "TL": {"name": "sb", "bet": 5},
+            "TR": {"name": "bb", "bet": 10},
+            "BR": {"name": "r", "bet": 30},
+        }
         self.assertIn(("r", True, True), self.observe(info, ["TL", "TR", "BR"]))
         # Raiser and caller both at 30: can't tell who raised -> nobody gets PFR, both get VPIP.
         info["TL"] = {"name": "sb", "bet": 30}
@@ -127,135 +202,256 @@ class TestVillainAndPfr(unittest.TestCase):
 
 class TestHandFlags(unittest.TestCase):
     def setUp(self):
-        bot.HAND.update(hole=None, aggressor=False, start_pending=False)
+        self.session = SessionState()
 
     def test_new_hand_start_survives_unusable_frames(self):
-        bot.track_hand(["Ah", "Kd"])
-        self.assertTrue(bot.HAND["start_pending"])
-        bot.track_hand(["Ah", "Kd"])            # retry of the same hand
-        self.assertTrue(bot.HAND["start_pending"])
-        with mock.patch.object(bot.stats, "append"):
-            bot.record_hand_start({"ME": {"stack": 500, "bet": 0}}, 10, "BTN")
-        self.assertFalse(bot.HAND["start_pending"])
+        tracking.track_hand(self.session, ["Ah", "Kd"])
+        self.assertTrue(self.session.hand.start_pending)
+        tracking.track_hand(self.session, ["Ah", "Kd"])  # retry of the same hand
+        self.assertTrue(self.session.hand.start_pending)
+        with mock.patch.object(storage, "append_hand"):
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": 500, "bet": 0}}, 10, "BTN"
+            )
+        self.assertFalse(self.session.hand.start_pending)
 
     def turn(self, decision, board=()):
-        info = {"bb": 10, "pot": 75, "call": 20, "items": [], "texts": [],
-                "buttons": [("Fold", 140, 2150), ("Call", 514, 2131), ("20", 519, 2160), ("Raise", 835, 2150)]}
+        info = {
+            "bb": 10,
+            "pot": 75,
+            "call": 20,
+            "items": [],
+            "texts": [],
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Call", 514, 2131),
+                ("20", 519, 2160),
+                ("Raise", 835, 2150),
+            ],
+        }
         args = mock.Mock(dry_run=False, bb=None)
-        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
-                mock.patch.object(vision, "panel_open", return_value=False), \
-                mock.patch.object(vision, "read_cards", return_value=(["Ah", "Qd"], list(board), [])), \
-                mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
-                mock.patch.object(vision, "dealer_seat", return_value=None), \
-                mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
-                mock.patch.object(vision, "png_from"), mock.patch.object(vision, "read_table", return_value=info), \
-                mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
-                mock.patch.object(bot, "observe_opponents"), mock.patch.object(bot, "record_hand_start"), \
-                mock.patch.object(bot.strategy, "decide", return_value=decision), \
-                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap"), mock.patch.object(bot.time, "sleep"):
-            bot.turn_step(args, [])
+        with (
+            mock.patch.object(android, "grab"),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["Ah", "Qd"], list(board), [])
+            ),
+            mock.patch.object(
+                table_vision, "table_layout", return_value=layout.SEATS_5
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value=None),
+            mock.patch.object(table_vision, "position", return_value=("CO", 5, 5)),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(table_vision, "read_table", return_value=info),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, {}, ["TL"], None),
+            ),
+            mock.patch.object(tracking, "observe_opponents"),
+            mock.patch.object(tracking, "record_hand_start"),
+            mock.patch.object(strategy, "decide", return_value=decision),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(actions, "tap"),
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            loop.turn_step(self.session, args, [])
 
     def test_calling_a_3bet_drops_the_aggressor_flag(self):
-        bot.HAND.update(hole=("Ah", "Qd"), aggressor=True)
+        self.session.hand.hole = ("Ah", "Qd")
+        self.session.hand.aggressor = True
         self.turn(("call", "AQo CO", 0))
-        self.assertFalse(bot.HAND["aggressor"])
+        self.assertFalse(self.session.hand.aggressor)
 
 
 class TestNotInHand(unittest.TestCase):
     """Live: our cards were already flying to the muck (green ring still on, buttons faded) and the bot
     pressed Fold again - that tap could land on the next hand's pre-action bar."""
 
+    def setUp(self):
+        self.session = SessionState()
+
     def test_no_hole_cards_no_tap(self):
-        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=False), \
-                mock.patch.object(vision, "our_turn", return_value=True), \
-                mock.patch.object(vision, "read_cards", return_value=([], [], [])), \
-                mock.patch.object(bot, "tap") as tap, mock.patch.object(bot, "do_raise") as do_raise:
-            acted = bot.turn_step(mock.Mock(dry_run=False, bb=None), [])
+        with (
+            mock.patch.object(android, "grab"),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(card_vision, "read_cards", return_value=([], [], [])),
+            mock.patch.object(actions, "tap") as tap,
+            mock.patch.object(actions, "do_raise") as do_raise,
+        ):
+            acted = loop.turn_step(self.session, mock.Mock(dry_run=False, bb=None), [])
         self.assertFalse(acted)
         tap.assert_not_called()
         do_raise.assert_not_called()
 
 
 class TestPanelLeftOpen(unittest.TestCase):
-    def test_confirmed_on_next_frame(self):
+    def setUp(self):
+        self.session = SessionState()
+
+    def test_unowned_panel_is_cancelled_on_next_frame(self):
         taps = []
-        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=True), \
-                mock.patch.object(vision, "our_turn", return_value=True), mock.patch.object(bot, "log"), \
-                mock.patch.object(bot.subprocess, "run", side_effect=lambda cmd, **kw: taps.append(tuple(cmd[-2:]))), \
-                mock.patch.object(bot.time, "sleep"):
-            acted = bot.turn_step(mock.Mock(dry_run=False, bb=None), [])
+        with (
+            mock.patch.object(card_vision, "read_cards", return_value=([], [], [])),
+            mock.patch.object(android, "grab"),
+            mock.patch.object(table_vision, "panel_open", return_value=True),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(
+                android.subprocess,
+                "run",
+                side_effect=lambda cmd, **kw: taps.append(tuple(cmd[-2:])),
+            ),
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            acted = loop.turn_step(self.session, mock.Mock(dry_run=False, bb=None), [])
         self.assertTrue(acted)
-        self.assertEqual(taps, [tuple(map(str, vision.PANEL_CONFIRM))])
+        self.assertEqual(taps, [tuple(map(str, layout.PANEL_CANCEL))])
 
     def test_not_in_dry_run(self):
-        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "panel_open", return_value=True), \
-                mock.patch.object(vision, "our_turn", return_value=False), \
-                mock.patch.object(vision, "read_cards", return_value=([], [], [])), \
-                mock.patch.object(bot, "pre_step"), mock.patch.object(bot.subprocess, "run") as run:
-            bot.turn_step(mock.Mock(dry_run=True, bb=None), [])
+        with (
+            mock.patch.object(android, "grab"),
+            mock.patch.object(table_vision, "panel_open", return_value=True),
+            mock.patch.object(table_vision, "our_turn", return_value=False),
+            mock.patch.object(card_vision, "read_cards", return_value=([], [], [])),
+            mock.patch.object(loop, "pre_step"),
+            mock.patch.object(android.subprocess, "run") as run,
+        ):
+            loop.turn_step(self.session, mock.Mock(dry_run=True, bb=None), [])
         run.assert_not_called()
 
 
 class TestPanelNotOpened(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState()
+
     def test_no_blind_cancel_tap(self):
         taps = []
-        with mock.patch.object(bot, "tap"), mock.patch.object(vision, "png_from"), mock.patch.object(vision, "grab"), \
-                mock.patch.object(vision, "read_panel", return_value={}), \
-                mock.patch.object(vision, "panel_open", return_value=False), \
-                mock.patch.object(bot.subprocess, "run", side_effect=lambda cmd, **kw: taps.append(cmd)), \
-                mock.patch.object(bot.time, "sleep"):
-            result = bot.do_raise(50)
+        with (
+            mock.patch.object(actions, "tap", return_value=mock.Mock(returncode=0)),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(android, "grab"),
+            mock.patch.object(table_vision, "read_panel", return_value={}),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(
+                android.subprocess,
+                "run",
+                side_effect=lambda cmd, **kw: taps.append(cmd),
+            ),
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            result = actions.do_raise(
+                self.session, 50, expected_cards=(("As", "Ad"), ())
+            )
         self.assertEqual((result, taps), ("panel not opened; cancelled", []))
 
 
 class TestButtonsText(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState()
+
     def test_call_is_not_all_in(self):
         pre = {"buttons": [("Check/Fold", 132, 2132), ("Call 20", 509, 2140)]}
-        self.assertEqual(vision.button_state(pre), "pre")  # the "all" inside "Call" must not make it active
-        self.assertEqual(vision.button_state({"buttons": [("Fold", 140, 2150), ("All-in", 835, 2150)]}), "active")
+        self.assertEqual(
+            table_vision.button_state(pre), "pre"
+        )  # the "all" inside "Call" must not make it active
+        self.assertEqual(
+            table_vision.button_state(
+                {"buttons": [("Fold", 140, 2150), ("All-in", 835, 2150)]}
+            ),
+            "active",
+        )
 
     def test_fold_call_only_panel_is_active(self):
         # Facing an all-in there is no Raise button: Fold + Call must still be our decision.
-        panel = {"buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("100", 519, 2160)]}
-        self.assertEqual(vision.button_state(panel), "active")
+        panel = {
+            "buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("100", 519, 2160)]
+        }
+        self.assertEqual(table_vision.button_state(panel), "active")
 
     def test_real_pre_action_panel(self):
         # OCR of a real pre-action bar: "Check/Fold" is read as two lines on the left.
-        pre = {"buttons": [("/x", 115, 2037), ("Check", 132, 2132), ("Fold", 146, 2159), ("Call", 509, 2132),
-                           ("10", 516, 2159), ("Call Any", 835, 2152)]}
-        self.assertEqual(vision.button_state(pre), "pre")
-        self.assertEqual(vision.button_state({"buttons": [("Check", 132, 2132), ("Fold", 146, 2159)]}), "pre")
+        pre = {
+            "buttons": [
+                ("/x", 115, 2037),
+                ("Check", 132, 2132),
+                ("Fold", 146, 2159),
+                ("Call", 509, 2132),
+                ("10", 516, 2159),
+                ("Call Any", 835, 2152),
+            ]
+        }
+        self.assertEqual(table_vision.button_state(pre), "pre")
+        self.assertEqual(
+            table_vision.button_state(
+                {"buttons": [("Check", 132, 2132), ("Fold", 146, 2159)]}
+            ),
+            "pre",
+        )
 
     def test_aa_calls_an_all_in_with_fold_call_panel(self):
-        info = {"bb": 10, "pot": 1015, "call": 1000, "items": [], "texts": [],
-                "buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("1K", 519, 2160)]}
-        with mock.patch.object(vision, "grab"), mock.patch.object(vision, "our_turn", return_value=True), \
-                mock.patch.object(vision, "panel_open", return_value=False), \
-                mock.patch.object(vision, "read_cards", return_value=(["As", "Ad"], [], [])), \
-                mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
-                mock.patch.object(vision, "dealer_seat", return_value=None), \
-                mock.patch.object(vision, "position", return_value=("CO", 5, 5)), \
-                mock.patch.object(vision, "png_from"), mock.patch.object(vision, "read_table", return_value=info), \
-                mock.patch.object(bot, "table_context", return_value=(vision.SEATS_5, {}, ["TL"], None)), \
-                mock.patch.object(bot, "observe_opponents"), mock.patch.object(bot, "record_hand_start"), \
-                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap, \
-                mock.patch.object(bot, "do_raise") as do_raise, mock.patch.object(bot.time, "sleep"):
-            acted = bot.turn_step(mock.Mock(dry_run=False, bb=None), [])
+        info = {
+            "bb": 10,
+            "pot": 1015,
+            "call": 1000,
+            "items": [],
+            "texts": [],
+            "buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("1K", 519, 2160)],
+        }
+        with (
+            mock.patch.object(android, "grab"),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
+            mock.patch.object(
+                table_vision, "table_layout", return_value=layout.SEATS_5
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value=None),
+            mock.patch.object(table_vision, "position", return_value=("CO", 5, 5)),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(table_vision, "read_table", return_value=info),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, {}, ["TL"], None),
+            ),
+            mock.patch.object(tracking, "observe_opponents"),
+            mock.patch.object(tracking, "record_hand_start"),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(actions, "tap") as tap,
+            mock.patch.object(actions, "do_raise") as do_raise,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            acted = loop.turn_step(self.session, mock.Mock(dry_run=False, bb=None), [])
         self.assertTrue(acted)
         # AA wants to re-raise, but there is no Raise button: it calls straight away - never a timeout.
         do_raise.assert_not_called()
-        self.assertEqual([c.args[0] for c in tap.call_args_list], ["mid"])
+        self.assertEqual([c.args[1] for c in tap.call_args_list], ["mid"])
 
     def test_call_amount_read_together(self):
-        with mock.patch.object(vision, "ocr", return_value=[{"t": "Call 20", "x": 500, "y": 2140, "w": 90, "h": 30}]):
-            self.assertEqual(vision.read_table("x")["call"], 20)
+        with mock.patch.object(
+            android,
+            "ocr",
+            return_value=[{"t": "Call 20", "x": 500, "y": 2140, "w": 90, "h": 30}],
+        ):
+            self.assertEqual(table_vision.read_table("x")["call"], 20)
 
 
 class TestLabelValidation(unittest.TestCase):
     def run_set(self, labels):
-        with mock.patch.object(label, "load_unknown", return_value=[{"grid": [], "aspect": 1}] * 3), \
-                mock.patch.object(label.json, "dump") as dump, mock.patch.object(label.os, "remove"), \
-                mock.patch("builtins.open", mock.mock_open()), mock.patch("builtins.print"):
+        with (
+            mock.patch.object(
+                label, "load_unknown", return_value=[{"grid": [], "aspect": 1}] * 3
+            ),
+            mock.patch.object(storage, "atomic_json_dump") as dump,
+            mock.patch.object(label.os, "remove"),
+            mock.patch.object(card_vision, "load_templates", return_value=[]),
+            mock.patch("builtins.print"),
+        ):
             label.set_labels(labels)
         return dump
 
@@ -266,53 +462,86 @@ class TestLabelValidation(unittest.TestCase):
 
     def test_good_labels(self):
         dump = self.run_set("A,10,-")
-        self.assertEqual([t["rank"] for t in dump.call_args.args[0][-2:]], ["A", "T"])
+        self.assertEqual([t["rank"] for t in dump.call_args.args[1][-2:]], ["A", "T"])
 
 
 class TestPreStepBoardDealing(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState()
+
     def test_partial_flop_is_ignored(self):
-        bot.PRE_DONE["sig"] = None
-        with mock.patch.object(vision, "pre_buttons", return_value=True), \
-                mock.patch.object(vision, "read_cards", return_value=(["7s", "2d"], ["Kc"], [])), \
-                mock.patch.object(bot, "tap") as tap:
-            bot.pre_step(None, mock.Mock(dry_run=False), [])
+        self.session.pre_sig = None
+        with (
+            mock.patch.object(table_vision, "pre_buttons", return_value=True),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["7s", "2d"], ["Kc"], [])
+            ),
+            mock.patch.object(actions, "tap") as tap,
+        ):
+            loop.pre_step(self.session, None, mock.Mock(dry_run=False), [])
         tap.assert_not_called()
-        self.assertIsNone(bot.PRE_DONE["sig"])
+        self.assertIsNone(self.session.pre_sig)
 
 
 class TestPreActionButtonSafety(unittest.TestCase):
     """Live 23:21 hand: Jd2c on 5d2s6h; use the separate Check, never the Check/Fold toggle."""
 
     # OCR recorded from debug/check-fold-reported.png, including the separate middle Check.
-    PRE_CHECK_BUTTONS = [("/x", 118, 2037), ("Check", 132, 2132), ("Fold", 146, 2159),
-                         ("Check", 492, 2152), ("Call Any", 835, 2152)]
+    PRE_CHECK_BUTTONS = [
+        ("/x", 118, 2037),
+        ("Check", 132, 2132),
+        ("Fold", 146, 2159),
+        ("Check", 492, 2152),
+        ("Call Any", 835, 2152),
+    ]
+
+    def setUp(self):
+        self.session = SessionState()
 
     def run_pre(self, buttons, repeat=False, dry_run=False):
         frame, fresh = object(), object()
         hole, board = ["Jd", "2c"], ["5d", "2s", "6h"]
-        with mock.patch.dict(bot.PRE_DONE, {"sig": None}), \
-                mock.patch.dict(bot.HAND, {"hole": tuple(hole), "aggressor": False, "start_pending": False,
-                                           "between_hands": False, "empty_frames": 0}), \
-                mock.patch.object(vision, "pre_buttons", return_value=True), \
-                mock.patch.object(vision, "our_turn", return_value=False), \
-                mock.patch.object(vision, "read_cards", return_value=(hole, board, [])), \
-                mock.patch.object(vision, "position", return_value=("BTN", 2, 5)), \
-                mock.patch.object(vision, "opponents_in_hand", return_value=1), \
-                mock.patch.object(vision, "grab", return_value=fresh), \
-                mock.patch.object(vision, "png_from", return_value="fresh.png"), \
-                mock.patch.object(vision, "read_table", return_value={"buttons": buttons}), \
-                mock.patch.object(bot, "log"), mock.patch.object(bot, "tap") as tap:
-            bot.pre_step(frame, mock.Mock(dry_run=dry_run), [])
+        with (
+            mock.patch.object(self.session, "pre_sig", None),
+            mock.patch.multiple(
+                self.session.hand,
+                hole=tuple(hole),
+                aggressor=False,
+                start_pending=False,
+                between_hands=False,
+                empty_frames=0,
+            ),
+            mock.patch.object(table_vision, "pre_buttons", return_value=True),
+            mock.patch.object(table_vision, "our_turn", return_value=False),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(hole, board, [])
+            ),
+            mock.patch.object(table_vision, "position", return_value=("BTN", 2, 5)),
+            mock.patch.object(table_vision, "opponents_in_hand", return_value=1),
+            mock.patch.object(android, "grab", return_value=fresh),
+            mock.patch.object(screen_image, "png_from", return_value="fresh.png"),
+            mock.patch.object(
+                table_vision, "read_table", return_value={"buttons": buttons}
+            ),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(actions, "tap") as tap,
+        ):
+            loop.pre_step(self.session, frame, mock.Mock(dry_run=dry_run), [])
             if repeat:
-                bot.pre_step(frame, mock.Mock(dry_run=dry_run), [])
-            return [c.args[0] for c in tap.call_args_list], bot.PRE_DONE["sig"]
+                loop.pre_step(self.session, frame, mock.Mock(dry_run=dry_run), [])
+            return [c.args[1] for c in tap.call_args_list], self.session.pre_sig
 
     def test_free_check_is_not_pressed_as_pre_fold_when_timer_is_missed(self):
         buttons = [("Fold", 140, 2150), ("Check", 509, 2132), ("Raise", 835, 2150)]
         self.assertEqual(self.run_pre(buttons), ([], None))
 
     def test_active_call_bar_is_not_pressed_as_pre_fold(self):
-        buttons = [("Fold", 140, 2150), ("Call", 514, 2131), ("50", 519, 2160), ("Raise", 835, 2150)]
+        buttons = [
+            ("Fold", 140, 2150),
+            ("Call", 514, 2131),
+            ("50", 519, 2160),
+            ("Raise", 835, 2150),
+        ]
         self.assertEqual(self.run_pre(buttons), ([], None))
 
     def test_unread_bar_is_not_pressed(self):
@@ -324,8 +553,13 @@ class TestPreActionButtonSafety(unittest.TestCase):
         self.assertEqual(sig, (("Jd", "2c"), ("5d", "2s", "6h")))
 
     def test_pre_action_call_bar_waits_for_our_turn(self):
-        buttons = [("Check", 132, 2132), ("Fold", 146, 2159), ("Call", 509, 2132),
-                   ("50", 516, 2159), ("Call Any", 835, 2152)]
+        buttons = [
+            ("Check", 132, 2132),
+            ("Fold", 146, 2159),
+            ("Call", 509, 2132),
+            ("50", 516, 2159),
+            ("Call Any", 835, 2152),
+        ]
         self.assertEqual(self.run_pre(buttons), ([], None))
 
     def test_unread_middle_does_not_select_check_fold(self):
@@ -339,36 +573,55 @@ class TestPreActionButtonSafety(unittest.TestCase):
 class TestHiddenStackDigits(unittest.TestCase):
     """Live table: OCR read '.87K' (digit under the action badge) and '.8K' (avatar glow) as 87K / 8K."""
 
+    def setUp(self):
+        self.session = SessionState()
+
     def test_leading_dot_is_unknown(self):
-        self.assertIsNone(vision.parse_amount(".87K"))
-        self.assertIsNone(vision.parse_amount(".8K"))
-        self.assertEqual(vision.parse_amount("5.78K"), 5780)
+        self.assertIsNone(table_vision.parse_amount(".87K"))
+        self.assertIsNone(table_vision.parse_amount(".8K"))
+        self.assertEqual(table_vision.parse_amount("5.78K"), 5780)
 
     def test_stack_under_badge_is_dropped(self):
         items = [{"t": "5.78K", "x": 961, "y": 238, "w": 95, "h": 30}]
-        with mock.patch.object(vision, "badge", side_effect=lambda s, cx, cy: cx == 845 and cy == 290):
-            self.assertIsNone(vision.read_seats(items, vision.SEATS_5, s=object())["TR"]["stack"])
-        self.assertEqual(vision.read_seats(items, vision.SEATS_5)["TR"]["stack"], 5780)
+        with mock.patch.object(
+            table_vision, "badge", side_effect=lambda s, cx, cy: cx == 845 and cy == 290
+        ):
+            self.assertIsNone(
+                table_vision.read_seats(items, layout.SEATS_5, s=object())["TR"][
+                    "stack"
+                ]
+            )
+        self.assertEqual(
+            table_vision.read_seats(items, layout.SEATS_5)["TR"]["stack"], 5780
+        )
 
     def test_cached_clean_stack_is_used(self):
-        bot.HAND["stacks"] = {}
+        self.session.hand.stacks = {}
         clean = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": 400, "bet": 100}}
         hidden = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": None, "bet": 100}}
-        with mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
-                mock.patch.object(vision, "in_hand_seats", return_value=["TL"]):
-            with mock.patch.object(vision, "read_seats", return_value=clean):
-                bot.table_context(None, [])
-            with mock.patch.object(vision, "read_seats", return_value=hidden):
-                _, info, _, eff = bot.table_context(None, [])
+        with (
+            mock.patch.object(
+                table_vision, "table_layout", return_value=layout.SEATS_5
+            ),
+            mock.patch.object(table_vision, "in_hand_seats", return_value=["TL"]),
+        ):
+            with mock.patch.object(table_vision, "read_seats", return_value=clean):
+                tracking.table_context(self.session, None, [])
+            with mock.patch.object(table_vision, "read_seats", return_value=hidden):
+                _, info, _, eff = tracking.table_context(self.session, None, [])
         self.assertEqual((info["TL"]["stack"], eff), (500, 500))
 
     def test_no_clean_reading_means_unknown(self):
-        bot.HAND["stacks"] = {}
+        self.session.hand.stacks = {}
         hidden = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": None, "bet": 100}}
-        with mock.patch.object(vision, "table_layout", return_value=vision.SEATS_5), \
-                mock.patch.object(vision, "in_hand_seats", return_value=["TL"]), \
-                mock.patch.object(vision, "read_seats", return_value=hidden):
-            self.assertIsNone(bot.table_context(None, [])[3])
+        with (
+            mock.patch.object(
+                table_vision, "table_layout", return_value=layout.SEATS_5
+            ),
+            mock.patch.object(table_vision, "in_hand_seats", return_value=["TL"]),
+            mock.patch.object(table_vision, "read_seats", return_value=hidden),
+        ):
+            self.assertIsNone(tracking.table_context(self.session, None, [])[3])
 
 
 if __name__ == "__main__":

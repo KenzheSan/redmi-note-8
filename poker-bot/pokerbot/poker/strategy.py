@@ -1,51 +1,44 @@
 """Decision rules. Cards are strings like 'Ah', 'Td'. Returns one of: fold, check, call, raise, allin."""
-from itertools import combinations
+
 import math
+from itertools import combinations
+from typing import Sequence
 
-RANKS = "23456789TJQKA"
-RV = {r: i + 2 for i, r in enumerate(RANKS)}
-
-
-def hand_code(c1, c2):
-    """('Ah','Kd') -> 'AKo', ('7s','7h') -> '77'."""
-    a, b = sorted([c1, c2], key=lambda c: RV[c[0]], reverse=True)
-    if a[0] == b[0]:
-        return a[0] * 2
-    return a[0] + b[0] + ("s" if a[1] == b[1] else "o")
+from pokerbot.poker import hand_codes, ranges
 
 
-def expand(spec):
-    """'AA-77, A8s+, KTs+, ATo+, KQo' -> set of hand codes."""
-    out = set()
-    for part in [p.strip() for p in spec.split(",") if p.strip()]:
-        if "-" in part and part[0] == part[1]:  # pair range AA-77
-            hi, lo = RV[part[0]], RV[part[3]]
-            out |= {RANKS[v - 2] * 2 for v in range(lo, hi + 1)}
-        elif part.endswith("+"):
-            base = part[:-1]
-            if base[0] == base[1]:  # 22+
-                out |= {RANKS[v - 2] * 2 for v in range(RV[base[0]], 15)}
-            else:  # A8s+ : raise kicker up to just below first card
-                hi, lo, kind = base[0], RV[base[1]], base[2]
-                out |= {hi + RANKS[v - 2] + kind for v in range(lo, RV[hi])}
-        else:
-            out.add(part)
-    return out
+def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
+    """Partial dealing frames and duplicate cards never represent a decision state."""
+    if len(hole) != 2 or len(board) not in (0, 3, 4, 5):
+        return False
+    cards = list(hole) + list(board)
+    return all(isinstance(c, str) and c in DECK for c in cards) and len(
+        set(cards)
+    ) == len(cards)
+
+
+def valid_amount(value: object, positive: bool = False) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value >= (1 if positive else 0)
+    )
 
 
 # Ranges agreed with the user.
-OPEN_RAISE = expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
-LIMP_CALL = expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
-VS_BIG_RAISE = expand("QQ+, AKs, AKo")
+OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
+LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
+VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
 
 
 def open_range(pos, size):
     """Opening range for a position; falls back to the user's chart when position is unknown."""
-    import ranges
     if pos is None:
         return OPEN_RAISE
     table = ranges.OPEN_9MAX if size == 9 else ranges.OPEN_6MAX
-    key = {"EP": "EP" if size == 9 else "UTG", "UTG": "UTG" if size != 9 else "EP"}.get(pos, pos)
+    key = {"EP": "EP" if size == 9 else "UTG", "UTG": "UTG" if size != 9 else "EP"}.get(
+        pos, pos
+    )
     if key == "BB":
         return OPEN_RAISE
     return table.get(key, OPEN_RAISE)
@@ -56,15 +49,16 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
 
     ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | None}.
     """
-    import ranges
     ctx = ctx or {}
-    code = hand_code(*hole)
+    code = hand_codes.hand_code(*hole)
     opens = open_range(pos, size)
     limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
     iso_to = ranges.iso_size(bb, limpers)
     tag = f"{code} {pos or '?'}"
     eff = ctx.get("eff")
-    facing = ctx.get("street_call", call)  # a stack-capped payment must not turn a raise into an unopened pot
+    facing = ctx.get(
+        "street_call", call
+    )  # a stack-capped payment must not turn a raise into an unopened pot
     unraised = facing == 0 or (facing <= bb and pos != "BB")
 
     # Short stack: push/fold. All-in with the push range, re-shove a raise only with premiums.
@@ -75,7 +69,11 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
             if code in push:
                 return "allin", tag + " push", eff
             return ("check", tag, 0) if facing == 0 else ("fold", tag, 0)
-        return ("allin", tag + " reshove", eff) if code in ranges.SHORT_CALL else ("fold", tag, 0)
+        return (
+            ("allin", tag + " reshove", eff)
+            if code in ranges.SHORT_CALL
+            else ("fold", tag, 0)
+        )
 
     if facing == 0:  # big blind, nobody raised
         return ("raise", tag, iso_to) if code in OPEN_RAISE else ("check", tag, 0)
@@ -96,14 +94,19 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         return "fold", tag, 0
     if pos == "BB" and code in ranges.BB_DEFEND:
         return "call", tag, 0
-    return ("call", tag, 0) if code in OPEN_RAISE or (code in LIMP_CALL and facing <= 3 * bb) else ("fold", tag, 0)
+    return (
+        ("call", tag, 0)
+        if code in OPEN_RAISE or (code in LIMP_CALL and facing <= 3 * bb)
+        else ("fold", tag, 0)
+    )
 
 
 # ---------- postflop ----------
 
+
 def rank5(cards):
     """Category of best 5-card hand: 8 straight flush ... 0 high card, plus tiebreak list."""
-    vals = sorted((RV[c[0]] for c in cards), reverse=True)
+    vals = sorted((hand_codes.RV[c[0]] for c in cards), reverse=True)
     suits = [c[1] for c in cards]
     flush = len(set(suits)) == 1
     uniq = sorted(set(vals), reverse=True)
@@ -135,7 +138,9 @@ def rank5(cards):
 
 
 def best(cards):
-    return max(rank5(list(c)) for c in combinations(cards, 5)) if len(cards) >= 5 else None
+    return (
+        max(rank5(list(c)) for c in combinations(cards, 5)) if len(cards) >= 5 else None
+    )
 
 
 def board_category(board):
@@ -165,7 +170,7 @@ def one_card_hand(hole, board, cat):
         return False
     if cat == 5:
         suit = max("hdcs", key=lambda s: sum(c[1] == s for c in hole + board))
-        if max((RV[h[0]] for h in hole if h[1] == suit), default=0) >= 13:
+        if max((hand_codes.RV[h[0]] for h in hole if h[1] == suit), default=0) >= 13:
             return False
     return True
 
@@ -175,13 +180,18 @@ def classify(hole, board):
     allc = hole + board
     cat = best(allc)[0] if len(allc) >= 5 else 0
     bcat = board_category(board)
-    hv = [RV[c[0]] for c in hole]
-    bv = sorted((RV[c[0]] for c in board), reverse=True)
+    hv = [hand_codes.RV[c[0]] for c in hole]
+    bv = sorted((hand_codes.RV[c[0]] for c in board), reverse=True)
 
     # Two pair counts only when both pairs come from our cards; trips+ must beat the board. On a full board a
     # straight/flush/full house of the same category still counts if ours is higher (T-J on 5-6-7-8-9), but
     # a better kicker to trips/quads on board does not.
-    outranks = cat > bcat or (len(board) >= 5 and cat == bcat and cat in (4, 5, 6, 8) and best(allc) > best(board))
+    outranks = cat > bcat or (
+        len(board) >= 5
+        and cat == bcat
+        and cat in (4, 5, 6, 8)
+        and best(allc) > best(board)
+    )
     if (cat == 2 and bcat == 0) or (cat >= 3 and outranks):
         if cat in (4, 5) and one_card_hand(hole, board, cat):
             return "pair_top"  # straight/flush on a 4-card board with one of our cards: medium strength
@@ -196,7 +206,7 @@ def classify(hole, board):
     return "weak"
 
 
-DECK = [r + su for r in RANKS for su in "hdcs"]
+DECK = [r + su for r in hand_codes.RANKS for su in "hdcs"]
 
 
 def outs(hole, board):
@@ -231,7 +241,7 @@ def unbeatable(hole, board):
     seen = set(hole + board)
     rest = [c for c in DECK if c not in seen]
     for i, a in enumerate(rest):
-        for b in rest[i + 1:]:
+        for b in rest[i + 1 :]:
             if best(board + [a, b]) > ours:
                 return False
     return True
@@ -243,7 +253,9 @@ def suits_on(board):
 
 def straighty(board, need):
     """True if `need` board cards fit inside some five-rank window (straight-ish board)."""
-    vals = {RV[c[0]] for c in board} | ({1} if any(c[0] == "A" for c in board) else set())
+    vals = {hand_codes.RV[c[0]] for c in board} | (
+        {1} if any(c[0] == "A" for c in board) else set()
+    )
     return any(len(vals & set(range(lo, lo + 5))) >= need for lo in range(1, 11))
 
 
@@ -255,7 +267,7 @@ def texture(board):
         return "dry"  # paired boards hit few hands
     if straighty(board, 3):
         return "wet"
-    vals = sorted({RV[c[0]] for c in board})
+    vals = sorted({hand_codes.RV[c[0]] for c in board})
     connected = any(b - a <= 2 for a, b in zip(vals, vals[1:]))
     return "wet" if suits_on(board) == 2 and connected else "dry"
 
@@ -272,7 +284,6 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
 
     ctx (optional): {"eff": effective stack behind in chips, "villain": "station" | "nit" | None}.
     """
-    import ranges
     ctx = ctx or {}
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
     kind = classify(hole, board)
@@ -281,7 +292,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     n_outs = outs(hole, board)
     if kind == "pair_top" and scary(board):
         kind = "pair_scary"
-    why = f"{kind} {street} {tex} vs{opponents}" + (f" outs{n_outs}" if n_outs else "") + (f" {villain}" if villain else "")
+    why = (
+        f"{kind} {street} {tex} vs{opponents}"
+        + (f" outs{n_outs}" if n_outs else "")
+        + (f" {villain}" if villain else "")
+    )
     value_frac = 0.75 if villain == "station" else 0.5
 
     def bet(reason, size):
@@ -291,13 +306,13 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "raise", reason, size
 
     if call == 0:
-        if kind == "strong":                                     # value: 3/4 pot every street
+        if kind == "strong":  # value: 3/4 pot every street
             return bet(why + " value", int(pot * 0.75))
         if kind == "pair_top" and opponents <= 2 and street != "river":
             return bet(why + " value", int(pot * value_frac))
         if kind == "pair_top" and opponents == 1:
             return bet(why + " thin value", int(pot * value_frac))
-        if aggressor and street == "flop" and opponents == 1:   # c-bet heads-up
+        if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
             has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
             if tex == "dry" and villain != "station":
                 return "raise", why + " c-bet", int(pot / 3)
@@ -309,7 +324,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     # while the price of a call is our share of the final pot.
     before = max(pot - call, 0)
     price = call / (pot + call) if pot + call else 1.0
-    committed = eff is not None and eff <= before                # stack-to-pot <= 1: we're in anyway
+    committed = eff is not None and eff <= before  # stack-to-pot <= 1: we're in anyway
     # One pair / draws: at most 1/3 of the stack and never more than ONE_PAIR_MAX_BB (deep stacks). If the
     # stack didn't read, only the absolute cap applies - be careful rather than unlimited.
     limit_chips = ranges.ONE_PAIR_MAX_BB * bb if bb else float("inf")
@@ -329,7 +344,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "fold", why + (" vs nit" if villain == "nit" else " too big"), 0
     if kind == "pair_scary" and call <= before / 2 and affordable:
         return "call", why, 0
-    if n_outs and price <= n_outs * 2 / 100 and affordable:   # rule of 2: one card at a time
+    if (
+        n_outs and price <= n_outs * 2 / 100 and affordable
+    ):  # rule of 2: one card at a time
         return "call", why + f" price{int(price * 100)}%", 0
     return "fold", why, 0
 
@@ -340,37 +357,72 @@ def would_bet_first(hole, board, aggressor, opponents, ctx=None):
     return action in ("raise", "allin")
 
 
-def decide(hole, board, call, pot, bb, pos=None, size=5, aggressor=False, opponents=1, ctx=None):
+def decide(
+    hole, board, call, pot, bb, pos=None, size=5, aggressor=False, opponents=1, ctx=None
+):
     """Returns (action, why, raise_to)."""
+    if not valid_cards(hole, board) or not all(
+        (valid_amount(call), valid_amount(pot), valid_amount(bb, positive=True))
+    ):
+        return (
+            ("check" if valid_amount(call) and call == 0 else "fold"),
+            "invalid_observation",
+            0,
+        )
     ctx = dict(ctx or {})
     money = ctx.get("pots")
     if money and money.get("required"):
         if not money.get("known"):
-            return ("check" if call == 0 else "fold"), "side_pot_unknown: " + ",".join(money.get("reasons", [])), 0
+            return (
+                ("check" if call == 0 else "fold"),
+                "side_pot_unknown: " + ",".join(money.get("reasons", [])),
+                0,
+            )
         ctx["street_call"] = money.get("street_call", call)
         call, pot = money["call_cost"], money["eligible_pot_before_call"]
     equity = ctx.get("equity")
-    if len(board) in (3, 4, 5) and equity and equity.get("required") and (call > 0 or not equity.get("known")):
+    if (
+        len(board) in (3, 4, 5)
+        and equity
+        and equity.get("required")
+        and (call > 0 or not equity.get("known"))
+    ):
         ev, error = equity.get("call_ev"), equity.get("stderr_return")
-        expected_cost = money.get("call_cost", call) if money and money.get("known") else call
-        valid = (equity.get("known") and all(isinstance(x, (int, float)) and not isinstance(x, bool)
-                                             and math.isfinite(x) for x in (ev, error))
-                 and error >= 0 and equity.get("call_cost") == expected_cost
-                 and equity.get("hole", hole) == hole and equity.get("board", board) == board)
+        expected_cost = (
+            money.get("call_cost", call) if money and money.get("known") else call
+        )
+        valid = (
+            equity.get("known")
+            and all(
+                isinstance(x, (int, float))
+                and not isinstance(x, bool)
+                and math.isfinite(x)
+                for x in (ev, error)
+            )
+            and error >= 0
+            and equity.get("call_cost") == expected_cost
+            and equity.get("hole", hole) == hole
+            and equity.get("board", board) == board
+        )
         if not valid:
-            return ("check" if call == 0 else "fold"), "equity_unknown: " + ",".join(equity.get("reasons", [])), 0
+            return (
+                ("check" if call == 0 else "fold"),
+                "equity_unknown: " + ",".join(equity.get("reasons", [])),
+                0,
+            )
         if call > 0:
             action = "call" if ev > 2 * error else "fold"
             return action, f"equity EV={ev:.1f} margin={2 * error:.1f}", 0
     if len(board) == 0:
         return preflop(hole, call, bb, pos, size, pot or 0, ctx)
-    return postflop(hole, board, call, pot or 0, aggressor, opponents, dict(ctx or {}, bb=bb))
+    return postflop(
+        hole, board, call, pot or 0, aggressor, opponents, dict(ctx or {}, bb=bb)
+    )
 
 
 def playable_preflop(hole, pos, size, eff=None, bb=None):
     """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
-    import ranges
-    code = hand_code(*hole)
+    code = hand_codes.hand_code(*hole)
     keep = open_range(pos, size) | LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE
     # Short-stack push/re-shove hands stay playable unless we know the stack is deep.
     if not (eff and bb and eff > ranges.SHORT_BB * bb):

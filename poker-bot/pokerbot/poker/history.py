@@ -1,0 +1,358 @@
+"""Derive passive hand history from observations without file or screen access."""
+
+import json
+from copy import deepcopy
+from difflib import SequenceMatcher
+
+from pokerbot.poker import pots
+
+STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
+
+
+def _amount(value):
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else None
+    )
+
+
+def _name(value):
+    return "".join(c for c in (value or "").lower() if c.isalnum())
+
+
+def _same_name(before, after):
+    # Prefixes/suffixes occur with clipped names and badge text; tolerate small OCR edits only.
+    return (
+        before.startswith(after)
+        or after.startswith(before)
+        or before.endswith(after)
+        or after.endswith(before)
+        or SequenceMatcher(None, before, after).ratio() >= 0.65
+    )
+
+
+class HandHistory:
+    """Derive only supported events from consecutive snapshots of one hand."""
+
+    def __init__(self, hand_id, hole, dry_run=False):
+        self.hand_id, self.hole, self.dry_run = hand_id, list(hole), dry_run
+        self.events, self.previous, self.bets = [], None, {}
+        self.street, self.frame, self.partial = None, 0, True
+        self.folded, self.uncertain = set(), set()
+        self.names = {}
+        self.pot_ledger = pots.PotLedger()
+        self.equity_cache = None
+        self.fingerprint, self.invalid = None, None
+
+    def record(self, kind, time, **fields):
+        if kind == "gap":
+            self.partial = True
+        event = {
+            "schema": 1,
+            "session_id": self.hand_id.split(":", 1)[0],
+            "hand_id": self.hand_id,
+            "seq": len(self.events) + 1,
+            "frame": self.frame,
+            "time": time,
+            "street": self.street,
+            "dry_run": self.dry_run,
+            "type": kind,
+            **fields,
+        }
+        self.events.append(event)
+        return event
+
+    def _gap(self, time, reason, **fields):
+        self.partial = True
+        return self.record("gap", time, reason=reason, certainty="unknown", **fields)
+
+    def observe(self, snapshot):
+        start = len(self.events)
+        s = deepcopy(snapshot)
+        returns_before = len(self.pot_ledger.returns)
+        previous_all_in = self.pot_ledger.all_in
+        previous_states = dict(self.pot_ledger.all_in_status.states)
+        self.pot_ledger.observe(s)
+        refunds = self.pot_ledger.returns[returns_before:]
+        now, board = s["time"], s.get("board", [])
+        valid = len(board) in STREETS and all(
+            len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs" for c in board
+        )
+        if not valid or len(set(board)) != len(board):
+            signature = tuple(board)
+            if signature != self.invalid:
+                self._gap(now, "unread_board", board=board)
+                self.invalid = signature
+            return self.events[start:]
+        self.invalid = None
+        if self.previous is not None:
+            old_board = self.previous["board"]
+            if len(board) < len(old_board) or board[: len(old_board)] != old_board:
+                return []  # card-collection animation or a bad read; a new hand needs a new hand id
+        signature = json.dumps(
+            {k: v for k, v in s.items() if k != "time"}, sort_keys=True
+        )
+        if signature == self.fingerprint:
+            return []
+        self.fingerprint = signature
+        self.frame += 1
+        street = STREETS[len(board)]
+        seats = s.setdefault("seats", {})
+        for rec in seats.values():
+            rec["bet"], rec["stack"] = (
+                _amount(rec.get("bet")),
+                _amount(rec.get("stack")),
+            )
+        first = self.previous is None
+        new_street = street != self.street
+        replaced = self._identities(s) if not first else set()
+        self.street = street
+        if first:
+            self.partial = (
+                bool(board)
+                or not s.get("at_start", False)
+                or any(e["type"] == "gap" for e in self.events)
+            )
+            self.record(
+                "hand_start",
+                now,
+                hole=self.hole,
+                bb=s.get("bb"),
+                dealer=s.get("dealer"),
+                table_size=s.get("table_size"),
+                players=seats,
+                partial=self.partial,
+            )
+            self.names = {
+                n: rec.get("name") for n, rec in seats.items() if rec.get("name")
+            }
+        if new_street:
+            if not first:
+                price = max((v for v in self.bets.values() if v is not None), default=0)
+                closing_all_in = previous_all_in & self.pot_ledger.all_in
+                missing = [
+                    n
+                    for n, rec in self.previous["seats"].items()
+                    if rec.get("cards") is True
+                    and n not in self.folded | self.pot_ledger.folded
+                    and n not in closing_all_in
+                    and (self.bets.get(n) is None or self.bets[n] < price)
+                ]
+                if missing:
+                    self._gap(now, "street_end_unobserved", seats=missing)
+            self.record("street", now, board=board)
+            if not first and len(board) - len(self.previous["board"]) > (
+                3 if len(board) == 3 else 1
+            ):
+                self._gap(now, "skipped_street")
+            self.bets = {n: rec["bet"] for n, rec in seats.items()}
+            self.uncertain = {n for n, bet in self.bets.items() if bet is None}
+            # An already visible action belongs to an unobserved part of the new street.
+            for n, rec in seats.items():
+                if rec.get("badge") == "fold" and rec.get("cards") is False:
+                    self.folded.add(n)
+            if not first and any((rec["bet"] or 0) > 0 for rec in seats.values()):
+                self._gap(now, "street_started_before_capture")
+        else:
+            self._changes(s, replaced | {r["seat"] for r in refunds})
+        for refund in refunds:
+            self.record(
+                "uncalled_return",
+                now,
+                **refund,
+                certainty="inferred",
+                source="balanced_chip_movements",
+            )
+        states = self.pot_ledger.all_in_status.states
+        changed_states = {
+            n: state for n, state in states.items() if previous_states.get(n) != state
+        }
+        if changed_states:
+            self.record(
+                "all_in_status",
+                now,
+                states=changed_states,
+                reasons={
+                    n: self.pot_ledger.all_in_status.reasons[n] for n in changed_states
+                },
+                confirmed=sorted(self.pot_ledger.all_in),
+            )
+        self.record(
+            "snapshot",
+            now,
+            board=board,
+            pot=s.get("pot"),
+            pot_step=s.get("pot_step", 1),
+            bb=s.get("bb"),
+            at_start=s.get("at_start", False),
+            dealer=s.get("dealer"),
+            actor=s.get("actor"),
+            table_size=s.get("table_size"),
+            seats=seats,
+            all_in=sorted(self.pot_ledger.all_in),
+            all_in_states=dict(states),
+        )
+        self.previous = s
+        return self.events[start:]
+
+    def _identities(self, s):
+        """Retain the last readable name even when an action badge temporarily hides it."""
+        now, seats, old = s["time"], s["seats"], self.previous["seats"]
+        replaced = set()
+        for n, rec in seats.items():
+            before, after = _name(self.names.get(n)), _name(rec.get("name"))
+            if n not in old:
+                self._gap(now, "seat_joined", seat=n, name=rec.get("name"))
+                self.pot_ledger.invalidate("seat_changed")
+                replaced.add(n)
+            elif before and after and not _same_name(before, after):
+                self._gap(
+                    now,
+                    "player_changed",
+                    seat=n,
+                    previous_name=self.names[n],
+                    name=rec.get("name"),
+                )
+                self.pot_ledger.invalidate("player_changed")
+                replaced.add(n)
+            if after and (n in replaced or len(after) >= len(before)):
+                self.names[n] = rec["name"]
+            if n in replaced:
+                self.folded.discard(n)
+        for n in old.keys() - seats.keys():
+            self._gap(now, "seat_left", seat=n, name=self.names.pop(n, None))
+            self.bets.pop(n, None)
+            self.uncertain.discard(n)
+        return replaced
+
+    def _changes(self, s, replaced):
+        now, seats, old = s["time"], s["seats"], self.previous["seats"]
+        changed = []
+        price = max((v for v in self.bets.values() if v is not None), default=0)
+        known_price = (
+            all(v is not None for v in self.bets.values()) and not self.uncertain
+        )
+        for n, rec in seats.items():
+            if n in replaced:
+                self.bets[n] = rec["bet"]
+                continue
+            bet, previous_bet = rec["bet"], self.bets.get(n)
+            if bet is None:
+                if old[n].get("bet") is not None:
+                    self._gap(now, "unread_bet", seat=n)
+                self.uncertain.add(n)
+            elif previous_bet is not None and bet < previous_bet:
+                if old[n].get("bet") != bet:
+                    self._gap(
+                        now, "bet_decreased", seat=n, previous=previous_bet, to=bet
+                    )
+                self.uncertain.add(n)
+            elif bet > (previous_bet or 0):
+                changed.append((n, rec, previous_bet))
+            else:
+                self.bets[n] = bet
+                self.uncertain.discard(n)
+        known_price = known_price and not self.uncertain and not replaced
+        if len(changed) > 1:
+            self._gap(now, "ambiguous_actions", seats=[n for n, _, _ in changed])
+        for n, rec, previous_bet in changed:
+            bet = rec["bet"]
+            allin = n in self.pot_ledger.all_in
+            certain = (
+                len(changed) == 1
+                and known_price
+                and previous_bet is not None
+                and n not in self.uncertain
+            )
+            bb = s.get("bb")
+            if self.street == "preflop" and bb and price < bb and bet <= bb:
+                certain = (
+                    False  # blinds may have appeared after our first baseline frame
+                )
+            action = "contribution"
+            if certain:
+                if bet > price:
+                    action = "raise" if price else "bet"
+                elif bet == price or allin:
+                    action = "call"
+            if action == "contribution" and len(changed) == 1:
+                self._gap(now, "unknown_action", seat=n, to=bet)
+            self.record(
+                "action",
+                now,
+                seat=n,
+                name=rec.get("name"),
+                action=action,
+                amount=bet - previous_bet if previous_bet is not None else None,
+                to=bet,
+                allin=allin,
+                certainty="inferred" if action != "contribution" else "unknown",
+                source="bet_delta",
+            )
+            self.bets[n] = bet
+            self.uncertain.discard(n)
+        acted = {n for n, _, _ in changed}
+        for n, rec in seats.items():
+            if n not in old or n in replaced:
+                continue
+            if (
+                rec.get("badge") == "fold"
+                and rec.get("cards") is False
+                and n not in self.folded
+            ):
+                self.record(
+                    "action",
+                    now,
+                    seat=n,
+                    name=rec.get("name"),
+                    action="fold",
+                    amount=0,
+                    to=rec["bet"],
+                    allin=False,
+                    certainty="observed",
+                    source="fold_badge",
+                )
+                self.folded.add(n)
+            elif (
+                old[n].get("cards") is True
+                and rec.get("cards") is False
+                and n not in self.folded
+            ):
+                self._gap(now, "cards_disappeared", seat=n, name=rec.get("name"))
+            # A tick can mean either Check or Call. Only a new tick at zero price after a known actor
+            # leaves the turn identifies a free postflop Check; otherwise keep the raw observation.
+            if (
+                n not in acted
+                and self.street != "preflop"
+                and rec.get("badge") == "check_call"
+                and old[n].get("badge") != "check_call"
+                and rec.get("cards") is True
+                and self.previous.get("actor") == n
+                and s.get("actor") not in (None, n)
+                and not changed
+                and price == 0
+                and known_price
+                and rec["bet"] == 0
+            ):
+                self.record(
+                    "action",
+                    now,
+                    seat=n,
+                    name=rec.get("name"),
+                    action="check",
+                    amount=0,
+                    to=0,
+                    allin=False,
+                    certainty="observed",
+                    source="tick_and_turn",
+                )
+
+    def finish(self, reason, time):
+        return self.record(
+            "hand_end",
+            time,
+            reason=reason,
+            finished=reason == "new_hand",
+            partial=self.partial or reason != "new_hand",
+        )

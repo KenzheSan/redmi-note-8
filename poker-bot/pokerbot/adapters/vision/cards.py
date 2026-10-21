@@ -1,0 +1,150 @@
+"""Card colours, glyph features and rank-template recognition."""
+
+import json
+import os
+
+from pokerbot.adapters.vision import layout
+from pokerbot.adapters.vision.cache import VisionCache
+from pokerbot.settings import TEMPLATES
+
+
+def is_green(p):
+    r, g, b = p
+    return g > 150 and g > r + 40 and g > b + 60
+
+
+def is_white(p):
+    return min(p) > 200
+
+
+def is_yellow(p):  # highlight border around winning cards
+    r, g, b = p
+    return r > 180 and g > 150 and b < 90
+
+
+def suit_of(p):
+    r, g, b = p
+    if r > 150 and g < 110 and b < 110:
+        return "h"
+    if b > 150 and r < 110:
+        return "d"
+    if g > 100 and r < 100 and b < 160 and g > b:
+        return "c"
+    if max(p) < 90:
+        return "s"
+    return None
+
+
+def card_present(s, left, on_board):
+    """A card face is mostly white over its whole body; an empty slot is table blue."""
+    cw, top, bottom = layout.BOARD_FACE_SCAN if on_board else layout.HOLE_FACE_SCAN
+    pts = [
+        (x, y)
+        for x in range(
+            left + layout.CARD_FACE_INSET, left + cw, layout.CARD_FACE_X_STEP
+        )
+        for y in range(top, bottom, layout.CARD_FACE_Y_STEP)
+    ]
+    white = sum(is_white(s.px(x, y)) for x, y in pts)
+    return white > len(pts) * 0.3
+
+
+def glyph(s, left, y0, y1, w):
+    """Return (features, suit) of the rank glyph in the card corner, or None."""
+    ink, suits = [], {}
+    for y in range(y0, y1):
+        for x in range(left + layout.RANK_LEFT_INSET, left + w):
+            p = s.px(x, y)
+            if is_white(p) or is_yellow(p):
+                continue
+            su = suit_of(p)
+            if su is None:
+                continue
+            ink.append((x, y))
+            suits[su] = suits.get(su, 0) + 1
+    if len(ink) < 40:
+        return None
+    xs = [x for x, _ in ink]
+    ys = [y for _, y in ink]
+    x0, x1, yy0, yy1 = min(xs), max(xs) + 1, min(ys), max(ys) + 1
+    gw, gh = x1 - x0, yy1 - yy0
+    grid = [0.0] * (layout.GRID_W * layout.GRID_H)
+    for x, y in ink:
+        gx = min(layout.GRID_W - 1, (x - x0) * layout.GRID_W // gw)
+        gy = min(layout.GRID_H - 1, (y - yy0) * layout.GRID_H // gh)
+        grid[gy * layout.GRID_W + gx] += 1
+    cell = (gw * gh) / (layout.GRID_W * layout.GRID_H)
+    grid = [round(min(1.0, v / cell), 3) for v in grid]
+    suit = max(suits, key=suits.get)
+    return {"grid": grid, "aspect": round(gw / gh, 3)}, suit
+
+
+def crop(s, left, y0, y1, w):
+    """RGB crop of the rank corner, for the labelling sheet."""
+    rows = []
+    for y in range(y0, y1, layout.RANK_CROP_STEP):
+        rows.append(
+            [list(s.px(x, y)) for x in range(left, left + w, layout.RANK_CROP_STEP)]
+        )
+    return rows
+
+
+def distance(a, b):
+    return sum(abs(x - y) for x, y in zip(a["grid"], b["grid"])) / len(a["grid"]) + abs(
+        a["aspect"] - b["aspect"]
+    )
+
+
+def load_templates(cache=None):
+    """templates.json, re-read only when the file changes (labelling works without a restart)."""
+    cache = cache if cache is not None else VisionCache()
+    try:
+        mtime = os.path.getmtime(TEMPLATES)
+        if mtime != cache.templates_mtime:
+            with open(TEMPLATES) as f:
+                cache.templates, cache.templates_mtime = json.load(f), mtime
+    except (OSError, ValueError):
+        return []
+    return cache.templates
+
+
+def match(feat, templates, max_dist=0.32, margin=0.08):
+    """Nearest rank, accepted only if close enough and clearly better than any other rank."""
+    best = {}
+    for t in templates:
+        d = distance(feat, t)
+        if d < best.get(t["rank"], 9.0):
+            best[t["rank"]] = d
+    if not best:
+        return None, 9.0
+    ranked = sorted(best.items(), key=lambda kv: kv[1])
+    rank, d = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else 9.0
+    if d <= 0.18 or (d <= max_dist and second - d >= margin):
+        return rank, d
+    return None, d
+
+
+def read_cards(s, templates):
+    """Return (hole, board, unknown_glyphs). Cards are strings like 'Ah'; unknown -> '?'+suit."""
+    hole, board, unknown = [], [], []
+    slots = [
+        (left, layout.HOLE_Y, layout.HOLE_W, hole) for left in layout.HOLE_LEFT
+    ] + [(left, layout.BOARD_Y, layout.BOARD_W, board) for left in layout.BOARD_LEFT]
+    for left, (y0, y1), w, out in slots:
+        if not card_present(s, left, out is board):
+            continue
+        g = glyph(s, left, y0, y1, w)
+        if not g:
+            out.append(
+                "??"
+            )  # a card is there but its corner didn't read: never drop it silently
+            continue
+        feat, suit = g
+        rank, _ = match(feat, templates)
+        if rank is None:
+            feat["crop"] = crop(s, left, y0, y1, w)
+            unknown.append(feat)
+            rank = "?"
+        out.append(rank + suit)
+    return hole, board, unknown

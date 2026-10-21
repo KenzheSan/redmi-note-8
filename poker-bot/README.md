@@ -12,6 +12,7 @@ cd "/Users/kenzhesan/Desktop/untitled folder/poker-bot"
 adb devices                 # телефон должен быть в списке как "device"
 python3 -m unittest discover -s tests   # тесты (телефон не нужен)
 python3 bot.py --dry-run    # только пишет в лог, что бы сделал
+# тот же запуск: python3 -m pokerbot --dry-run
 python3 bot.py              # играет сам
 ```
 
@@ -26,7 +27,15 @@ python3 bot.py              # играет сам
 | Redmi Note 8T, экран 1080×2340 | Все координаты откалиброваны под этот экран |
 | MIUI: «Отладка по USB» **и** «Отладка по USB (Настройки безопасности)» | Без второго пункта нажатия не работают (`INJECT_EVENTS`) |
 
-Сторонние Python-пакеты не нужны.
+Для запуска бота сторонние Python-пакеты не нужны. Для разработки Ruff устанавливается отдельно в локальное окружение:
+
+```bash
+make setup       # создать .venv и установить закреплённый Ruff
+make check       # линтер, проверка форматирования и офлайн-тесты
+make format      # сортировка импортов и форматирование
+```
+
+Команды выполняются из `poker-bot/`. Проверка типов не подключена. Подробнее: [разработка и проверки](docs/development.md).
 
 ## Документация
 
@@ -35,33 +44,52 @@ python3 bot.py              # играет сам
 | [docs/setup.md](docs/setup.md) | Подготовка телефона и Mac, первый запуск, сборка `ocr` |
 | [docs/usage.md](docs/usage.md) | Режимы запуска, лог, как следить за ботом, как остановить |
 | [docs/architecture.md](docs/architecture.md) | Устройство бота: модули, главный цикл, поток данных |
+| [docs/development.md](docs/development.md) | Ruff, форматирование и офлайн-проверки |
 | [docs/vision.md](docs/vision.md) | Распознавание: ход, карты, суммы, позиция, соперники, панель ставки |
 | [docs/strategy.md](docs/strategy.md) | Стратегия: диапазоны, префлоп, постфлоп, контбет, размеры ставок |
 | [docs/templates.md](docs/templates.md) | Шаблоны карт: как собрать и подписать новые |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Типичные проблемы и их решение |
 
-## Структура
+## Где искать код
 
-```
+Корневые `bot.py`, `history.py`, `stats.py` и `label.py` — короткие точки запуска. Код находится в пакете `pokerbot/`:
+
+```text
 poker-bot/
-├── bot.py           главный цикл: ждёт ход, решает, нажимает
-├── vision.py        снимки экрана, детекторы, распознавание карт и позиции
-├── strategy.py      правила решений (префлоп/постфлоп)
-├── ranges.py        диапазоны открытия по позициям (TAG)
-├── label.py         подпись шаблонов рангов
-├── players.py       статистика соперников → players.json
-├── stats.py         результаты раздач → hands.csv, сводка bb/100
-├── history.py       пассивная история действий → history.jsonl, просмотр раздач
-├── pots.py          вклады игроков, побочные банки и фактическая стоимость колла
-├── equity.py        шансы и ожидаемые выплаты против взвешенных диапазонов
-├── opponent_ranges.py  предположения о руках соперников по наблюдаемым действиям
-├── analysis.py      контекст equity, закрытие торговли и кеш текущей раздачи
-├── ocr.swift / ocr  OCR на macOS Vision (исходник и собранная утилита)
-├── templates.json   образцы рангов карт
-├── badge_templates.json  образцы значков Fold, Check/Call и All-in
-├── tests/           unit-тесты (unittest, без телефона)
-├── AGENTS.md        правила для ИИ-агентов (CLAUDE.md подключает его)
-├── bot.log          лог решений
-├── docs/            документация (wiki)
-└── debug/           снимки экрана, нераспознанные символы
+├── bot.py / history.py / stats.py / label.py
+├── pokerbot/
+│   ├── main.py              сборка сессии, запуск и завершение
+│   ├── settings.py          существующие флаги CLI, пути и интервалы
+│   ├── poker/               правила и модели покера без I/O
+│   ├── engine/              игровой цикл, состояние, наблюдения и действия
+│   ├── adapters/
+│   │   ├── android.py       запуск ADB и OCR
+│   │   ├── vision/          image, cards, table, layout и кеш шаблонов
+│   │   └── storage.py / journal.py / logging.py
+│   └── cli/                 просмотр истории, статистика, подпись шаблонов
+├── tests/                   офлайн-тесты unittest
+├── ocr.swift / ocr          macOS Vision OCR
+├── templates.json / badge_templates.json
+├── players.json / hands.csv / history.jsonl / bot.log
+└── debug/                   снимки, неизвестные символы, dry-run история
 ```
+
+| Что изменить | Где искать |
+|---|---|
+| Правило выбора Check/Call/Fold/Raise, размер ставки | [poker/strategy.py](pokerbot/poker/strategy.py) |
+| Диапазон по позиции, размер изоляции; обозначения рук | [poker/ranges.py](pokerbot/poker/ranges.py), [poker/hand_codes.py](pokerbot/poker/hand_codes.py) |
+| Вклады, побочные банки, возвраты; подтверждение all-in | [poker/pots.py](pokerbot/poker/pots.py), [poker/allin.py](pokerbot/poker/allin.py) |
+| Equity, диапазоны соперников, закрытие торговли | [poker/equity.py](pokerbot/poker/equity.py), [poker/opponent_ranges.py](pokerbot/poker/opponent_ranges.py), [poker/analysis.py](pokerbot/poker/analysis.py) |
+| Порядок обработки кадра и ожидания | [engine/loop.py](pokerbot/engine/loop.py), [engine/observations.py](pokerbot/engine/observations.py) |
+| Новая раздача, стартовый стек, профили; состояние сессии | [engine/tracking.py](pokerbot/engine/tracking.py), [engine/state.py](pokerbot/engine/state.py) |
+| Безопасность нажатий и работа с панелью ставки | [engine/actions.py](pokerbot/engine/actions.py) |
+| ADB, снимок экрана, вызов OCR, настройки телефона | [adapters/android.py](pokerbot/adapters/android.py) |
+| Распознавание карт; сумм, мест и кнопок | [vision/cards.py](pokerbot/adapters/vision/cards.py), [vision/table.py](pokerbot/adapters/vision/table.py) |
+| Координаты экрана; PNG и кеш шаблонов | [vision/layout.py](pokerbot/adapters/vision/layout.py), [vision/image.py](pokerbot/adapters/vision/image.py), [vision/cache.py](pokerbot/adapters/vision/cache.py) |
+| Формат наблюдений истории; чтение и запись данных | [poker/history.py](pokerbot/poker/history.py), [adapters/journal.py](pokerbot/adapters/journal.py), [adapters/storage.py](pokerbot/adapters/storage.py) |
+| Текст лога; вывод утилит | [adapters/logging.py](pokerbot/adapters/logging.py), [cli/](pokerbot/cli/) |
+| Флаги, пути к данным и интервалы; запуск и восстановление | [settings.py](pokerbot/settings.py), [main.py](pokerbot/main.py) |
+
+`main.py` создаёт новый `SessionState` на каждый запуск и соединяет слои. `poker/` не зависит от `engine/`, `adapters/` или CLI; адаптеры не импортируют игровой цикл и точку запуска. Данные и шаблоны остаются на прежних местах в корне и `debug/`; их пути собраны в `settings.py`. `Settings` хранит существующие флаги `--dry-run`, `--collect`, `--bb`; чтение конфигурационных файлов и переменных окружения не добавлено.
+
+Подробные границы и поток кадра — в [архитектуре](docs/architecture.md).

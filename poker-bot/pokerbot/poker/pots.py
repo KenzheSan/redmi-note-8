@@ -1,5 +1,8 @@
 """Contributions, side pots and call costs. Pure chip accounting, no game actions or I/O."""
+
 from copy import deepcopy
+
+from pokerbot.poker.allin import AllInTracker
 
 
 def amount(value):
@@ -18,19 +21,35 @@ def split_pots(contributions, folded=()):
         if len(contributors) == 1:
             result["unmatched"][contributors[0]] = chips
         else:
-            result["pots"].append({"from": previous, "to": level, "amount": chips,
-                                   "contributors": contributors, "eligible": [n for n in contributors if n not in folded]})
+            result["pots"].append(
+                {
+                    "from": previous,
+                    "to": level,
+                    "amount": chips,
+                    "contributors": contributors,
+                    "eligible": [n for n in contributors if n not in folded],
+                }
+            )
         previous = level
     return result
 
 
-def call_context(contributions, street_bets, stacks, folded, hero, displayed_call, all_in=()):
+def call_context(
+    contributions, street_bets, stacks, folded, hero, displayed_call, all_in=()
+):
     """Project only our call. Per-opponent obligations overlap rather than add together."""
-    result = {"known": False, "required": bool(all_in), "reasons": [], "obligations": {}}
+    result = {
+        "known": False,
+        "required": bool(all_in),
+        "reasons": [],
+        "obligations": {},
+    }
     if hero not in contributions or hero in folded:
         result["reasons"].append("hero_not_active")
         return result
-    if any(not amount(v) for v in contributions.values()) or any(not amount(street_bets.get(n)) for n in contributions):
+    if any(not amount(v) for v in contributions.values()) or any(
+        not amount(street_bets.get(n)) for n in contributions
+    ):
         result["reasons"].append("contribution_unknown")
         return result
     if any(street_bets[n] > total for n, total in contributions.items()):
@@ -46,9 +65,13 @@ def call_context(contributions, street_bets, stacks, folded, hero, displayed_cal
     for n in active:
         stack = stacks.get(n)
         result["obligations"][n] = {
-            "street_bet": street_bets[n], "total_contributed": contributions[n],
+            "street_bet": street_bets[n],
+            "total_contributed": contributions[n],
             "call_cost": min(remaining, max(0, street_bets[n] - ours)) if owed else 0,
-            "max_additional": min(remaining, max(0, street_bets[n] + stack - ours)) if amount(stack) and amount(remaining) else None}
+            "max_additional": min(remaining, max(0, street_bets[n] + stack - ours))
+            if amount(stack) and amount(remaining)
+            else None,
+        }
     if not amount(displayed_call) or displayed_call not in (owed, cost):
         result["reasons"].append("call_mismatch")
         return result
@@ -57,9 +80,16 @@ def call_context(contributions, street_bets, stacks, folded, hero, displayed_cal
     layers = split_pots(projected, folded)
     eligible = [p for p in layers["pots"] if hero in p["eligible"]]
     after = sum(p["amount"] for p in eligible)
-    result.update(known=True, call_cost=cost, street_call=owed, eligible_pot_after_call=after,
-                  eligible_pot_before_call=after - cost, pots=layers["pots"], unmatched=layers["unmatched"],
-                  opponents_by_pot=[[n for n in p["eligible"] if n != hero] for p in eligible])
+    result.update(
+        known=True,
+        call_cost=cost,
+        street_call=owed,
+        eligible_pot_after_call=after,
+        eligible_pot_before_call=after - cost,
+        pots=layers["pots"],
+        unmatched=layers["unmatched"],
+        opponents_by_pot=[[n for n in p["eligible"] if n != hero] for p in eligible],
+    )
     return result
 
 
@@ -68,15 +98,24 @@ class PotLedger:
 
     def __init__(self):
         self.prior, self.bets, self.precise, self.stacks = {}, {}, {}, {}
-        self.folded, self.all_in = set(), set()
-        self.all_in_conflicts = set()
+        self.folded = set()
+        self.all_in_status = AllInTracker()
+        self.all_in_closures: set[str] = set()
+        self.street_all_in_participants: set[str] = set()
         self.board, self.last_good = None, None
         self.permanent, self.errors, self.returns = set(), set(), []
         self.initialized, self.required = False, False
         self.awaiting_close = False
 
+    @property
+    def all_in(self):
+        return self.all_in_status.confirmed
+
     def _totals(self, bets=None):
-        return {n: self.prior.get(n, 0) + b for n, b in (self.bets if bets is None else bets).items()}
+        return {
+            n: self.prior.get(n, 0) + b
+            for n, b in (self.bets if bets is None else bets).items()
+        }
 
     def invalidate(self, reason):
         """An externally confirmed participant change cannot inherit the previous player's money."""
@@ -97,7 +136,13 @@ class PotLedger:
     def _refund(self, s, candidate):
         """A lower bet alone never proves a refund; require exact balancing chip movements."""
         old = self.last_good
-        if old is None or self.permanent or self.awaiting_close or s.get("actor") is not None or not all(self.precise.values()):
+        if (
+            old is None
+            or self.permanent
+            or self.awaiting_close
+            or s.get("actor") is not None
+            or not all(self.precise.values())
+        ):
             return False
         if s.get("pot_step", 1) != 1 or old.get("pot_step", 1) != 1:
             return False
@@ -109,33 +154,74 @@ class PotLedger:
         excess = split_pots(self._totals(), self.folded)["unmatched"].get(n)
         before = old["seats"].get(n, {})
         after = s["seats"].get(n, {})
-        if (delta != excess or not amount(before.get("stack")) or not amount(after.get("stack"))
-                or not before.get("stack_exact", True) or not after.get("stack_exact", True)
-                or after["stack"] - before["stack"] != delta
-                or not amount(s.get("pot")) or old["pot"] - s["pot"] != delta):
+        if (
+            delta != excess
+            or not amount(before.get("stack"))
+            or not amount(after.get("stack"))
+            or not before.get("stack_exact", True)
+            or not after.get("stack_exact", True)
+            or after["stack"] - before["stack"] != delta
+            or not amount(s.get("pot"))
+            or old["pot"] - s["pot"] != delta
+        ):
             return False
         self.bets = candidate
         self.returns.append({"seat": n, "amount": delta})
-        if after["stack"] > 0:
-            self.all_in.discard(n)
         return True
+
+    def _pending_return(self, s, candidate):
+        """Keep the financial baseline when only the stack part of an exact return has arrived."""
+        old = self.last_good
+        if (
+            old is None
+            or candidate != self.bets
+            or old.get("board", []) != s.get("board", [])
+            or old.get("pot_step", 1) != 1
+            or s.get("pot_step", 1) != 1
+            or old.get("pot") != s.get("pot")
+        ):
+            return False
+        excess = split_pots(self._totals(), self.folded)["unmatched"]
+        for n, chips in excess.items():
+            before, after = old["seats"].get(n, {}), s["seats"].get(n, {})
+            if (
+                amount(before.get("stack"))
+                and amount(after.get("stack"))
+                and before.get("stack_exact", True)
+                and after.get("stack_exact", True)
+                and after["stack"] - before["stack"] == chips
+            ):
+                return True
+        return False
 
     def observe(self, snapshot):
         s = deepcopy(snapshot)
         board, seats = s.get("board", []), s.get("seats", {})
         self.errors = set()
-        previous_conflicts = set(self.all_in_conflicts)
-        # Detect the need for side-pot safety even if the frame's amounts cannot be trusted.
-        for n, rec in seats.items():
-            if rec.get("badge") == "allin" or (rec.get("stack") == 0 and rec.get("cards") is True):
-                self.all_in.add(n)
-            if n in self.all_in and amount(rec.get("stack")) and rec["stack"] > 0:
-                self.all_in.discard(n)
-                self.all_in_conflicts.add(n)
-        self.required = self.required or bool(self.all_in) or bool(self.all_in_conflicts) or bool(s.get("side_pots"))
-        valid = (len(board) in (0, 3, 4, 5) and len(set(board)) == len(board)
-                 and all(isinstance(c, str) and len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs" for c in board))
-        if not valid or (self.board is not None and board[:len(self.board)] != self.board):
+        self.all_in_status.begin(s)
+        if self.all_in_closures - self.all_in:
+            # A later fold cannot establish that the earlier short payment was complete.
+            self.permanent.add("all_in_closure_invalidated")
+        self.folded.update(
+            n for n, state in self.all_in_status.states.items() if state == "folded"
+        )
+        self.required = (
+            self.required or self.all_in_status.seen_hint or bool(s.get("side_pots"))
+        )
+        valid = (
+            len(board) in (0, 3, 4, 5)
+            and len(set(board)) == len(board)
+            and all(
+                isinstance(c, str)
+                and len(c) == 2
+                and c[0] in "23456789TJQKA"
+                and c[1] in "hdcs"
+                for c in board
+            )
+        )
+        if not valid or (
+            self.board is not None and board[: len(self.board)] != self.board
+        ):
             self.errors.add("unread_board")
             return
         first = self.board is None
@@ -151,9 +237,21 @@ class PotLedger:
                 self.permanent.add("missing_street_data")
             price = max(self.bets.values(), default=0)
             old_seats = self.last_good["seats"] if self.last_good else {}
-            closing_folds = {n for n, rec in seats.items() if rec.get("badge") == "fold" and rec.get("cards") is False}
-            if any(n not in self.folded | closing_folds and n not in self.all_in and rec.get("cards") is True
-                   and self.bets[n] < price for n, rec in old_seats.items() if n in self.bets):
+            closing_folds = {
+                n
+                for n, rec in seats.items()
+                if rec.get("badge") == "fold" and rec.get("cards") is False
+            }
+            short = {
+                n
+                for n, rec in old_seats.items()
+                if n in self.bets
+                and n not in self.folded | closing_folds
+                and (rec.get("cards") is True or n in self.street_all_in_participants)
+                and self.bets[n] < price
+            }
+            self.all_in_closures.update(short & self.all_in)
+            if short - self.all_in:
                 self.permanent.add("missing_street_action")
             if not self.initialized:
                 self.permanent.add("missing_street_data")
@@ -165,6 +263,7 @@ class PotLedger:
             self.bets = {n: 0 for n in self.bets}
             self.precise = {n: True for n in self.bets}
             self.last_good = None
+            self.street_all_in_participants = set()
             self.awaiting_close = True
         self.board = list(board)
         for n in seats.keys() - self.bets.keys():
@@ -177,10 +276,10 @@ class PotLedger:
         for n, rec in seats.items():
             if rec.get("badge") == "fold" and rec.get("cards") is False:
                 self.folded.add(n)
-            if rec.get("cards") is not True and n not in self.folded and n not in self.all_in:
-                self.errors.add("card_state_unknown")
             stack = rec.get("stack")
-            self.stacks[n] = stack if amount(stack) and rec.get("stack_exact", True) else None
+            self.stacks[n] = (
+                stack if amount(stack) and rec.get("stack_exact", True) else None
+            )
         if not seats or any(not amount(rec.get("bet")) for rec in seats.values()):
             self.errors.add("unread_bet")
             return
@@ -189,14 +288,11 @@ class PotLedger:
         refunded = False
         if decreased and not new_street:
             refunded = self._refund(s, raw)
-            if refunded:
-                returned = self.returns[-1]
-                # The entire positive remainder must come from this return, not an older nonzero stack.
-                if returned["seat"] not in previous_conflicts and seats[returned["seat"]]["stack"] == returned["amount"]:
-                    self.all_in_conflicts.discard(returned["seat"])
             if not refunded:
                 self.errors.add("bet_regressed")
-        candidate = raw if refunded else {n: max(b, raw[n]) for n, b in self.bets.items()}
+        candidate = (
+            raw if refunded else {n: max(b, raw[n]) for n, b in self.bets.items()}
+        )
         total = sum(self._totals(candidate).values())
         if not self.initialized and s.get("pot_step", 1) > 1 and not s.get("at_start"):
             self.errors.add("initial_pot_rounded")
@@ -207,26 +303,55 @@ class PotLedger:
         if self.awaiting_close and s.get("pot_step", 1) == 1:
             self.awaiting_close = False
         if not decreased or refunded:
+            pending_return = not refunded and self._pending_return(s, candidate)
             self.bets = candidate
             for n, rec in seats.items():
                 if rec["bet"] >= candidate[n]:
                     self.precise[n] = rec.get("bet_exact", True)
             self.initialized = True
-            self.last_good = s
+            self.all_in_status.accept(
+                s, self._totals(), {self.returns[-1]["seat"]} if refunded else ()
+            )
+            # A later unread card display cannot erase accepted participation on this street.
+            self.street_all_in_participants.update(self.all_in)
+            if not pending_return:
+                self.last_good = s
+        if any(
+            rec.get("cards") is not True
+            and n not in self.folded
+            and n not in self.all_in
+            for n, rec in seats.items()
+        ):
+            self.errors.add("card_state_unknown")
         if not all(self.precise.values()):
             self.errors.add("imprecise_contribution")
 
     def context(self, displayed_call, hero="ME"):
         totals = self._totals()
-        r = call_context(totals, self.bets, self.stacks, self.folded, hero, displayed_call, self.all_in)
+        r = call_context(
+            totals,
+            self.bets,
+            self.stacks,
+            self.folded,
+            hero,
+            displayed_call,
+            self.all_in,
+        )
         reasons = self.permanent | self.errors | set(r["reasons"])
-        if self.all_in_conflicts:
-            reasons.add("all_in_stack_conflict")
         if not self.initialized:
             reasons.add("contributions_unknown")
         if self.awaiting_close:
             reasons.add("round_end_unconfirmed")
-        r.update(known=not reasons, required=self.required, reasons=sorted(reasons),
-                 contributions=totals, street_bets=dict(self.bets), folded=sorted(self.folded),
-                 all_in=sorted(self.all_in), returns=list(self.returns))
+        r.update(
+            known=not reasons,
+            required=self.required,
+            reasons=sorted(reasons),
+            contributions=totals,
+            street_bets=dict(self.bets),
+            folded=sorted(self.folded),
+            all_in=sorted(self.all_in),
+            all_in_states=dict(self.all_in_status.states),
+            all_in_reasons=dict(self.all_in_status.reasons),
+            returns=list(self.returns),
+        )
         return r

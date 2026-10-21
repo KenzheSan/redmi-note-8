@@ -1,0 +1,200 @@
+"""A raise is a bounded command tied to one hand, never an arbitrary open panel."""
+
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.adapters import android
+from pokerbot.adapters import logging as logger
+from pokerbot.adapters.vision import cards as card_vision
+from pokerbot.adapters.vision import image as screen_image
+from pokerbot.adapters.vision import layout
+from pokerbot.adapters.vision import table as table_vision
+from pokerbot.engine import actions, loop
+from pokerbot.engine.state import HandState, SessionState
+
+
+class TestRaiseSafety(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState(hand=HandState(hole=("As", "Ad"), history_id=101))
+
+    def test_unowned_panel_is_cancelled_without_confirmation(self):
+        with (
+            mock.patch.object(table_vision, "panel_open", return_value=True),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(actions, "tap_at") as tap,
+            mock.patch.object(logger, "log"),
+        ):
+            self.assertTrue(actions.handle_open_panel(self.session, SimpleNamespace()))
+        self.assertEqual(
+            tap.call_args.args, (self.session, *layout.PANEL_CANCEL, "cancel_raise")
+        )
+
+    def test_cancel_does_not_leave_an_unsubmitted_preflop_raise_as_aggressor(self):
+        for previous in (False, True):
+            with (
+                self.subTest(previous=previous),
+                mock.patch.multiple(
+                    self.session.hand, aggressor=True, raise_aggressor_before=previous
+                ),
+                mock.patch.object(table_vision, "panel_open", return_value=True),
+                mock.patch.object(actions, "tap_at"),
+                mock.patch.object(logger, "log"),
+            ):
+                actions.handle_open_panel(self.session, SimpleNamespace())
+                self.assertEqual(self.session.hand.aggressor, previous)
+                self.assertIsNone(self.session.hand.raise_aggressor_before)
+
+    def test_oversized_preset_and_unknown_all_in_are_not_selected(self):
+        cases = [
+            (100, False, {"pot": (5000, 715, 1371)}),
+            (100, True, {"pot": (100, 715, 1371)}),
+            (100, True, {"allin": (None, 712, 1190)}),
+            (100, True, {"allin": (5000, 712, 1190)}),
+        ]
+        for target, allin, presets in cases:
+            with (
+                self.subTest(target=target, allin=allin, presets=presets),
+                mock.patch.object(
+                    actions, "tap", return_value=SimpleNamespace(returncode=0)
+                ),
+                mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+                mock.patch.object(
+                    card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+                ),
+                mock.patch.object(table_vision, "our_turn", return_value=True),
+                mock.patch.object(screen_image, "png_from"),
+                mock.patch.object(table_vision, "read_panel", return_value=presets),
+                mock.patch.object(table_vision, "panel_open", return_value=True),
+                mock.patch.object(
+                    actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+                ) as tap,
+                mock.patch.object(loop.time, "sleep"),
+            ):
+                result = actions.do_raise(
+                    self.session, target, allin=allin, expected_cards=(("As", "Ad"), ())
+                )
+            self.assertNotIn("raised via", result)
+            self.assertTrue(
+                all(c.args[3] == "cancel_raise" for c in tap.call_args_list)
+            )
+
+    def test_normal_raise_selects_readable_preset_at_or_below_the_target(self):
+        presets = {
+            "pot": (55, 715, 1371),
+            "half": (38, 711, 1552),
+            "allin": (100, 712, 1190),
+        }
+        with (
+            mock.patch.object(
+                actions, "tap", return_value=SimpleNamespace(returncode=0)
+            ),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=True),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(table_vision, "read_panel", return_value=presets),
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            actions.do_raise(self.session, 50, expected_cards=(("As", "Ad"), ()))
+        self.assertEqual(tap.call_args.args, (self.session, 711, 1552, "raise"))
+
+    def test_available_presets_do_not_prove_the_current_selected_amount(self):
+        with (
+            mock.patch.object(table_vision, "panel_open", return_value=True),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(
+                table_vision, "read_panel", return_value={"half": (38, 711, 1552)}
+            ),
+            mock.patch.object(actions, "tap_at") as tap,
+            mock.patch.object(logger, "log"),
+        ):
+            actions.handle_open_panel(self.session, SimpleNamespace())
+        self.assertEqual(tap.call_args.args[3], "cancel_raise")
+
+    def test_unknown_cards_or_failed_open_never_submit_a_preset(self):
+        for cards, returncode in ((None, 0), ((("As", "Ad"), ()), 1)):
+            with (
+                self.subTest(cards=cards, returncode=returncode),
+                mock.patch.object(
+                    actions, "tap", return_value=SimpleNamespace(returncode=returncode)
+                ),
+                mock.patch.object(android, "grab") as grab,
+                mock.patch.object(actions, "tap_at") as tap,
+                mock.patch.object(loop.time, "sleep"),
+            ):
+                self.assertNotIn(
+                    "raised via",
+                    actions.do_raise(self.session, 100, expected_cards=cards),
+                )
+            grab.assert_not_called()
+            tap.assert_not_called()
+
+    def test_panel_must_be_observed_before_any_size_is_selected(self):
+        with (
+            mock.patch.object(
+                actions, "tap", return_value=SimpleNamespace(returncode=0)
+            ),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(
+                table_vision, "read_panel", return_value={"min": (20, 713, 1911)}
+            ),
+            mock.patch.object(actions, "tap_at") as tap,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            self.assertNotIn(
+                "raised via",
+                actions.do_raise(self.session, 100, expected_cards=(("As", "Ad"), ())),
+            )
+        tap.assert_not_called()
+
+    def test_rounded_preset_uses_its_upper_bound(self):
+        items = [
+            {"t": "Min", "x": 671, "y": 1889, "w": 82, "h": 41},
+            {"t": "1.2K", "x": 682, "y": 1949, "w": 63, "h": 44},
+        ]
+        for target in (1200, 1299):
+            with (
+                self.subTest(target=target),
+                mock.patch.object(
+                    actions, "tap", return_value=SimpleNamespace(returncode=0)
+                ),
+                mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+                mock.patch.object(table_vision, "panel_open", return_value=True),
+                mock.patch.object(table_vision, "our_turn", return_value=True),
+                mock.patch.object(
+                    card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+                ),
+                mock.patch.object(screen_image, "png_from"),
+                mock.patch.object(android, "ocr", return_value=items),
+                mock.patch.object(
+                    actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+                ) as tap,
+                mock.patch.object(loop.time, "sleep"),
+            ):
+                actions.do_raise(
+                    self.session, target, expected_cards=(("As", "Ad"), ())
+                )
+            self.assertEqual(
+                tap.call_args.args[3], "cancel_raise" if target == 1200 else "raise"
+            )
+
+    def test_fractional_preset_upper_bound_rounds_up(self):
+        items = [
+            {"t": "Min", "x": 671, "y": 1889, "w": 82, "h": 41},
+            {"t": "37.49", "x": 682, "y": 1949, "w": 63, "h": 44},
+        ]
+        with mock.patch.object(android, "ocr", return_value=items):
+            self.assertEqual(table_vision.read_panel("unused")["min"].max_amount, 38)
