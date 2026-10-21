@@ -1,5 +1,6 @@
 """Decision rules. Cards are strings like 'Ah', 'Td'. Returns one of: fold, check, call, raise, allin."""
 from itertools import combinations
+import math
 
 RANKS = "23456789TJQKA"
 RV = {r: i + 2 for i, r in enumerate(RANKS)}
@@ -63,7 +64,8 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     iso_to = ranges.iso_size(bb, limpers)
     tag = f"{code} {pos or '?'}"
     eff = ctx.get("eff")
-    unraised = call == 0 or (call <= bb and pos != "BB")
+    facing = ctx.get("street_call", call)  # a stack-capped payment must not turn a raise into an unopened pot
+    unraised = facing == 0 or (facing <= bb and pos != "BB")
 
     # Short stack: push/fold. All-in with the push range, re-shove a raise only with premiums.
     if eff and eff <= ranges.SHORT_BB * bb:
@@ -72,10 +74,10 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         if unraised:
             if code in push:
                 return "allin", tag + " push", eff
-            return ("check", tag, 0) if call == 0 else ("fold", tag, 0)
+            return ("check", tag, 0) if facing == 0 else ("fold", tag, 0)
         return ("allin", tag + " reshove", eff) if code in ranges.SHORT_CALL else ("fold", tag, 0)
 
-    if call == 0:  # big blind, nobody raised
+    if facing == 0:  # big blind, nobody raised
         return ("raise", tag, iso_to) if code in OPEN_RAISE else ("check", tag, 0)
     # Unraised pot: open / isolate, overlimp speculative hands, else fold. In the big blind any call
     # means someone raised (a min-raise costs exactly 1bb more), so the BB goes to the raise branch.
@@ -87,14 +89,14 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         return "fold", tag, 0
     # Facing a raise. A nit's raise is respected: only premiums continue.
     if code in VS_BIG_RAISE:
-        return "raise", tag + " 3bet", 3 * (call + bb)
+        return "raise", tag + " 3bet", 3 * (facing + bb)
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
-    if call > 4 * bb:
+    if facing > 4 * bb:
         return "fold", tag, 0
     if pos == "BB" and code in ranges.BB_DEFEND:
         return "call", tag, 0
-    return ("call", tag, 0) if code in OPEN_RAISE or (code in LIMP_CALL and call <= 3 * bb) else ("fold", tag, 0)
+    return ("call", tag, 0) if code in OPEN_RAISE or (code in LIMP_CALL and facing <= 3 * bb) else ("fold", tag, 0)
 
 
 # ---------- postflop ----------
@@ -340,6 +342,26 @@ def would_bet_first(hole, board, aggressor, opponents, ctx=None):
 
 def decide(hole, board, call, pot, bb, pos=None, size=5, aggressor=False, opponents=1, ctx=None):
     """Returns (action, why, raise_to)."""
+    ctx = dict(ctx or {})
+    money = ctx.get("pots")
+    if money and money.get("required"):
+        if not money.get("known"):
+            return ("check" if call == 0 else "fold"), "side_pot_unknown: " + ",".join(money.get("reasons", [])), 0
+        ctx["street_call"] = money.get("street_call", call)
+        call, pot = money["call_cost"], money["eligible_pot_before_call"]
+    equity = ctx.get("equity")
+    if len(board) in (3, 4, 5) and equity and equity.get("required") and (call > 0 or not equity.get("known")):
+        ev, error = equity.get("call_ev"), equity.get("stderr_return")
+        expected_cost = money.get("call_cost", call) if money and money.get("known") else call
+        valid = (equity.get("known") and all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                             and math.isfinite(x) for x in (ev, error))
+                 and error >= 0 and equity.get("call_cost") == expected_cost
+                 and equity.get("hole", hole) == hole and equity.get("board", board) == board)
+        if not valid:
+            return ("check" if call == 0 else "fold"), "equity_unknown: " + ",".join(equity.get("reasons", [])), 0
+        if call > 0:
+            action = "call" if ev > 2 * error else "fold"
+            return action, f"equity EV={ev:.1f} margin={2 * error:.1f}", 0
     if len(board) == 0:
         return preflop(hole, call, bb, pos, size, pot or 0, ctx)
     return postflop(hole, board, call, pot or 0, aggressor, opponents, dict(ctx or {}, bb=bb))

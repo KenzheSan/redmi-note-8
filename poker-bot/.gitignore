@@ -2,6 +2,7 @@
 *.log
 /hands.csv
 /players.json
+/history.jsonl
 /debug/
 
 # Python and macOS files

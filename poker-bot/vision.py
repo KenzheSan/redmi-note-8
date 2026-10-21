@@ -6,6 +6,7 @@ import struct
 import subprocess
 import time
 import zlib
+from decimal import Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "templates.json")
@@ -242,15 +243,30 @@ def parse_amount(t):
     return int(round(v))
 
 
+def amount_step(text):
+    """Display resolution in chips; '1.2K' cannot establish the missing unit digits."""
+    t = text.strip().upper().replace(" ", "")
+    t = re.sub(r"(\d),(\d{3})(?!\d)", r"\1\2", t).replace(",", ".")
+    m = re.fullmatch(r"(\d+)(?:\.(\d+))?([KM]?)", t)
+    if not m:
+        return 0
+    scale = {"": 1, "K": 1000, "M": 1000000}[m[3]]
+    value = Decimal(t[:-1] if m[3] else t) * scale
+    if value != value.to_integral_value():
+        return 0  # fractional chips cannot be represented by this integer ledger
+    return max(1, scale // (10 ** len(m[2] or "")))
+
+
 def read_table(png):
     """OCR the parts we need: blinds, pot, button labels and the amount on the call button."""
     items = ocr(png)
-    info = {"bb": read_table_bb(items), "pot": None, "buttons": [], "call": 0,
+    info = {"bb": read_table_bb(items), "pot": None, "pot_step": 1, "buttons": [], "call": 0,
             "texts": [i["t"] for i in items], "items": items}
     for i in items:
         t, x, y = i["t"], i["x"], i["y"]
         if t.lower().startswith("pot"):
             info["pot"] = parse_amount(t.split(":")[-1])
+            info["pot_step"] = amount_step(t.split(":")[-1])
         elif y > BUTTONS_Y:
             info["buttons"].append((t, x, y))
     # Amount on the middle button: printed under "Call", or read together with it as "Call 20".
@@ -459,6 +475,10 @@ NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 
 
 BADGE_BOX = (-58, -22, -95, -50)  # display px from the avatar centre: the action badge (red X / check)
+BADGE_TEMPLATES = os.path.join(HERE, "badge_templates.json")
+BADGE_GRID = 8
+HISTORY_BET_STEP = 6
+_ACTION_TEMPLATES = None
 
 
 def badge(s, cx, cy):
@@ -467,6 +487,60 @@ def badge(s, cx, cy):
     x0, x1, y0, y1 = BADGE_BOX
     n = sum(red(s.px(int(x * K), int(y * K))) for x in range(cx + x0, cx + x1, 2) for y in range(cy + y0, cy + y1, 2))
     return n >= 10
+
+
+def action_badge(s, cx, cy, include_allin=False):
+    """Recognise only calibrated red X / tick shapes. A tick alone does not distinguish Check from Call."""
+    global _ACTION_TEMPLATES
+    if _ACTION_TEMPLATES is None:
+        try:
+            with open(BADGE_TEMPLATES) as f:
+                _ACTION_TEMPLATES = json.load(f)
+        except (OSError, ValueError):
+            _ACTION_TEMPLATES = []
+    x0, x1, y0, y1 = BADGE_BOX
+    ink = []
+    for x in range(cx + x0, cx + x1):
+        for y in range(cy + y0, cy + y1):
+            xx, yy = int(x * K), int(y * K)
+            r, g, b = s.px(xx, yy)
+            if r > 180 and g < 100 and b < 100:
+                ink.append((xx, yy))
+    if len(ink) < 30 or not _ACTION_TEMPLATES:
+        return None
+    left, right = min(x for x, _ in ink), max(x for x, _ in ink) + 1
+    top, bottom = min(y for _, y in ink), max(y for _, y in ink) + 1
+    w, h = right - left, bottom - top
+    grid = [0] * (BADGE_GRID ** 2)
+    for x, y in ink:
+        gx, gy = min(BADGE_GRID - 1, (x - left) * BADGE_GRID // w), min(BADGE_GRID - 1, (y - top) * BADGE_GRID // h)
+        grid[gy * BADGE_GRID + gx] += 1
+    feat = {"aspect": round(w / h, 3), "grid": [round(min(1, n / (w * h / BADGE_GRID ** 2)), 3) for n in grid]}
+    scores = {}
+    for template in _ACTION_TEMPLATES:
+        if template["kind"] == "allin" and not include_allin:
+            continue
+        d = distance(feat, template)
+        scores[template["kind"]] = min(d, scores.get(template["kind"], 9))
+    ordered = sorted(scores, key=scores.get)
+    if not ordered:
+        return None
+    if scores[ordered[0]] > 0.12 or (len(ordered) > 1 and scores[ordered[1]] - scores[ordered[0]] < 0.08):
+        return None
+    return ordered[0]
+
+
+def acting_seat(s, seats):
+    """Translate our calibrated avatar ring probes to equal-sized seat avatars; require one clear actor."""
+    mx, my = next((int(x * K), int(y * K)) for n, x, y in seats if n == "ME")
+    found = []
+    for name, cx, cy in seats:
+        ax, ay = int(cx * K), int(cy * K)
+        left = sum(is_green(s.px(ax + x - mx, ay + y - my)) for x, y in RING_LEFT)
+        right = sum(is_green(s.px(ax + x - mx, ay + y - my)) for x, y in RING_RIGHT)
+        if left >= 2 and right >= 2:
+            found.append(name)
+    return found[0] if len(found) == 1 else None
 
 
 def _in_box(item, cx, cy, box):
@@ -492,6 +566,42 @@ def read_seats(items, seats, s=None):
                     rec["bet"] = max(rec["bet"], parse_amount(t) or 0)
             elif name != "ME" and it["h"] >= 20 and _in_box(it, cx, cy, NAME_BOX) and len(t) >= 2:
                 rec["name"] = t
+        out[name] = rec
+    return out
+
+
+def read_history_seats(items, seats, s, hero_cards):
+    """Raw history observations, without stack cache. Unread printed bets stay None rather than zero."""
+    info = read_seats(items, seats, s)
+    occ, in_hand = set(occupied(s, seats)), set(in_hand_seats(s, seats))
+    out = {}
+    for name, dx, dy in seats:
+        if name not in occ or name not in info:
+            continue
+        cx, cy = dx * K, dy * K
+        box = BET_BOX_TOP if dy < 1000 else BET_BOX_BOTTOM
+        printed_numbers = [it for it in items if NUMERIC.fullmatch(it["t"].strip()) and _in_box(it, cx, cy, box)]
+        numbers = [parse_amount(it["t"]) for it in printed_numbers]
+        rec = dict(info[name])
+        if rec["name"] and re.fullmatch(r"[\d., KkMm]+", rec["name"]) and any(c.isdigit() for c in rec["name"]):
+            rec["name"] = None  # an avatar decoration such as '25K.' is not the player's name
+        if numbers:
+            rec["bet"] = max(numbers) if all(n is not None for n in numbers) else None
+            rec["bet_exact"] = rec["bet"] is not None and all(amount_step(it["t"]) == 1 for it in printed_numbers)
+        else:
+            printed = any(is_white(s.px(x, y))
+                          for x in range(int(cx + box[0]), int(cx + box[1]), HISTORY_BET_STEP)
+                          for y in range(int(cy + box[2]), int(cy + box[3]), HISTORY_BET_STEP))
+            rec["bet"] = None if printed else 0
+            rec["bet_exact"] = not printed
+        rec["cards"] = hero_cards if name == "ME" else name in in_hand
+        rec["badge"] = action_badge(s, dx, dy, include_allin=True)
+        stack_items = [it for it in items if NUMERIC.fullmatch(it["t"].strip()) and it["h"] >= 26
+                       and _in_box(it, cx, cy, STACK_BOX)]
+        if rec["badge"] == "allin" and any(it["t"].strip() == "0"
+                                          and it["x"] > (dx + BADGE_BOX[1]) * K for it in stack_items):
+            rec["stack"] = 0
+        rec["stack_exact"] = rec["stack"] is not None and bool(stack_items) and all(amount_step(it["t"]) == 1 for it in stack_items)
         out[name] = rec
     return out
 

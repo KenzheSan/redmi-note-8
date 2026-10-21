@@ -51,8 +51,14 @@ poker-bot/
 ├── label.py         подпись шаблонов рангов
 ├── players.py       статистика соперников → players.json
 ├── stats.py         результаты раздач → hands.csv, сводка bb/100
+├── history.py       пассивная история действий → history.jsonl, просмотр раздач
+├── pots.py          вклады игроков, побочные банки и фактическая стоимость колла
+├── equity.py        шансы и ожидаемые выплаты против взвешенных диапазонов
+├── opponent_ranges.py  предположения о руках соперников по наблюдаемым действиям
+├── analysis.py      контекст equity, закрытие торговли и кеш текущей раздачи
 ├── ocr.swift / ocr  OCR на macOS Vision (исходник и собранная утилита)
 ├── templates.json   образцы рангов карт
+├── badge_templates.json  образцы значков Fold, Check/Call и All-in
 ├── tests/           unit-тесты (unittest, без телефона)
 ├── AGENTS.md        правила для ИИ-агентов (CLAUDE.md подключает его)
 ├── bot.log          лог решений

@@ -1,0 +1,117 @@
+"""Approved decision changes use eligible pots; ordinary decisions keep their original inputs."""
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import bot
+import history
+import pots
+import strategy
+from tests.test_pots import snapshot
+
+
+def exact_context():
+    return pots.call_context({"A": 100, "ME": 100, "B": 500, "C": 500},
+                             {"A": 0, "ME": 0, "B": 400, "C": 400},
+                             {"A": 0, "ME": 100, "B": 0, "C": 0}, set(), "ME", 400, {"A", "B", "C"})
+
+
+class TestSidePotStrategy(unittest.TestCase):
+    def test_inaccessible_deep_side_pot_does_not_make_gutshot_call_profitable(self):
+        args = (["Ah", "Kd"], ["Qh", "Jh", "2c", "7s"], 100, 1200, 10)
+        self.assertEqual(strategy.decide(*args)[0], "call")
+        self.assertEqual(strategy.decide(*args, ctx={"pots": exact_context()})[0], "fold")
+
+    def test_unknown_required_context_never_calls_or_raises(self):
+        unknown = {"required": True, "known": False, "reasons": ["late_start"]}
+        r = strategy.decide(["As", "Ad"], ["Ac", "7d", "2s"], 100, 1000, 10, ctx={"pots": unknown})
+        self.assertEqual(r[0], "fold")
+        self.assertIn("side_pot_unknown", r[1])
+
+    def test_unknown_required_context_chooses_free_check(self):
+        r = strategy.decide(["As", "Ad"], ["Ac", "7d", "2s"], 0, 1000, 10,
+                            ctx={"pots": {"required": True, "known": False, "reasons": ["pot_mismatch"]}})
+        self.assertEqual(r[0], "check")
+
+    def test_ordinary_unknown_accounting_does_not_change_old_decision(self):
+        args = (["Ah", "Kd"], ["Qh", "Jh", "2c", "7s"], 100, 1200, 10)
+        self.assertEqual(strategy.decide(*args), strategy.decide(*args, ctx={"pots": {"required": False, "known": False}}))
+
+    def test_short_call_uses_actual_cost_and_accessible_bank(self):
+        with mock.patch.object(strategy, "postflop", return_value=("call", "test", 0)) as post:
+            strategy.decide(["As", "Ad"], ["Ac", "7d", "2s"], 400, 1200, 10, ctx={"pots": exact_context()})
+        self.assertEqual(post.call_args.args[2:4], (100, 600))
+
+    def test_short_all_in_call_does_not_reclassify_a_raise_as_an_open_push(self):
+        money = pots.call_context({"ME": 5, "A": 500}, {"ME": 5, "A": 500},
+                                  {"ME": 5, "A": 0}, set(), "ME", 495, {"A"})
+        for hole in (["Ah", "2h"], ["Kh", "9h"], ["7h", "7s"]):
+            with self.subTest(hole=hole):
+                self.assertEqual(strategy.decide(hole, [], 495, 505, 10, "SB", ctx={"eff": 10, "pots": money})[0], "fold")
+
+    def test_capped_call_button_still_faces_a_raise_from_street_obligations(self):
+        money = pots.call_context({"ME": 5, "A": 500}, {"ME": 5, "A": 500},
+                                  {"ME": 5, "A": 0}, set(), "ME", 5, {"A"})
+        self.assertEqual(strategy.decide(["Ah", "2h"], [], 5, 505, 10, "SB", ctx={"eff": 10, "pots": money})[0], "fold")
+
+    def test_premium_reshove_keeps_the_existing_short_call_range(self):
+        money = pots.call_context({"ME": 5, "A": 500}, {"ME": 5, "A": 500},
+                                  {"ME": 5, "A": 0}, set(), "ME", 495, {"A"})
+        r = strategy.decide(["Ah", "Kh"], [], 495, 505, 10, "SB", ctx={"eff": 10, "pots": money})
+        self.assertEqual(r[0], "allin")
+        self.assertIn("reshove", r[1])
+
+
+class TestSidePotHistory(unittest.TestCase):
+    def test_hand_ledger_reads_raw_values_even_when_action_order_is_ambiguous(self):
+        h = history.HandHistory("s:1", ["Qd", "Td"])
+        h.observe(snapshot({"ME": 0, "A": 0, "B": 0}))
+        h.observe(snapshot({"ME": 0, "A": 100, "B": 100}, {"A": 0, "B": 0}))
+        self.assertTrue(h.pot_ledger.context(100)["known"])
+        self.assertEqual(h.pot_ledger.context(100)["eligible_pot_after_call"], 300)
+
+    def test_new_hand_gets_new_ledger_even_after_file_write_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            j = history.Journal(folder)  # directory cannot be opened as the journal file
+            j.observe(1, ["Qd", "Td"], snapshot({"ME": 0, "A": 100}, {"A": 0}))
+            first = j.hand.pot_ledger
+            self.assertTrue(j.disabled)
+            self.assertTrue(first.context(100)["known"])
+            j.observe(2, ["Qd", "Td"], snapshot({"ME": 0, "A": 0}))
+            self.assertIsNot(j.hand.pot_ledger, first)
+            self.assertEqual(j.hand.pot_ledger.context(0)["contributions"], {"ME": 0, "A": 0})
+
+    def test_reader_explains_eligible_pot_and_unknown_accounting(self):
+        rows = [{"type": "pot_context", **exact_context()},
+                {"type": "pot_context", "required": True, "known": False, "reasons": ["late_start"]}]
+        text = history.render(rows)
+        self.assertIn("700", text)
+        self.assertIn("100", text)
+        self.assertIn("late_start", text)
+
+    def test_confirmed_return_is_journaled_without_an_invented_negative_action(self):
+        h = history.HandHistory("s:1", ["Qd", "Td"])
+        h.observe(snapshot({"ME": 50, "A": 100}, {"ME": 0, "A": 0}))
+        events = h.observe(snapshot({"ME": 50, "A": 50}, {"ME": 0, "A": 50}, pot=100))
+        refunds = [e for e in events if e["type"] == "uncalled_return"]
+        self.assertEqual([(e["seat"], e["amount"]) for e in refunds], [("A", 50)])
+        self.assertFalse(any(e.get("reason") == "bet_decreased" for e in events))
+
+    def test_new_participant_invalidates_money_but_minor_ocr_variant_does_not(self):
+        h = history.HandHistory("s:1", ["Qd", "Td"])
+        s = snapshot({"ME": 100, "A": 100}, {"A": 0})
+        s["seats"]["A"]["name"] = "Alice"
+        h.observe(s)
+        s["seats"]["A"]["name"] = "Alice…"
+        h.observe(s)
+        self.assertTrue(h.pot_ledger.context(0)["known"])
+        s["seats"]["A"]["name"] = "Robert"
+        h.observe(s)
+        self.assertFalse(h.pot_ledger.context(0)["known"])
+
+
+if __name__ == "__main__":
+    unittest.main()

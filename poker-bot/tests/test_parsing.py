@@ -164,6 +164,24 @@ class TestPngFrom(unittest.TestCase):
 
 
 class TestTemplates(unittest.TestCase):
+    def test_real_nut_straight_frame_reads_eight_and_does_not_fold(self):
+        import gzip
+        import json
+        from types import SimpleNamespace
+        import strategy
+        path = os.path.join(os.path.dirname(__file__), "fixtures", "nut-straight.json.gz")
+        with gzip.open(path, "rt") as f:
+            data = json.load(f)
+        pixels = {(x, y): (r, g, b) for x, y, r, g, b in data["pixels"]}
+        s = SimpleNamespace(px=lambda x, y: pixels[(x, y)])
+        hole, board, unknown = vision.read_cards(s, vision.load_templates())
+        self.assertEqual(hole, data["hole"])
+        self.assertEqual(board, data["board"])
+        self.assertEqual(unknown, [])
+        action, _, _ = strategy.decide(hole, board, 4000, 27000, 2000, "BTN", 5, False, 2,
+                                       {"eff": 168000, "villain": None})
+        self.assertNotEqual(action, "fold")
+
     def test_all_ranks_present(self):
         self.assertEqual({t["rank"] for t in vision.load_templates()}, set(vision.RANKS))
 

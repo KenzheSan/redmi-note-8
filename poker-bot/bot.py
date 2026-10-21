@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 
+import history
+import analysis as hand_analysis
 import players
 import stats
 import strategy
@@ -22,6 +24,19 @@ import vision
 
 LOG = os.path.join(vision.HERE, "bot.log")
 UNKNOWN = os.path.join(vision.HERE, "debug", "unknown.json")
+HISTORY = None  # initialized by main; imports and pure unit tests never open a journal
+HISTORY_LAST_AT = 0.0
+HISTORY_INTERVAL = 0.8
+ACTION_READY_AT = 0.0
+
+
+def timestamp():
+    return datetime.datetime.now().isoformat(timespec="milliseconds")
+
+
+def emit_history(kind, **fields):
+    if HISTORY is not None:
+        HISTORY.event(kind, timestamp(), **fields)
 
 
 def log(msg):
@@ -38,9 +53,55 @@ def setting(ns, key, value=None):
     subprocess.run(["adb", "shell", "settings", "put", ns, key, value])
 
 
-def tap(name):
-    x, y = vision.BUTTONS[name]
-    subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+def tap_at(x, y, action, **details):
+    result = subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+    if HISTORY is not None:
+        if getattr(result, "returncode", None) == 0:
+            emit_history("input_sent", action=action, coordinates=[x, y], **details)
+        else:
+            emit_history("gap", reason="input_failed", action=action, certainty="unknown", **details)
+    return result
+
+
+def tap(name, action=None):
+    return tap_at(*vision.BUTTONS[name], action=action or name, button=name)
+
+
+def read_frame_table(s):
+    """Share full-screen OCR between history and decisions, only within this exact frame."""
+    cached = getattr(s, "__dict__", {}).get("_bot_table")
+    if isinstance(cached, dict):
+        return cached
+    info = vision.read_table(vision.png_from(s))
+    try:
+        s._bot_table = info
+    except (AttributeError, TypeError):
+        pass
+    return info
+
+
+def observe_history(s, args, hole, board, info=None, force=False):
+    """Observe raw values without strategy caches; keep watching after our cards disappear."""
+    global HISTORY_LAST_AT
+    if HISTORY is None or not HAND.get("hole") or not HAND.get("history_id"):
+        return
+    now = time.monotonic()
+    if not force and HISTORY.key == HAND["history_id"] and now - HISTORY_LAST_AT < HISTORY_INTERVAL:
+        return
+    info = info if info is not None else read_frame_table(s)
+    seats = vision.table_layout(s)
+    hero_cards = bool(hole) if not hole or (len(hole) == 2 and all(c[0] != "?" for c in hole)) else None
+    raw = vision.read_history_seats(info["items"], seats, s, hero_cards)
+    bb = info.get("bb") or args.bb
+    dealer = vision.dealer_seat(s, seats)
+    at_start = (not board and bb and dealer in raw and len(raw) >= 2
+                and all(rec["bet"] is not None and rec.get("cards") is True for rec in raw.values())
+                and sum(rec["bet"] for rec in raw.values()) == bb * 1.5)
+    HISTORY.observe(HAND["history_id"], HAND["hole"], {
+        "time": getattr(s, "__dict__", {}).get("_history_time", timestamp()),
+        "board": board, "pot": info.get("pot"), "pot_step": info.get("pot_step", 1), "bb": bb, "dealer": dealer,
+        "table_size": len(seats), "actor": vision.acting_seat(s, seats), "seats": raw, "at_start": bool(at_start)})
+    HISTORY_LAST_AT = time.monotonic()
 
 
 def save_unknown(glyphs):
@@ -71,7 +132,7 @@ def keep_debug(tag):
 
 def do_raise(raise_to, allin=False):
     """Open the raise/bet panel, pick All-in or the preset closest to raise_to, confirm. Returns a log string."""
-    tap("right")
+    tap("right", action="open_raise_panel")
     time.sleep(0.5)
     png = vision.png_from(vision.grab())
     presets = vision.read_panel(png)
@@ -85,13 +146,13 @@ def do_raise(raise_to, allin=False):
         if "cancel" not in presets and not vision.panel_open(vision.grab()):
             return "panel not opened; cancelled"  # nothing to close; Cancel's spot would hit the Call button
         _, x, y = presets.get("cancel", (None, *vision.PANEL_CANCEL))
-        subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+        tap_at(x, y, "cancel_raise")
         time.sleep(0.5)
         if vision.panel_open(vision.grab()):
             return f"panel unreadable {presets}; still open"
         return f"panel unreadable {presets}; cancelled"
     key, (amount, x, y) = min(sizes.items(), key=lambda kv: abs((kv[1][0] or 0) - raise_to))
-    subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+    tap_at(x, y, "allin" if allin else "raise", requested_to=raise_to, actual_to=amount, preset=key)
     # The panel closes by itself once a size is chosen. If it ever stays open, the main loop confirms it on
     # the next frame (confirm_open_panel) - no extra 1s screenshot here.
     return f"raised via {key}={amount}"
@@ -101,7 +162,7 @@ def confirm_open_panel(s):
     """A raise panel left open on our turn: press the confirm arrow. Returns True if it did."""
     if vision.panel_open(s) and vision.our_turn(s):
         x, y = vision.PANEL_CONFIRM
-        subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+        tap_at(x, y, "confirm_raise")
         log("  panel was left open: confirmed")
         return True
     return False
@@ -163,6 +224,7 @@ def track_hand(hole, board=None, dealer=None):
         HAND["hole"], HAND["aggressor"], HAND["observed"] = tuple(hole), False, False
         HAND["start_pending"], HAND["stacks"], HAND["eff"], HAND["eff_bb"] = True, {}, None, None
         HAND["dealer"], HAND["between_hands"] = dealer if board == [] else None, False
+        HAND["history_id"] = HAND.get("history_id", 0) + 1
         PRE_DONE["sig"] = None
         return True
     if board == [] and dealer is not None:
@@ -275,7 +337,7 @@ def pre_step(s, args, templates):
     sig = (tuple(hole), tuple(board))
     pos, _, size = vision.position(s)
     if track_hand(hole, board) or HAND["start_pending"]:
-        items = vision.read_table(vision.png_from(s))["items"]
+        items = read_frame_table(s)["items"]
         _, info, _, eff = table_context(s, items)
         bb = vision.read_table_bb(items) or args.bb
         HAND["eff"], HAND["eff_bb"] = eff, bb  # depth at the start of the hand, for the pre-action
@@ -294,32 +356,53 @@ def pre_step(s, args, templates):
             return
         # The left Check/Fold can give the hand up before we get another decision. Select only the
         # separate middle Check; if a bet is pending, wait for our turn and the normal decision path.
-        fresh_info = vision.read_table(vision.png_from(fresh))
+        fresh_info = read_frame_table(fresh)
         if vision.button_state(fresh_info) != "pre" or not can_check(fresh_info):
             PRE_DONE["sig"] = None
             return
         log(f"pre: hole={hole} board={board} pos={pos} -> Check" + (" [dry-run]" if args.dry_run else ""))
         PRE_DONE["sig"] = sig
+        emit_history("decision", action="pre_check", preselection=True, why="pre_check_fold", board=board)
         if not args.dry_run:
-            tap("mid")
+            tap("mid", action="pre_check")
+
+
+def decision_still_current(templates, hole, board):
+    """Equity adds computation time; confirm our turn and cards before sending input."""
+    fresh = vision.grab()
+    if not vision.our_turn(fresh):
+        return False
+    new_hole, new_board, unknown = vision.read_cards(fresh, templates)
+    return not unknown and new_hole == hole and new_board == board
 
 
 def turn_step(args, templates):
+    global ACTION_READY_AT
     s = vision.grab()
-    if not args.dry_run and confirm_open_panel(s):
+    try:
+        s._history_time = timestamp()
+    except (AttributeError, TypeError):
+        pass
+    cooldown = HISTORY is not None and time.monotonic() < ACTION_READY_AT
+    if not cooldown and not args.dry_run and confirm_open_panel(s):
         time.sleep(1.0)
         return True
     hole, board, unknown = vision.read_cards(s, templates)
     dealer = vision.dealer_seat(s, vision.table_layout(s)) if len(hole) == 2 and not board else None
     track_hand(hole, board, dealer)
+    if cooldown:
+        observe_history(s, args, hole, board)
+        return False
     if not vision.our_turn(s):
+        observe_history(s, args, hole, board)
         pre_step(s, args, templates)
         return False
     if not hole:
+        observe_history(s, args, hole, board)
         return False  # no cards of ours on screen: folding animation or between hands, not a decision
     pos, n_players, size = vision.position(s)
-    png = vision.png_from(s)  # same frame the cards were read from, encoded on the Mac (fast)
-    info = vision.read_table(png)
+    info = read_frame_table(s)
+    observe_history(s, args, hole, board, info=info, force=True)
     state = vision.button_state(info)
     if state != "active":
         return False
@@ -334,6 +417,27 @@ def turn_step(args, templates):
         HAND["observed"] = True
     ctx = {"eff": eff, "villain": villain_kind(board, seat_info, in_hand)}
     call = info["call"]
+    money_note = ""
+    equity_result = None
+    if HISTORY is not None and HISTORY.hand is not None and HISTORY.key == HAND.get("history_id"):
+        money = HISTORY.hand.pot_ledger.context(call)
+        ctx["pots"] = money
+        emit_history("pot_context", **money)
+        if money["required"]:
+            money_note = (f" eligible={money['eligible_pot_after_call']} cost={money['call_cost']}" if money["known"]
+                          else f" sidepots=unknown[{','.join(money['reasons'])}]")
+        profiles = {n: players.kind(PLAYERS, HISTORY.hand.names.get(n)) for n in money["obligations"]}
+        equity_result = hand_analysis.context(HISTORY.hand, hole, board, call, profiles,
+                                              [n for n, _, _ in seats])
+        if equity_result is not None:
+            ctx["equity"] = equity_result
+            emit_history("equity_context", **equity_result)
+            if equity_result["known"]:
+                money_note += (f" equity={equity_result['equity']:.1%} price={equity_result['pot_odds']:.1%}"
+                               f" EV={equity_result['call_ev']:.1f} n={equity_result['samples']}"
+                               + (" [closing]" if equity_result["required"] else " [estimate]"))
+            else:
+                money_note += f" equity=unknown[{','.join(equity_result['reasons'])}]"
     if unknown:
         save_unknown(unknown)
     call_unread = call == 0 and not can_check(info)  # a Call button whose amount OCR didn't read
@@ -343,14 +447,21 @@ def turn_step(args, templates):
         log(f"UNSURE hole={hole} board={board} bb={bb} call={call} pot={info['pot']} -> safe {action}; shot {keep_debug('unsure')}")
     else:
         action, why, raise_to = strategy.decide(hole, board, call, info["pot"], bb, pos, size, HAND["aggressor"], opp, ctx)
+    if not args.dry_run and equity_result is not None and not decision_still_current(templates, hole, board):
+        emit_history("gap", reason="decision_stale_after_equity")
+        log("equity: turn/cards changed before input; waiting for a fresh decision")
+        return False
     button, final = button_for(action, info)
+    fallback = final
+    emit_history("decision", action=action, requested_to=raise_to or None, why=why,
+                 call=call, pot=info["pot"], bb=bb, board=board, fallback=fallback)
     # No Raise/Bet/All-in button (e.g. facing an all-in): go straight to the fallback check/call.
     aggressive = action in ("raise", "allin") and raise_to and vision.can_raise(info)
     target = "ALL-IN" if action == "allin" else f"raise to ~{raise_to}"
     if aggressive and not args.dry_run:
         final = f"{target} (fallback {final})"
     wanted = f" wanted {target}" if aggressive and args.dry_run else ""
-    log(f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={HAND['aggressor']} eff={eff} vs={ctx['villain']} pot={info['pot']} call={call} bb={bb} -> {final} ({why}){wanted}"
+    log(f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={HAND['aggressor']} eff={eff} vs={ctx['villain']} pot={info['pot']} call={call} bb={bb}{money_note} -> {final} ({why}){wanted}"
         + (" [dry-run]" if args.dry_run else ""))
     if not board and final == "call":
         HAND["aggressor"] = False  # we called someone's (re)raise: they are the last preflop aggressor now
@@ -365,17 +476,21 @@ def turn_step(args, templates):
         if result.endswith("cancelled"):
             time.sleep(0.5)
             if vision.our_turn(vision.grab()):  # only if the turn is still ours, never into the next street
-                tap(button)  # fall back to check/call
+                tap(button, action=fallback)  # fall back to check/call
                 if not board and button == "mid" and call:
                     HAND["aggressor"] = False
         # "still open": don't tap through the panel; the turn timer will act for us
     else:
-        tap(button)
-    time.sleep(2.5)  # let the table move on before looking again
+        tap(button, action=fallback)
+    if HISTORY is not None:
+        ACTION_READY_AT = time.monotonic() + 2.5  # keep observing, with no game inputs during the old pause
+    else:
+        time.sleep(2.5)
     return True
 
 
 def main():
+    global HISTORY, HISTORY_LAST_AT, ACTION_READY_AT
     p = argparse.ArgumentParser()
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--collect", action="store_true")
@@ -388,6 +503,11 @@ def main():
     setting("system", "accelerometer_rotation", "0")
     setting("system", "user_rotation", "0")
     log(f"start {'collect' if args.collect else 'dry-run' if args.dry_run else 'PLAY'}")
+    HISTORY_LAST_AT, ACTION_READY_AT = 0.0, 0.0
+    if not args.collect:
+        HISTORY = history.Journal(history.DRY_PATH if args.dry_run else history.PATH,
+                                  dry_run=args.dry_run, on_error=log)
+        log(f"history: {HISTORY.path}")
     try:
         while True:
             templates = vision.load_templates()
@@ -398,6 +518,7 @@ def main():
                 try:
                     acted = turn_step(args, templates)
                 except IOError as e:
+                    emit_history("gap", reason="capture_error", certainty="unknown")
                     log(f"capture error: {e}; retrying in 3s")
                     time.sleep(3)
                     continue
@@ -406,6 +527,9 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        if HISTORY is not None:
+            HISTORY.close("stop", timestamp())
+            HISTORY = None
         subprocess.run(["adb", "shell", "svc", "power", "stayon", "false"])
         for k, v in saved_rotation.items():
             if v not in ("", "null"):

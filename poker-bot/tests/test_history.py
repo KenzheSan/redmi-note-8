@@ -1,0 +1,403 @@
+"""Action history from real observed hands and deliberately incomplete frames; no phone needed."""
+import json
+import gzip
+import os
+import sys
+import tempfile
+import unittest
+from copy import deepcopy
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import history
+import vision
+
+
+def seat(stack=100000, bet=0, cards=True, name=None, badge=None):
+    return {"stack": stack, "bet": bet, "cards": cards, "name": name, "badge": badge}
+
+
+def frame(seats=None, board=(), pot=3000, actor="ME", time="2026-10-21T09:02:30.000", **extra):
+    return {"time": time, "board": list(board), "pot": pot, "bb": 2000, "dealer": "BR", "table_size": 5,
+            "actor": actor, "seats": deepcopy(seats or {"ME": seat(99000, 1000), "TL": seat(98000, 2000, name="Nico"),
+                                                        "TR": seat(182000, 2000, name="Бабайка")}), **extra}
+
+
+def actions(events):
+    return [e for e in events if e["type"] == "action"]
+
+
+class TestHandHistory(unittest.TestCase):
+    def setUp(self):
+        self.hand = history.HandHistory("session:1", ["Qd", "Td"])
+
+    def test_first_frame_is_baseline_not_invented_actions(self):
+        events = self.hand.observe(frame())
+        self.assertEqual(events[0]["type"], "hand_start")
+        self.assertEqual(events[0]["hole"], ["Qd", "Td"])
+        self.assertEqual(actions(events), [])
+        self.assertTrue(any(e["type"] == "snapshot" for e in events))
+
+    def test_real_qts_raise_and_response(self):
+        self.hand.observe(frame())
+        s = frame()
+        s["seats"]["ME"].update(stack=88000, bet=12000)
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["seat"], event["action"], event["amount"], event["to"]),
+                         ("ME", "raise", 11000, 12000))
+        s["seats"]["TR"].update(stack=126500, bet=57500)
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["seat"], event["action"], event["to"]), ("TR", "raise", 57500))
+
+    def test_repeated_frame_does_not_duplicate_raise(self):
+        self.hand.observe(frame())
+        s = frame()
+        s["seats"]["ME"]["bet"] = 12000
+        self.hand.observe(s)
+        s["time"] = "2026-10-21T09:02:32.000"
+        self.assertEqual(self.hand.observe(s), [])
+
+    def test_same_amount_changes_are_ambiguous_not_two_raises(self):
+        self.hand.observe(frame())
+        s = frame()
+        for n in ("TL", "TR"):
+            s["seats"][n]["bet"] = 12000
+        events = self.hand.observe(s)
+        self.assertEqual({e["action"] for e in actions(events)}, {"contribution"})
+        self.assertTrue(any(e["type"] == "gap" and e["reason"] == "ambiguous_actions" for e in events))
+        self.assertEqual(len({e["frame"] for e in actions(events)}), 1)
+
+    def test_matching_previous_raise_is_a_call(self):
+        s = frame()
+        s["seats"]["TL"]["bet"] = 12000
+        self.hand.observe(s)
+        s["seats"]["ME"]["bet"] = 12000
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["action"], event["amount"]), ("call", 11000))
+
+    def test_late_posted_blind_is_not_claimed_as_voluntary_bet(self):
+        s = frame()
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        self.hand.observe(s)
+        s["seats"]["ME"]["bet"] = 1000
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["action"], event["certainty"]), ("contribution", "unknown"))
+
+    def test_unknown_previous_bet_is_not_zero(self):
+        s = frame()
+        s["seats"]["ME"]["bet"] = None
+        self.hand.observe(s)
+        s["seats"]["ME"]["bet"] = 12000
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual(event["action"], "contribution")
+        self.assertIsNone(event["amount"])
+
+    def test_unknown_other_bet_prevents_claiming_raise(self):
+        s = frame()
+        s["seats"]["TR"]["bet"] = None
+        self.hand.observe(s)
+        s["seats"]["ME"]["bet"] = 12000
+        self.assertEqual(actions(self.hand.observe(s))[0]["action"], "contribution")
+
+    def test_current_unknown_or_regressed_bet_prevents_claiming_raise(self):
+        for bet in (None, 0):
+            hand = history.HandHistory("s:1", ["Qd", "Td"])
+            hand.observe(frame())
+            s = frame()
+            s["seats"]["ME"]["bet"] = 12000
+            s["seats"]["TR"]["bet"] = bet
+            self.assertEqual(actions(hand.observe(s))[0]["action"], "contribution")
+
+    def test_current_unknown_bet_prevents_claiming_check(self):
+        s = frame(board=["3c", "3h", "Kd"], actor="TL")
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        self.hand.observe(s)
+        s["seats"]["TL"]["badge"] = "check_call"
+        s["seats"]["TR"]["bet"] = None
+        s["actor"] = "ME"
+        self.assertEqual(actions(self.hand.observe(s)), [])
+
+    def test_all_in_requires_observed_zero_stack_and_increased_bet(self):
+        self.hand.observe(frame())
+        s = frame()
+        s["seats"]["TR"].update(stack=0, bet=184000)
+        self.assertTrue(actions(self.hand.observe(s))[0]["allin"])
+        other = history.HandHistory("session:2", ["Qd", "Td"])
+        other.observe(frame())
+        s["seats"]["TR"]["stack"] = None
+        self.assertFalse(actions(other.observe(s))[0]["allin"])
+
+    def test_short_all_in_below_price_is_call(self):
+        s = frame()
+        s["seats"]["TL"]["bet"] = 12000
+        self.hand.observe(s)
+        s["seats"]["TR"].update(stack=0, bet=7000)
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["action"], event["allin"]), ("call", True))
+
+    def test_street_change_is_not_fold_or_negative_bet(self):
+        self.hand.observe(frame())
+        s = frame(board=["3c", "3h", "Kd"], pot=8000)
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        events = self.hand.observe(s)
+        self.assertTrue(any(e["type"] == "street" and e["street"] == "flop" for e in events))
+        self.assertEqual(actions(events), [])
+        s["seats"]["TL"]["bet"] = 4000
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["action"], event["amount"]), ("bet", 4000))
+
+    def test_cards_disappearing_at_showdown_are_not_folds(self):
+        s = frame(board=["3c", "3h", "Kd", "5s", "Th"])
+        self.hand.observe(s)
+        s["seats"]["TR"]["cards"] = False
+        events = self.hand.observe(s)
+        self.assertFalse(any(e["action"] == "fold" for e in actions(events)))
+        self.assertTrue(any(e["type"] == "gap" and e["reason"] == "cards_disappeared" for e in events))
+
+    def test_fold_badge_is_recorded_once(self):
+        self.hand.observe(frame())
+        s = frame()
+        s["seats"]["TR"].update(cards=False, badge="fold")
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["seat"], event["action"], event["certainty"]), ("TR", "fold", "observed"))
+        self.assertEqual(self.hand.observe(s), [])
+
+    def test_tick_with_unchanged_bets_and_actor_change_is_check(self):
+        s = frame(board=["3c", "3h", "Kd"], actor="TL")
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        self.hand.observe(s)
+        s["seats"]["TL"]["badge"] = "check_call"
+        s["actor"] = "ME"
+        event = actions(self.hand.observe(s))[0]
+        self.assertEqual((event["seat"], event["action"]), ("TL", "check"))
+
+    def test_tick_after_unobserved_call_is_not_claimed_as_check(self):
+        s = frame(actor="TL")
+        self.hand.observe(s)
+        s["seats"]["TL"]["badge"] = "check_call"
+        s["actor"] = "ME"
+        self.assertEqual(actions(self.hand.observe(s)), [])
+
+    def test_decrease_does_not_make_next_same_amount_a_new_raise(self):
+        s = frame()
+        s["seats"]["TL"]["bet"] = 12000
+        self.hand.observe(s)
+        s["seats"]["TL"]["bet"] = 0
+        events = self.hand.observe(s)
+        self.assertEqual(actions(events), [])
+        self.assertTrue(any(e["type"] == "gap" for e in events))
+        s["seats"]["TL"]["bet"] = 12000
+        self.assertEqual(actions(self.hand.observe(s)), [])
+
+    def test_new_player_on_same_seat_does_not_inherit_bet(self):
+        self.hand.observe(frame())
+        s = frame()
+        s["seats"]["TR"].update(name="Other player", bet=12000)
+        events = self.hand.observe(s)
+        self.assertEqual(actions(events), [])
+        self.assertTrue(any(e["type"] == "gap" and e["reason"] == "player_changed" for e in events))
+
+    def test_unread_name_does_not_erase_last_known_identity(self):
+        self.hand.observe(frame())
+        s = frame()
+        s["seats"]["TR"]["name"] = None
+        self.hand.observe(s)
+        s["seats"]["TR"].update(name="Other player", bet=12000)
+        events = self.hand.observe(s)
+        self.assertEqual(actions(events), [])
+        self.assertTrue(any(e.get("reason") == "player_changed" for e in events))
+
+    def test_real_ocr_name_variants_do_not_replace_player(self):
+        s = frame()
+        s["seats"]["TR"]["name"] = "Андріна"
+        self.hand.observe(s)
+        for name in ("Андрів", "Андрі…", "Андрій"):
+            s["seats"]["TR"]["name"] = name
+            self.assertFalse(any(e.get("reason") == "player_changed" for e in self.hand.observe(s)))
+
+    def test_new_player_on_new_street_is_marked(self):
+        self.hand.observe(frame())
+        s = frame(board=["3c", "3h", "Kd"])
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        s["seats"]["TR"]["name"] = "Other player"
+        self.assertTrue(any(e.get("reason") == "player_changed" for e in self.hand.observe(s)))
+
+    def test_missing_call_before_flop_marks_history_partial(self):
+        self.hand.observe(frame(at_start=True))
+        s = frame(board=["3c", "3h", "Kd"], pot=6000)
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        events = self.hand.observe(s)
+        self.assertTrue(any(e.get("reason") == "street_end_unobserved" for e in events))
+        self.assertTrue(self.hand.finish("new_hand", "now")["partial"])
+
+    def test_partial_flop_is_ignored(self):
+        self.hand.observe(frame())
+        events = self.hand.observe(frame(board=["3c"]))
+        self.assertEqual(actions(events), [])
+        self.assertTrue(any(e["type"] == "gap" for e in events))
+
+    def test_starting_on_turn_is_marked_partial(self):
+        events = self.hand.observe(frame(board=["3c", "3h", "Kd", "5s"]))
+        self.assertTrue(events[0]["partial"])
+
+    def test_real_k6_hand_keeps_separate_streets(self):
+        # Boards and bet sizes from bot.log at 08:53; transitions alone invent no actions.
+        hand = history.HandHistory("s:k6", ["Ks", "6c"])
+        s = frame(board=["3c", "3h", "Kd"], pot=8000)
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        hand.observe(s)
+        s["board"].append("5s")
+        hand.observe(s)
+        s["seats"]["TR"]["bet"] = 4000
+        hand.observe(s)
+        s["seats"]["ME"]["bet"] = 4000
+        hand.observe(s)
+        s["board"].append("Th")
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        hand.observe(s)
+        s["seats"]["TR"]["bet"] = 16000
+        hand.observe(s)
+        s["seats"]["ME"].update(cards=False, badge="fold")
+        hand.observe(s)
+        self.assertEqual([(e["street"], e["action"], e["to"]) for e in actions(hand.events)],
+                         [("turn", "bet", 4000), ("turn", "call", 4000),
+                          ("river", "bet", 16000), ("river", "fold", 0)])
+
+    def test_decision_and_input_are_not_confirmed_actions(self):
+        self.hand.observe(frame())
+        decision = self.hand.record("decision", "now", action="raise", requested_to=12000)
+        sent = self.hand.record("input_sent", "now", action="raise", actual_to=12000)
+        self.assertEqual((decision["type"], sent["type"]), ("decision", "input_sent"))
+        self.assertEqual(actions([decision, sent]), [])
+
+
+class TestJournal(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "history.jsonl")
+
+    def test_append_and_new_hand_do_not_merge_identical_holes(self):
+        journal = history.Journal(self.path, session_id="s")
+        journal.observe(1, ["Qd", "Td"], frame())
+        journal.observe(2, ["Qd", "Td"], frame())
+        journal.close("stop", "now")
+        rows = history.load(self.path)
+        self.assertEqual(len([e for e in rows if e["type"] == "hand_start"]), 2)
+        self.assertEqual(len({e["hand_id"] for e in rows}), 2)
+        self.assertEqual([e["reason"] for e in rows if e["type"] == "hand_end"], ["new_hand", "stop"])
+
+    def test_dry_run_mode_is_explicit_in_every_event(self):
+        journal = history.Journal(self.path, dry_run=True, session_id="s")
+        journal.observe(1, ["Qd", "Td"], frame())
+        self.assertTrue(all(e["dry_run"] for e in history.load(self.path)))
+
+    def test_external_gap_marks_hand_partial(self):
+        journal = history.Journal(self.path, session_id="s")
+        journal.observe(1, ["Qd", "Td"], frame(at_start=True))
+        journal.event("gap", "now", reason="capture_error", certainty="unknown")
+        journal.close("new_hand", "later")
+        self.assertTrue(history.load(self.path)[-1]["partial"])
+
+    def test_broken_last_line_does_not_swallow_next_session(self):
+        with open(self.path, "w") as f:
+            f.write('{"unfinished":')
+        journal = history.Journal(self.path, session_id="s")
+        journal.observe(1, ["Qd", "Td"], frame())
+        self.assertTrue(any(e["type"] == "hand_start" for e in history.load(self.path)))
+
+    def test_interrupted_utf8_does_not_hide_later_sessions(self):
+        with open(self.path, "wb") as f:
+            f.write(b'{"name":"\xd0')
+        journal = history.Journal(self.path, session_id="s")
+        journal.observe(1, ["Qd", "Td"], frame())
+        self.assertTrue(any(e["type"] == "hand_start" for e in history.load(self.path)))
+
+    def test_write_error_does_not_crash_game_or_repeat_error(self):
+        errors = []
+        journal = history.Journal(self.tmp.name, session_id="s", on_error=errors.append)
+        journal.observe(1, ["Qd", "Td"], frame())
+        journal.observe(2, ["Qd", "Td"], frame())
+        self.assertEqual(len(errors), 1)
+
+    def test_renderer_includes_street_action_and_uncertainty(self):
+        journal = history.Journal(self.path, session_id="s")
+        journal.observe(1, ["Qd", "Td"], frame())
+        s = frame()
+        for n in ("TL", "TR"):
+            s["seats"][n]["bet"] = 12000
+        journal.observe(1, ["Qd", "Td"], s)
+        text = history.render(history.load(self.path))
+        self.assertIn("префлоп", text)
+        self.assertIn("12000", text)
+        self.assertIn("неизвест", text.lower())
+
+
+class TestHistoryVision(unittest.TestCase):
+    def recorded(self, fixture="action-badges.json.gz"):
+        from types import SimpleNamespace
+        path = os.path.join(os.path.dirname(__file__), "fixtures", fixture)
+        with gzip.open(path, "rt") as f:
+            data = json.load(f)
+        pixels = {(x, y): (r, g, b) for x, y, r, g, b in data["pixels"]}
+        return SimpleNamespace(px=lambda x, y: pixels[(x, y)])
+
+    def test_real_fold_and_check_call_badges(self):
+        s = self.recorded()
+        got = {name: vision.action_badge(s, x, y) for name, x, y in vision.SEATS_5}
+        self.assertEqual(got, {"TL": "fold", "TR": "check_call", "BR": "fold", "ME": None, "BL": None})
+
+    def test_real_actor_ring_is_hero(self):
+        self.assertEqual(vision.acting_seat(self.recorded(), vision.SEATS_5), "ME")
+
+    def test_real_hero_fold_is_not_confused_with_opponent_all_in_badges(self):
+        s = self.recorded("live-badges.json.gz")
+        got = {name: vision.action_badge(s, x, y) for name, x, y in vision.SEATS_5}
+        self.assertEqual(got, {"TL": None, "TR": None, "BR": "fold", "ME": "fold", "BL": None})
+
+    def test_plain_red_patch_is_not_an_action_symbol(self):
+        from types import SimpleNamespace
+        self.assertIsNone(vision.action_badge(SimpleNamespace(px=lambda x, y: (255, 0, 0)), 78, 290))
+
+    def test_unknown_bet_is_distinct_from_no_chips(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        clean = {n: {"stack": 100000, "bet": 0, "name": n} for n, _, _ in vision.SEATS_5}
+        with mock.patch.object(vision, "read_seats", side_effect=lambda *args: deepcopy(clean)), \
+                mock.patch.object(vision, "occupied", return_value=list(clean)), \
+                mock.patch.object(vision, "in_hand_seats", return_value=["TL", "TR"]), \
+                mock.patch.object(vision, "action_badge", return_value=None):
+            clear = vision.read_history_seats([], vision.SEATS_5, SimpleNamespace(px=lambda x, y: (71, 107, 141)), True)
+            unread = vision.read_history_seats([], vision.SEATS_5, SimpleNamespace(px=lambda x, y: (255, 255, 255)), True)
+        self.assertEqual(clear["ME"]["bet"], 0)
+        self.assertIsNone(unread["ME"]["bet"])
+        self.assertTrue(clear["ME"]["cards"])
+        self.assertFalse(clear["BR"]["cards"])
+
+    def test_history_keeps_raw_unknown_stack(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        with mock.patch.object(vision, "read_seats", return_value={"ME": {"stack": None, "bet": 0, "name": None}}), \
+                mock.patch.object(vision, "occupied", return_value=["ME"]), \
+                mock.patch.object(vision, "in_hand_seats", return_value=[]), \
+                mock.patch.object(vision, "action_badge", return_value=None):
+            info = vision.read_history_seats([], vision.SEATS_5, SimpleNamespace(px=lambda x, y: (71, 107, 141)), False)
+        self.assertIsNone(info["ME"]["stack"])
+
+    def test_badge_prize_text_is_not_a_player_name(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        with mock.patch.object(vision, "read_seats", return_value={"BL": {"stack": None, "bet": 0, "name": "25K."}}), \
+                mock.patch.object(vision, "occupied", return_value=["BL"]), \
+                mock.patch.object(vision, "in_hand_seats", return_value=[]), \
+                mock.patch.object(vision, "action_badge", return_value=None):
+            info = vision.read_history_seats([], vision.SEATS_5, SimpleNamespace(px=lambda x, y: (71, 107, 141)), False)
+        self.assertIsNone(info["BL"]["name"])
