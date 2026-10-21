@@ -1,6 +1,7 @@
 """Only demonstrably closing calls may use showdown equity for decisions."""
 
 import unittest
+from copy import deepcopy
 from unittest import mock
 
 from pokerbot.adapters.vision import layout
@@ -106,6 +107,160 @@ class TestAnalysisContext(unittest.TestCase):
             )
         estimate.assert_not_called()
         self.assertEqual(r, repeated)
+
+    def test_diagnostics_do_not_change_baseline_seed_or_ranges(self):
+        from copy import deepcopy
+
+        original = self.hand()
+        diagnostic = deepcopy(original)
+        diagnostic.record("range_prediction", "now", diagnostic_only=True)
+        diagnostic.record("gap", "now", reason="decision_stale_after_ranges")
+        diagnostic.record("range_request", "now", through_seq=1)
+        diagnostic.record("range_request_skipped", "now", reason="invalid input")
+        event = {
+            "seat": "A",
+            "action": "bet",
+            "to": 100,
+            "amount": 100,
+            "certainty": "inferred",
+        }
+        original.record("action", "now", **event)
+        diagnostic.record("action", "now", **event, sizing={"known": False})
+        with mock.patch.object(
+            analysis.equity, "estimate", return_value={"known": False}
+        ) as estimate:
+            before = analysis.context(original, self.hole, self.board, 100)
+            before_seed = estimate.call_args.kwargs["seed"]
+            after = analysis.context(diagnostic, self.hole, self.board, 100)
+            after_seed = estimate.call_args.kwargs["seed"]
+        self.assertEqual(before_seed, after_seed)
+        self.assertEqual(before["assumptions"], after["assumptions"])
+
+    def test_actual_range_context_keeps_the_exact_model_passed_to_equity(self):
+        h = self.hand()
+        with mock.patch.object(
+            analysis.equity, "estimate", return_value={"known": False}
+        ) as estimate:
+            result = analysis.context(
+                h,
+                self.hole,
+                self.board,
+                100,
+                profiles={"A": "nit"},
+                seat_order=["A", "ME"],
+            )
+        snapshot = h.decision_ranges
+        self.assertEqual(snapshot["model"]["ranges"], estimate.call_args.args[2])
+        self.assertEqual(snapshot["model"]["assumptions"], result["assumptions"])
+        self.assertEqual(snapshot["opponents"], ["A"])
+        self.assertEqual(snapshot["profiles"], {"A": "nit"})
+        self.assertEqual(snapshot["hole"], self.hole)
+        self.assertEqual(snapshot["board"], self.board)
+        self.assertFalse(snapshot["analysis_known"])
+        self.assertTrue(snapshot["analysis_required"])
+
+    def test_new_service_rows_and_metadata_do_not_change_seed_or_model(self):
+        original = self.hand()
+        diagnostic = deepcopy(original)
+        diagnostic.record("new_diagnostic_note", "later", arbitrary={"a": 1})
+        action = dict(seat="A", action="bet", to=100, amount=100, certainty="inferred")
+        original.record("action", "now", **action)
+        diagnostic.record("action", "later", **action, future_metadata={"a": 2})
+        for event in diagnostic.events:
+            event.update(frame=900, time="later", dry_run=True, session_id="different")
+        calls = []
+        with mock.patch.object(
+            analysis.equity, "estimate", return_value={"known": False}
+        ) as estimate:
+            for hand in (original, diagnostic):
+                result = analysis.context(hand, self.hole, self.board, 100)
+                calls.append(
+                    (estimate.call_args.args[2], estimate.call_args.kwargs["seed"])
+                )
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(result["seed_version"], "semantic-state-v1")
+
+    def test_service_events_and_metadata_do_not_invalidate_equity_cache(self):
+        hand = self.hand()
+        with mock.patch.object(
+            analysis.equity, "estimate", return_value={"known": False}
+        ) as estimate:
+            first = analysis.context(hand, self.hole, self.board, 100)
+            hand.record("future_service_note", "later")
+            for event in hand.events:
+                event["debug_tag"] = "added later"
+            second = analysis.context(hand, self.hole, self.board, 100)
+        self.assertEqual(estimate.call_count, 1)
+        self.assertEqual(first, second)
+
+    def test_game_changes_still_change_seed(self):
+        actions = [
+            dict(
+                type="action",
+                street="preflop",
+                seat="A",
+                action="raise",
+                to=100,
+                amount=100,
+                certainty="inferred",
+            ),
+            dict(
+                type="action",
+                street="preflop",
+                seat="B",
+                action="raise",
+                to=200,
+                amount=200,
+                certainty="observed",
+            ),
+        ]
+        changes = (
+            actions,
+            [dict(actions[0], amount=101), actions[1]],
+            list(reversed(actions)),
+            actions + [dict(type="gap", street="preflop", reason="capture_error")],
+            actions + [dict(type="street", street="flop", board=self.board)],
+            [dict(actions[0], certainty="unknown"), actions[1]],
+        )
+        seeds = []
+        with mock.patch.object(
+            analysis.equity, "estimate", return_value={"known": False}
+        ) as estimate:
+            for events in changes:
+                hand = self.hand()
+                for event in events:
+                    hand.record(
+                        event["type"],
+                        "now",
+                        **{k: v for k, v in event.items() if k != "type"},
+                    )
+                analysis.context(hand, self.hole, self.board, 100)
+                seeds.append(estimate.call_args.kwargs["seed"])
+        self.assertEqual(len(seeds), len(set(seeds)))
+
+    def test_cached_result_restores_its_own_range_context(self):
+        h = self.hand()
+        analysis.context(h, self.hole, self.board, 100)
+        original = h.decision_ranges
+        analysis.context(h, self.hole, [], 100)
+        self.assertIsNone(h.decision_ranges)
+        with mock.patch.object(analysis.opponent_ranges, "build") as build:
+            analysis.context(h, self.hole, self.board, 100)
+        build.assert_not_called()
+        self.assertEqual(h.decision_ranges, original)
+
+    def test_unknown_or_mismatched_context_cannot_reuse_previous_model(self):
+        for damaged in ("money", "cards"):
+            h = self.hand()
+            analysis.context(h, self.hole, self.board, 100)
+            self.assertIsNotNone(h.decision_ranges)
+            if damaged == "money":
+                h.pot_ledger.invalidate("unknown")
+                analysis.context(h, self.hole, self.board, 100)
+            else:
+                analysis.context(h, ["Kh", "Kd"], self.board, 100)
+            with self.subTest(damaged=damaged):
+                self.assertIsNone(h.decision_ranges)
 
     def test_changed_profile_or_state_does_not_reuse_cached_result(self):
         h = self.hand()
@@ -303,6 +458,8 @@ class TestAnalysisContext(unittest.TestCase):
         h = self.hand()
         r = analysis.context(h, self.hole, self.board, 100)
         r["assumptions"].clear()
+        self.assertIn("A", h.decision_ranges["model"]["assumptions"])
         self.assertIn(
             "A", analysis.context(h, self.hole, self.board, 100)["assumptions"]
         )
+        self.assertIn("A", h.decision_ranges["model"]["assumptions"])

@@ -18,7 +18,7 @@ from pokerbot.adapters.vision import table as table_vision
 from pokerbot.cli import history as history_cli
 from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine.state import HandState, SessionState
-from pokerbot.poker import strategy
+from pokerbot.poker import opponent_ranges, range_lines, strategy
 from tests.test_history import frame, seat
 from tests.test_pots import snapshot
 
@@ -203,6 +203,7 @@ class TestHistoryBot(unittest.TestCase):
         self.assertEqual(len([e for e in rows if e["type"] == "decision"]), 1)
         self.assertFalse(any(e["type"] == "input_sent" for e in rows))
         self.assertTrue(all(e["dry_run"] for e in rows))
+        self.assertEqual(len([e for e in rows if e["type"] == "range_request"]), 1)
         run.assert_not_called()
         sleep.assert_not_called()
         self.assertGreater(self.session.action_ready_at, 0)
@@ -403,6 +404,59 @@ class TestHistoryBot(unittest.TestCase):
             any(e.get("reason") == "decision_stale_after_equity" for e in rows)
         )
         self.assertFalse(any(e["type"] in ("decision", "input_sent") for e in rows))
+
+    def test_preflop_input_has_no_diagnostic_calculation_or_extra_capture(self):
+        hole = ["Qd", "Td"]
+        raw = {"ME": seat(99000, 1000), "TR": seat(98000, 2000)}
+        self.journal.observe(1, hole, frame(raw, pot=3000, at_start=True))
+        info = {
+            "items": [],
+            "bb": 2000,
+            "pot": 3000,
+            "call": 1000,
+            "buttons": [("Fold", 140, 2150), ("Call 1000", 500, 2140)],
+        }
+
+        def sent(*args, **kwargs):
+            self.assertFalse(
+                any(
+                    e["type"] == "range_request"
+                    for e in journal_adapter.load(self.journal.path)
+                )
+            )
+            self.journal.event("input_sent", "now", action="call")
+
+        with (
+            mock.patch.object(
+                loop,
+                "decision_still_current",
+                side_effect=AssertionError("extra preflop capture"),
+            ),
+            mock.patch.object(
+                opponent_ranges,
+                "build",
+                side_effect=AssertionError("diagnostic baseline before input"),
+            ),
+            mock.patch.object(
+                range_lines,
+                "build",
+                side_effect=AssertionError("diagnostic candidate before input"),
+            ),
+            mock.patch.object(strategy, "decide", return_value=("call", "test", 0)),
+            mock.patch.object(actions, "tap", side_effect=sent) as tap,
+        ):
+            rows = self.run_pot_turn(
+                hole, [], raw, info, dry_run=False, our_turns=[True]
+            )
+        tap.assert_called_once()
+        request = next(e for e in rows if e["type"] == "range_request")
+        decision = next(e for e in rows if e["type"] == "decision")
+        sent_event = next(e for e in rows if e["type"] == "input_sent")
+        self.assertLess(request["through_seq"], decision["seq"])
+        self.assertGreater(request["seq"], sent_event["seq"])
+        self.assertFalse(
+            any(e.get("reason") == "decision_stale_after_ranges" for e in rows)
+        )
 
 
 if __name__ == "__main__":

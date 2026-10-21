@@ -5,7 +5,14 @@ import json
 import time
 from copy import deepcopy
 
-from pokerbot.poker import equity, opponent_ranges, pots, strategy
+from pokerbot.poker import equity, history_events, opponent_ranges, pots, strategy
+
+SEED_VERSION = "semantic-state-v1"
+
+
+def decision_events(events):
+    """Keep only explicit game evidence in the baseline model and seed."""
+    return history_events.decision_observations(events)
 
 
 def closed_call(board, money, stacks, hero="ME"):
@@ -54,6 +61,7 @@ def _positions(hand, seat_order):
 
 def context(hand, hole, board, call, profiles=None, seat_order=()):
     """Analyze the current decision, caching only an identical state of this hand."""
+    hand.decision_ranges = None
     if not board:
         return None
     started = time.monotonic()
@@ -66,6 +74,7 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
         "board": list(board),
         "call_cost": money.get("call_cost"),
         "assumptions": {},
+        "seed_version": SEED_VERSION,
     }
     if (
         len(hole) != 2
@@ -80,7 +89,7 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
     if not money["known"]:
         result["reasons"] = list(money["reasons"])
         return result
-    events = [e for e in hand.events if e["type"] in ("action", "street", "gap")]
+    events = decision_events(hand.events)
     opponents = sorted(money["obligations"])
     positions = _positions(hand, seat_order)
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
@@ -96,11 +105,13 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
             "positions": positions,
             "table_size": table_size,
             "version": opponent_ranges.VERSION,
+            "seed_version": SEED_VERSION,
         },
         sort_keys=True,
     )
     cached = getattr(hand, "equity_cache", None)
     if cached is not None and cached[0] == state:
+        hand.decision_ranges = cached[2]
         return deepcopy(cached[1])
     model = opponent_ranges.build(
         hole, board, opponents, events, profiles, positions, table_size=table_size
@@ -118,12 +129,24 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
     result.update(
         estimated,
         required=result["required"],
-        assumptions=model["assumptions"],
+        assumptions=deepcopy(model["assumptions"]),
         hole=list(hole),
         board=list(board),
         pot_odds=money["call_cost"] / money["eligible_pot_after_call"]
         if money["eligible_pot_after_call"]
         else None,
     )
-    hand.equity_cache = state, deepcopy(result)
+    # The model is read-only after construction; diagnostics can retain this same object.
+    hand.decision_ranges = {
+        "hole": list(hole),
+        "board": list(board),
+        "opponents": opponents,
+        "profiles": dict(profiles or {}),
+        "positions": positions,
+        "table_size": table_size,
+        "model": model,
+        "analysis_known": bool(result["known"]),
+        "analysis_required": bool(result["required"]),
+    }
+    hand.equity_cache = state, deepcopy(result), hand.decision_ranges
     return result

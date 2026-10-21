@@ -8,6 +8,7 @@ python3 history.py --dry-run       read the separate diagnostic journal
 import argparse
 
 from pokerbot.adapters import journal
+from pokerbot.cli import ranges
 
 
 def render(rows):
@@ -94,6 +95,12 @@ def render(rows):
                 lines.append(
                     f"    ? шансы неизвестны ({scope}): {', '.join(e.get('reasons', []))}"
                 )
+        elif kind in ("range_prediction", "range_replay"):
+            lines.append(ranges.describe(e))
+        elif kind == "range_request":
+            lines.append(ranges.describe_request(e))
+        elif kind in ("range_prediction_skipped", "range_request_skipped"):
+            lines.append(f"    ? прогноз диапазонов пропущен: {e.get('reason')}")
         elif kind == "hand_end":
             lines.append(
                 f"  Конец записи: {e.get('reason')}"
@@ -108,6 +115,18 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--last", type=int, default=1)
     parser.add_argument("--hand", default=None)
+    parser.add_argument(
+        "--replay-ranges",
+        action="store_true",
+        help="воспроизвести диапазоны офлайн по сохранённым входам",
+    )
+    parser.add_argument(
+        "--reveal",
+        nargs=3,
+        action="append",
+        metavar=("SEAT", "CARD", "CARD"),
+        help="проверить прогноз по вручную указанным картам вскрытия; можно повторять",
+    )
     args = parser.parse_args()
     rows = journal.load(
         args.file or (journal.DRY_PATH if args.dry_run else journal.PATH)
@@ -118,4 +137,13 @@ def main():
         if args.hand
         else set(ids[-max(1, args.last) :])
     )
-    print(render([e for e in rows if e["hand_id"] in selected]) or "История пока пуста")
+    chosen = [e for e in rows if e["hand_id"] in selected]
+    try:
+        if args.replay_ranges:
+            chosen = ranges.replay_rows(chosen)
+        output = render(chosen) or "История пока пуста"
+        if args.reveal:
+            output += "\n" + ranges.reveal_report(chosen, args.reveal)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(output)

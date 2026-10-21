@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from difflib import SequenceMatcher
 
-from pokerbot.poker import pots
+from pokerbot.poker import action_sizing, history_events, pots
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
 
@@ -43,11 +43,11 @@ class HandHistory:
         self.names = {}
         self.pot_ledger = pots.PotLedger()
         self.equity_cache = None
+        self.decision_ranges = None
+        self.range_request_key = None
         self.fingerprint, self.invalid = None, None
 
     def record(self, kind, time, **fields):
-        if kind == "gap":
-            self.partial = True
         event = {
             "schema": 1,
             "session_id": self.hand_id.split(":", 1)[0],
@@ -60,16 +60,24 @@ class HandHistory:
             "type": kind,
             **fields,
         }
+        if history_events.is_observation_gap(event):
+            self.partial = True
         self.events.append(event)
         return event
 
     def _gap(self, time, reason, **fields):
-        self.partial = True
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
     def observe(self, snapshot):
         start = len(self.events)
         s = deepcopy(snapshot)
+        financial_known = (
+            self.pot_ledger.initialized
+            and not self.pot_ledger.permanent
+            and not self.pot_ledger.errors
+            and not self.pot_ledger.awaiting_close
+            and all(self.pot_ledger.precise.values())
+        )
         returns_before = len(self.pot_ledger.returns)
         previous_all_in = self.pot_ledger.all_in
         previous_states = dict(self.pot_ledger.all_in_status.states)
@@ -112,7 +120,7 @@ class HandHistory:
             self.partial = (
                 bool(board)
                 or not s.get("at_start", False)
-                or any(e["type"] == "gap" for e in self.events)
+                or any(history_events.is_observation_gap(e) for e in self.events)
             )
             self.record(
                 "hand_start",
@@ -155,7 +163,13 @@ class HandHistory:
             if not first and any((rec["bet"] or 0) > 0 for rec in seats.values()):
                 self._gap(now, "street_started_before_capture")
         else:
-            self._changes(s, replaced | {r["seat"] for r in refunds})
+            self._changes(
+                s,
+                replaced | {r["seat"] for r in refunds},
+                financial_known
+                and not self.pot_ledger.permanent
+                and not self.pot_ledger.errors,
+            )
         for refund in refunds:
             self.record(
                 "uncalled_return",
@@ -226,7 +240,7 @@ class HandHistory:
             self.uncertain.discard(n)
         return replaced
 
-    def _changes(self, s, replaced):
+    def _changes(self, s, replaced, financial_known):
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
         changed = []
         price = max((v for v in self.bets.values() if v is not None), default=0)
@@ -289,6 +303,9 @@ class HandHistory:
                 allin=allin,
                 certainty="inferred" if action != "contribution" else "unknown",
                 source="bet_delta",
+                sizing=action_sizing.describe(
+                    self.previous, s, n, previous_bet, price, certain, financial_known
+                ),
             )
             self.bets[n] = bet
             self.uncertain.discard(n)

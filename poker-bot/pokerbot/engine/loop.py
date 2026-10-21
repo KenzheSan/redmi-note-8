@@ -5,7 +5,7 @@ import time
 from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, table
-from pokerbot.engine import actions, events, observations, tracking
+from pokerbot.engine import actions, events, observations, range_diagnostics, tracking
 from pokerbot.poker import analysis as hand_analysis
 from pokerbot.poker import players, strategy
 
@@ -149,6 +149,7 @@ def turn_step(session, args, templates):
     call = info["call"]
     money_note = ""
     equity_result = None
+    profiles = {}
     if (
         session.history is not None
         and session.history.hand is not None
@@ -226,6 +227,9 @@ def turn_step(session, args, templates):
             "equity: turn/cards changed before input; waiting for a fresh decision"
         )
         return False
+    range_request = range_diagnostics.prepare(
+        session, hole, board, profiles, [n for n, _, _ in seats]
+    )
     button, final = actions.button_for(action, info)
     fallback = final
     events.emit_history(
@@ -279,4 +283,5 @@ def turn_step(session, args, templates):
         )  # keep observing, with no game inputs during the old pause
     else:
         time.sleep(2.5)
+    range_diagnostics.record(session, range_request)
     return True

@@ -331,6 +331,36 @@ class TestHandHistory(unittest.TestCase):
         events = self.hand.observe(frame(board=["3c", "3h", "Kd", "5s"]))
         self.assertTrue(events[0]["partial"])
 
+    def test_diagnostic_gap_preserves_complete_hand_before_and_after_start(self):
+        opening = frame(
+            {"ME": seat(99000, 1000), "TR": seat(98000, 2000)},
+            pot=3000,
+            at_start=True,
+        )
+        for before_start in (False, True):
+            with self.subTest(before_start=before_start):
+                hand = history.HandHistory("s:qtd", ["Qd", "Td"])
+                if before_start:
+                    hand.record("gap", "now", reason="decision_stale_after_ranges")
+                hand.observe(opening)
+                if not before_start:
+                    hand.record("gap", "now", reason="decision_stale_after_ranges")
+                self.assertFalse(hand.partial)
+                self.assertFalse(hand.finish("new_hand", "now")["partial"])
+
+    def test_diagnostic_flag_cannot_hide_a_real_observation_gap(self):
+        for reason in ("capture_error", "decision_stale_after_equity", "new_gap"):
+            for before_start in (False, True):
+                with self.subTest(reason=reason, before_start=before_start):
+                    hand = history.HandHistory("s:qtd", ["Qd", "Td"])
+                    if before_start:
+                        hand.record("gap", "now", reason=reason, diagnostic_only=True)
+                    hand.observe(frame(at_start=True))
+                    if not before_start:
+                        hand.record("gap", "now", reason=reason, diagnostic_only=True)
+                    self.assertTrue(hand.partial)
+                    self.assertTrue(hand.finish("new_hand", "now")["partial"])
+
     def test_real_k6_hand_keeps_separate_streets(self):
         # Boards and bet sizes from bot.log at 08:53; transitions alone invent no actions.
         hand = history.HandHistory("s:k6", ["Ks", "6c"])
