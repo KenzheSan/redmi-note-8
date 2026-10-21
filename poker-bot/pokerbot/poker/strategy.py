@@ -51,7 +51,8 @@ def open_range(pos, size):
 def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     """Returns (action, why, raise_to). raise_to is the total bet size in chips for 'raise'.
 
-    ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | None}.
+    ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | None,
+    "pusher": the raiser shoves preflop often}.
     """
     ctx = ctx or {}
     code = hand_codes.hand_code(*hole)
@@ -72,10 +73,13 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
             if code in push:
                 return "allin", tag + " push", eff
             return ("check", tag, 0) if facing == 0 else ("fold", tag, 0)
+        if ctx.get("pusher"):
+            tag += " vs pusher"
+        call_range = (
+            ranges.SHORT_CALL_VS_PUSHER if ctx.get("pusher") else ranges.SHORT_CALL
+        )
         return (
-            ("allin", tag + " reshove", eff)
-            if code in ranges.SHORT_CALL
-            else ("fold", tag, 0)
+            ("allin", tag + " reshove", eff) if code in call_range else ("fold", tag, 0)
         )
 
     if facing == 0:  # big blind, nobody raised
@@ -367,6 +371,13 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "call", why, 0
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
+    # A station that raises our bet almost always has two pair or better: one pair gives up (agreed with the user).
+    if (
+        kind in ("pair_top", "pair_scary")
+        and villain == "station"
+        and ctx.get("raised_this_street")
+    ):
+        return "fold", why + " raised by station", 0
     if kind == "pair_top":
         limit = before / 3 if villain == "nit" else before
         if call <= limit and affordable:

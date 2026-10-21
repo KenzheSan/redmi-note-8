@@ -2,9 +2,10 @@
 
 import time
 
+from pokerbot.adapters import storage
 from pokerbot.adapters.vision import image, table
 from pokerbot.engine import events
-from pokerbot.poker import amounts, strategy
+from pokerbot.poker import amounts, players, strategy
 from pokerbot.settings import HISTORY_INTERVAL
 
 
@@ -53,6 +54,9 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         )
         and sum(rec["bet"] for rec in raw.values()) == bb * 1.5
     )
+    finished = (
+        session.history.hand if session.history.key != session.hand.history_id else None
+    )
     session.history.observe(
         session.hand.history_id,
         session.hand.hole,
@@ -69,6 +73,9 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             "at_start": bool(at_start),
         },
     )
+    if finished is not None and not args.dry_run:
+        players.observe_hand(session.players, finished.events, finished.names)
+        storage.save_players(session.players)
     hand = session.history.hand
     if hand is not None:
         try:

@@ -191,6 +191,18 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
 
 def villain_kind(session, board, info, in_hand):
     """Type of the opponent we're up against: the only one left, or preflop the biggest bettor."""
+    name = villain_name(board, info, in_hand)
+    return players.kind(session.players, name) if name else None
+
+
+def villain_pusher(session, board, info, in_hand):
+    """True when that opponent shoves preflop often (players.pusher)."""
+    name = villain_name(board, info, in_hand)
+    return bool(name) and players.pusher(session.players, name)
+
+
+def villain_name(board, info, in_hand):
+    """Name of the only opponent left, or preflop of the single biggest bettor; None when ambiguous."""
     if len(in_hand) == 1:
         seat = in_hand[0]
     elif not board and in_hand:
@@ -203,4 +215,4 @@ def villain_kind(session, board, info, in_hand):
         seat = next(n for n, b in bets.items() if b == top)
     else:
         return None
-    return players.kind(session.players, info.get(seat, {}).get("name"))
+    return info.get(seat, {}).get("name")

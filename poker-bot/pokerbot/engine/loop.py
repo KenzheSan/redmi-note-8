@@ -147,6 +147,7 @@ def turn_step(session, args, templates):
         "eff": eff,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
+        "pusher": tracking.villain_pusher(session, board, seat_info, in_hand),
     }
     call = info["call"]
     money_note = ""

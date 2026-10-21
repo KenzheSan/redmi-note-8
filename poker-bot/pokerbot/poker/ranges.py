@@ -55,6 +55,8 @@ SHORT_PUSH_LATE = SHORT_PUSH | expand("K5s+, K9o+, Q9s+, QJo, J9s+, T9s")  # BTN
 SHORT_CALL = expand(
     "TT+, AQs+, AQo+"
 )  # facing a raise with a short stack: re-shove All-in
+# The same re-shove against a frequent preflop pusher (players.pusher), agreed with the user.
+SHORT_CALL_VS_PUSHER = expand("88+, AJs+, AJo+")
 ONE_PAIR_MAX_BB = (
     40  # deep stacks: one pair / draws never put in more than this per call
 )

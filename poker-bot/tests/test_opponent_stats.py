@@ -1,0 +1,192 @@
+"""Opponent statistics from finished journal hands: c-bet folds, preflop pushes, postflop aggression."""
+
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.adapters import storage
+from pokerbot.adapters.vision import layout, table
+from pokerbot.engine import observations, tracking
+from pokerbot.engine.state import SessionState
+from pokerbot.poker import players
+from pokerbot.poker import strategy as st
+
+
+def action(seq, street, seat, act, allin=False):
+    return {
+        "seq": seq,
+        "street": street,
+        "type": "action",
+        "seat": seat,
+        "action": act,
+        "allin": allin,
+    }
+
+
+class TestObserveHand(unittest.TestCase):
+    def test_real_hand_fold_to_our_cbet(self):
+        # ecbf3f69eeaf:14: we c-bet the flop on the BTN, BL (Даша) folds; TR had already left the hand.
+        events = [
+            action(14, "preflop", "BL", "contribution"),
+            action(16, "preflop", "BL", "call"),
+            {
+                "seq": 25,
+                "street": "flop",
+                "type": "decision",
+                "action": "raise",
+                "why": "weak flop dry vs1 c-bet",
+            },
+            action(29, "flop", "ME", "bet"),
+            action(37, "flop", "BL", "fold"),
+        ]
+        db = {}
+        players.observe_hand(db, events, {"TR": "Топ ода", "ME": None, "BL": "Даша"})
+        dasha, top = db["даша"], db["топ ода"]
+        self.assertEqual(
+            (dasha["seen"], dasha["cbet_faced"], dasha["cbet_folded"]), (1, 1, 1)
+        )
+        self.assertEqual((top["seen"], top["cbet_faced"]), (1, 0))
+        self.assertNotIn("", db)  # our seat and unread names are not counted
+
+    def test_call_after_cbet_and_actions_before_it(self):
+        events = [
+            action(3, "flop", "TL", "check"),  # before our c-bet: not a response to it
+            {
+                "seq": 4,
+                "street": "flop",
+                "type": "decision",
+                "action": "raise",
+                "why": "x c-bet",
+            },
+            action(5, "flop", "TL", "call"),
+            action(6, "turn", "TL", "bet"),
+            action(7, "river", "TL", "raise"),
+        ]
+        db = {}
+        players.observe_hand(db, events, {"TL": "Bob"})
+        bob = db["bob"]
+        self.assertEqual((bob["cbet_faced"], bob["cbet_folded"]), (1, 0))
+        self.assertEqual((bob["post_aggr"], bob["post_calls"]), (2, 1))
+
+    def test_pusher_needs_enough_hands_and_rate(self):
+        db = {}
+        names = {"TL": "Shover"}
+        for i in range(19):
+            players.observe_hand(
+                db, [action(1, "preflop", "TL", "raise", allin=i < 2)], names
+            )
+        self.assertFalse(players.pusher(db, "Shover"))  # 19 hands: too few
+        players.observe_hand(db, [], names)
+        self.assertTrue(players.pusher(db, "Shover"))  # 2 of 20 = 10%
+        self.assertFalse(players.pusher(db, "Nobody"))
+
+    def test_old_players_json_keeps_working(self):
+        db = {"bob": {"hands": 25, "vpip": 15, "pfr": 2}}
+        self.assertEqual(players.kind(db, "Bob"), "station")
+        self.assertIn("seen=   0", players.summary(db))
+        players.observe(db, "Bob", vpip=True, pfr=False)
+        self.assertEqual(db["bob"]["hands"], 26)
+        players.observe_hand(db, [], {"TL": "New"})
+        self.assertIn(
+            "VPIP=    -", players.summary(db)
+        )  # seen-only entry, no division by zero
+
+
+class TestRuntimeCounting(unittest.TestCase):
+    def run_switch(self, dry_run):
+        finished = SimpleNamespace(
+            events=[action(5, "preflop", "TL", "raise", allin=True)],
+            names={"TL": "Bob"},
+        )
+        history = SimpleNamespace(key=1, hand=finished)
+
+        def observe(key, hole, snapshot):
+            history.key, history.hand = key, SimpleNamespace(events=[], names={})
+
+        history.observe = observe
+        session = SessionState(history=history)
+        session.hand.hole, session.hand.history_id = ("As", "Kd"), 2
+        info = {"items": [], "bb": 10, "pot": 15}
+        with (
+            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
+            mock.patch.object(table, "read_history_seats", return_value={}),
+            mock.patch.object(table, "dealer_seat", return_value=None),
+            mock.patch.object(table, "acting_seat", return_value=None),
+            mock.patch.object(storage, "save_players") as save,
+        ):
+            observations.observe_history(
+                session,
+                SimpleNamespace(),
+                SimpleNamespace(dry_run=dry_run, bb=None),
+                ["As", "Kd"],
+                [],
+                info=info,
+            )
+        return session, save
+
+    def test_finished_hand_is_counted_once_and_saved(self):
+        session, save = self.run_switch(dry_run=False)
+        self.assertEqual(session.players["bob"]["pushes"], 1)
+        save.assert_called_once_with(session.players)
+
+    def test_dry_run_does_not_touch_statistics(self):
+        session, save = self.run_switch(dry_run=True)
+        self.assertEqual(session.players, {})
+        save.assert_not_called()
+
+
+class TestStatsInStrategy(unittest.TestCase):
+    def test_one_pair_folds_when_a_station_raises_our_bet(self):
+        hole, board = ["Ah", "7h"], ["2s", "9c", "Ad"]
+        cases = (
+            ({"villain": "station", "raised_this_street": True}, "fold"),
+            ({"villain": "station"}, "call"),  # a plain bet into us: unchanged
+            ({"raised_this_street": True}, "call"),  # unknown opponent: unchanged
+        )
+        for ctx, expected in cases:
+            with self.subTest(ctx=ctx):
+                self.assertEqual(
+                    st.decide(
+                        hole,
+                        board,
+                        10000,
+                        40000,
+                        2000,
+                        "SB",
+                        5,
+                        True,
+                        1,
+                        dict(ctx, eff=100000),
+                    )[0],
+                    expected,
+                )
+
+    def test_short_stack_reshove_wider_vs_pusher(self):
+        # 10bb facing a raise: 88 and AJo re-shove only against a frequent pusher; 77 never.
+        for hole, pusher, expected in (
+            (["8c", "8d"], True, "allin"),
+            (["Ah", "Jd"], True, "allin"),
+            (["7c", "7d"], True, "fold"),
+            (["8c", "8d"], False, "fold"),
+            (["Ah", "Jd"], False, "fold"),
+            (["Tc", "Td"], False, "allin"),
+        ):
+            with self.subTest(hole=hole, pusher=pusher):
+                self.assertEqual(
+                    st.preflop(
+                        hole, 60, 10, "CO", 5, 85, {"eff": 100, "pusher": pusher}
+                    )[0],
+                    expected,
+                )
+
+    def test_villain_pusher_uses_the_single_raiser(self):
+        db = {"bob": {"hands": 0, "vpip": 0, "pfr": 0, "seen": 20, "pushes": 2}}
+        session = SessionState(players=db)
+        info = {"TL": {"name": "Bob", "bet": 100}, "TR": {"name": "Ann", "bet": 0}}
+        self.assertTrue(tracking.villain_pusher(session, [], info, ["TL", "TR"]))
+        tied = dict(info, TR={"name": "Ann", "bet": 100})
+        self.assertFalse(tracking.villain_pusher(session, [], tied, ["TL", "TR"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
