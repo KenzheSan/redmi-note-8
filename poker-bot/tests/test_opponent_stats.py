@@ -135,6 +135,57 @@ class TestRuntimeCounting(unittest.TestCase):
         save.assert_not_called()
 
 
+class TestNameMatching(unittest.TestCase):
+    # OCR variants of one player as they appear in history.jsonl.
+    TOP = [
+        "Топ од",
+        "Ton од",
+        "Тоn oд",
+        "Топ ода",
+        "Топ од»",
+        "Тоn од-",
+        "оп од...",
+        "Топ оf",
+    ]
+
+    def test_real_ocr_variants_share_one_record(self):
+        db = {}
+        for name in self.TOP:
+            players.observe(db, name, vpip=True, pfr=False)
+        self.assertEqual(list(db), ["топ од"])
+        self.assertEqual(db["топ од"]["hands"], len(self.TOP))
+        for a, b in (
+            ("Даша", "«Даша"),
+            ("Даша", "Д Даша"),
+            ("police", "Lpolice"),
+            ("Андрі", "Андрі..."),
+        ):
+            with self.subTest(a=a, b=b):
+                db = {}
+                players.observe(db, a, vpip=True, pfr=False)
+                self.assertEqual(players.resolve(db, b), players.key(a))
+
+    def test_different_names_and_junk_stay_apart(self):
+        db = {}
+        players.observe(db, "Даша", vpip=True, pfr=False)
+        for name in ("Денис", "Тихон", "nrm", "Даня"):
+            with self.subTest(name=name):
+                self.assertEqual(players.resolve(db, name), players.key(name))
+        for junk in ("25K)", "25h 1", "", None, "!"):
+            with self.subTest(junk=junk):
+                self.assertEqual(players.resolve(db, junk), "")
+                players.observe(db, junk, vpip=True, pfr=False)
+        self.assertEqual(list(db), ["даша"])
+
+    def test_old_split_records_resolve_to_the_most_observed(self):
+        db = {
+            "оп од": {"hands": 1, "vpip": 1, "pfr": 0},
+            "топ од": {"hands": 30, "vpip": 20, "pfr": 1},
+        }
+        self.assertEqual(players.resolve(db, "оп од"), "топ од")
+        self.assertEqual(players.kind(db, "Ton од"), "station")
+
+
 class TestStatsInStrategy(unittest.TestCase):
     def test_one_pair_folds_when_a_station_raises_our_bet(self):
         hole, board = ["Ah", "7h"], ["2s", "9c", "Ad"]

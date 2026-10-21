@@ -12,13 +12,56 @@ PUSHER_RATE = (
 POSTFLOP = ("flop", "turn", "river")
 
 
+# OCR mixes Latin look-alikes into Cyrillic names ("Ton oд" for "Топ од"); compare both scripts as one.
+LOOKALIKES = str.maketrans("abcehkmnoprtxyfil1|", "авсенкмпоргтхудіііі")
+MATCH_MIN_LEN = 4  # shorter skeletons must match exactly
+
+
 def key(name):
     """Normalise an OCR'd name: names are truncated with '...' and OCR noise varies case/spaces."""
     return (name or "").replace("…", "").replace("...", "").strip().lower()[:10]
 
 
+def skeleton(name):
+    """Letters and digits of a name with look-alike letters merged; punctuation and spaces dropped."""
+    return "".join(ch for ch in key(name).translate(LOOKALIKES) if ch.isalnum())
+
+
+def _one_edit(a, b):
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    short, long_ = sorted((a, b), key=len)
+    return len(long_) - len(short) == 1 and any(
+        long_[:i] + long_[i + 1 :] == short for i in range(len(long_))
+    )
+
+
+def same_player(a, b):
+    """One misread letter, or up to two stray/cut letters at the edges ("оп од" in "Топ ода")."""
+    if min(len(a), len(b)) < MATCH_MIN_LEN:
+        return a == b
+    short, long_ = sorted((a, b), key=len)
+    return _one_edit(a, b) or (short in long_ and len(long_) - len(short) <= 2)
+
+
+def resolve(db, name):
+    """Existing db key for an OCR variant of this name (the most observed one), else a new key.
+    Empty for unreadable names and misread amounts such as '25K)'."""
+    k, s = key(name), skeleton(name)
+    if len(s) < 2 or s[0].isdigit():
+        return ""
+    # An exact key does not win by itself: older players.json files already hold split OCR variants.
+    matches = [other for other in db if same_player(skeleton(other), s)]
+    if not matches:
+        return k
+    return max(
+        matches,
+        key=lambda other: (db[other].get("hands", 0) + db[other].get("seen", 0), other),
+    )
+
+
 def _record(db, name):
-    k = key(name)
+    k = resolve(db, name)
     if not k:
         return None
     p = db.setdefault(k, {"hands": 0, "vpip": 0, "pfr": 0})
@@ -45,7 +88,7 @@ def observe(db, name, vpip, pfr):
 
 def kind(db, name):
     """'station', 'nit' or None (unknown / regular / too few hands)."""
-    p = db.get(key(name))
+    p = db.get(resolve(db, name))
     if not p or p["hands"] < MIN_HANDS:
         return None
     rate = p["vpip"] / p["hands"]
@@ -59,7 +102,9 @@ def kind(db, name):
 def observe_hand(db, events, names, hero="ME"):
     """Count one finished journal hand: seen, preflop All-in, our flop c-bet faced/folded, postflop
     bets+raises vs calls. Only seats with a read name count; unknown contributions are ignored."""
-    names = {seat: name for seat, name in names.items() if seat != hero and key(name)}
+    names = {
+        seat: name for seat, name in names.items() if seat != hero and resolve(db, name)
+    }
     pushed, cbet_at, faced = set(), None, {}
     post_aggr, post_calls = dict.fromkeys(names, 0), dict.fromkeys(names, 0)
     for e in sorted(events, key=lambda e: e.get("seq", 0)):
@@ -92,7 +137,7 @@ def observe_hand(db, events, names, hero="ME"):
 
 def pusher(db, name):
     """Shoves preflop often: at least MIN_HANDS journal hands and PUSHER_RATE of them All-in."""
-    p = db.get(key(name)) or {}
+    p = db.get(resolve(db, name)) or {}
     seen = p.get("seen", 0)
     return seen >= MIN_HANDS and p.get("pushes", 0) / seen >= PUSHER_RATE
 
