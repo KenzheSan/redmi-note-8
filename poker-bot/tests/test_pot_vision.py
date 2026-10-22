@@ -29,11 +29,14 @@ class TestPotVision(unittest.TestCase):
         for text, step in (
             ("1000", 1),
             ("1,250", 1),
-            ("1K", 1000),
+            # K/M carry three significant digits: "1K" is 1.00K, "118K" is exact to 1K.
+            ("1K", 10),
             ("1.25K", 10),
-            ("1,5K", 100),
+            ("1,5K", 10),
+            ("12.8K", 100),
+            ("118K", 1000),
             ("1.000K", 1),
-            ("1.2M", 100000),
+            ("1.2M", 10000),
             ("1,250K", 1000),
             ("37.50", 0),
             ("37.00", 1),
@@ -47,7 +50,7 @@ class TestPotVision(unittest.TestCase):
             android, "ocr", return_value=[{"t": "Pot: 1.2K", "x": 440, "y": 815}]
         ) as ocr:
             info = table_vision.read_table("same.png")
-        self.assertEqual((info["pot"], info["pot_step"]), (1200, 100))
+        self.assertEqual((info["pot"], info["pot_step"]), (1200, 10))
         ocr.assert_called_once_with("same.png")
 
     def test_missing_malformed_or_conflicting_pot_has_no_step(self):
@@ -91,13 +94,43 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(r["bet"], 1200)
         self.assertFalse(r["bet_exact"])
         self.assertFalse(r["stack_exact"])
-        self.assertEqual((r.get("bet_step"), r.get("stack_step")), (100, 1000))
+        self.assertEqual((r.get("bet_step"), r.get("stack_step")), (10, 1000))
+
+    def test_skull_deck_card_backs_count_as_in_hand(self):
+        # 40K-400K tables deal black-and-white card backs; an empty strip is table blue with a white name.
+        seat = [("TL", 100, 300)]
+        top = 300 + layout.IN_HAND_Y_OFFSETS[0]
+
+        def frame(color_at):
+            return SimpleNamespace(px=lambda x, y: color_at(x, y))
+
+        skull = frame(lambda x, y: (20, 20, 20) if (x + y) % 2 else (230, 230, 230))
+        red = frame(lambda x, y: (210, 40, 40))
+        gold = frame(lambda x, y: (200, 160, 50))
+        self.assertEqual(table_vision.in_hand_seats(gold, seat), ["TL"])
+        name_on_blue = frame(
+            lambda x, y: (240, 240, 240) if y < (top + 4) * layout.K else (71, 107, 141)
+        )
+        self.assertEqual(table_vision.in_hand_seats(skull, seat), ["TL"])
+        self.assertEqual(table_vision.in_hand_seats(red, seat), ["TL"])
+        self.assertEqual(table_vision.in_hand_seats(name_on_blue, seat), [])
+
+    def test_draining_turn_timer_still_counts_as_our_turn(self):
+        # 15:06:05 shot: the ring empties clockwise, its right side was already grey (left 3/3, right 1/3).
+        green, grey = (60, 200, 40), (120, 120, 120)
+        right_top = layout.RING_RIGHT[0]
+        draining = SimpleNamespace(
+            px=lambda x, y: grey if x == right_top[0] and y < 1800 else green
+        )
+        idle = SimpleNamespace(px=lambda x, y: grey)
+        self.assertTrue(table_vision.our_turn(draining))
+        self.assertFalse(table_vision.our_turn(idle))
 
     def test_exact_and_million_displays_retain_their_steps(self):
         for bet, stack, values, steps in (
             ("1200", "120000", (1200, 120000), (1, 1)),
             ("1.000K", "1.000000M", (1000, 1000000), (1, 1)),
-            ("1.2M", "2.3M", (1200000, 2300000), (100000, 100000)),
+            ("1.2M", "2.3M", (1200000, 2300000), (10000, 10000)),
         ):
             items = [
                 {"t": bet, "x": 530, "y": 1570, "w": 70, "h": 30},
@@ -126,7 +159,7 @@ class TestPotVision(unittest.TestCase):
         r = self.read(items, {"ME": {"stack": 1000000, "bet": 1000, "name": None}})[
             "ME"
         ]
-        self.assertEqual((r.get("bet_step"), r.get("stack_step")), (1000, 1000000))
+        self.assertEqual((r.get("bet_step"), r.get("stack_step")), (10, 10000))
         self.assertFalse(r["bet_exact"])
         self.assertFalse(r["stack_exact"])
 
@@ -234,7 +267,7 @@ class TestPotVision(unittest.TestCase):
                 "bet": 1200,
                 "name": None,
                 "stack_step": 1000,
-                "bet_step": 100,
+                "bet_step": 10,
                 "stack_exact": False,
                 "bet_exact": False,
             },
@@ -346,7 +379,7 @@ class TestPotVision(unittest.TestCase):
         ]
         rec = table_vision.read_seats(items, [layout.SEATS_5[3]], precision=True)["ME"]
         self.assertEqual((rec["bet"], rec["stack"]), (1000, 1000000))
-        self.assertEqual((rec["bet_step"], rec["stack_step"]), (1000, 1000000))
+        self.assertEqual((rec["bet_step"], rec["stack_step"]), (10, 10000))
         self.assertFalse(rec["bet_exact"])
         self.assertFalse(rec["stack_exact"])
 

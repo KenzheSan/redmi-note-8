@@ -27,19 +27,46 @@ def exact_context():
 
 class TestSidePotStrategy(unittest.TestCase):
     def test_inaccessible_deep_side_pot_does_not_make_gutshot_call_profitable(self):
-        args = (["Ah", "Kd"], ["Qh", "Jh", "2c", "7s"], 100, 1200, 10)
+        # 98 gutshot without overcards: 4 outs.
+        args = (["9d", "8c"], ["Qh", "Jh", "2c", "7s"], 100, 1200, 10)
         self.assertEqual(strategy.decide(*args)[0], "call")
         self.assertEqual(
             strategy.decide(*args, ctx={"pots": exact_context()})[0], "fold"
         )
 
-    def test_unknown_required_context_never_calls_or_raises(self):
+    def test_unknown_required_context_falls_back_to_displayed_amounts(self):
+        # Rounded K/M stacks rarely prove side pots: a set must not fold to an all-in.
         unknown = {"required": True, "known": False, "reasons": ["late_start"]}
-        r = strategy.decide(
-            ["As", "Ad"], ["Ac", "7d", "2s"], 100, 1000, 10, ctx={"pots": unknown}
+        args = (["As", "Ad"], ["Ac", "7d", "2s"], 100, 1000, 10)
+        self.assertEqual(
+            strategy.decide(*args, ctx={"pots": unknown}), strategy.decide(*args)
         )
-        self.assertEqual(r[0], "fold")
-        self.assertIn("side_pot_unknown", r[1])
+
+    def test_live_aces_call_an_all_in_with_unknown_side_pots(self):
+        # 14:56:36 AA CO at 1K/2K: raised to 9K, faced an 80.5K all-in and folded as side_pot_unknown.
+        unknown = {
+            "required": True,
+            "known": False,
+            "reasons": [
+                "call_mismatch",
+                "contributions_unknown",
+                "initial_pot_rounded",
+            ],
+        }
+        action, why, _ = strategy.decide(
+            ["Ad", "Ac"],
+            [],
+            80500,
+            99500,
+            2000,
+            "CO",
+            5,
+            True,
+            2,
+            ctx={"pots": unknown},
+        )
+        self.assertEqual(action, "call")
+        self.assertIn("vs big raise", why)
 
     def test_unknown_required_context_chooses_free_check(self):
         r = strategy.decide(
@@ -52,7 +79,9 @@ class TestSidePotStrategy(unittest.TestCase):
                 "pots": {"required": True, "known": False, "reasons": ["pot_mismatch"]}
             },
         )
-        self.assertEqual(r[0], "check")
+        self.assertEqual(
+            r, strategy.decide(["As", "Ad"], ["Ac", "7d", "2s"], 0, 1000, 10)
+        )
 
     def test_ordinary_unknown_accounting_does_not_change_old_decision(self):
         args = (["Ah", "Kd"], ["Qh", "Jh", "2c", "7s"], 100, 1200, 10)

@@ -110,6 +110,21 @@ def _fits_display(value, step, exact):
     return interval is not None and interval[0] <= exact <= interval[1]
 
 
+# A three-significant-digit K/M price ("Call 2K" = 1995..2009) misses by under 1%: too little to change
+# a decision, so it is paid as displayed (agreed with the user). Coarser or unread prices stay unknown.
+CALL_MAX_ERROR = 0.01
+
+
+def _precise_enough(value, step):
+    return (
+        type(step) is int
+        and step > 0
+        and type(value) is int
+        and value > 0
+        and step <= value * CALL_MAX_ERROR
+    )
+
+
 def _exact_displayed_call(ledger, money, info):
     """Both full debt and the stack-capped payment are accepted UI representations."""
     if ledger is None or not info.get("call_known", True):
@@ -158,7 +173,7 @@ def decision_table(session, s, info):
             )
             view.update(call=expected, call_step=1)
             money = ledger.context(expected)
-        else:
+        elif not _precise_enough(info.get("call"), call_step):
             view["call_known"] = False
     pot_step = info.get("pot_step", 1)
     if type(pot_step) is not int or pot_step != 1:
@@ -180,7 +195,10 @@ def decision_table(session, s, info):
             )
             view.update(pot=exact_pot, pot_step=1)
         else:
-            view["pot"] = None
+            # A rounded pot ("1.62K") still bounds the true pot; its lowest value keeps
+            # pot odds strict and bet sizes small, and pot_step stays > 1 as the mark.
+            interval = amounts.bounds(info.get("pot"), pot_step)
+            view["pot"] = interval[0] if interval is not None else None
     if recoveries:
         events.emit_history(session, "amount_resolution", recoveries=recoveries)
     return view

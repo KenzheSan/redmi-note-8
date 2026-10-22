@@ -57,10 +57,9 @@ class TestEquityStrategy(unittest.TestCase):
         r["required"] = False
         self.assertEqual(strategy.decide(*args), self.decide(r))
 
-    def test_unknown_required_equity_never_calls_or_raises(self):
+    def test_unknown_required_equity_falls_back_to_hand_rules(self):
         r = self.decide({"required": True, "known": False, "reasons": ["timeout"]})
-        self.assertEqual(r[0], "fold")
-        self.assertIn("equity_unknown", r[1])
+        self.assertEqual(r, strategy.decide(self.hole, self.river, 100, 500, 10))
 
     def test_unknown_equity_keeps_a_free_check(self):
         r = self.decide({"required": True, "known": False}, call=0)
@@ -80,13 +79,12 @@ class TestEquityStrategy(unittest.TestCase):
             strategy.decide(*args, ctx={"equity": estimate(200)}),
         )
 
-    def test_unknown_side_pots_take_priority_over_positive_equity(self):
+    def test_unknown_side_pots_keep_a_proven_equity_estimate(self):
         r = self.decide(
             estimate(200),
             money={"required": True, "known": False, "reasons": ["late_start"]},
         )
-        self.assertEqual(r[0], "fold")
-        self.assertIn("side_pot_unknown", r[1])
+        self.assertEqual(r[0], "call")
 
     def test_invalid_numeric_or_mismatched_context_is_safe(self):
         for changes in (

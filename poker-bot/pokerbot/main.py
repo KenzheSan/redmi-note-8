@@ -7,7 +7,7 @@ from pokerbot import settings
 from pokerbot.adapters import android, journal, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards
-from pokerbot.engine import actions, events, loop
+from pokerbot.engine import actions, events, loop, tracking
 from pokerbot.engine.state import SessionState
 
 
@@ -61,9 +61,13 @@ def main() -> int:
                     time.sleep(3)
                     continue
                 if not acted:
-                    time.sleep(0.4)
+                    # A frame already takes ~1.4s (screencap + OCR); a longer idle pause only delays
+                    # seeing our turn (was 0.4s, measured 2026-10-22).
+                    time.sleep(0.1)
     except KeyboardInterrupt:
         pass
+    except tracking.StopLoss as exc:
+        logger.safe_log(str(exc))
     except actions.InputUncertain as exc:
         exit_code = 1
         logger.safe_log(str(exc))

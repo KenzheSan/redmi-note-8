@@ -35,8 +35,8 @@ class TestDecisionInputSafety(unittest.TestCase):
                     result = strategy.decide(hole, board, call, 100, 10)
                     self.assertEqual((result[0], result[2]), (expected, 0))
 
-    def test_unknown_or_invalid_amounts_never_continue(self):
-        for field in ("call", "pot", "bb"):
+    def test_invalid_amounts_fold_and_unknown_pot_only_allows_preflop(self):
+        for field in ("call", "bb"):
             for invalid in (None, -1, True, float("nan"), float("inf")):
                 values = dict(call=10, pot=100, bb=10)
                 values[field] = invalid
@@ -44,7 +44,18 @@ class TestDecisionInputSafety(unittest.TestCase):
                     self.assertEqual(
                         strategy.decide(["As", "Ad"], [], **values)[0], "fold"
                     )
-        self.assertEqual(strategy.decide(["As", "Ad"], [], 0, None, 10)[0], "check")
+        for invalid in (-1, True, float("nan"), float("inf")):
+            with self.subTest(field="pot", value=invalid):
+                self.assertEqual(
+                    strategy.decide(["As", "Ad"], [], 10, invalid, 10)[0], "fold"
+                )
+        self.assertEqual(
+            strategy.decide(["Ad", "Jd"], [], 500, None, 500, "SB")[0], "raise"
+        )
+        self.assertEqual(
+            strategy.decide(["As", "Ad"], ["Ac", "7d", "2s"], 10, None, 10)[0],
+            "fold",
+        )
         self.assertEqual(strategy.decide(["As", "Ad"], [], 10, 100, 0)[0], "fold")
 
     def test_valid_observation_keeps_the_existing_value_raise(self):
@@ -107,6 +118,59 @@ class TestRuntimeInputSafety(unittest.TestCase):
             )
             self.assertGreater(self.session.action_ready_at, 0)
         raise_action.assert_called_once()
+        tap.assert_not_called()
+
+    def test_unknown_preflop_pot_reaches_strategy_and_keeps_base_raise(self):
+        info = {
+            "items": [],
+            "bb": 500,
+            "pot": None,
+            "call": 500,
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Call 500", 500, 2140),
+                ("Raise", 835, 2150),
+            ],
+        }
+        with (
+            mock.patch.object(self.session, "history", None),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(
+                table_vision, "table_layout", return_value=layout.SEATS_5
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BTN"),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(actions, "handle_open_panel", return_value=False),
+            mock.patch.object(
+                card_vision,
+                "read_cards",
+                return_value=(["Ad", "Jd"], [], []),
+            ),
+            mock.patch.object(table_vision, "position", return_value=("SB", 4, 5)),
+            mock.patch.object(observations, "read_frame_table", return_value=info),
+            mock.patch.object(tracking, "track_hand", return_value=False),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, {}, ["BL", "TR"], None),
+            ),
+            mock.patch.object(tracking, "observe_opponents"),
+            mock.patch.object(engine_events, "emit_history"),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(logger, "safe_log"),
+            mock.patch.object(strategy, "decide", wraps=strategy.decide) as decide,
+            mock.patch.object(
+                actions, "do_raise", return_value="raised via preset=1500"
+            ) as raise_action,
+            mock.patch.object(actions, "tap") as tap,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            loop.turn_step(self.session, SimpleNamespace(dry_run=False, bb=None), [])
+
+        decide.assert_called_once()
+        self.assertEqual(decide.call_args.args[:5], (["Ad", "Jd"], [], 500, None, 500))
+        self.assertEqual(raise_action.call_args.args[1], 1500)
         tap.assert_not_called()
 
     def test_cancelled_raise_waits_for_a_new_decision(self):

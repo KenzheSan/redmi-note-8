@@ -28,8 +28,17 @@ def valid_amount(value: object, positive: bool = False) -> bool:
 # Ranges agreed with the user. OPEN_RAISE is our open/isolation range in every position (tight play);
 # open_range() keeps the wider position charts as the model of how opponents open.
 OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
+# Late-position isolation over limpers: these tables limp most hands and call raises passively, so hands
+# that dominate a limping range raise from CO/BTN (agreed with the user).
+ISO_LATE = OPEN_RAISE | hand_codes.expand(
+    "66, 55, A7s, A6s, A5s, A4s, A3s, A2s, K9s, Q9s, J9s, T9s, A9o, KJo, KTo, QJo"
+)
+ISO_LATE_POSITIONS = ("CO", "BTN")
 LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
 VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
+PREMIUM_CALL_ABOVE_BB = 15
+# Half the pot plus 5%: "Pot: 15K" reads as its lower bound, so an exact half-pot bet must still fit.
+PAIR_MID_MAX_POT_SHARE = 0.55
 # Air c-bets only on dry boards topped by this rank or higher: they favour the preflop raiser, while low
 # boards hit loose callers (agreed with the user).
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
@@ -56,6 +65,7 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     """
     ctx = ctx or {}
     code = hand_codes.hand_code(*hole)
+    # Unknown bank: size against zero proven limpers, keeping the base 3bb raise.
     limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
     iso_to = ranges.iso_size(bb, limpers)
     tag = f"{code} {pos or '?'}"
@@ -89,11 +99,16 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     if unraised:
         if code in OPEN_RAISE:
             return "raise", tag, iso_to
+        if limpers and pos in ISO_LATE_POSITIONS and code in ISO_LATE:
+            return "raise", tag + " iso", iso_to
         if code in LIMP_CALL:
             return "call", tag, 0
         return "fold", tag, 0
-    # Facing a raise. A nit's raise is respected: only premiums continue.
+    # Facing a raise. A nit's raise is respected: only premiums continue. Against a shove-sized raise a
+    # premium calls: a re-raise there is an All-in the panel may not offer (agreed with the user).
     if code in VS_BIG_RAISE:
+        if facing > PREMIUM_CALL_ABOVE_BB * bb:
+            return "call", tag + " vs big raise", 0
         return "raise", tag + " 3bet", 3 * (facing + bb)
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
@@ -183,7 +198,7 @@ def one_card_hand(hole, board, cat):
 
 
 def classify(hole, board):
-    """Return 'strong', 'pair_top', 'draw' or 'weak'."""
+    """Return 'strong', 'pair_top', 'draw', 'pair_mid' or 'weak'."""
     allc = hole + board
     cat = best(allc)[0] if len(allc) >= 5 else 0
     bcat = board_category(board)
@@ -210,6 +225,12 @@ def classify(hole, board):
 
     if outs(hole, board) >= 8:
         return "draw"
+    ranks = sorted(set(bv), reverse=True)
+    second = ranks[1] if len(ranks) > 1 else 0
+    if second and (second in hv or (hv[0] == hv[1] and hv[0] > second)):
+        return (
+            "pair_mid"  # second pair, or a pocket pair between the top two board ranks
+        )
     return "weak"
 
 
@@ -238,6 +259,23 @@ def outs(hole, board):
             continue  # the board itself makes it: everyone has it
         n += 1
     return n
+
+
+def draw_outs(hole, board, n_outs):
+    """Straight/flush outs plus 2 per hole card above the board: pairing it often wins, not always."""
+    if not n_outs:
+        return 0
+    top = max(hand_codes.RV[c[0]] for c in board)
+    over = [c for c in hole if hand_codes.RV[c[0]] > top]
+    paired = hole[0][0] == hole[1][0]
+    return n_outs + (0 if paired else 2 * len(over))
+
+
+def draw_equity(outs_total, cards_to_come):
+    """Rule of 2 and 4; with two cards to come anything above 8 outs counts one point less each."""
+    if cards_to_come == 2:
+        return (outs_total * 4 - max(outs_total - 8, 0)) / 100
+    return outs_total * 2 / 100
 
 
 def unbeatable(hole, board):
@@ -299,6 +337,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     n_outs = outs(hole, board)
     if kind == "pair_top" and scary(board):
         kind = "pair_scary"
+    if kind == "pair_mid" and scary(board):
+        kind = "weak"
     why = (
         f"{kind} {street} {tex} vs{opponents}"
         + (f" outs{n_outs}" if n_outs else "")
@@ -385,10 +425,22 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "fold", why + (" vs nit" if villain == "nit" else " too big"), 0
     if kind == "pair_scary" and call <= before / 2 and affordable:
         return "call", why, 0
+    # Middle pair continues once against a c-bet-sized bet: up to half the pot, plus PAIR_MID_ROUNDING for
+    # rounded K/M pots, heads-up or three-way, before the river (agreed with the user).
     if (
-        n_outs and price <= n_outs * 2 / 100 and affordable
-    ):  # rule of 2: one card at a time
-        return "call", why + f" price{int(price * 100)}%", 0
+        kind == "pair_mid"
+        and street != "river"
+        and opponents <= 2
+        and call <= before * PAIR_MID_MAX_POT_SHARE
+        and affordable
+    ):
+        return "call", why, 0
+    # Rule of 2 one card at a time; calling all-in on the flop sees both turn and river.
+    all_in_call = eff is not None and call >= eff
+    cards_to_come = 2 if all_in_call and street == "flop" else 1
+    draw_total = draw_outs(hole, board, n_outs)
+    if draw_total and price <= draw_equity(draw_total, cards_to_come) and affordable:
+        return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
     return "fold", why, 0
 
 
@@ -402,8 +454,13 @@ def decide(
     hole, board, call, pot, bb, pos=None, size=5, aggressor=False, opponents=1, ctx=None
 ):
     """Returns (action, why, raise_to)."""
+    preflop_pot_unknown = not board and pot is None
     if not valid_cards(hole, board) or not all(
-        (valid_amount(call), valid_amount(pot), valid_amount(bb, positive=True))
+        (
+            valid_amount(call),
+            valid_amount(pot) or preflop_pot_unknown,
+            valid_amount(bb, positive=True),
+        )
     ):
         return (
             ("check" if valid_amount(call) and call == 0 else "fold"),
@@ -412,21 +469,20 @@ def decide(
         )
     ctx = dict(ctx or {})
     money = ctx.get("pots")
-    if money and money.get("required"):
-        if not money.get("known"):
-            return (
-                ("check" if call == 0 else "fold"),
-                "side_pot_unknown: " + ",".join(money.get("reasons", [])),
-                0,
-            )
+    # Rounded K/M stacks rarely prove side pots. An unknown split falls back to the displayed price and
+    # pot under the normal hand rules instead of folding everything, AA included (agreed with the user).
+    money_known = bool(money and money.get("required") and money.get("known"))
+    if money_known:
         ctx["street_call"] = money.get("street_call", call)
         call, pot = money["call_cost"], money["eligible_pot_before_call"]
     equity = ctx.get("equity")
+    # A proven equity estimate decides a required call; an unknown one falls back to the hand rules.
     if (
         len(board) in (3, 4, 5)
         and equity
         and equity.get("required")
-        and (call > 0 or not equity.get("known"))
+        and equity.get("known")
+        and call > 0
     ):
         ev, error = equity.get("call_ev"), equity.get("stderr_return")
         expected_cost = (
@@ -445,13 +501,7 @@ def decide(
             and equity.get("hole", hole) == hole
             and equity.get("board", board) == board
         )
-        if not valid:
-            return (
-                ("check" if call == 0 else "fold"),
-                "equity_unknown: " + ",".join(equity.get("reasons", [])),
-                0,
-            )
-        if call > 0:
+        if valid:
             action = "call" if ev > 2 * error else "fold"
             return action, f"equity EV={ev:.1f} margin={2 * error:.1f}", 0
     if len(board) == 0:
@@ -470,6 +520,8 @@ def playable_preflop(hole, pos, size, eff=None, bb=None):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
     if pos == "BB":
         keep |= ranges.BB_DEFEND
+    if pos in ISO_LATE_POSITIONS:
+        keep |= ISO_LATE
     return code in keep
 
 

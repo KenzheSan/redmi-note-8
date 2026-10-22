@@ -92,12 +92,18 @@ class TestPreflop(unittest.TestCase):
 
     def test_vs_big_raise(self):
         self.assertEqual(self.act(["9d", "8h"], 518, "CO", 600), "fold")
-        self.assertEqual(self.act(["Ah", "Kd"], 600, "CO", 650), "raise")
+        # Premiums re-raise up to 15bb and call a shove-sized raise (60bb here).
+        self.assertEqual(self.act(["Ah", "Kd"], 100, "CO", 150), "raise")
+        self.assertEqual(self.act(["Ah", "Kd"], 600, "CO", 650), "call")
         self.assertEqual(self.act(["As", "6s"], 600, "SB", 1210), "fold")
 
     def test_isolation_size(self):
         self.assertEqual(ranges.iso_size(10, 0), 30)
         self.assertEqual(ranges.iso_size(10, 2), 50)
+
+    def test_open_raise_with_unknown_preflop_pot_uses_base_size(self):
+        action, _, raise_to = st.decide(["Ad", "Jd"], [], 500, None, 500, "SB", 5)
+        self.assertEqual((action, raise_to), ("raise", 1500))
 
     def test_unknown_position_uses_base_chart(self):
         self.assertEqual(self.act(["Kd", "2s"], 10, None, 25), "fold")
@@ -190,12 +196,13 @@ class TestPostflop(unittest.TestCase):
             st.postflop(["Ah", "Kd"], ["Kc", "7d", "2s"], 1000, 1030, False, 1)[0],
             "fold",
         )  # overbet 1000 into 30
-        # Flush draw (9 outs ~18%): 100 into 400 -> pot 500, price 16.7% call; 140 into 400 -> 20.6% fold.
+        # Nut flush draw + ace over the king (9 + 2 = 11 outs, 22%): 140 into 400 -> 20.6% call;
+        # 200 into 400 -> 25% fold.
         self.assertEqual(
-            st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 100, 500, False, 1)[0], "call"
+            st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 140, 540, False, 1)[0], "call"
         )
         self.assertEqual(
-            st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 140, 540, False, 1)[0], "fold"
+            st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 200, 600, False, 1)[0], "fold"
         )
         self.assertEqual(
             st.postflop(["7s", "6c"], ["8h", "Ks", "Ts"], 250, 1000, False, 1)[0],
@@ -345,12 +352,13 @@ class TestOuts(unittest.TestCase):
 
     def test_open_ender_price(self):
         hole, board = ["9c", "8d"], ["7h", "6s", "2c"]
+        # 8 straight outs + 9 and 8 over the 7-high board = 12 outs, 24%.
         self.assertEqual(
-            st.postflop(hole, board, 90, 490, False, 1)[0], "call"
-        )  # 90 into 400: 15.5% <= 16%
+            st.postflop(hole, board, 120, 520, False, 1)[0], "call"
+        )  # 120 into 400: 18.8% <= 24%
         self.assertEqual(
-            st.postflop(hole, board, 120, 520, False, 1)[0], "fold"
-        )  # 120 into 400: 18.8% > 16%
+            st.postflop(hole, board, 200, 600, False, 1)[0], "fold"
+        )  # 200 into 400: 25% > 24%
 
     def test_gutshot_only_tiny_bets(self):
         hole, board = ["9c", "8d"], ["Jh", "7s", "2c"]
@@ -386,13 +394,13 @@ class TestTexture(unittest.TestCase):
 
     def test_air_cbet_only_on_high_dry_boards(self):
         # Real hands ecbf3f69eeaf:7 and :14 (BTN, heads-up, Q-high dry flop): still c-bet 1/3.
-        for hole, board, eff in (
-            (["9s", "8d"], ["9c", "Qd", "3s"], 66700),
-            (["Kh", "4h"], ["5h", "2d", "Qd"], 93900),
+        for hole, board, eff, kind in (
+            (["9s", "8d"], ["9c", "Qd", "3s"], 66700, "pair_mid"),
+            (["Kh", "4h"], ["5h", "2d", "Qd"], 93900, "weak"),
         ):
             self.assertEqual(
                 st.decide(hole, board, 0, 14000, 2000, "BTN", 5, True, 1, {"eff": eff}),
-                ("raise", "weak flop dry vs1 c-bet", 4666),
+                ("raise", f"{kind} flop dry vs1 c-bet", 4666),
             )
         # Low dry boards hit loose callers: air and weak pairs check, draws still bet 1/3.
         for hole, board in (
@@ -592,6 +600,62 @@ class TestVillainTypes(unittest.TestCase):
             st.preflop(["Ah", "Kd"], 30, 10, "CO", 5, 45, {"villain": "nit"})[0],
             "raise",
         )
+
+
+class TestLiveHands20261022(unittest.TestCase):
+    """Spots from the 25/50 session on 2026-10-22 (bot.log 14:09-14:24)."""
+
+    def test_late_position_isolates_one_limper_with_dominating_hands(self):
+        # 14:15:50 KTo CO, pot 125 (blinds + one limper), call 50: folded before.
+        self.assertEqual(
+            st.decide(["Ks", "Tc"], [], 50, 125, 50, "CO", 5),
+            ("raise", "KTo CO iso", 200),
+        )
+        self.assertEqual(st.decide(["5s", "3s"], [], 50, 175, 50, "BTN", 5)[0], "fold")
+
+    def test_isolation_range_stays_tight_where_it_should(self):
+        # 14:17:26 A3o CO stays a fold; KTo keeps folding from MP and without a proven limper.
+        self.assertEqual(st.decide(["As", "3d"], [], 50, 125, 50, "CO", 5)[0], "fold")
+        self.assertEqual(st.decide(["Ks", "Tc"], [], 50, 125, 50, "MP", 5)[0], "fold")
+        self.assertEqual(
+            st.decide(["Ks", "Tc"], [], 50, None, 50, "CO", 5)[0], "fold"
+        )  # unknown pot: no proven limper
+
+    def test_flush_draw_with_two_overcards_calls_a_fifth_of_the_pot(self):
+        # 14:19:25 KQs on 4s Tc 2s: call 406 into "Pot: 1.62K" (1615); 9 + 4 outs = 26% > 20%.
+        action, why, _ = st.decide(
+            ["Ks", "Qs"], ["4s", "Tc", "2s"], 406, 1615, 50, "CO", 5, True, 3
+        )
+        self.assertEqual(action, "call")
+        self.assertIn("draw13", why)
+
+    def test_middle_pair_calls_one_half_pot_bet(self):
+        # 15:16:14 ATo BB on Ts Qs 2h: 7.5K into "Pot: 15K" (read 14950 before the bet) was folded.
+        args = (["Ah", "Td"], ["Ts", "Qs", "2h"])
+        self.assertEqual(st.decide(*args, 7500, 22450, 2000, "BB", 5)[0], "call")
+        self.assertEqual(st.decide(*args, 12000, 27000, 2000, "BB", 5)[0], "fold")
+        # 14:53:34 99 on Tc 6h 6c: a pocket pair between the top two board ranks.
+        self.assertEqual(st.classify(["9s", "9d"], ["Tc", "6h", "6c"]), "pair_mid")
+
+    def test_middle_pair_stays_cautious(self):
+        hole, board = ["Ah", "Td"], ["Ts", "Qs", "2h"]
+        river = board + ["4c", "7d"]
+        self.assertEqual(st.postflop(hole, river, 50, 150, False, 1)[0], "fold")
+        self.assertEqual(st.postflop(hole, board, 50, 150, False, 3)[0], "fold")
+        self.assertEqual(st.postflop(hole, board, 0, 100, False, 1)[0], "check")
+        self.assertEqual(
+            st.classify(["8h", "4d"], ["Ts", "Qs", "8c"]), "weak"
+        )  # bottom pair
+        self.assertEqual(st.classify(["5h", "5d"], ["Ts", "Qs", "8h"]), "weak")
+        self.assertEqual(
+            st.postflop(hole, ["Ts", "Qs", "2s"], 50, 150, False, 1)[0], "fold"
+        )  # monotone board
+
+    def test_all_in_call_on_the_flop_sees_two_cards(self):
+        # Committed stack (300 behind into 600): 9 + 2 outs, one card 22% < 25%, two cards 41%.
+        args = (["Ah", "2h"], ["Kh", "7h", "Kd"], 300, 900, False, 1)
+        self.assertEqual(st.postflop(*args, ctx={"eff": 300, "bb": 10})[0], "call")
+        self.assertEqual(st.postflop(*args, ctx={"eff": 3000, "bb": 10})[0], "fold")
 
 
 if __name__ == "__main__":

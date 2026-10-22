@@ -74,17 +74,43 @@ class TestRaiseSafety(unittest.TestCase):
                 result = actions.do_raise(
                     self.session, target, allin=allin, expected_cards=(("As", "Ad"), ())
                 )
-            self.assertNotIn("raised via", result)
+            self.assertEqual(result, "panel no safe preset; cancelled")
             self.assertTrue(
                 all(c.args[3] == "cancel_raise" for c in tap.call_args_list)
             )
 
-    def test_normal_raise_selects_readable_preset_at_or_below_the_target(self):
+    def test_normal_raise_selects_nearest_preset_up_to_overshoot_limit(self):
         presets = {
             "pot": (55, 715, 1371),
             "half": (38, 711, 1552),
             "allin": (100, 712, 1190),
         }
+        # 3/4 pot (50) rounds up to Pot (55); 30 may reach 42, so Pot 55 is out and Pot 50% wins.
+        for target, want in ((50, (715, 1371)), (30, (711, 1552))):
+            with self.subTest(target=target):
+                self.assertEqual(self.raise_tap(presets, target), want)
+
+    def test_live_three_quarter_pot_bet_rounds_up_to_pot(self):
+        # 14:48:45 QJs on Ts Jd 8s: target 8962 into 12K chose Pot 50% (6000) by chip distance.
+        presets = {
+            "half": (6000, 711, 1552),
+            "pot": (12000, 715, 1371),
+            "allin": (200000, 712, 1190),
+        }
+        self.assertEqual(self.raise_tap(presets, 8962), (715, 1371))
+        # A 1/3-pot c-bet (4000) takes Pot 50% rather than a smaller preset.
+        presets["min"] = (2000, 700, 1700)
+        self.assertEqual(self.raise_tap(presets, 4000), (711, 1552))
+
+    def test_rounding_up_never_reaches_the_all_in_amount(self):
+        presets = {
+            "pot": (100, 715, 1371),
+            "half": (50, 711, 1552),
+            "allin": (100, 712, 1190),
+        }
+        self.assertEqual(self.raise_tap(presets, 80), (711, 1552))
+
+    def raise_tap(self, presets, target):
         with (
             mock.patch.object(
                 actions, "tap", return_value=SimpleNamespace(returncode=0)
@@ -102,8 +128,9 @@ class TestRaiseSafety(unittest.TestCase):
             ) as tap,
             mock.patch.object(loop.time, "sleep"),
         ):
-            actions.do_raise(self.session, 50, expected_cards=(("As", "Ad"), ()))
-        self.assertEqual(tap.call_args.args, (self.session, 711, 1552, "raise"))
+            actions.do_raise(self.session, target, expected_cards=(("As", "Ad"), ()))
+        self.assertEqual(tap.call_args.args[3], "raise")
+        return tap.call_args.args[1:3]
 
     def test_available_presets_do_not_prove_the_current_selected_amount(self):
         with (
@@ -125,7 +152,13 @@ class TestRaiseSafety(unittest.TestCase):
                 mock.patch.object(
                     actions, "tap", return_value=SimpleNamespace(returncode=returncode)
                 ),
-                mock.patch.object(android, "grab") as grab,
+                mock.patch.object(
+                    android, "grab", return_value=SimpleNamespace()
+                ) as grab,
+                mock.patch.object(
+                    card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+                ),
+                mock.patch.object(table_vision, "our_turn", return_value=True),
                 mock.patch.object(actions, "tap_at") as tap,
                 mock.patch.object(loop.time, "sleep"),
             ):
@@ -133,7 +166,10 @@ class TestRaiseSafety(unittest.TestCase):
                     "raised via",
                     actions.do_raise(self.session, 100, expected_cards=cards),
                 )
-            grab.assert_not_called()
+            if cards is None:
+                grab.assert_not_called()
+            else:
+                grab.assert_called_once()
             tap.assert_not_called()
 
     def test_panel_must_be_observed_before_any_size_is_selected(self):
@@ -160,12 +196,77 @@ class TestRaiseSafety(unittest.TestCase):
             )
         tap.assert_not_called()
 
+    def test_turn_is_checked_before_opening_panel_not_under_its_overlay(self):
+        before = SimpleNamespace(name="before")
+        panel = SimpleNamespace(name="panel")
+        state = {"opened": False}
+
+        def open_panel(*args, **kwargs):
+            state["opened"] = True
+            return SimpleNamespace(returncode=0)
+
+        def current_frame():
+            return panel if state["opened"] else before
+
+        with (
+            mock.patch.object(actions, "tap", side_effect=open_panel),
+            mock.patch.object(android, "grab", side_effect=current_frame),
+            mock.patch.object(
+                card_vision,
+                "read_cards",
+                return_value=(["As", "Ad"], [], []),
+            ),
+            mock.patch.object(
+                table_vision, "our_turn", side_effect=lambda frame: frame is before
+            ) as our_turn,
+            mock.patch.object(
+                table_vision, "panel_open", side_effect=lambda frame: frame is panel
+            ),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(
+                table_vision, "read_panel", return_value={"min": (100, 713, 1911)}
+            ),
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            result = actions.do_raise(
+                self.session, 100, expected_cards=(("As", "Ad"), ())
+            )
+
+        self.assertEqual(result, "raised via min=100")
+        self.assertEqual(our_turn.call_args_list, [mock.call(before)])
+        self.assertEqual(tap.call_args.args[3], "raise")
+
+    def test_stale_turn_does_not_open_raise_panel(self):
+        with (
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
+            mock.patch.object(table_vision, "our_turn", return_value=False),
+            mock.patch.object(actions, "tap") as tap,
+            mock.patch.object(screen_image, "png_from") as png,
+            mock.patch.object(
+                actions.storage, "keep_debug", return_value="debug/x.png"
+            ),
+        ):
+            result = actions.do_raise(
+                self.session, 100, expected_cards=(("As", "Ad"), ())
+            )
+
+        self.assertEqual(result, "raise state changed; waiting; shot debug/x.png")
+        png.assert_called_once()
+        tap.assert_not_called()
+
     def test_rounded_preset_uses_its_upper_bound(self):
         items = [
             {"t": "Min", "x": 671, "y": 1889, "w": 82, "h": 41},
             {"t": "1.2K", "x": 682, "y": 1949, "w": 63, "h": 44},
         ]
-        for target in (1200, 1299):
+        # "1.2K" (1.20K) may be up to 1209: 800 allows 1200 (cancel), 810 allows 1215 (raise).
+        for target in (800, 810):
             with (
                 self.subTest(target=target),
                 mock.patch.object(
@@ -188,7 +289,7 @@ class TestRaiseSafety(unittest.TestCase):
                     self.session, target, expected_cards=(("As", "Ad"), ())
                 )
             self.assertEqual(
-                tap.call_args.args[3], "cancel_raise" if target == 1200 else "raise"
+                tap.call_args.args[3], "cancel_raise" if target == 800 else "raise"
             )
 
     def test_fractional_preset_upper_bound_rounds_up(self):

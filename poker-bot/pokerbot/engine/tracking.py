@@ -1,6 +1,7 @@
 """Track hand boundaries, effective stacks and opponent samples."""
 
 import datetime
+import time
 
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import table
@@ -43,6 +44,9 @@ def track_hand(session, hole, board=None, dealer=None):
             session.hand.eff,
             session.hand.eff_bb,
         ) = True, {}, None, None
+        session.hand.prev_dealer = session.hand.dealer
+        session.hand.seen_at = time.monotonic()
+        session.hand.position = None
         session.hand.dealer, session.hand.between_hands = (
             dealer if board == [] else None,
             False,
@@ -55,6 +59,55 @@ def track_hand(session, hole, board=None, dealer=None):
     if board == [] and dealer is not None:
         session.hand.dealer = dealer
     return False
+
+
+# The button chip normally reaches its new seat within this time after the new cards appear.
+DEALER_SETTLE_SECONDS = 2.5
+# Stop the session once our chips fall below this share of what we sat down with (agreed with the user:
+# "2 buy-ins" of ~25bb each on these tables, i.e. half of the starting stack).
+STOP_LOSS_SHARE = 0.5
+
+
+class StopLoss(Exception):
+    """The session lost its allowed share of the starting chips; stop before the next decision."""
+
+
+def hand_position(session, s, board):
+    """Position for this hand, or None while the button chip still sits on the previous hand's seat.
+    Fixed at the first preflop decision: a player leaving mid-hand must not turn MP into BB."""
+    if session.hand.position is not None:
+        return session.hand.position
+    pos = table.position(s)
+    if board:
+        return pos
+    dealer = table.dealer_seat(s, table.table_layout(s))
+    settling = time.monotonic() - session.hand.seen_at < DEALER_SETTLE_SECONDS
+    if settling and dealer is not None and dealer == session.hand.prev_dealer:
+        return None
+    session.hand.position = pos
+    return pos
+
+
+def _shown_chips(me):
+    """Stack and bet as displayed (possibly rounded), falling back to the exact fields. An unread bet
+    stays None: it must not become a zero in a starting total."""
+    return me.get("shown_stack", me.get("stack")), me.get("shown_bet", me.get("bet", 0))
+
+
+def check_stop_loss(session, info):
+    """Called at our first preflop decision of each hand with display-rounded seat reads."""
+    stack, bet = _shown_chips(info.get("ME", {}))
+    if not strategy.valid_amount(stack, positive=True) or not strategy.valid_amount(
+        bet
+    ):
+        return
+    chips = stack + bet
+    if session.start_chips is None:
+        session.start_chips = chips
+    elif chips < session.start_chips * STOP_LOSS_SHARE:
+        raise StopLoss(
+            f"stop-loss: {chips} chips < {STOP_LOSS_SHARE:.0%} of {session.start_chips}"
+        )
 
 
 def effective_stack(info, in_hand):
@@ -84,6 +137,9 @@ def table_context(session, s, items):
     seats = table.table_layout(s)
     info = table.read_seats(items, seats, s, precision=True)
     for rec in info.values():
+        # Display-rounded chips (three significant digits) for results and the stop-loss: a K/M stack is
+        # never exact, and requiring it recorded no hand at all on K tables. Badge-covered stays None.
+        rec["shown_stack"], rec["shown_bet"] = rec["stack"], rec["bet"]
         for field in ("bet", "stack"):
             if not rec.get(field + "_exact", True):
                 rec[field] = None
@@ -121,14 +177,10 @@ def record_hand_start(session, info, bb, pos, board=(), persist=True):
         session.hand.start = None
         session.hand.start_pending = False
         return
-    me = info.get("ME", {})
-    if (
-        not strategy.valid_amount(me.get("stack"))
-        or not strategy.valid_amount(me.get("bet", 0))
-        or not bb
-    ):
+    stack, bet = _shown_chips(info.get("ME", {}))
+    if not strategy.valid_amount(stack) or not strategy.valid_amount(bet) or not bb:
         return
-    now = me["stack"] + me.get("bet", 0)
+    now = stack + bet
     prev_bb = session.hand.bb or bb
     if persist and session.hand.start is not None and prev_bb:
         delta = now - session.hand.start

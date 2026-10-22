@@ -237,11 +237,11 @@ class TestHistoryBot(unittest.TestCase):
             [row for row in rows if row["type"] == "decision"][-1]["action"], "call"
         )
 
-    def test_unproved_k_amounts_use_safe_fold_or_free_check(self):
+    def test_unproved_call_folds_but_rounded_pot_uses_its_lower_bound(self):
         raw = rounded(opening(), "TR", "bet", 2000, 1000)["seats"]
         for label, call, step, expected in (
             ("Call 1K", 1000, 1000, "fold"),
-            ("Check", 0, 1, "check"),
+            ("Check", 0, 1, "raise"),
         ):
             self.session.action_ready_at = 0
             info = dict(
@@ -256,17 +256,23 @@ class TestHistoryBot(unittest.TestCase):
             )
             with (
                 self.subTest(label=label),
-                mock.patch.object(strategy, "decide") as decide,
+                mock.patch.object(strategy, "decide", wraps=strategy.decide) as decide,
                 mock.patch.object(loop.storage, "keep_debug", return_value="offline"),
             ):
-                rows = self.run_pot_turn(["Qd", "Td"], [], raw, info)
-                decide.assert_not_called()
+                rows = self.run_pot_turn(["Qd", "Td"], [], raw, info, eff=100_000)
+                if label == "Check":
+                    decide.assert_called_once()
+                    self.assertEqual(decide.call_args.args[3], 2500)
+                else:
+                    decide.assert_not_called()
                 self.assertEqual(
                     [row for row in rows if row["type"] == "decision"][-1]["action"],
                     expected,
                 )
 
-    def run_pot_turn(self, hole, board, raw, info, dry_run=True, our_turns=None):
+    def run_pot_turn(
+        self, hole, board, raw, info, dry_run=True, our_turns=None, eff=100
+    ):
         s = SimpleNamespace()
         with (
             mock.patch.multiple(self.session.hand, hole=tuple(hole)),
@@ -290,7 +296,7 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(
                 tracking,
                 "table_context",
-                return_value=(layout.SEATS_5, raw, ["TL", "TR", "BR"], 100),
+                return_value=(layout.SEATS_5, raw, ["TL", "TR", "BR"], eff),
             ),
             mock.patch.object(logger, "log"),
             mock.patch.object(loop.time, "sleep"),
@@ -353,7 +359,7 @@ class TestHistoryBot(unittest.TestCase):
         )
         self.assertFalse(any(e["type"] == "input_sent" for e in rows))
 
-    def test_late_start_with_all_in_does_not_raise_a_set(self):
+    def test_late_start_with_all_in_plays_a_set_by_hand_rules(self):
         raw = {
             "ME": seat(100, 100),
             "TL": seat(0, 100),
@@ -373,8 +379,8 @@ class TestHistoryBot(unittest.TestCase):
         }
         rows = self.run_pot_turn(["As", "Ad"], ["Ac", "7d", "2s"], raw, info)
         decision = [e for e in rows if e["type"] == "decision"][-1]
-        self.assertEqual(decision["action"], "fold")
-        self.assertIn("side_pot_unknown", decision["why"])
+        self.assertNotEqual(decision["action"], "fold")
+        self.assertNotIn("side_pot_unknown", decision["why"])
 
     def test_river_equity_reaches_journal_and_calls_against_explicit_range(self):
         hole = ["Ah", "Kd"]

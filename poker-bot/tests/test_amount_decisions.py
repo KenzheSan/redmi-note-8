@@ -87,7 +87,8 @@ class TestAmountDecisions(unittest.TestCase):
                     self.session, frame, dict(info, pot_step=1000)
                 )
                 self.assertFalse(view["call_known"])
-                self.assertIsNone(view["pot"])
+                # "3K" proves only 2500..3999; the lowest value keeps the step mark.
+                self.assertEqual((view["pot"], view["pot_step"]), (2500, 1000))
 
     def test_new_hand_cannot_reuse_previous_frame_proof(self):
         screen, info = self.observe(opening(), 1000, 1000)
@@ -97,7 +98,46 @@ class TestAmountDecisions(unittest.TestCase):
             self.session, screen, dict(info, pot_step=1000)
         )
         self.assertFalse(view["call_known"])
+        self.assertEqual((view["pot"], view["pot_step"]), (2500, 1000))
+
+    def test_rounded_pot_display_uses_its_lowest_possible_value(self):
+        # Live 25/50 hand: KQs on 4s Tc 2s showed "Pot: 1.62K" and folded as unsure.
+        screen, info = self.observe(opening())
+        view = observations.decision_table(
+            self.session, SimpleNamespace(), dict(info, pot=1620, pot_step=10)
+        )
+        self.assertEqual((view["pot"], view["pot_step"]), (1615, 10))
+
+    def test_unread_pot_display_stays_unknown(self):
+        screen, info = self.observe(opening())
+        view = observations.decision_table(
+            self.session, SimpleNamespace(), dict(info, pot=None, pot_step=0)
+        )
         self.assertIsNone(view["pot"])
+
+    def test_three_digit_k_price_is_paid_as_displayed(self):
+        # 40K-400K table, 2026-10-22: "Call 2K" and "Call 5.5K" (three significant digits).
+        screen, info = self.observe(opening())
+        for call in (2000, 5500):
+            with self.subTest(call=call):
+                view = observations.decision_table(
+                    self.session,
+                    SimpleNamespace(),
+                    dict(info, call=call, call_step=table.amount_step("5.5K")),
+                )
+                self.assertTrue(view["call_known"])
+                self.assertEqual(view["call"], call)
+
+    def test_coarse_or_unread_price_stays_unknown(self):
+        screen, info = self.observe(opening())
+        for call, step in ((1000, 1000), (2000, 0)):
+            with self.subTest(call=call, step=step):
+                view = observations.decision_table(
+                    self.session,
+                    SimpleNamespace(),
+                    dict(info, call=call, call_step=step),
+                )
+                self.assertFalse(view["call_known"])
 
     def test_unread_price_is_not_filled_from_the_ledger(self):
         screen, info = self.observe(opening())

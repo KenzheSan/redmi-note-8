@@ -125,7 +125,10 @@ def turn_step(session, args, templates):
     if not hole:
         observations.observe_history(session, s, args, hole, board)
         return False  # no cards of ours on screen: folding animation or between hands, not a decision
-    pos, n_players, size = table.position(s)
+    fixed = tracking.hand_position(session, s, board)
+    if fixed is None:
+        return False  # the button chip is still moving to this hand's dealer
+    pos, n_players, size = fixed
     info = observations.read_frame_table(s)
     observations.observe_history(session, s, args, hole, board, info=info, force=True)
     state = table.button_state(info)
@@ -134,6 +137,8 @@ def turn_step(session, args, templates):
     info = observations.decision_table(session, s, info)
     bb = info["bb"] or args.bb
     seats, seat_info, in_hand, eff = tracking.table_context(session, s, info["items"])
+    if not board and not session.hand.observed and not args.dry_run:
+        tracking.check_stop_loss(session, seat_info)
     opp = len(in_hand)
     if session.hand.start_pending:
         tracking.record_hand_start(
@@ -192,7 +197,8 @@ def turn_step(session, args, templates):
         or not strategy.valid_amount(call)
         or (call == 0 and not actions.can_check(info))
     )
-    pot_unread = not strategy.valid_amount(info["pot"])
+    preflop_pot_unknown = not board and info["pot"] is None
+    pot_unread = not strategy.valid_amount(info["pot"]) and not preflop_pot_unknown
     if (
         not strategy.valid_cards(hole, board)
         or not strategy.valid_amount(bb, positive=True)

@@ -11,12 +11,17 @@ from pokerbot.adapters.vision.cache import VisionCache
 from pokerbot.settings import BADGE_TEMPLATES
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
+# RST Poker prints K/M amounts with three significant digits and strips trailing zeros: "2K" is 2.00K,
+# "5.5K" is 5.50K, next to "1.62K", "12.8K" and "118K" (screens of 2026-10-21/22, agreed with the user).
+DISPLAY_SIG_DIGITS = 3
 
 
 def our_turn(s):
+    """The green ring around our avatar is a timer that empties clockwise from the top: its right
+    side goes grey first (debug shot 2026-10-22 15:06), so one full side is enough."""
     left = sum(cards.is_green(s.px(x, y)) for x, y in layout.RING_LEFT)
     right = sum(cards.is_green(s.px(x, y)) for x, y in layout.RING_RIGHT)
-    return left >= 2 and right >= 2
+    return left >= 2 or right >= 2
 
 
 def _amount_value(t: str) -> Optional[Tuple[Decimal, int]]:
@@ -32,7 +37,12 @@ def _amount_value(t: str) -> Optional[Tuple[Decimal, int]]:
         return None
     scale = {"": 1, "K": 1000, "M": 1000000}[m[2]]
     digits = len(m[1].split(".")[1]) if "." in m[1] else 0
-    return Decimal(m[1]) * scale, max(1, scale // (10**digits))
+    value = Decimal(m[1]) * scale
+    step = max(1, scale // (10**digits))
+    if scale > 1 and value >= 1:
+        magnitude = len(str(int(value)))
+        step = min(step, max(1, 10 ** (magnitude - DISPLAY_SIG_DIGITS)))
+    return value, step
 
 
 def parse_amount(t: str) -> Optional[int]:
@@ -577,10 +587,16 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
 
 
 def in_hand_seats(s, seats=None):
-    """Opponent seat names still holding cards (red card backs under the avatar)."""
+    """Opponent seat names still holding cards under the avatar. Card backs depend on each player's
+    deck (red, black-and-white skulls, gold), so anything mostly not table blue counts: card strips
+    measured 88-100% non-blue, empty ones (blue with a white name) 0-15%."""
 
     def red(p):
         return p[0] > 170 and p[1] < 90 and p[2] < 90
+
+    def not_table(p):
+        r, g, b = p
+        return not (b >= g and b > r + 20)
 
     res = []
     for name, cx, cy in seats or table_layout(s):
@@ -599,6 +615,10 @@ def in_hand_seats(s, seats=None):
                 layout.IN_HAND_Y_STEP,
             )
         ]
-        if sum(red(s.px(x, y)) for x, y in pts) / len(pts) > 0.08:
+        pixels = [s.px(x, y) for x, y in pts]
+        if (
+            sum(map(red, pixels)) / len(pixels) > 0.08
+            or sum(map(not_table, pixels)) / len(pixels) > 0.5
+        ):
             res.append(name)
     return res

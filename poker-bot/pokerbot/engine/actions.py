@@ -1,14 +1,19 @@
 """Validate and execute inputs without retrying an uncertain action."""
 
+import math
 import subprocess
 import time
 from typing import Optional, Sequence, Tuple
 
-from pokerbot.adapters import android
+from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
 from pokerbot.engine import events
 from pokerbot.poker import strategy
+
+# The panel has no 3/4-pot preset: a regular raise may round up to this multiple of the target
+# (3/4 pot -> Pot 100%, a 1/3-pot c-bet -> Pot 50%) rather than always rounding down (agreed with the user).
+PRESET_OVERSHOOT = 1.5
 
 
 class InputUncertain(RuntimeError):
@@ -62,7 +67,9 @@ def tap(session, name, action=None):
     return tap_at(session, *layout.BUTTONS[name], action=action or name, button=name)
 
 
-def cancel_raise_panel(session, s: image.Screen) -> str:
+def cancel_raise_panel(
+    session, s: image.Screen, reason: str = "command rejected"
+) -> str:
     """Only a positively detected panel makes its Cancel coordinates safe to press."""
     if session.hand.raise_aggressor_before is not None:
         session.hand.aggressor = session.hand.raise_aggressor_before
@@ -70,7 +77,7 @@ def cancel_raise_panel(session, s: image.Screen) -> str:
     if not table.panel_open(s):
         return "panel not opened; cancelled"
     tap_at(session, *layout.PANEL_CANCEL, "cancel_raise")
-    return "panel command rejected; cancelled"
+    return f"panel {reason}; cancelled"
 
 
 def do_raise(
@@ -88,6 +95,19 @@ def do_raise(
         or not strategy.valid_cards(*expected_cards)
     ):
         return "invalid raise target; cancelled"
+    before = android.grab()
+    hole, board, unknown = cards.read_cards(before, templates)
+    if (
+        not table.our_turn(before)
+        or unknown
+        or not strategy.valid_cards(hole, board)
+        or (tuple(hole), tuple(board)) != expected_cards
+    ):
+        # Keep the frame: a lost turn ring after a fresh decision needs evidence, not a guess.
+        image.png_from(before)
+        return (
+            f"raise state changed; waiting; shot {storage.keep_debug('raise-changed')}"
+        )
     opened_input = tap(session, "right", action="open_raise_panel")
     if getattr(opened_input, "returncode", None) != 0:
         return "open panel input unconfirmed; waiting"
@@ -95,28 +115,35 @@ def do_raise(
     opened = android.grab()
     if not table.panel_open(opened):
         return "panel not opened; cancelled"
-    if expected_cards is not None:
-        hole, board, unknown = cards.read_cards(opened, templates)
-        if (
-            not table.our_turn(opened)
-            or unknown
-            or not strategy.valid_cards(hole, board)
-            or (tuple(hole), tuple(board)) != expected_cards
-        ):
-            return cancel_raise_panel(session, opened)
+    hole, board, unknown = cards.read_cards(opened, templates)
+    if (
+        unknown
+        or not strategy.valid_cards(hole, board)
+        or (tuple(hole), tuple(board)) != expected_cards
+    ):
+        return cancel_raise_panel(session, opened, "cards changed")
     png = image.png_from(opened)
     presets = table.read_panel(png)
+    limit = raise_to if allin else int(raise_to * PRESET_OVERSHOOT)
+    shove = presets.get("allin")
     sizes = {
         k: v
         for k, v in presets.items()
         if (k == "allin" if allin else k not in ("cancel", "allin"))
         and strategy.valid_amount(v[0], positive=True)
         and strategy.valid_amount(getattr(v, "max_amount", v[0]), positive=True)
-        and getattr(v, "max_amount", v[0]) <= raise_to
+        and getattr(v, "max_amount", v[0]) <= limit
+        # Rounding up must never reach our whole stack: that preset is an All-in in disguise.
+        and (allin or shove is None or getattr(v, "max_amount", v[0]) < shove[0])
     }
     if not sizes:
-        return cancel_raise_panel(session, opened)
-    key, selected = min(sizes.items(), key=lambda kv: abs((kv[1][0] or 0) - raise_to))
+        return cancel_raise_panel(session, opened, "no safe preset")
+    # Nearest by ratio, so 3/4 pot is nearer Pot (x1.33) than Pot 50% (x0.67); a tie goes to the
+    # larger size (value bets against callers).
+    key, selected = min(
+        sizes.items(),
+        key=lambda kv: (abs(math.log(kv[1][0] / raise_to)), -kv[1][0]),
+    )
     amount, x, y = selected[:3]
     upper = getattr(selected, "max_amount", amount)
     result = tap_at(

@@ -37,28 +37,36 @@ def setting(
     return None
 
 
+def _capture() -> bytes:
+    # Plain screencap: gzip on the phone only helps on near-blank screens; a table frame compresses
+    # ~2.7x and takes longer in total (0.93s raw vs 1.2s gzip, measured 2026-10-22).
+    try:
+        result = subprocess.run(
+            ["adb", "exec-out", "screencap"], capture_output=True, timeout=IO_TIMEOUT
+        )
+    except subprocess.TimeoutExpired:
+        return b""
+    return result.stdout if result.returncode == 0 else b""
+
+
+def _screen(data: bytes) -> Optional[Screen]:
+    """A complete portrait frame, or None for a truncated or empty one."""
+    if len(data) < 16:
+        return None
+    w = int.from_bytes(data[0:4], "little")
+    h = int.from_bytes(data[4:8], "little")
+    header = len(data) - w * h * 4
+    if w == layout.SCREEN_SIZE[0] and h == layout.SCREEN_SIZE[1] and 12 <= header <= 16:
+        return Screen(data, w, h, header)
+    return None
+
+
 def grab() -> Screen:
     """Raw RGBA screenshot; retries when adb returns a truncated or empty frame."""
     for _ in range(5):
-        try:
-            result = subprocess.run(
-                ["adb", "exec-out", "screencap"],
-                capture_output=True,
-                timeout=IO_TIMEOUT,
-            )
-            data = result.stdout if result.returncode == 0 else b""
-        except subprocess.TimeoutExpired:
-            data = b""
-        if len(data) >= 16:
-            w = int.from_bytes(data[0:4], "little")
-            h = int.from_bytes(data[4:8], "little")
-            header = len(data) - w * h * 4
-            if (
-                w == layout.SCREEN_SIZE[0]
-                and h == layout.SCREEN_SIZE[1]
-                and 12 <= header <= 16
-            ):
-                return Screen(data, w, h, header)
+        screen = _screen(_capture())
+        if screen is not None:
+            return screen
         time.sleep(0.5)
     raise IOError("screencap failed 5 times (phone disconnected?)")
 

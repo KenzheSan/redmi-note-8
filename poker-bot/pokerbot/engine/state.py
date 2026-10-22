@@ -28,6 +28,12 @@ class HandState:
     raise_aggressor_before: Optional[bool] = None
     # Board of the last postflop street we tried to raise.
     raised_board: Optional[Tuple[str, ...]] = None
+    # Dealer of the previous hand and when this one was first seen: the button chip can still be on its old
+    # seat while the new cards are already dealt.
+    prev_dealer: Optional[str] = None
+    seen_at: float = 0.0
+    # (position, players, layout size) fixed at our first preflop decision for the rest of the hand.
+    position: Optional[tuple] = None
 
 
 @dataclass
@@ -41,3 +47,5 @@ class SessionState:
     action_ready_at: float = 0.0
     players: dict = field(default_factory=dict)
     vision: VisionCache = field(default_factory=VisionCache)
+    # Our chips (stack + bet, display-rounded) at the first hand of the session, for the stop-loss.
+    start_chips: Optional[int] = None

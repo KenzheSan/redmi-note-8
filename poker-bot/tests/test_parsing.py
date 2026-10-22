@@ -138,8 +138,8 @@ class TestParseAmount(unittest.TestCase):
     def test_call_display_retains_resolution_without_changing_numeric_knownness(self):
         for labels, value, step in (
             (("Call 1200",), 1200, 1),
-            (("Call", "1.2K"), 1200, 100),
-            (("Call 1.2M",), 1200000, 100000),
+            (("Call", "1.2K"), 1200, 10),
+            (("Call 1.2M",), 1200000, 10000),
             (("Call 1.000K",), 1000, 1),
             (("Call 0",), 0, 1),
             (("Check",), 0, 1),
@@ -172,7 +172,8 @@ class TestParseAmount(unittest.TestCase):
                 ),
             ):
                 info = table_vision.read_table("unused")
-                self.assertEqual((info["call"], info.get("call_step")), (1000, 1000))
+                # "1K" is 1.00K: three significant digits.
+                self.assertEqual((info["call"], info.get("call_step")), (1000, 10))
                 self.assertTrue(info["call_known"])
 
     def test_unknown_or_conflicting_call_has_no_step(self):

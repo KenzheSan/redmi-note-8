@@ -65,12 +65,12 @@ class TestPreActionKeepsShortStackHands(unittest.TestCase):
         self.assertTrue(st.pre_check_fold(["7s", "2d"], [], "UTG", 5))
 
     def test_known_deep_stack_pre_folds_short_stack_hands(self):
-        # K9s CO facing a limp with 100bb: not an open, so pre-select Check/Fold instead of waiting.
+        # K9s MP facing a limp with 100bb: not an open, so pre-select Check/Fold instead of waiting.
         self.assertTrue(
-            st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 50000, "bb": 500})
+            st.pre_check_fold(["Kc", "9c"], [], "MP", 5, ctx={"eff": 50000, "bb": 500})
         )
         self.assertFalse(
-            st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": 5000, "bb": 500})
+            st.pre_check_fold(["Kc", "9c"], [], "MP", 5, ctx={"eff": 5000, "bb": 500})
         )  # 10bb
         self.assertFalse(
             st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": None, "bb": 500})
@@ -100,9 +100,15 @@ class TestExactOuts(unittest.TestCase):
         )
 
     def test_gutshot_to_broadway_is_priced_as_four_outs(self):
-        # 90 into 400 (pot shows 490): fine for 8 outs, too much for 4.
+        # 90 into 400 (pot shows 490): fine for 8 outs, too much for 4 (no overcards: Q-J-A board).
         self.assertEqual(
-            st.postflop(["Ah", "Kd"], ["Qc", "Js", "2d"], 90, 490, False, 1)[0], "fold"
+            st.postflop(["Kh", "Td"], ["Ac", "Js", "2d"], 90, 490, False, 1)[0], "fold"
+        )
+
+    def test_gutshot_with_two_overcards_counts_eight_outs(self):
+        # AK on Q-J-2: 4 straight outs + 2 per overcard = 8 outs, 16% >= 90 / 580.
+        self.assertEqual(
+            st.postflop(["Ah", "Kd"], ["Qc", "Js", "2d"], 90, 490, False, 1)[0], "call"
         )
 
 
@@ -332,9 +338,13 @@ class TestPanelNotOpened(unittest.TestCase):
         with (
             mock.patch.object(actions, "tap", return_value=mock.Mock(returncode=0)),
             mock.patch.object(screen_image, "png_from"),
-            mock.patch.object(android, "grab"),
+            mock.patch.object(android, "grab", return_value=mock.Mock()),
             mock.patch.object(table_vision, "read_panel", return_value={}),
             mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
             mock.patch.object(
                 android.subprocess,
                 "run",
