@@ -6,7 +6,7 @@ import time
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import table
 from pokerbot.engine import observations
-from pokerbot.poker import players, strategy
+from pokerbot.poker import amounts, players, strategy
 
 
 def track_hand(session, hole, board=None, dealer=None):
@@ -112,8 +112,9 @@ def check_stop_loss(session, info):
 
 def effective_stack(info, in_hand):
     """Chips that can still be played between us and the deepest opponent in the hand: everyone's stack
-    behind plus what they already have in front this street. None if any of those stacks didn't read -
-    an unknown depth must never look short (that would allow an All-in)."""
+    behind plus what they already have in front this street. An unread opponent (an action badge hides
+    the first digits) only matters while every read one is shorter than us; then the depth is None - an
+    unknown depth must never look short (that would allow an All-in)."""
     me = info.get("ME", {})
     if (
         not strategy.valid_amount(me.get("stack"))
@@ -121,15 +122,38 @@ def effective_stack(info, in_hand):
         or not in_hand
     ):
         return None
-    totals = []
+    ours = me["stack"] + me.get("bet", 0)
+    totals, unread = [], False
     for seat in in_hand:
         rec = info.get(seat, {})
         if not strategy.valid_amount(rec.get("stack")) or not strategy.valid_amount(
             rec.get("bet", 0)
         ):
-            return None
+            unread = True
+            continue
         totals.append(rec["stack"] + rec.get("bet", 0))
-    return min(me["stack"] + me.get("bet", 0), max(totals))
+    if unread and (not totals or max(totals) < ours):
+        return None
+    return min(ours, max(totals))
+
+
+# A three-significant-digit K/M label misses by under 1% (same tolerance as a displayed Call price).
+DEPTH_MAX_ERROR = 0.01
+
+
+def _depth_amount(rec, field):
+    """The exact amount, else the lowest chips a fine-grained rounded label can stand for, else None."""
+    if strategy.valid_amount(rec.get(field)):
+        return rec[field]
+    value, step = rec.get("shown_" + field), rec.get(field + "_step")
+    if (
+        not strategy.valid_amount(value, positive=True)
+        or not strategy.valid_amount(step, positive=True)
+        or step > value * DEPTH_MAX_ERROR
+    ):
+        return None
+    interval = amounts.bounds(value, step)
+    return interval[0] if interval else None
 
 
 def table_context(session, s, items):
@@ -167,6 +191,11 @@ def table_context(session, s, items):
             cache[seat] = rec["stack"] + rec.get("bet", 0)
         elif seat in cache:
             depth_info[seat]["stack"], depth_info[seat]["bet"] = cache[seat], 0
+        else:
+            # K tables print every stack rounded ('192K', '6.13K'): its lowest value is a depth estimate
+            # within 1%, never cached as exact (agreed with the user).
+            depth_info[seat]["stack"] = _depth_amount(rec, "stack")
+            depth_info[seat]["bet"] = _depth_amount(rec, "bet")
     in_hand = table.in_hand_seats(s, seats)
     return seats, info, in_hand, effective_stack(depth_info, in_hand)
 

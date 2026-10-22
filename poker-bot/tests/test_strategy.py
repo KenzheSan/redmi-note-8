@@ -61,8 +61,8 @@ class TestPreflop(unittest.TestCase):
                     (["Ah", "5h"], "fold"),
                     (["Kd", "Jc"], "fold"),
                     (["Ah", "7h"], "fold"),
-                    (["6c", "6d"], "call"),  # not blue: limp-call keeps small pairs
-                    (["5h", "4h"], "call"),  # and suited connectors
+                    (["6c", "6d"], "fold"),  # not blue: no overlimp with small pairs
+                    (["5h", "4h"], "fold"),  # or suited connectors (agreed 2026-10-22)
                 ):
                     with self.subTest(hole=hole, pos=pos, size=size):
                         self.assertEqual(
@@ -75,8 +75,12 @@ class TestPreflop(unittest.TestCase):
         self.assertIn("98o", st.open_range("BTN", 9))
         self.assertNotIn("A5o", st.OPEN_RAISE)
 
-    def test_limp_speculative(self):
-        self.assertEqual(self.act(["7c", "6c"], 10, "UTG", 40), "call")
+    def test_no_speculative_overlimp(self):
+        # 16:00:15 76s CO overlimped 2000, then folded to a raise: only the blue chart plays now.
+        self.assertEqual(self.act(["7c", "6c"], 10, "UTG", 40), "fold")
+        self.assertEqual(
+            st.decide(["7h", "6h"], [], 2000, 4995, 2000, "CO", 5)[0], "fold"
+        )
         self.assertEqual(self.act(["Td", "4s"], 10, "CO", 15), "fold")
 
     def test_big_blind_unraised_never_folds(self):
@@ -603,13 +607,69 @@ class TestVillainTypes(unittest.TestCase):
 
 
 class TestLiveHands20261022(unittest.TestCase):
+    def test_full_house_on_a_paired_board_raises_the_river(self):
+        # 15:53:28 88 BTN on 9c 2d 2c 7h 8d: a full house only called 10500 into 112500 (pair on the flop
+        # made the board "scary"). One pair on a paired river still just calls.
+        self.assertEqual(
+            st.decide(
+                ["8h", "8c"],
+                ["9c", "2d", "2c", "7h", "8d"],
+                10500,
+                112500,
+                2000,
+                "BTN",
+                5,
+                True,
+                2,
+            ),
+            ("raise", "strong river dry vs2 river raise for value", 26250),
+        )
+        self.assertEqual(
+            st.decide(
+                ["Ah", "9h"],
+                ["9c", "2d", "5c", "7h", "2s"],
+                10500,
+                112500,
+                2000,
+                "BTN",
+                5,
+                True,
+                2,
+            )[0],
+            "call",
+        )
+
+    def test_top_pair_bet_against_a_short_stack_goes_all_in(self):
+        # 15:56:02 QJs SB on Th Qh 8d 2d heads-up: the villain had ~10K behind ('6.13K' after our 4000).
+        # Unknown depth bet a 2bb preset; a known K-table depth turns the 3/4 pot bet into an All-in.
+        board = ["Th", "Qh", "8d", "2d"]
+        self.assertEqual(
+            st.decide(
+                ["Qd", "Jd"],
+                board,
+                0,
+                68950,
+                2000,
+                "SB",
+                5,
+                False,
+                1,
+                ctx={"eff": 10125},
+            ),
+            ("allin", "pair_top turn wet vs1 outs12 value allin", 10125),
+        )
+
     """Spots from the 25/50 session on 2026-10-22 (bot.log 14:09-14:24)."""
 
-    def test_late_position_isolates_one_limper_with_dominating_hands(self):
-        # 14:15:50 KTo CO, pot 125 (blinds + one limper), call 50: folded before.
+    def test_late_position_isolates_only_with_the_blue_chart(self):
+        # 14:15:50 KTo CO and 16:07:54 A9o BTN over one limper: no wider isolation (agreed 2026-10-22).
+        self.assertEqual(st.decide(["Ks", "Tc"], [], 50, 125, 50, "CO", 5)[0], "fold")
         self.assertEqual(
-            st.decide(["Ks", "Tc"], [], 50, 125, 50, "CO", 5),
-            ("raise", "KTo CO iso", 200),
+            st.decide(["Ah", "9d"], [], 2000, 4995, 2000, "BTN", 5)[0], "fold"
+        )
+        self.assertEqual(
+            st.decide(["Ah", "Td"], [], 2000, 4995, 2000, "BTN", 5),
+            ("raise", "ATo BTN", 8000),
         )
         self.assertEqual(st.decide(["5s", "3s"], [], 50, 175, 50, "BTN", 5)[0], "fold")
 

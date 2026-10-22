@@ -1,5 +1,6 @@
 """Regression tests for the second code review and the pasted findings (one test per finding)."""
 
+import contextlib
 import os
 import sys
 import unittest
@@ -32,6 +33,21 @@ class TestEffectiveStack(unittest.TestCase):
         self.assertEqual(
             st.preflop(["As", "4d"], 10, 10, "UTG", 5, 30, {"eff": None})[0], "fold"
         )
+
+    def test_badge_covered_opponent_does_not_matter_behind_a_deeper_one(self):
+        # 2026-10-22 16:25-16:38 K table: eff was known only when we acted first (no action badges yet).
+        # A limper's stack under the badge does not matter while a deeper player is in: min(ours, deepest).
+        info = {
+            "ME": {"stack": 189500, "bet": 2000},
+            "TL": {"stack": None, "bet": 2000},
+            "TR": {"stack": 273500, "bet": 2000},
+        }
+        self.assertEqual(tracking.effective_stack(info, ["TL", "TR"]), 191500)
+        # A covered stack still blocks the depth when every read one is shorter than us.
+        info["TR"]["stack"] = 100000
+        self.assertIsNone(tracking.effective_stack(info, ["TL", "TR"]))
+        info["TR"]["stack"] = None
+        self.assertIsNone(tracking.effective_stack(info, ["TL", "TR"]))
 
     def test_unread_own_stack(self):
         self.assertIsNone(
@@ -351,11 +367,14 @@ class TestPanelNotOpened(unittest.TestCase):
                 side_effect=lambda cmd, **kw: taps.append(cmd),
             ),
             mock.patch.object(loop.time, "sleep"),
+            mock.patch.object(actions.storage, "keep_debug", return_value="shot.png"),
         ):
             result = actions.do_raise(
                 self.session, 50, expected_cards=(("As", "Ad"), ())
             )
-        self.assertEqual((result, taps), ("panel not opened; cancelled", []))
+        self.assertEqual(
+            (result, taps), ("panel not opened; cancelled; shot shot.png", [])
+        )
 
 
 class TestButtonsText(unittest.TestCase):
@@ -508,7 +527,7 @@ class TestPreActionButtonSafety(unittest.TestCase):
     def setUp(self):
         self.session = SessionState()
 
-    def run_pre(self, buttons, repeat=False, dry_run=False):
+    def run_pre(self, buttons, repeat=False, dry_run=False, patch_turn=True):
         frame, fresh = object(), object()
         hole, board = ["Jd", "2c"], ["5d", "2s", "6h"]
         with (
@@ -522,7 +541,9 @@ class TestPreActionButtonSafety(unittest.TestCase):
                 empty_frames=0,
             ),
             mock.patch.object(table_vision, "pre_buttons", return_value=True),
-            mock.patch.object(table_vision, "our_turn", return_value=False),
+            mock.patch.object(table_vision, "our_turn", return_value=False)
+            if patch_turn
+            else contextlib.nullcontext(),
             mock.patch.object(
                 card_vision, "read_cards", return_value=(hole, board, [])
             ),
@@ -557,10 +578,18 @@ class TestPreActionButtonSafety(unittest.TestCase):
     def test_unread_bar_is_not_pressed(self):
         self.assertEqual(self.run_pre([]), ([], None))
 
-    def test_separate_pre_check_is_selected_only_once(self):
+    def test_check_fold_is_selected_only_once(self):
+        # 17:12:50 K8s BB: the middle "Check" became "Call 27.8K" during the OCR and was auto-called.
+        # Only the left Check/Fold is pressed now: a late bet folds the hand instead of calling it.
         taps, sig = self.run_pre(self.PRE_CHECK_BUTTONS, repeat=True)
-        self.assertEqual(taps, ["mid"])
+        self.assertEqual(taps, ["left"])
         self.assertEqual(sig, (("Jd", "2c"), ("5d", "2s", "6h")))
+
+    def test_turn_arriving_during_ocr_cancels_the_pre_selection(self):
+        # The left button is a real Fold once it's our turn: the last frame before the tap must agree.
+        with mock.patch.object(table_vision, "our_turn", side_effect=[False, True]):
+            taps, sig = self.run_pre(self.PRE_CHECK_BUTTONS, patch_turn=False)
+        self.assertEqual((taps, sig), ([], None))
 
     def test_pre_action_call_bar_waits_for_our_turn(self):
         buttons = [

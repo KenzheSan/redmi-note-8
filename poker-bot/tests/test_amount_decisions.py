@@ -165,6 +165,24 @@ class TestAmountDecisions(unittest.TestCase):
         self.assertEqual(effective, 100000)
         self.assertEqual(self.session.hand.stacks["TR"], 100000)
 
+    def test_k_table_stacks_give_depth_from_their_lowest_value(self):
+        # 15:56:13 QJs: '165K' for us and '6.13K' behind the villain gave eff=None, so no All-in was
+        # possible. Three-significant-digit labels now give depth 6125, still never cached as exact.
+        after = rounded(opening(), "ME", "stack", 165000, 1000)
+        after = rounded(after, "TR", "stack", 6130, 10)
+        after["seats"]["TR"].update(bet=0)
+        screen, _ = self.observe(after)
+        with (
+            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
+            mock.patch.object(
+                table, "read_seats", return_value=deepcopy(after["seats"])
+            ),
+            mock.patch.object(table, "in_hand_seats", return_value=["TR"]),
+        ):
+            _, _, _, effective = tracking.table_context(self.session, screen, [])
+        self.assertEqual(effective, 6125)
+        self.assertNotIn("TR", self.session.hand.stacks)
+
     def test_tracking_does_not_cache_unsupported_rounded_stacks_as_exact(self):
         after = rounded(opening(), "TR", "stack", 98000, 1000)
         screen, _ = self.observe(after)
@@ -259,7 +277,8 @@ class TestAmountDecisions(unittest.TestCase):
                     mock.patch.object(table, "badge", return_value=False),
                 ):
                     effective = tracking.table_context(self.session, screen, items)[3]
-                self.assertIsNone(effective)
+                # '12K' (12.0K) is a depth estimate from its lowest value, never cached as exact.
+                self.assertEqual(effective, 11950)
                 self.assertNotIn("TR", self.session.hand.stacks)
 
     def test_replacement_player_cannot_inherit_a_previous_players_depth_cache(self):
@@ -276,7 +295,8 @@ class TestAmountDecisions(unittest.TestCase):
             mock.patch.object(table, "in_hand_seats", return_value=["TR"]),
         ):
             effective = tracking.table_context(self.session, screen, [])[3]
-        self.assertIsNone(effective)
+        # Depth comes from the newcomer's own '200K' (lowest 199500), not the old player's cache.
+        self.assertEqual(effective, 100000)
         self.assertNotIn("TR", self.session.hand.stacks)
 
     def test_cached_depth_preserves_unknown_current_bet_and_villain(self):

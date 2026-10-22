@@ -101,8 +101,17 @@ class TestPotVision(unittest.TestCase):
         seat = [("TL", 100, 300)]
         top = 300 + layout.IN_HAND_Y_OFFSETS[0]
 
-        def frame(color_at):
-            return SimpleNamespace(px=lambda x, y: color_at(x, y))
+        bottom = 300 + layout.IN_HAND_Y_OFFSETS[1]
+
+        def frame(color_at, felt=(71, 107, 141)):
+            # The seat strip sits on felt: the felt colour is learned from the rest of the table.
+            def px(x, y):
+                strip = (100 - layout.IN_HAND_HALF_WIDTH) * layout.K <= x < (
+                    100 + layout.IN_HAND_HALF_WIDTH
+                ) * layout.K and top * layout.K <= y < bottom * layout.K
+                return color_at(x, y) if strip else felt
+
+            return SimpleNamespace(px=px)
 
         skull = frame(lambda x, y: (20, 20, 20) if (x + y) % 2 else (230, 230, 230))
         red = frame(lambda x, y: (210, 40, 40))
@@ -114,6 +123,26 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(table_vision.in_hand_seats(skull, seat), ["TL"])
         self.assertEqual(table_vision.in_hand_seats(red, seat), ["TL"])
         self.assertEqual(table_vision.in_hand_seats(name_on_blue, seat), [])
+
+    def test_green_table_folded_seat_is_not_in_hand(self):
+        # 17:07:03 AQs on As 2c 4s (100K-1M, green "+50%" theme): every folded seat counted as holding
+        # cards, opp=4 instead of 1, and top pair checked three streets. Measured felt (0, 138, 92).
+        seat = [("TL", 100, 300)]
+        top = 300 + layout.IN_HAND_Y_OFFSETS[0]
+        bottom = 300 + layout.IN_HAND_Y_OFFSETS[1]
+        green = (0, 138, 92)
+
+        def frame(strip_color):
+            def px(x, y):
+                strip = (100 - layout.IN_HAND_HALF_WIDTH) * layout.K <= x < (
+                    100 + layout.IN_HAND_HALF_WIDTH
+                ) * layout.K and top * layout.K <= y < bottom * layout.K
+                return strip_color if strip else green
+
+            return SimpleNamespace(px=px)
+
+        self.assertEqual(table_vision.in_hand_seats(frame(green), seat), [])
+        self.assertEqual(table_vision.in_hand_seats(frame((121, 67, 67)), seat), ["TL"])
 
     def test_draining_turn_timer_still_counts_as_our_turn(self):
         # 15:06:05 shot: the ring empties clockwise, its right side was already grey (left 3/3, right 1/3).

@@ -14,6 +14,9 @@ from pokerbot.poker import strategy
 # The panel has no 3/4-pot preset: a regular raise may round up to this multiple of the target
 # (3/4 pot -> Pot 100%, a 1/3-pot c-bet -> Pot 50%) rather than always rounding down (agreed with the user).
 PRESET_OVERSHOOT = 1.5
+# The All-in preset is the whole remaining depth; on K tables both it and our depth estimate are
+# three-significant-digit labels, so they may differ by under 1% (agreed with the user).
+ALLIN_DISPLAY_ERROR = 0.01
 
 
 class InputUncertain(RuntimeError):
@@ -114,17 +117,24 @@ def do_raise(
     time.sleep(0.5)
     opened = android.grab()
     if not table.panel_open(opened):
-        return "panel not opened; cancelled"
+        # Keep the frame: the next tap on this bar may already be a pre-action (Call Any) button.
+        image.png_from(opened)
+        return f"panel not opened; cancelled; shot {storage.keep_debug('panel-not-opened')}"
     hole, board, unknown = cards.read_cards(opened, templates)
     if (
         unknown
         or not strategy.valid_cards(hole, board)
         or (tuple(hole), tuple(board)) != expected_cards
     ):
-        return cancel_raise_panel(session, opened, "cards changed")
+        # Keep the frame: the open panel may cover our cards, and Cancel is pressed blind here.
+        image.png_from(opened)
+        shot = storage.keep_debug("panel-cards")
+        return cancel_raise_panel(session, opened, "cards changed") + f"; shot {shot}"
     png = image.png_from(opened)
     presets = table.read_panel(png)
-    limit = raise_to if allin else int(raise_to * PRESET_OVERSHOOT)
+    limit = int(
+        raise_to * (1 + ALLIN_DISPLAY_ERROR) if allin else raise_to * PRESET_OVERSHOOT
+    )
     shove = presets.get("allin")
     sizes = {
         k: v

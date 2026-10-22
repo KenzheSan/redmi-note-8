@@ -588,15 +588,16 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
 
 def in_hand_seats(s, seats=None):
     """Opponent seat names still holding cards under the avatar. Card backs depend on each player's
-    deck (red, black-and-white skulls, gold), so anything mostly not table blue counts: card strips
-    measured 88-100% non-blue, empty ones (blue with a white name) 0-15%."""
+    deck (red, black-and-white skulls, gold), so anything mostly not table felt counts: card strips
+    measured 88-100% non-blue, empty ones (blue with a white name) 0-15%. The felt colour is learned per
+    frame: on the green theme every folded seat counted as holding cards (2026-10-22, 98-100% vs 2-3%)."""
+    bounds = table_color_bounds(s)
 
     def red(p):
         return p[0] > 170 and p[1] < 90 and p[2] < 90
 
     def not_table(p):
-        r, g, b = p
-        return not (b >= g and b > r + 20)
+        return not is_table(p, bounds)
 
     res = []
     for name, cx, cy in seats or table_layout(s):

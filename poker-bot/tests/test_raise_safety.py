@@ -110,6 +110,38 @@ class TestRaiseSafety(unittest.TestCase):
         }
         self.assertEqual(self.raise_tap(presets, 80), (711, 1552))
 
+    def test_rounded_all_in_label_matches_rounded_depth_within_one_percent(self):
+        # 15:56:02 QJs: the villain had '6.13K' behind; depth is its lowest value 6125 while the All-in
+        # preset reads '6.13K' (6130..6139). A two-times-larger All-in stays refused.
+        for preset, want in (
+            (table_vision.PanelPreset(6130, 712, 1190, 6139), "allin"),
+            (table_vision.PanelPreset(12300, 712, 1190, 12349), "cancel_raise"),
+        ):
+            with (
+                self.subTest(preset=preset),
+                mock.patch.object(
+                    actions, "tap", return_value=SimpleNamespace(returncode=0)
+                ),
+                mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+                mock.patch.object(
+                    card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+                ),
+                mock.patch.object(table_vision, "our_turn", return_value=True),
+                mock.patch.object(table_vision, "panel_open", return_value=True),
+                mock.patch.object(screen_image, "png_from"),
+                mock.patch.object(
+                    table_vision, "read_panel", return_value={"allin": preset}
+                ),
+                mock.patch.object(
+                    actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+                ) as tap,
+                mock.patch.object(loop.time, "sleep"),
+            ):
+                actions.do_raise(
+                    self.session, 6125, allin=True, expected_cards=(("As", "Ad"), ())
+                )
+            self.assertEqual(tap.call_args.args[3], want)
+
     def raise_tap(self, presets, target):
         with (
             mock.patch.object(

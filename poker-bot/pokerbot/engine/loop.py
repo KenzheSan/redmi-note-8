@@ -24,7 +24,7 @@ def collect_step(templates):
 
 
 def pre_step(session, s, args, templates):
-    """Before our turn: select the separate free Check for passive hands, once per street."""
+    """Before our turn: select Check/Fold for hands that only check or fold, once per street."""
     if not table.pre_buttons(s):
         return
     hole, board, unknown = cards.read_cards(s, templates)
@@ -59,14 +59,18 @@ def pre_step(session, s, args, templates):
         if table.our_turn(fresh) or not table.pre_buttons(fresh):
             session.pre_sig = None
             return
-        # The left Check/Fold can give the hand up before we get another decision. Select only the
-        # separate middle Check; if a bet is pending, wait for our turn and the normal decision path.
+        # Only while the check is free; a pending bet waits for our turn and the normal decision path.
         fresh_info = observations.read_frame_table(fresh)
         if table.button_state(fresh_info) != "pre" or not actions.can_check(fresh_info):
             session.pre_sig = None
             return
+        # The OCR above takes a while: confirm the pre-action bar once more right before the tap.
+        last = android.grab()
+        if table.our_turn(last) or not table.pre_buttons(last):
+            session.pre_sig = None
+            return
         logger.log(
-            f"pre: hole={hole} board={board} pos={pos} -> Check"
+            f"pre: hole={hole} board={board} pos={pos} -> Check/Fold"
             + (" [dry-run]" if args.dry_run else "")
         )
         session.pre_sig = sig
@@ -79,7 +83,10 @@ def pre_step(session, s, args, templates):
             board=board,
         )
         if not args.dry_run:
-            actions.tap(session, "mid", action="pre_check")
+            # The left Check/Fold, never the middle one: a bet arriving during the analysis turns the
+            # middle "Check" into "Call X", and 17:12:50 K8s BB got auto-called for 27.8K that way.
+            # Check/Fold folds instead, which is what these hands do anyway (agreed with the user).
+            actions.tap(session, "left", action="pre_check_fold")
 
 
 def decision_still_current(templates, hole, board):

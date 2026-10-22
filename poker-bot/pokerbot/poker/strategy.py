@@ -28,12 +28,8 @@ def valid_amount(value: object, positive: bool = False) -> bool:
 # Ranges agreed with the user. OPEN_RAISE is our open/isolation range in every position (tight play);
 # open_range() keeps the wider position charts as the model of how opponents open.
 OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
-# Late-position isolation over limpers: these tables limp most hands and call raises passively, so hands
-# that dominate a limping range raise from CO/BTN (agreed with the user).
-ISO_LATE = OPEN_RAISE | hand_codes.expand(
-    "66, 55, A7s, A6s, A5s, A4s, A3s, A2s, K9s, Q9s, J9s, T9s, A9o, KJo, KTo, QJo"
-)
-ISO_LATE_POSITIONS = ("CO", "BTN")
+# How opponents call a raise or limp behind (opponent range model only): we play OPEN_RAISE alone, no
+# overlimps or wider isolation, until the bot is proven at the tables (agreed with the user).
 LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
 VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
 PREMIUM_CALL_ABOVE_BB = 15
@@ -94,15 +90,11 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
 
     if facing == 0:  # big blind, nobody raised
         return ("raise", tag, iso_to) if code in OPEN_RAISE else ("check", tag, 0)
-    # Unraised pot: open / isolate, overlimp speculative hands, else fold. In the big blind any call
+    # Unraised pot: open / isolate with the blue chart, else fold. In the big blind any call
     # means someone raised (a min-raise costs exactly 1bb more), so the BB goes to the raise branch.
     if unraised:
         if code in OPEN_RAISE:
             return "raise", tag, iso_to
-        if limpers and pos in ISO_LATE_POSITIONS and code in ISO_LATE:
-            return "raise", tag + " iso", iso_to
-        if code in LIMP_CALL:
-            return "call", tag, 0
         return "fold", tag, 0
     # Facing a raise. A nit's raise is respected: only premiums continue. Against a shove-sized raise a
     # premium calls: a re-raise there is an All-in the panel may not offer (agreed with the user).
@@ -116,11 +108,7 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         return "fold", tag, 0
     if pos == "BB" and code in ranges.BB_DEFEND:
         return "call", tag, 0
-    return (
-        ("call", tag, 0)
-        if code in OPEN_RAISE or (code in LIMP_CALL and facing <= 3 * bb)
-        else ("fold", tag, 0)
-    )
+    return ("call", tag, 0) if code in OPEN_RAISE else ("fold", tag, 0)
 
 
 # ---------- postflop ----------
@@ -400,10 +388,12 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         if street != "river":
             return bet(why + " raise for value", 3 * call)
         # River: amateurs rarely bluff, so raise only with a set or better (two pair just calls), never vs a
-        # nit, on a scary board or against a re-raise of our own river raise (agreed with the user).
+        # nit, on a scary board or against a re-raise of our own river raise (agreed with the user). A full
+        # house or better is not scared of a paired or flushy board (agreed with the user).
+        made = best(hole + board)[0]
         if (
-            best(hole + board)[0] >= 3
-            and not scary(board)
+            made >= 3
+            and (made >= 6 or not scary(board))
             and villain != "nit"
             and not ctx.get("raised_this_street")
         ):
@@ -514,14 +504,12 @@ def decide(
 def playable_preflop(hole, pos, size, eff=None, bb=None):
     """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
     code = hand_codes.hand_code(*hole)
-    keep = LIMP_CALL | VS_BIG_RAISE | OPEN_RAISE
+    keep = VS_BIG_RAISE | OPEN_RAISE
     # Short-stack push/re-shove hands stay playable unless we know the stack is deep.
     if not (eff and bb and eff > ranges.SHORT_BB * bb):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
     if pos == "BB":
         keep |= ranges.BB_DEFEND
-    if pos in ISO_LATE_POSITIONS:
-        keep |= ISO_LATE
     return code in keep
 
 
