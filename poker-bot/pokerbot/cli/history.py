@@ -79,7 +79,14 @@ def render(rows):
         elif kind == "equity_context":
             scope = "решение" if e.get("required") else "диагностика"
             if e.get("known"):
-                if e.get("scope") == "showdown":
+                if e.get("scope") == "bounded_call":
+                    lines.append(
+                        f"    Шансы ({scope}, границы сумм): доля {e['equity']:.1%}; "
+                        f"цена не выше {e['pot_odds']:.1%}; EV не ниже {e['call_ev']:.1f}; "
+                        f"погрешность выплаты {e['stderr_return']:.1f}; "
+                        f"{e['method']} n={e['samples']}"
+                    )
+                elif e.get("scope") == "showdown":
                     lines.append(
                         f"    Шансы ({scope}, вскрытие): доля {e['equity']:.1%}; "
                         f"EV неизвестен ({', '.join(e.get('money_reasons', []))}); "

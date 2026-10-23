@@ -5,7 +5,14 @@ import json
 import time
 from copy import deepcopy
 
-from pokerbot.poker import equity, history_events, opponent_ranges, pots, strategy
+from pokerbot.poker import (
+    call_bounds,
+    equity,
+    history_events,
+    opponent_ranges,
+    pots,
+    strategy,
+)
 
 SEED_VERSION = "semantic-state-v1"
 
@@ -109,7 +116,7 @@ def _positions(hand, seat_order):
     return dict(zip(order, labels))
 
 
-def context(hand, hole, board, call, profiles=None, seat_order=()):
+def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=None):
     """Analyze the current decision, caching only an identical state of this hand."""
     hand.decision_ranges = None
     if not board:
@@ -140,6 +147,7 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
         result["reasons"] = ["cards_mismatch"]
         return result
     showdown = not money["known"]
+    bounded_money = None
     if showdown:
         opponents = showdown_opponents(hand)
         if set(money["reasons"]) - SHOWDOWN_MONEY_REASONS or opponents is None:
@@ -148,6 +156,7 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
                 result["reasons"].append("participants_unknown")
             return result
         result.update(scope="showdown", required=False)
+        bounded_money = call_bounds.closing_river(hand, opponents, displayed, call)
         layers, cost = [{"amount": 1, "eligible": ["ME"] + opponents}], 0
     else:
         opponents = sorted(money["obligations"])
@@ -170,6 +179,9 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
     }
     if showdown:
         semantic_state.update(scope="showdown", opponents=opponents)
+        if bounded_money is not None:
+            semantic_state["money_bounds"] = bounded_money
+            semantic_state["nominal_call"] = call
     state = json.dumps(semantic_state, sort_keys=True)
     cached = getattr(hand, "equity_cache", None)
     if cached is not None and cached[0] == state:
@@ -209,6 +221,7 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
             "stderr_return",
         ):
             result[field] = None
+        call_bounds.apply(result, bounded_money, call)
     # The model is read-only after construction; diagnostics can retain this same object.
     hand.decision_ranges = {
         "hole": list(hole),

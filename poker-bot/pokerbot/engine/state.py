@@ -13,12 +13,14 @@ class HandState:
     hole: Optional[Tuple[str, ...]] = None
     aggressor: bool = False
     start: Optional[int] = None
+    start_bounds: Optional[Tuple[int, int]] = None
+    start_history_id: Optional[int] = None
     pos: Optional[str] = None
     bb: Optional[int] = None
     observed: bool = False
     start_pending: bool = False
-    # First read of our preflop stack+bet; the start is accepted only when a second frame agrees.
-    start_candidate: Optional[tuple] = None
+    # A pending preflop read; hand boundaries discard it rather than accepting a single frame.
+    start_candidate: Optional[dict] = None
     stacks: dict = field(default_factory=dict)
     dealer: Optional[str] = None
     empty_frames: int = 0
@@ -49,5 +51,11 @@ class SessionState:
     action_ready_at: float = 0.0
     players: dict = field(default_factory=dict)
     vision: VisionCache = field(default_factory=VisionCache)
-    # Our chips (stack + bet, display-rounded) at the first hand of the session, for the stop-loss.
+    # One bounded current-hand observation shared by result tracking and the stop-loss.
+    chips_candidate: Optional[dict] = None
+    # The first confirmed display estimate and its interval; a repeated K/M label is still rounded.
     start_chips: Optional[int] = None
+    start_chips_bounds: Optional[Tuple[int, int]] = None
+    start_chips_bb: Optional[int] = None
+    # A suspected loss blocks input until a confirmed safe read or a confirmed stop.
+    stop_loss_pending: bool = False

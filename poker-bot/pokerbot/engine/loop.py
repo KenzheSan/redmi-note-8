@@ -41,7 +41,13 @@ def pre_step(session, s, args, templates):
         )  # depth observed at the start of the hand
         if session.hand.start_pending:
             tracking.record_hand_start(
-                session, info, bb, pos, board=board, persist=not args.dry_run
+                session,
+                info,
+                bb,
+                pos,
+                board=board,
+                persist=not args.dry_run,
+                observation=s,
             )
     # The left Check/Fold becomes Fold when our turn arrives. A frame check cannot make that tap
     # atomic with the game's transition (TT, 2026-10-23 11:03:45). The ordinary turn path checks for free.
@@ -102,16 +108,29 @@ def turn_step(session, args, templates):
     info = observations.decision_table(session, s, info)
     bb = info["bb"] or args.bb
     seats, seat_info, in_hand, eff = tracking.table_context(session, s, info["items"])
-    if not board and not session.hand.observed and not args.dry_run:
-        tracking.check_stop_loss(session, seat_info)
-    opp = len(in_hand)
     if session.hand.start_pending:
         tracking.record_hand_start(
-            session, seat_info, bb, pos, board=board, persist=not args.dry_run
+            session,
+            seat_info,
+            bb,
+            pos,
+            board=board,
+            persist=not args.dry_run,
+            observation=s,
         )
-    if not board and not session.hand.observed and bb:
+    if not board and not session.hand.observed and not args.dry_run:
+        if not tracking.check_stop_loss(
+            session, seat_info, bb=bb, pos=pos, observation=s
+        ):
+            return False
+    if session.stop_loss_pending and not args.dry_run:
+        return False
+    opp = len(in_hand)
+    if not board and not session.hand.observed:
         if not args.dry_run:
             tracking.observe_opponents(session, s, seats, seat_info, in_hand, bb)
+        # A single initial read cannot be accepted after our input.
+        tracking.commit_start(session)
         session.hand.observed = True
     ctx = {
         "eff": eff,
@@ -145,12 +164,23 @@ def turn_step(session, args, templates):
             )
         }
         equity_result = hand_analysis.context(
-            session.history.hand, hole, board, call, profiles, [n for n, _, _ in seats]
+            session.history.hand,
+            hole,
+            board,
+            call,
+            profiles,
+            [n for n, _, _ in seats],
+            displayed=observations.read_frame_table(s),
         )
         if equity_result is not None:
             ctx["equity"] = equity_result
             events.emit_history(session, "equity_context", **equity_result)
-            if equity_result["known"] and equity_result.get("scope") == "showdown":
+            if equity_result["known"] and equity_result.get("scope") == "bounded_call":
+                money_note += (
+                    f" equity={equity_result['equity']:.1%} price<={equity_result['pot_odds']:.1%}"
+                    f" EV>={equity_result['call_ev']:.1f} n={equity_result['samples']} [closing,bounds]"
+                )
+            elif equity_result["known"] and equity_result.get("scope") == "showdown":
                 money_note += (
                     f" equity={equity_result['equity']:.1%} n={equity_result['samples']}"
                     f" [showdown; EV=unknown:{','.join(equity_result['money_reasons'])}]"

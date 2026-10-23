@@ -5,7 +5,8 @@ Only visible actions are counted, so numbers are approximate.
 
 from collections import Counter
 
-MIN_HANDS = 20  # don't label anyone before this many observed hands
+MIN_HANDS = 10  # agreed minimum of proven VPIP observations before a station/nit label
+PUSHER_MIN_HANDS = 20  # journal-hand requirement is independent of VPIP availability
 STATION_VPIP = 0.50  # plays more than half of hands
 NIT_VPIP = 0.15  # plays fewer than 15% of hands
 PUSHER_RATE = (
@@ -105,6 +106,9 @@ def _record(db, name):
     if not k:
         return None
     p = db.setdefault(k, {"hands": 0, "vpip": 0, "pfr": 0})
+    for metric in ("vpip", "pfr"):
+        p.setdefault(metric + "_hands", p.get("hands", 0))
+        p.setdefault(metric + "_unknown", 0)
     for field in (
         "seen",
         "pushes",
@@ -118,23 +122,51 @@ def _record(db, name):
 
 
 def observe(db, name, vpip, pfr):
+    """Register one opportunity; None remains unknown, with its own counter.
+
+    hands retains known-hand semantics for old consumers. Each metric has its
+    own proven denominator and unknown count; legacy hands initialize both.
+    """
     p = _record(db, name)
     if p is None:
         return
-    p["hands"] += 1
-    p["vpip"] += int(vpip)
-    p["pfr"] += int(pfr)
+    p["hands"] += vpip is not None or pfr is not None
+    for metric, value in (("vpip", vpip), ("pfr", pfr)):
+        if value is None:
+            p[metric + "_unknown"] += 1
+        else:
+            p[metric + "_hands"] += 1
+            p[metric] += int(value)
+
+
+def sample_count(record, metric):
+    """Proven observations, with the original common denominator for legacy JSON."""
+    return record.get(metric + "_hands", record.get("hands", 0))
+
+
+def unknown_count(record, metric):
+    return record.get(metric + "_unknown", 0)
+
+
+def rate_bounds(record, metric):
+    """Conservative rate if every unknown opportunity were negative or positive."""
+    known, unknown = sample_count(record, metric), unknown_count(record, metric)
+    total = known + unknown
+    if not total:
+        return None
+    positive = record.get(metric, 0)
+    return positive / total, (positive + unknown) / total
 
 
 def kind(db, name):
     """'station', 'nit' or None (unknown / regular / too few hands)."""
     p = db.get(resolve(db, name))
-    if not p or p["hands"] < MIN_HANDS:
+    if not p or sample_count(p, "vpip") < MIN_HANDS:
         return None
-    rate = p["vpip"] / p["hands"]
-    if rate > STATION_VPIP:
+    lower, upper = rate_bounds(p, "vpip")
+    if lower > STATION_VPIP:
         return "station"
-    if rate < NIT_VPIP:
+    if upper < NIT_VPIP:
         return "nit"
     return None
 
@@ -176,10 +208,10 @@ def observe_hand(db, events, names, hero="ME"):
 
 
 def pusher(db, name):
-    """Shoves preflop often: at least MIN_HANDS journal hands and PUSHER_RATE of them All-in."""
+    """Shoves preflop often: at least 20 journal hands and PUSHER_RATE of them All-in."""
     p = db.get(resolve(db, name)) or {}
     seen = p.get("seen", 0)
-    return seen >= MIN_HANDS and p.get("pushes", 0) / seen >= PUSHER_RATE
+    return seen >= PUSHER_MIN_HANDS and p.get("pushes", 0) / seen >= PUSHER_RATE
 
 
 def summary(db):
@@ -192,11 +224,12 @@ def summary(db):
             p.get("post_aggr", 0),
             p.get("post_calls", 0),
         )
-        vpip = (
-            f"VPIP={p['vpip'] / h:5.0%}  PFR={p['pfr'] / h:5.0%}"
-            if h
-            else "VPIP=    -  PFR=    -"
-        )
+        rates = []
+        for metric in ("vpip", "pfr"):
+            count, unknown = sample_count(p, metric), unknown_count(p, metric)
+            rate = f"{p[metric] / count:5.0%}" if count else "    -"
+            rates.append(f"{metric.upper()}={rate} (n={count}, неизвестно={unknown})")
+        vpip = "  ".join(rates)
         push = f"push={p.get('pushes', 0) / seen:4.0%}" if seen else "push=   -"
         fold = f"fold_cbet={p.get('cbet_folded', 0)}/{faced}"
         tag = " ".join(

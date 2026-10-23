@@ -5,8 +5,8 @@ import time
 
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import table
-from pokerbot.engine import observations
-from pokerbot.poker import amounts, players, strategy
+from pokerbot.engine import events, observations
+from pokerbot.poker import amounts, opponent_samples, players, strategy
 
 
 def track_hand(session, hole, board=None, dealer=None):
@@ -21,11 +21,7 @@ def track_hand(session, hole, board=None, dealer=None):
         return False
     session.hand.empty_frames = 0
     if board and session.hand.start_pending:
-        commit_start(session)  # a single preflop read still measured this deal
-    if board and session.hand.start_pending:
-        session.hand.start = (
-            None  # preflop was missed even if this frame has no action panel/OCR
-        )
+        commit_start(session)
     dealer_changed = (
         board == []
         and dealer is not None
@@ -34,8 +30,10 @@ def track_hand(session, hole, board=None, dealer=None):
     )
     if tuple(hole) != session.hand.hole or session.hand.between_hands or dealer_changed:
         commit_start(session)
-        if session.hand.start_pending or board:
+        if board:
             session.hand.start = None  # an unmeasured deal must not merge several hands into one CSV result
+            session.hand.start_bounds = None
+            session.hand.start_history_id = None
         session.hand.hole, session.hand.aggressor, session.hand.observed = (
             tuple(hole),
             False,
@@ -47,7 +45,8 @@ def track_hand(session, hole, board=None, dealer=None):
             session.hand.stacks,
             session.hand.eff,
             session.hand.eff_bb,
-        ) = True, None, {}, None, None
+        ) = not bool(board), None, {}, None, None
+        session.chips_candidate = None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()
         session.hand.position = None
@@ -95,23 +94,126 @@ def hand_position(session, s, board):
 def _shown_chips(me):
     """Stack and bet as displayed (possibly rounded), falling back to the exact fields. An unread bet
     stays None: it must not become a zero in a starting total."""
-    return me.get("shown_stack", me.get("stack")), me.get("shown_bet", me.get("bet", 0))
+    return me.get("shown_stack", me.get("stack")), me.get("shown_bet", me.get("bet"))
 
 
-def check_stop_loss(session, info):
-    """Called at our first preflop decision of each hand with display-rounded seat reads."""
-    stack, bet = _shown_chips(info.get("ME", {}))
-    if not strategy.valid_amount(stack, positive=True) or not strategy.valid_amount(
-        bet
-    ):
-        return
-    chips = stack + bet
-    if session.start_chips is None:
-        session.start_chips = chips
-    elif chips < session.start_chips * STOP_LOSS_SHARE:
-        raise StopLoss(
-            f"stop-loss: {chips} chips < {STOP_LOSS_SHARE:.0%} of {session.start_chips}"
+def _chip_read(info):
+    """Return the displayed total and its known interval, never treating missing precision as exact."""
+    me = info.get("ME", {})
+    values = _shown_chips(me)
+    intervals = []
+    for field, value in zip(("stack", "bet"), values):
+        step = me.get(field + "_step")
+        exact = me.get(field + "_exact")
+        if step is None:
+            # Older callers may supply exact fields without precision metadata. A display-only value
+            # or an explicitly rounded field has no such proof.
+            if exact is False or me.get(field) != value:
+                return None
+            step = 1
+        if (exact is True and step != 1) or (exact is False and step == 1):
+            return None
+        interval = amounts.bounds(value, step)
+        if interval is None:
+            return None
+        intervals.append(interval)
+    low, high = (sum(interval[i] for interval in intervals) for i in (0, 1))
+    if low <= 0:
+        return None
+    return sum(values), (low, high)
+
+
+def _observe_chips(session, info, bb, pos, observation):
+    """Confirm compatible intervals from separate frames in one hand, blind level and position.
+    Pass the frame itself as observation; repeated calls with that object cannot confirm a read.
+    Without a frame token, only distinct info objects count as separate observations."""
+    read = _chip_read(info)
+    if read is None:
+        session.chips_candidate = None
+        return None
+    shown, interval = read
+    token = info if observation is None else observation
+    scope = session.hand.history_id, bb, pos
+    previous = session.chips_candidate
+    if previous is not None and previous["observation"] is token:
+        if previous["scope"] == scope and previous["read_bounds"] == interval:
+            return previous
+        # Conflicting interpretations of one frame are not independent supporting reads.
+        session.chips_candidate = None
+        return None
+    confirmed = False
+    overlap = interval
+    if previous is not None and previous["scope"] == scope:
+        overlap = (
+            max(previous["bounds"][0], interval[0]),
+            min(previous["bounds"][1], interval[1]),
         )
+        confirmed = overlap[0] <= overlap[1]
+        if not confirmed:
+            overlap = interval
+    candidate = {
+        "scope": scope,
+        "observation": token,
+        "read_bounds": interval,
+        "bounds": overlap,
+        "shown": min(max(shown, overlap[0]), overlap[1]),
+        "confirmed": confirmed,
+    }
+    session.chips_candidate = candidate
+    return candidate
+
+
+def check_stop_loss(session, info, *, bb=None, pos=None, observation=None):
+    """Return permission to continue; a pending suspicion must be retried before any game input.
+    Only call with preflop reads: stack plus the current street bet is no longer a hand-start total
+    once chips have reached the pot. Initial and below-limit balances need separate agreeing frames."""
+    limit_changed = (
+        session.start_chips_bounds is not None and session.start_chips_bb != bb
+    )
+    needs_baseline = session.start_chips_bounds is None or limit_changed
+    if not strategy.valid_amount(bb, positive=True):
+        return False  # An unread header is not evidence of a different table or buy-in.
+    candidate = _observe_chips(session, info, bb, pos, observation)
+    if candidate is None:
+        if needs_baseline:
+            session.stop_loss_pending = True
+        return session.start_chips_bounds is not None and not session.stop_loss_pending
+    if needs_baseline:
+        if not candidate["confirmed"]:
+            session.stop_loss_pending = True
+            return False
+        previous_balance, previous_bb = session.start_chips, session.start_chips_bb
+        session.start_chips = candidate["shown"]
+        session.start_chips_bounds = candidate["bounds"]
+        session.start_chips_bb = bb
+        session.stop_loss_pending = False
+        if limit_changed:
+            events.emit_history(
+                session,
+                "balance_reset",
+                reason="limit_changed",
+                previous_bb=previous_bb,
+                bb=bb,
+                previous_balance=previous_balance,
+                balance=session.start_chips,
+                balance_bounds=list(session.start_chips_bounds),
+                samples=2,
+            )
+        return True
+    low, high = candidate["bounds"]
+    start_low, start_high = session.start_chips_bounds
+    if low >= start_high * STOP_LOSS_SHARE:
+        if session.stop_loss_pending and not candidate["confirmed"]:
+            return False
+        session.stop_loss_pending = False
+        return True
+    session.stop_loss_pending = True
+    if candidate["confirmed"] and high < start_low * STOP_LOSS_SHARE:
+        raise StopLoss(
+            f"stop-loss: {low}..{high} chips < {STOP_LOSS_SHARE:.0%} "
+            f"of initial {start_low}..{start_high}"
+        )
+    return False
 
 
 def effective_stack(info, in_hand):
@@ -204,51 +306,78 @@ def table_context(session, s, items):
     return seats, info, in_hand, effective_stack(depth_info, in_hand)
 
 
-def record_hand_start(session, info, bb, pos, board=(), persist=True):
+def record_hand_start(
+    session, info, bb, pos, board=(), persist=True, *, observation=None
+):
     """Close the previous deal using our preflop total. Retry unread stacks; never invent a late start."""
     if board:
         commit_start(session)
-        if session.hand.start_pending:
-            session.hand.start = None
-            session.hand.start_pending = False
-            session.hand.start_candidate = None
         return
-    stack, bet = _shown_chips(info.get("ME", {}))
-    if not strategy.valid_amount(stack) or not strategy.valid_amount(bet) or not bb:
+    if session.hand.observed:
+        commit_start(session)
+        return  # Our first decision may already have moved chips into the bank.
+    if not session.hand.start_pending or not strategy.valid_amount(bb, positive=True):
         return
-    now = stack + bet
     # Our total is constant preflop until chips reach the pot, but the first frame of a deal can catch
-    # the blinds animating: 18:07:53 read '208K' + 625 for 628K + 2.5K and logged -426K / +419K. A read
-    # is accepted when a second frame agrees; an unconfirmed one is used when the deal ends (commit_start).
-    candidate = (now, bb, pos, persist)
-    if session.hand.start_candidate is None or session.hand.start_candidate[0] != now:
-        session.hand.start_candidate = candidate
-        return
-    _commit_start(session, *candidate)
+    # the blinds animating: 18:07:53 read '208K' + 625 for 628K + 2.5K and logged -426K / +419K.
+    candidate = _observe_chips(session, info, bb, pos, observation)
+    session.hand.start_candidate = candidate
+    if candidate is not None and candidate["confirmed"]:
+        _commit_start(
+            session, candidate["shown"], bb, pos, persist, candidate["bounds"]
+        )
 
 
 def commit_start(session):
-    """The deal is over without a second agreeing frame (e.g. we folded first): keep the single read."""
-    if session.hand.start_pending and session.hand.start_candidate is not None:
-        _commit_start(session, *session.hand.start_candidate)
+    """End a pending measurement without accepting one frame or merging results across the gap."""
+    if session.hand.start_pending:
+        session.hand.start = None
+        session.hand.start_bounds = None
+        session.hand.start_history_id = None
+        session.hand.start_pending = False
+        session.hand.start_candidate = None
+        session.chips_candidate = None
 
 
-def _commit_start(session, now, bb, pos, persist):
-    prev_bb = session.hand.bb or bb
-    if persist and session.hand.start is not None and prev_bb:
+def _commit_start(session, now, bb, pos, persist, bounds):
+    prev_bb = session.hand.bb
+    # A different blind level may include a new table or buy-in, not a result of the old hand.
+    if persist and session.hand.start is not None and prev_bb == bb:
         delta = now - session.hand.start
-        storage.append_hand(
-            {
-                "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "hole": "".join(session.hand.prev_hole or ()),
-                "pos": session.hand.pos or "",
-                "bb": prev_bb,
-                "stack_start": session.hand.start,
-                "stack_end": now,
-                "delta": delta,
-                "delta_bb": round(delta / prev_bb, 2),
-            }
-        )
+        row = {
+            "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "hole": "".join(session.hand.prev_hole or ()),
+            "pos": session.hand.pos or "",
+            "bb": prev_bb,
+            "stack_start": session.hand.start,
+            "stack_end": now,
+            "delta": delta,
+            "delta_bb": round(delta / prev_bb, 2),
+        }
+        storage.append_hand(row)
+        session_id = getattr(session.history, "session_id", None)
+        if (
+            session_id is not None
+            and session.hand.start_history_id is not None
+            and session.hand.start_bounds is not None
+        ):
+            events.emit_history(
+                session,
+                "hand_result",
+                result_hand_id=f"{session_id}:{session.hand.start_history_id}",
+                quality="confirmed_display",
+                stack_start=row["stack_start"],
+                stack_end=now,
+                delta=delta,
+                delta_bb=row["delta_bb"],
+                bb=prev_bb,
+                delta_bounds=[
+                    bounds[0] - session.hand.start_bounds[1],
+                    bounds[1] - session.hand.start_bounds[0],
+                ],
+                samples=2,
+                csv_time=row["time"],
+            )
     session.hand.start, session.hand.bb, session.hand.pos, session.hand.prev_hole = (
         now,
         bb,
@@ -257,42 +386,35 @@ def _commit_start(session, now, bb, pos, persist):
     )
     session.hand.start_pending = False
     session.hand.start_candidate = None
+    session.hand.start_bounds = bounds
+    session.hand.start_history_id = session.hand.history_id
 
 
 def observe_opponents(session, s, seats, info, in_hand, bb):
-    """Item 4: one VPIP/PFR sample per opponent who has already acted when we first decide preflop."""
+    """Register each opponent's proven and unknown observations once per preflop hand."""
     occ = table.occupied(s, seats)
     btn = table.dealer_seat(s, seats)
-    if btn not in occ or len(occ) < 2:
-        return  # without the button we can't tell posted blinds from voluntary bets: skip this hand
-    i = occ.index(btn)
-    sb, bbs = (
-        (occ[i], occ[(i + 1) % len(occ)])
-        if len(occ) == 2
-        else (occ[(i + 1) % len(occ)], occ[(i + 2) % len(occ)])
-    )
-    blind = {sb: bb / 2, bbs: bb}
-    bets = {seat: info.get(seat, {}).get("bet", 0) for seat in occ if seat != "ME"}
-    if any(not strategy.valid_amount(value) for value in bets.values()):
-        return
-    top = max(bets.values(), default=0)
-    # The raiser is the one who has the most in front, if nobody matched it. A seat that only called a raise
-    # holds the same amount as the raiser, so equal maxima mean we can't tell who raised: no PFR for anyone.
-    raiser = (
-        next((seat for seat, b in bets.items() if b == top), None)
-        if top > bb and list(bets.values()).count(top) == 1
+    hand = (
+        session.history.hand
+        if session.history is not None
+        and session.history.key == session.hand.history_id
         else None
     )
-    for seat in occ:
-        if seat == "ME" or not info.get(seat, {}).get("name"):
-            continue
-        bet, has_cards, posted = bets[seat], seat in in_hand, blind.get(seat, 0)
-        if has_cards and bet <= posted:
-            continue  # hasn't acted yet (or only posted the blind)
-        players.observe(
-            session.players, info[seat]["name"], vpip=bet > posted, pfr=seat == raiser
+    samples = opponent_samples.collect(
+        info, occ, btn, in_hand, bb, events=hand.events if hand is not None else ()
+    )
+    recorded = {}
+    for seat, sample in samples.items():
+        name = info.get(seat, {}).get("name") or (
+            hand.names.get(seat) if hand else None
         )
+        if not players.resolve(session.players, name):
+            continue
+        players.observe(session.players, name, **sample)
+        recorded[seat] = dict(sample, name=name)
     storage.save_players(session.players)
+    if recorded:
+        events.emit_history(session, "opponent_samples", samples=recorded)
 
 
 def villain_kind(session, board, info, in_hand):

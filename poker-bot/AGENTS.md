@@ -47,6 +47,8 @@ tail -f bot.log              # решения в реальном времени
 | `pokerbot/poker/strategy.py`, `ranges.py`, `hand_codes.py` | Решения, диапазоны, кодирование рук | Чистые функции и данные: без экрана, файлов и импорта `engine`, `adapters`, `cli` |
 | `pokerbot/poker/pots.py`, `amounts.py`, `allin.py`, `history.py`, `history_events.py` | Вклады и возвраты, доказанное восстановление K/M, подтверждение all-in, `HandHistory`, смысл событий | Наблюдения и модели без I/O |
 | `pokerbot/poker/forced_bets.py` | Доказательство обязательных SB/BB и начального банка | Только однозначный начальный кадр; исходные стеки не уточняются |
+| `pokerbot/poker/call_bounds.py`, `street_closure.py` | Доказательство закрытия торговли и границы денежного EV | Конфликтные суммы не дают денежного разрешения; исходная точность сохраняется |
+| `pokerbot/poker/opponent_samples.py`, `session_report.py` | Наблюдения соперников и русская сводка сохранённых данных | Чистые функции; неизвестный ход не превращается в отрицательное наблюдение |
 | `pokerbot/poker/equity.py`, `opponent_ranges.py`, `analysis.py`, `players.py` | Equity, предположения, контекст, VPIP/PFR | Без runtime-зависимостей из других слоёв |
 | `pokerbot/poker/action_sizing.py`, `range_sizing.py`, `range_lines.py`, `range_predictions.py`, `range_replay.py` | Точные признаки размера, мягкая поправка, диагностическая линия, упаковка весов и офлайн-воспроизведение по срезу | Новая модель только для диагностики; не передавать её в стратегию без согласования |
 | `pokerbot/engine/state.py`, `tracking.py` | `SessionState`, `HandState`, границы раздач и стартовый стек | Состояние принадлежит одной сессии; конструкторы без I/O |

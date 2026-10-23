@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from pokerbot.poker import forced_bets
+from pokerbot.poker import forced_bets, street_closure
 from pokerbot.poker.allin import AllInTracker
 from pokerbot.poker.amounts import AmountTracker
 
@@ -244,6 +244,7 @@ class PotLedger:
             return
         first = self.board is None
         new_street = not first and board != self.board
+        close_proof = None
         if first:
             self.prior = {n: 0 for n in seats}
             self.bets = {n: 0 for n in seats}
@@ -277,6 +278,7 @@ class PotLedger:
                 self.permanent.add("skipped_street")
             if not all(self.precise.values()):
                 self.permanent.add("imprecise_contribution")
+            close_proof = street_closure.prove(self, snapshot)
             self.prior = self._totals()
             self.bets = {n: 0 for n in self.bets}
             self.precise = {n: True for n in self.bets}
@@ -298,6 +300,8 @@ class PotLedger:
             blind_recoveries = []
             if not self.initialized:
                 s, blind_recoveries = forced_bets.recover(s)
+            if close_proof is not None:
+                s.update(pot=close_proof["value"], pot_step=1, pot_exact=True)
             prior = (
                 self.prior
                 if self.initialized
@@ -308,6 +312,8 @@ class PotLedger:
             )
             s, self.amount_recovery = self.amounts.resolve(s, prior)
             self.amount_recovery["recoveries"].extend(blind_recoveries)
+            if close_proof is not None:
+                self.amount_recovery["recoveries"].append(close_proof)
             if self.amount_recovery["conflicts"]:
                 self.errors.add("amount_conflict")
                 return
@@ -340,7 +346,9 @@ class PotLedger:
         if not self._matches(total, s):
             self.errors.add("pot_mismatch" if amount(s.get("pot")) else "pot_unread")
             return
-        if self.awaiting_close and snapshot.get("pot_step", 1) == 1:
+        if self.awaiting_close and (
+            snapshot.get("pot_step", 1) == 1 or close_proof is not None
+        ):
             self.awaiting_close = False
         if not decreased or refunded:
             pending_return = not refunded and self._pending_return(s, candidate)

@@ -9,6 +9,7 @@ from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards
 from pokerbot.engine import actions, events, loop, tracking
 from pokerbot.engine.state import SessionState
+from pokerbot.poker import session_report
 
 
 def main() -> int:
@@ -17,6 +18,7 @@ def main() -> int:
     saved_settings = []
     mutations_started = False
     exit_code = 0
+    report_source = None
     try:
         session.players = storage.load_players()
         # Save every original value before the first write, including an unset (null) key.
@@ -77,6 +79,8 @@ def main() -> int:
     finally:
         if session.history is not None:
             closing_journal = session.history
+            if not args.dry_run:
+                report_source = closing_journal
             session.history = None
             try:
                 closing_journal.close("stop", events.timestamp())
@@ -95,6 +99,19 @@ def main() -> int:
                 except Exception as exc:
                     exit_code = 1
                     logger.safe_log(f"restore {ns}.{key} failed: {exc}")
+        if report_source is not None:
+            try:
+                logger.safe_log(
+                    "\n"
+                    + session_report.render(
+                        journal.load(report_source.path),
+                        storage.load_hands(),
+                        session.players,
+                        session_id=report_source.session_id,
+                    )
+                )
+            except Exception as exc:
+                logger.safe_log(f"Не удалось составить отчёт по сессии: {exc}")
         logger.safe_log("stop")
     return exit_code
 
