@@ -35,6 +35,9 @@ VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
 PREMIUM_CALL_ABOVE_BB = 15
 # Half the pot plus 5%: "Pot: 15K" reads as its lower bound, so an exact half-pot bet must still fit.
 PAIR_MID_MAX_POT_SHARE = 0.55
+# Top pair calls up to a pot-sized bet plus 5%: 09:54 AdJh on 9s-Jc-4c folded to 5500 into a pot read as 5450
+# (agreed with the user).
+PAIR_TOP_MAX_POT_SHARE = 1.05
 # Air c-bets only on dry boards topped by this rank or higher: they favour the preflop raiser, while low
 # boards hit loose callers (agreed with the user).
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
@@ -366,8 +369,17 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
         if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
             has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
-            high = max(hand_codes.RV[c[0]] for c in board) >= CBET_AIR_MIN_RANK
-            if tex == "dry" and villain != "station" and (high or has_something):
+            board_top = max(hand_codes.RV[c[0]] for c in board)
+            high = board_top >= CBET_AIR_MIN_RANK
+            # Ace with two overcards (AK, AQ on 9-9-3) still c-bets small on a low dry board: 09:57 AhKd
+            # checked a 3-bet pot there and folded the turn (agreed with the user).
+            hole_ranks = [hand_codes.RV[c[0]] for c in hole]
+            overcards = hand_codes.RV["A"] in hole_ranks and min(hole_ranks) > board_top
+            if (
+                tex == "dry"
+                and villain != "station"
+                and (high or has_something or overcards)
+            ):
                 return "raise", why + " c-bet", int(pot / 3)
             if has_something:
                 return bet(why + " c-bet", int(pot * 2 / 3))
@@ -409,7 +421,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     ):
         return "fold", why + " raised by station", 0
     if kind == "pair_top":
-        limit = before / 3 if villain == "nit" else before
+        limit = before / 3 if villain == "nit" else before * PAIR_TOP_MAX_POT_SHARE
         if call <= limit and affordable:
             return "call", why, 0
         return "fold", why + (" vs nit" if villain == "nit" else " too big"), 0

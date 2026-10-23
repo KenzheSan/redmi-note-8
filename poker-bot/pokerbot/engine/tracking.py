@@ -21,6 +21,8 @@ def track_hand(session, hole, board=None, dealer=None):
         return False
     session.hand.empty_frames = 0
     if board and session.hand.start_pending:
+        commit_start(session)  # a single preflop read still measured this deal
+    if board and session.hand.start_pending:
         session.hand.start = (
             None  # preflop was missed even if this frame has no action panel/OCR
         )
@@ -31,6 +33,7 @@ def track_hand(session, hole, board=None, dealer=None):
         and dealer != session.hand.dealer
     )
     if tuple(hole) != session.hand.hole or session.hand.between_hands or dealer_changed:
+        commit_start(session)
         if session.hand.start_pending or board:
             session.hand.start = None  # an unmeasured deal must not merge several hands into one CSV result
         session.hand.hole, session.hand.aggressor, session.hand.observed = (
@@ -40,10 +43,11 @@ def track_hand(session, hole, board=None, dealer=None):
         )
         (
             session.hand.start_pending,
+            session.hand.start_candidate,
             session.hand.stacks,
             session.hand.eff,
             session.hand.eff_bb,
-        ) = True, {}, None, None
+        ) = True, None, {}, None, None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()
         session.hand.position = None
@@ -203,13 +207,33 @@ def table_context(session, s, items):
 def record_hand_start(session, info, bb, pos, board=(), persist=True):
     """Close the previous deal using our preflop total. Retry unread stacks; never invent a late start."""
     if board:
-        session.hand.start = None
-        session.hand.start_pending = False
+        commit_start(session)
+        if session.hand.start_pending:
+            session.hand.start = None
+            session.hand.start_pending = False
+            session.hand.start_candidate = None
         return
     stack, bet = _shown_chips(info.get("ME", {}))
     if not strategy.valid_amount(stack) or not strategy.valid_amount(bet) or not bb:
         return
     now = stack + bet
+    # Our total is constant preflop until chips reach the pot, but the first frame of a deal can catch
+    # the blinds animating: 18:07:53 read '208K' + 625 for 628K + 2.5K and logged -426K / +419K. A read
+    # is accepted when a second frame agrees; an unconfirmed one is used when the deal ends (commit_start).
+    candidate = (now, bb, pos, persist)
+    if session.hand.start_candidate is None or session.hand.start_candidate[0] != now:
+        session.hand.start_candidate = candidate
+        return
+    _commit_start(session, *candidate)
+
+
+def commit_start(session):
+    """The deal is over without a second agreeing frame (e.g. we folded first): keep the single read."""
+    if session.hand.start_pending and session.hand.start_candidate is not None:
+        _commit_start(session, *session.hand.start_candidate)
+
+
+def _commit_start(session, now, bb, pos, persist):
     prev_bb = session.hand.bb or bb
     if persist and session.hand.start is not None and prev_bb:
         delta = now - session.hand.start
@@ -232,6 +256,7 @@ def record_hand_start(session, info, bb, pos, board=(), persist=True):
         session.hand.hole,
     )
     session.hand.start_pending = False
+    session.hand.start_candidate = None
 
 
 def observe_opponents(session, s, seats, info, in_hand, bb):

@@ -331,3 +331,82 @@ class TestRaiseSafety(unittest.TestCase):
         ]
         with mock.patch.object(android, "ocr", return_value=items):
             self.assertEqual(table_vision.read_panel("unused")["min"].max_amount, 38)
+
+    def test_felt_between_hole_cards_may_change_under_the_panel(self):
+        y = layout.HOLE_Y[0] + 10
+        felt = layout.HOLE_LEFT[0] + layout.HOLE_W + 20
+        result, _ = self._raise_with_panel_frame(
+            self._frame(shade_from=579, mark=(felt, y))
+        )
+        self.assertEqual(result, "raised via pot=48700")
+
+    def _frame(self, shade_from=None, mark=None):
+        w, h = layout.SCREEN_SIZE
+        data = bytearray(b"\xff" * (w * h * 4))
+        y0, y1 = layout.HOLE_Y
+        if shade_from is not None:
+            for y in range(y0, y1):
+                for x in range(shade_from, w):
+                    i = (y * w + x) * 4
+                    data[i : i + 3] = b"\xb0\xb0\xb0"
+        if mark is not None:
+            i = (mark[1] * w + mark[0]) * 4
+            data[i : i + 3] = b"\x00\x00\x00"
+        return screen_image.Screen(bytes(data), w, h, 0)
+
+    def _raise_with_panel_frame(self, panel):
+        # 09:26 AdKh BTN 3-bet: the panel shadow cut the K corner, the panel frame read ['Ad', '?h'].
+        before = self._frame()
+        state = {"opened": False}
+
+        def open_panel(*args, **kwargs):
+            state["opened"] = True
+            return SimpleNamespace(returncode=0)
+
+        def read(frame, templates):
+            if frame is before:
+                return ["Ad", "Kh"], [], []
+            return ["Ad", "?h"], [], [{"crop": None}]
+
+        with (
+            mock.patch.object(actions, "tap", side_effect=open_panel),
+            mock.patch.object(
+                android,
+                "grab",
+                side_effect=lambda: panel if state["opened"] else before,
+            ),
+            mock.patch.object(card_vision, "read_cards", side_effect=read),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=True),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(
+                actions.storage, "keep_debug", return_value="debug/x.png"
+            ),
+            mock.patch.object(
+                table_vision, "read_panel", return_value={"pot": (48700, 713, 1371)}
+            ),
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            result = actions.do_raise(
+                self.session, 56100, expected_cards=(("Ad", "Kh"), ())
+            )
+        return result, tap
+
+    def test_panel_shadow_over_right_hole_card_does_not_cancel_the_raise(self):
+        result, tap = self._raise_with_panel_frame(self._frame(shade_from=579))
+
+        self.assertEqual(result, "raised via pot=48700")
+        self.assertEqual(tap.call_args.args[3], "raise")
+
+    def test_changed_uncovered_hole_pixels_still_cancel_the_raise(self):
+        y = layout.HOLE_Y[0] + 10
+        for x in (layout.HOLE_LEFT[0] + 5, layout.PANEL_SHADOW_LEFT - 1):
+            with self.subTest(x=x):
+                result, tap = self._raise_with_panel_frame(
+                    self._frame(shade_from=579, mark=(x, y))
+                )
+                self.assertTrue(result.startswith("panel cards changed; cancelled"))
+                self.assertEqual(tap.call_args.args[3], "cancel_raise")

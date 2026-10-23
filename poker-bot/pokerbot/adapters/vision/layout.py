@@ -68,6 +68,10 @@ TABLE_COLOR_MARGIN = 15
 
 PANEL = (600, 1100, 480, 1140)  # OCR region of the size presets (x, y, w, h)
 
+# Raise panel's drop shadow darkens the right hole card from x=579 (measured on a 3-bet frame with
+# Kh on the right); pixels left of this column stay identical while the panel is open.
+PANEL_SHADOW_LEFT = 576
+
 PANEL_CONFIRM = (949, 2141)  # round arrow button under the slider
 
 PANEL_CANCEL = (712, 2121)  # "Отмена" preset, used when OCR can't find it

@@ -17,6 +17,8 @@ class HandState:
     bb: Optional[int] = None
     observed: bool = False
     start_pending: bool = False
+    # First read of our preflop stack+bet; the start is accepted only when a second frame agrees.
+    start_candidate: Optional[tuple] = None
     stacks: dict = field(default_factory=dict)
     dealer: Optional[str] = None
     empty_frames: int = 0

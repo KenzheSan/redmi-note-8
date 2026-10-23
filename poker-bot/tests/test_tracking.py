@@ -161,19 +161,73 @@ class TestHandsCsv(unittest.TestCase):
         self.patch.stop()
 
     def test_delta_includes_posted_blind(self):
-        tracking.record_hand_start(
-            self.session, {"ME": {"stack": 590, "bet": 0}}, 10, "BTN"
-        )
+        for _ in range(2):  # a start needs two agreeing frames
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": 590, "bet": 0}}, 10, "BTN"
+            )
         self.session.hand.hole = ("7c", "2d")
-        tracking.record_hand_start(
-            self.session, {"ME": {"stack": 640, "bet": 10}}, 10, "BB"
-        )  # 650 incl. the posted BB
+        self.session.hand.start_pending = True
+        for _ in range(2):
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": 640, "bet": 10}}, 10, "BB"
+            )  # 650 incl. the posted BB
         rows = storage.load_hands()
         self.assertEqual(len(rows), 1)
         self.assertEqual(
             (rows[0]["hole"], rows[0]["pos"], rows[0]["delta"], rows[0]["delta_bb"]),
             ("AhKd", "BTN", "60", "6.0"),
         )
+
+    def test_animated_first_frame_is_not_a_start(self):
+        # 18:07:53 QhJs -> 8h4s: the deal's first frame read '208K' + 625 instead of 628K + 2.5K, and
+        # hands.csv got -426K then +419K. The start now needs a second agreeing frame.
+        for _ in range(2):
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": 635000, "bet": 0}}, 5000, "CO"
+            )
+        self.session.hand.hole = ("8h", "4s")
+        self.session.hand.start_pending = True
+        for stack, bet in ((208000, 625), (628000, 2500), (628000, 2500)):
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": stack, "bet": bet}}, 5000, "SB"
+            )
+        rows = storage.load_hands()
+        self.assertEqual([r["delta"] for r in rows], ["-4500"])
+        self.assertEqual(self.session.hand.start, 630500)
+
+    def test_single_read_is_used_when_the_deal_ends(self):
+        # We fold first and never see a second preflop frame: the hand change keeps the single read.
+        self.session.hand.hole = ("9h", "4d")
+        self.session.hand.start_pending = True
+        tracking.record_hand_start(
+            self.session, {"ME": {"stack": 75000, "bet": 0}}, 2000, "MP"
+        )
+        self.assertTrue(self.session.hand.start_pending)
+        tracking.track_hand(self.session, ["7h", "4s"], board=[])
+        self.assertEqual(self.session.hand.start, 75000)
+        self.assertTrue(
+            self.session.hand.start_pending
+        )  # the new deal waits for its own start
+
+    def test_single_preflop_read_survives_the_flop(self):
+        # Our first preflop frame was our turn; we called and the next frame we saw was the flop.
+        for _ in range(2):
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": 75000, "bet": 0}}, 2000, "BTN"
+            )
+        self.session.hand.hole = ("9h", "4d")
+        self.session.hand.start_pending = True
+        tracking.record_hand_start(
+            self.session, {"ME": {"stack": 72000, "bet": 2000}}, 2000, "SB"
+        )
+        tracking.track_hand(self.session, ["9h", "4d"], board=["2c", "7d", "Ks"])
+        tracking.record_hand_start(
+            self.session, {"ME": {"stack": 70000, "bet": 0}}, 2000, "SB", board=["2c"]
+        )
+        self.assertEqual(float(storage.load_hands()[0]["delta"]), -1000)
+        self.assertEqual(self.session.hand.start, 74000)
+        self.assertFalse(self.session.hand.start_pending)
+        self.assertIsNone(self.session.hand.start_candidate)
 
     def test_unreadable_stack_skips(self):
         tracking.record_hand_start(self.session, {"ME": {"stack": None}}, 10, "BTN")
@@ -183,17 +237,19 @@ class TestHandsCsv(unittest.TestCase):
         # Real 1K/2K table: our 75K stack is briefly hidden during the next deal.
         self.session.hand.hole = ("9h", "4d")
         self.session.hand.start_pending = True
-        tracking.record_hand_start(
-            self.session, {"ME": {"stack": 75000, "bet": 0}}, 2000, "BTN"
-        )
+        for _ in range(2):
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": 75000, "bet": 0}}, 2000, "BTN"
+            )
         self.session.hand.hole = ("7h", "4s")
         self.session.hand.start_pending = True
         tracking.record_hand_start(self.session, {"ME": {"stack": None}}, 2000, "SB")
         self.assertTrue(self.session.hand.start_pending)
         self.assertEqual(self.session.hand.start, 75000)
-        tracking.record_hand_start(
-            self.session, {"ME": {"stack": 72000, "bet": 1000}}, 2000, "SB"
-        )
+        for _ in range(2):
+            tracking.record_hand_start(
+                self.session, {"ME": {"stack": 72000, "bet": 1000}}, 2000, "SB"
+            )
         self.assertEqual(float(storage.load_hands()[0]["delta"]), -2000)
 
     def test_missing_blind_retries_start(self):
@@ -221,9 +277,14 @@ class TestHandsCsv(unittest.TestCase):
         self.session.hand.bb = 2000
         self.session.hand.pos = "BTN"
         self.session.hand.start_pending = True
-        tracking.record_hand_start(
-            self.session, {"ME": {"stack": 73000, "bet": 0}}, 2000, "CO", persist=False
-        )
+        for _ in range(2):
+            tracking.record_hand_start(
+                self.session,
+                {"ME": {"stack": 73000, "bet": 0}},
+                2000,
+                "CO",
+                persist=False,
+            )
         self.assertEqual(storage.load_hands(), [])
         self.assertEqual(self.session.hand.start, 73000)
 
@@ -314,12 +375,15 @@ class TestDryRunTracking(unittest.TestCase):
                 side_effect=[
                     (layout.SEATS_5, {"ME": {"stack": None}}, [], None),
                     (layout.SEATS_5, {"ME": {"stack": 75000}}, [], None),
+                    (layout.SEATS_5, {"ME": {"stack": 75000}}, [], None),
                 ],
             ),
             mock.patch.object(strategy, "pre_check_fold", return_value=False),
         ):
             args = mock.Mock(dry_run=True, bb=2000)
             loop.pre_step(self.session, frame, args, [])
+            loop.pre_step(self.session, frame, args, [])
+            self.assertTrue(self.session.hand.start_pending)  # one read is not enough
             loop.pre_step(self.session, frame, args, [])
             self.assertFalse(self.session.hand.start_pending)
             self.assertEqual(self.session.hand.start, 75000)

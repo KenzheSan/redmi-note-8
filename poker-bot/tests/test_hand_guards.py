@@ -63,7 +63,8 @@ class TestRoundedResults(unittest.TestCase):
         rounded = {
             "ME": {"stack": None, "bet": 2000, "shown_stack": 198000, "shown_bet": 2000}
         }
-        tracking.record_hand_start(session, rounded, 2000, "BB", persist=False)
+        for _ in range(2):  # a start needs two agreeing frames
+            tracking.record_hand_start(session, rounded, 2000, "BB", persist=False)
         self.assertEqual(session.hand.start, 200000)
         self.assertFalse(session.hand.start_pending)
 

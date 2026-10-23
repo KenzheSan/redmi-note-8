@@ -409,12 +409,52 @@ class TestTexture(unittest.TestCase):
         # Low dry boards hit loose callers: air and weak pairs check, draws still bet 1/3.
         for hole, board in (
             (["Ks", "Jc"], ["4s", "3s", "3h"]),
-            (["As", "Kd"], ["8c", "4h", "2s"]),
             (["As", "5d"], ["8c", "5h", "2s"]),
         ):
             self.assertEqual(st.postflop(hole, board, 0, 90, True, 1)[0], "check")
         action, _, size = st.postflop(["7s", "6d"], ["8c", "5h", "2s"], 0, 90, True, 1)
         self.assertEqual((action, size), ("raise", 30))
+
+    def test_ace_with_two_overcards_cbets_low_dry_boards(self):
+        # Real hand 09:57 AhKd SB 3-bet, heads-up on 9h-9c-3s: c-bet 1/3 instead of checking.
+        self.assertEqual(
+            st.postflop(["Ah", "Kd"], ["9h", "9c", "3s"], 0, 11950, True, 1),
+            ("raise", "weak flop dry vs1 c-bet", 3983),
+        )
+        self.assertEqual(
+            st.postflop(["As", "Kd"], ["8c", "4h", "2s"], 0, 90, True, 1)[:3:2],
+            ("raise", 30),
+        )
+        # Not an ace, an ace without two overcards, a wet board or a station: still check.
+        for hole, board, ctx in (
+            (["Ks", "Qd"], ["9h", "9c", "3s"], None),
+            (["As", "7d"], ["8c", "4h", "2s"], None),
+            (["Ah", "Kd"], ["9h", "8h", "6c"], None),
+            (["Ah", "Kd"], ["9h", "9c", "3s"], {"villain": "station"}),
+        ):
+            with self.subTest(hole=hole, board=board):
+                self.assertEqual(
+                    st.postflop(hole, board, 0, 90, True, 1, ctx)[0], "check"
+                )
+        self.assertFalse(
+            st.pre_check_fold(["Ah", "Kd"], ["9h", "9c", "3s"], "SB", 5, True, 1)
+        )
+
+    def test_top_pair_calls_a_pot_sized_bet_with_rounding(self):
+        # Real hand 09:54 AdJh BTN on 9s-Jc-4c: 5500 into a pot read as 5450 (10950 with the bet).
+        self.assertEqual(
+            st.postflop(
+                ["Ad", "Jh"], ["9s", "Jc", "4c"], 5500, 10950, True, 1, {"bb": 500}
+            )[0],
+            "call",
+        )
+        # Clearly above the pot (+10%) still folds.
+        self.assertEqual(
+            st.postflop(
+                ["Ad", "Jh"], ["9s", "Jc", "4c"], 6000, 11450, True, 1, {"bb": 500}
+            ),
+            ("fold", "pair_top flop wet vs1 too big", 0),
+        )
 
     def test_top_pair_on_scary_board(self):
         board = ["Kh", "7h", "2h"]

@@ -232,9 +232,10 @@ class TestHandFlags(unittest.TestCase):
         tracking.track_hand(self.session, ["Ah", "Kd"])  # retry of the same hand
         self.assertTrue(self.session.hand.start_pending)
         with mock.patch.object(storage, "append_hand"):
-            tracking.record_hand_start(
-                self.session, {"ME": {"stack": 500, "bet": 0}}, 10, "BTN"
-            )
+            for _ in range(2):  # a start needs two agreeing frames
+                tracking.record_hand_start(
+                    self.session, {"ME": {"stack": 500, "bet": 0}}, 10, "BTN"
+                )
         self.assertFalse(self.session.hand.start_pending)
 
     def turn(self, decision, board=()):

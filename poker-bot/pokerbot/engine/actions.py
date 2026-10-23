@@ -121,10 +121,15 @@ def do_raise(
         image.png_from(opened)
         return f"panel not opened; cancelled; shot {storage.keep_debug('panel-not-opened')}"
     hole, board, unknown = cards.read_cards(opened, templates)
-    if (
-        unknown
-        or not strategy.valid_cards(hole, board)
-        or (tuple(hole), tuple(board)) != expected_cards
+    read_same = (
+        not unknown
+        and strategy.valid_cards(hole, board)
+        and (tuple(hole), tuple(board)) == expected_cards
+    )
+    # A wide right-card rank (K) loses its edge under the panel shadow: the board still reads,
+    # and the hole cards are proven by the uncovered pixels of the frame verified above.
+    if not read_same and not (
+        tuple(board) == expected_cards[1] and cards.hole_unchanged(before, opened)
     ):
         # Keep the frame: the open panel may cover our cards, and Cancel is pressed blind here.
         image.png_from(opened)
