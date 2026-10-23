@@ -23,16 +23,19 @@ def collect_step(templates):
         logger.log(f"collect: {n} unknown glyphs stored")
 
 
-def pre_step(session, s, args, templates):
+def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
     """Observe a pending hand start while waiting; all inputs wait for our actual turn."""
-    if not table.pre_buttons(s):
-        return
-    hole, board, unknown = cards.read_cards(s, templates)
+    if hole is None or board is None:
+        hole, board, _ = cards.read_cards(s, templates)
     if not strategy.valid_cards(hole, board):
         return  # wait for a complete card state before measuring the deal
     pos, _, _ = table.position(s)
-    if tracking.track_hand(session, hole, board) or session.hand.start_pending:
-        items = observations.read_frame_table(s)["items"]
+    if (
+        tracking.track_hand(session, hole, board, observation=s)
+        or session.hand.start_pending
+    ):
+        info = info if info is not None else observations.read_frame_table(s)
+        items = info["items"]
         _, info, _, eff = tracking.table_context(session, s, items)
         bb = table.read_table_bb(items) or args.bb
         session.hand.eff, session.hand.eff_bb = (
@@ -57,7 +60,9 @@ def decision_still_current(templates, hole, board):
     """Equity adds computation time; confirm our turn and cards before sending input."""
     fresh = android.grab()
     if not table.our_turn(fresh):
-        return False
+        info = observations.read_frame_table(fresh)
+        if table.screen_kind(info) != "table" or table.button_state(info) != "active":
+            return False
     new_hole, new_board, unknown = cards.read_cards(fresh, templates)
     return (
         not unknown
@@ -77,34 +82,67 @@ def turn_step(session, args, templates):
         session.history is not None and time.monotonic() < session.action_ready_at
     )
     hole, board, unknown = cards.read_cards(s, templates)
+    info = observations.read_frame_table(s)
+    screen = table.screen_kind(info)
+    if screen != "table":
+        if session.screen_kind != screen:
+            events.emit_history(
+                session, "gap", reason="screen_not_table", certainty="unknown"
+            )
+            logger.safe_log(
+                f"screen={screen}: no verified poker table; waiting without input"
+            )
+        if screen == "other" and session.screen_kind != "other":
+            # Entering a lobby ends the table context, including an unmeasured buy-in.
+            tracking.commit_start(session)
+            session.hand.start = None
+            session.hand.start_bounds = None
+            session.hand.start_history_id = None
+            session.hand.between_hands = True
+            session.hand.aggressor = False
+            session.hand.stacks.clear()
+            session.start_chips = None
+            session.start_chips_bounds = None
+            session.start_chips_bb = None
+            session.stop_loss_pending = False
+        session.screen_kind = screen
+        session.chips_candidate = None
+        session.hand.empty_frames = 0
+        return False
+    session.screen_kind = screen
+    if (
+        not cooldown
+        and not args.dry_run
+        and actions.handle_open_panel(session, s, info)
+    ):
+        time.sleep(1.0)
+        return True
     dealer = (
         table.dealer_seat(s, table.table_layout(s))
         if len(hole) == 2 and not board
         else None
     )
-    tracking.track_hand(session, hole, board, dealer)
-    if not cooldown and not args.dry_run and actions.handle_open_panel(session, s):
-        time.sleep(1.0)
-        return True
+    tracking.track_hand(session, hole, board, dealer, observation=s)
+    observations.observe_history(
+        session,
+        s,
+        args,
+        hole,
+        board,
+        info=info,
+        force=table.button_state(info) == "active",
+    )
+    pre_step(session, s, args, templates, hole=hole, board=board, info=info)
     if cooldown:
-        observations.observe_history(session, s, args, hole, board)
         return False
-    if not table.our_turn(s):
-        observations.observe_history(session, s, args, hole, board)
-        pre_step(session, s, args, templates)
+    if table.button_state(info) != "active":
         return False
     if not hole:
-        observations.observe_history(session, s, args, hole, board)
         return False  # no cards of ours on screen: folding animation or between hands, not a decision
-    fixed = tracking.hand_position(session, s, board)
+    fixed = tracking.hand_position(session, s, board, observation=s)
     if fixed is None:
         return False  # the button chip is still moving to this hand's dealer
     pos, n_players, size = fixed
-    info = observations.read_frame_table(s)
-    observations.observe_history(session, s, args, hole, board, info=info, force=True)
-    state = table.button_state(info)
-    if state != "active":
-        return False
     info = observations.decision_table(session, s, info)
     bb = info["bb"] or args.bb
     seats, seat_info, in_hand, eff = tracking.table_context(session, s, info["items"])
@@ -122,9 +160,19 @@ def turn_step(session, args, templates):
         if not tracking.check_stop_loss(
             session, seat_info, bb=bb, pos=pos, observation=s
         ):
+            reason = (
+                "balance_confirmation"
+                if session.start_chips_bounds is None
+                else "stop_loss_confirmation"
+            )
+            if session.start_wait_reason != reason:
+                session.start_wait_reason = reason
+                events.emit_history(session, "decision_wait", reason=reason)
+                logger.safe_log(f"waiting: {reason}; no game input")
             return False
     if session.stop_loss_pending and not args.dry_run:
         return False
+    session.start_wait_reason = None
     opp = len(in_hand)
     if not board and not session.hand.observed:
         if not args.dry_run:

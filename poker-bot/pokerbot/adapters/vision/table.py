@@ -281,6 +281,7 @@ def position(s):
 
 
 def panel_open(s):
+    """Cheap candidate only; white pixels never authorize a panel input."""
     return sum(cards.is_white(s.px(x, y)) for x, y in layout.PANEL_PROBE) >= 2
 
 
@@ -293,22 +294,40 @@ class PanelPreset(NamedTuple):
 
 def read_panel(png: str) -> Dict[str, PanelPreset]:
     """Include a conservative upper amount for rounded presets; coordinates remain the label centre."""
-    items = android.ocr(png, layout.PANEL)
+    return panel_from_items(android.ocr(png, layout.PANEL))
+
+
+def panel_from_items(items) -> Dict[str, PanelPreset]:
+    """Parse the calibrated panel region from a shared full-frame OCR result."""
+    x, y, w, h = layout.PANEL
+    items = [
+        it
+        for it in items
+        if x <= it["x"] + it["w"] / 2 <= x + w and y <= it["y"] + it["h"] / 2 <= y + h
+    ]
+
+    def label(text):
+        return re.sub(r"[\s-]+", "", text.casefold())
+
     labels = {
-        "all-in": "allin",
-        "all in": "allin",
-        "pot 100%": "pot",
-        "pot 50%": "half",
-        "+2 bb": "plus2",
+        "allin": "allin",
+        "pot100%": "pot",
+        "pot50%": "half",
+        "+2bb": "plus2",
         "min": "min",
         "отмена": "cancel",
+        "cancel": "cancel",
     }
     found = {}
     for it in items:
-        key = labels.get(it["t"].strip().lower())
+        key = labels.get(label(it["t"]))
         if not key:
             continue
         cx, cy = it["x"] + it["w"] // 2, it["y"] + it["h"] // 2
+        if abs(cx - layout.PANEL_CANCEL[0]) >= layout.PANEL_AMOUNT_X_TOLERANCE:
+            continue
+        if key == "cancel" and cy <= layout.BUTTONS_Y:
+            continue
         below = [
             o
             for o in items  # value printed right under the label (closest one, not a label)
@@ -316,7 +335,7 @@ def read_panel(png: str) -> Dict[str, PanelPreset]:
             < o["y"] - it["y"]
             < layout.PANEL_AMOUNT_Y_GAP[1]
             and abs((o["x"] + o["w"] // 2) - cx) < layout.PANEL_AMOUNT_X_TOLERANCE
-            and o["t"].strip().lower() not in labels
+            and label(o["t"]) not in labels
         ]
         values = [parse_amount(o["t"]) for o in below]
         amount = (
@@ -339,6 +358,45 @@ def read_panel(png: str) -> Dict[str, PanelPreset]:
             upper = max(found[key].max_amount, upper)
         found[key] = PanelPreset(amount, cx, cy, upper)
     return found
+
+
+def confirmed_panel(presets):
+    """Require Cancel and multiple aligned presets above it, not an isolated white patch."""
+    cancel = presets.get("cancel")
+    choices = [
+        presets[k] for k in ("allin", "pot", "half", "plus2", "min") if k in presets
+    ]
+    return bool(
+        cancel is not None
+        and len(choices) >= 2
+        and all(choice[2] < cancel[2] for choice in choices)
+        and all(
+            abs(choice[1] - cancel[1]) < layout.PANEL_AMOUNT_X_TOLERANCE
+            for choice in choices
+        )
+        and len({choice[2] for choice in choices}) == len(choices)
+    )
+
+
+def screen_kind(info):
+    """Recognize table context before card/dealer pixels or any game input are trusted."""
+    navigation = {"открытые игры", "создать игру", "приватные игры"}
+    if any(
+        re.sub(r"\s+", " ", it["t"].casefold()).strip() in navigation
+        and (it["y"] < layout.BLINDS_HEADER_Y_MAX or it["y"] > layout.BUTTONS_Y)
+        for it in info.get("items", [])
+    ):
+        return "other"
+    if read_table_bb(info.get("items", [])):
+        return "table"
+    pot_label = any(
+        re.match(r"(?i)^pot\s*:", it["t"].strip())
+        and layout.BLINDS_HEADER_Y_MAX < it["y"] < layout.BOARD_Y[0]
+        for it in info.get("items", [])
+    )
+    if pot_label and button_state(info) in ("active", "pre"):
+        return "table"
+    return "unknown"
 
 
 def pre_buttons(s):

@@ -23,6 +23,12 @@ class HandState:
     start_candidate: Optional[dict] = None
     stacks: dict = field(default_factory=dict)
     dealer: Optional[str] = None
+    # Dealer reads are confirmed across distinct frames; early movement belongs to the new deal.
+    dealer_candidate: Optional[dict] = None
+    dealer_confirmed: bool = False
+    dealer_uncertain: Optional[str] = None
+    tracking_observation: Optional[object] = None
+    board_seen: bool = False
     empty_frames: int = 0
     between_hands: bool = False
     history_id: int = 0
@@ -30,6 +36,7 @@ class HandState:
     eff_bb: Optional[int] = None
     prev_hole: Optional[Tuple[str, ...]] = None
     raise_aggressor_before: Optional[bool] = None
+    raise_panel_pending: bool = False
     # Board of the last postflop street we tried to raise.
     raised_board: Optional[Tuple[str, ...]] = None
     # Dealer of the previous hand and when this one was first seen: the button chip can still be on its old
@@ -59,3 +66,6 @@ class SessionState:
     start_chips_bb: Optional[int] = None
     # A suspected loss blocks input until a confirmed safe read or a confirmed stop.
     stop_loss_pending: bool = False
+    screen_kind: Optional[str] = None
+    panel_status: Optional[str] = None
+    start_wait_reason: Optional[str] = None

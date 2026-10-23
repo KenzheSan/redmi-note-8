@@ -9,9 +9,14 @@ from pokerbot.engine import events, observations
 from pokerbot.poker import amounts, opponent_samples, players, strategy
 
 
-def track_hand(session, hole, board=None, dealer=None):
-    """Track every frame; a confirmed cardless gap or a new preflop dealer also separates identical hands.
-    Partial/unknown cards and a single missing frame never wipe the preflop aggressor flag."""
+def track_hand(session, hole, board=None, dealer=None, *, observation=None):
+    """Track cards immediately and confirm dealer-only boundaries on distinct frames.
+    Partial/unknown cards and a single missing frame never wipe the preflop aggressor flag.
+    Pass the same frame object to every tracking/position call for that observation."""
+    token = object() if observation is None else observation
+    if session.hand.tracking_observation is token:
+        return False
+    session.hand.tracking_observation = token
     if not strategy.valid_cards(hole, []):
         session.hand.empty_frames = (
             session.hand.empty_frames + 1 if not hole and board == [] else 0
@@ -22,13 +27,14 @@ def track_hand(session, hole, board=None, dealer=None):
     session.hand.empty_frames = 0
     if board and session.hand.start_pending:
         commit_start(session)
-    dealer_changed = (
-        board == []
-        and dealer is not None
-        and session.hand.dealer is not None
-        and dealer != session.hand.dealer
-    )
-    if tuple(hole) != session.hand.hole or session.hand.between_hands or dealer_changed:
+    new_cards = tuple(hole) != session.hand.hole
+    if not new_cards and board and strategy.valid_cards(hole, board):
+        session.hand.board_seen = True
+    dealer_changed = False
+    if not new_cards and not session.hand.between_hands and board == []:
+        dealer_changed = _observe_dealer(session, dealer, token)
+    if new_cards or session.hand.between_hands or dealer_changed:
+        confirmed_dealer = session.hand.dealer_candidate if dealer_changed else None
         commit_start(session)
         if board:
             session.hand.start = None  # an unmeasured deal must not merge several hands into one CSV result
@@ -54,18 +60,32 @@ def track_hand(session, hole, board=None, dealer=None):
             dealer if board == [] else None,
             False,
         )
+        session.hand.dealer_candidate = confirmed_dealer
+        session.hand.dealer_confirmed = dealer_changed
+        session.hand.dealer_uncertain = None
+        session.hand.board_seen = bool(board) and strategy.valid_cards(hole, board)
+        if confirmed_dealer is not None:
+            confirmed_dealer["new_hand"] = False
+            confirmed_dealer["initial"] = True
+            confirmed_dealer["first_seen"] = session.hand.seen_at
+        elif board == []:
+            _observe_dealer(session, dealer, token)
         session.hand.history_id = session.hand.history_id + 1
         session.hand.raise_aggressor_before = None
+        session.hand.raise_panel_pending = False
         session.hand.raised_board = None
         session.pre_sig = None
         return True
-    if board == [] and dealer is not None:
-        session.hand.dealer = dealer
     return False
 
 
-# The button chip normally reaches its new seat within this time after the new cards appear.
+# The old button can remain briefly while new cards appear; keep the existing position guard.
 DEALER_SETTLE_SECONDS = 2.5
+# In the live Qd5h deal the dealer changed after 3.429 seconds, before our first decision. This window
+# classifies an early confirmed change; it does not impose a five-second wait before taking a turn.
+DEALER_INITIAL_SECONDS = 5.0
+# An interrupted observation sequence must not carry an early dealer hypothesis into a later hand.
+DEALER_CONFIRM_SECONDS = 5.0
 # Stop the session once our chips fall below this share of what we sat down with (agreed with the user:
 # "2 buy-ins" of ~25bb each on these tables, i.e. half of the starting stack).
 STOP_LOSS_SHARE = 0.5
@@ -75,20 +95,79 @@ class StopLoss(Exception):
     """The session lost its allowed share of the starting chips; stop before the next decision."""
 
 
-def hand_position(session, s, board):
-    """Position for this hand, or None while the button chip still sits on the previous hand's seat.
-    Fixed at the first preflop decision: a player leaving mid-hand must not turn MP into BB."""
+def _observe_dealer(session, dealer, observation):
+    """Return a dealer-only hand boundary after two agreeing frames, retaining only one candidate."""
+    hand = session.hand
+    if dealer is None:
+        return False
+    previous = hand.dealer_candidate
+    if previous is not None and previous["observation"] is observation:
+        if previous["dealer"] == dealer:
+            return previous["new_hand"]
+        hand.dealer_candidate = None
+        return False
+    now = time.monotonic()
+    agrees = (
+        previous is not None
+        and previous["dealer"] == dealer
+        and now - previous["last_seen"] <= DEALER_CONFIRM_SECONDS
+    )
+    candidate = {
+        "dealer": dealer,
+        "observation": observation,
+        "confirmed": agrees,
+        "first_seen": previous["first_seen"] if agrees else now,
+        "last_seen": now,
+        "initial": (
+            previous["initial"]
+            if agrees
+            else now - hand.seen_at <= DEALER_INITIAL_SECONDS and not hand.board_seen
+        ),
+        "new_hand": False,
+    }
+    hand.dealer_candidate = candidate
+    if dealer == hand.dealer:
+        if agrees:
+            hand.dealer_confirmed = True
+        return False
+    if not agrees:
+        return False
+    if not hand.board_seen and (hand.dealer is None or candidate["initial"]):
+        if hand.dealer is not None and (hand.position is not None or hand.observed):
+            hand.dealer_uncertain = "dealer_changed_after_position"
+        hand.dealer = dealer
+        hand.dealer_confirmed = True
+        return False
+    candidate["new_hand"] = True
+    return True
+
+
+def hand_position(session, s, board, *, observation=None):
+    """Fix position only with a confirmed dealer; a pending change waits for the next normal frame.
+    Early dealer movement updates the current hand without rewriting an already fixed position."""
+    if board:
+        return (
+            session.hand.position
+            if session.hand.position is not None
+            else table.position(s)
+        )
+    dealer = table.dealer_seat(s, table.table_layout(s))
+    token = s if observation is None else observation
+    if _observe_dealer(session, dealer, token):
+        return None  # track_hand must apply a confirmed boundary before a decision.
+    if (
+        dealer is None
+        or dealer != session.hand.dealer
+        or not session.hand.dealer_confirmed
+    ):
+        return None
     if session.hand.position is not None:
         return session.hand.position
-    pos = table.position(s)
-    if board:
-        return pos
-    dealer = table.dealer_seat(s, table.table_layout(s))
     settling = time.monotonic() - session.hand.seen_at < DEALER_SETTLE_SECONDS
-    if settling and dealer is not None and dealer == session.hand.prev_dealer:
+    if settling and dealer == session.hand.prev_dealer:
         return None
-    session.hand.position = pos
-    return pos
+    session.hand.position = table.position(s)
+    return session.hand.position
 
 
 def _shown_chips(me):

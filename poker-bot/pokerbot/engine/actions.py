@@ -8,7 +8,7 @@ from typing import Optional, Sequence, Tuple
 from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
-from pokerbot.engine import events
+from pokerbot.engine import events, observations
 from pokerbot.poker import strategy
 
 # The panel has no 3/4-pot preset: a regular raise may round up to this multiple of the target
@@ -71,15 +71,22 @@ def tap(session, name, action=None):
 
 
 def cancel_raise_panel(
-    session, s: image.Screen, reason: str = "command rejected"
+    session, s: image.Screen, reason: str = "command rejected", *, presets=None
 ) -> str:
-    """Only a positively detected panel makes its Cancel coordinates safe to press."""
+    """Only a labelled panel authorizes Cancel; never use fallback coordinates."""
+    if presets is None:
+        presets = table.read_panel(image.png_from(s))
+    if not table.confirmed_panel(presets):
+        return "panel not confirmed; waiting without input"
+    cancel = presets["cancel"]
+    result = tap_at(session, cancel[1], cancel[2], "cancel_raise")
+    if getattr(result, "returncode", None) != 0:
+        return "cancel input failed; waiting"
     if session.hand.raise_aggressor_before is not None:
         session.hand.aggressor = session.hand.raise_aggressor_before
         session.hand.raise_aggressor_before = None
-    if not table.panel_open(s):
-        return "panel not opened; cancelled"
-    tap_at(session, *layout.PANEL_CANCEL, "cancel_raise")
+    session.hand.raise_panel_pending = False
+    session.panel_status = "cancelled"
     return f"panel {reason}; cancelled"
 
 
@@ -100,8 +107,14 @@ def do_raise(
         return "invalid raise target; cancelled"
     before = android.grab()
     hole, board, unknown = cards.read_cards(before, templates)
+    turn_current = table.our_turn(before)
+    if not turn_current:
+        info = observations.read_frame_table(before)
+        turn_current = (
+            table.screen_kind(info) == "table" and table.button_state(info) == "active"
+        )
     if (
-        not table.our_turn(before)
+        not turn_current
         or unknown
         or not strategy.valid_cards(hole, board)
         or (tuple(hole), tuple(board)) != expected_cards
@@ -114,12 +127,13 @@ def do_raise(
     opened_input = tap(session, "right", action="open_raise_panel")
     if getattr(opened_input, "returncode", None) != 0:
         return "open panel input unconfirmed; waiting"
+    session.hand.raise_panel_pending = True
     time.sleep(0.5)
     opened = android.grab()
-    if not table.panel_open(opened):
-        # Keep the frame: the next tap on this bar may already be a pre-action (Call Any) button.
-        image.png_from(opened)
-        return f"panel not opened; cancelled; shot {storage.keep_debug('panel-not-opened')}"
+    png = image.png_from(opened)
+    presets = table.read_panel(png)
+    if not table.confirmed_panel(presets):
+        return f"panel not confirmed; waiting without input; shot {storage.keep_debug('panel-not-opened')}"
     hole, board, unknown = cards.read_cards(opened, templates)
     read_same = (
         not unknown
@@ -134,9 +148,10 @@ def do_raise(
         # Keep the frame: the open panel may cover our cards, and Cancel is pressed blind here.
         image.png_from(opened)
         shot = storage.keep_debug("panel-cards")
-        return cancel_raise_panel(session, opened, "cards changed") + f"; shot {shot}"
-    png = image.png_from(opened)
-    presets = table.read_panel(png)
+        return (
+            cancel_raise_panel(session, opened, "cards changed", presets=presets)
+            + f"; shot {shot}"
+        )
     limit = int(
         raise_to * (1 + ALLIN_DISPLAY_ERROR) if allin else raise_to * PRESET_OVERSHOOT
     )
@@ -152,7 +167,7 @@ def do_raise(
         and (allin or shove is None or getattr(v, "max_amount", v[0]) < shove[0])
     }
     if not sizes:
-        return cancel_raise_panel(session, opened, "no safe preset")
+        return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
     # Nearest by ratio, so 3/4 pot is nearer Pot (x1.33) than Pot 50% (x0.67); a tie goes to the
     # larger size (value bets against callers).
     key, selected = min(
@@ -174,17 +189,54 @@ def do_raise(
     )
     if getattr(result, "returncode", None) != 0:
         return "raise input unconfirmed; waiting"
+    session.hand.raise_panel_pending = False
     return f"raised via {key}={amount}"
 
 
-def handle_open_panel(session, s: image.Screen) -> bool:
-    """Preset labels do not prove the selected size; cancel a remaining open panel."""
-    if not table.panel_open(s):
-        session.hand.raise_aggressor_before = None
+def handle_open_panel(session, s: image.Screen, info=None) -> bool:
+    """Cancel a labelled panel, or observe an ambiguous overlay without blind input."""
+    info = info if info is not None else observations.read_frame_table(s)
+    if table.screen_kind(info) != "table":
         return False
-    cancel_raise_panel(session, s)
-    logger.safe_log("  selected panel amount unverified: cancelled")
-    return True
+    presets = table.panel_from_items(info.get("items", []))
+    if table.confirmed_panel(presets):
+        result = cancel_raise_panel(
+            session, s, "selected amount unverified", presets=presets
+        )
+        logger.safe_log(f"  {result}")
+        return True
+    white_hint = table.panel_open(s)
+    partial_panel = "cancel" in presets or len(presets) >= 2
+    state = table.button_state(info)
+    ordinary_controls = (
+        state == "pre"
+        or table.can_raise(info)
+        or (state == "active" and not white_hint)
+    )
+    if session.hand.raise_panel_pending and not partial_panel and ordinary_controls:
+        session.hand.raise_panel_pending = False
+        session.hand.raise_aggressor_before = None
+    if white_hint or presets or session.hand.raise_panel_pending:
+        if session.panel_status != "unconfirmed":
+            image.png_from(s)
+            shot = storage.keep_debug("panel-unconfirmed")
+            events.emit_history(
+                session, "panel_ignored", reason="panel_labels_unconfirmed", shot=shot
+            )
+            logger.safe_log(
+                f"  panel pixels without confirmed labels; no panel input; shot {shot}"
+            )
+        session.panel_status = "unconfirmed"
+        normal = table.button_state(info) in ("active", "pre")
+        if normal and not partial_panel and not session.hand.raise_panel_pending:
+            session.hand.raise_panel_pending = False
+            session.hand.raise_aggressor_before = None
+            return False
+        return partial_panel or session.hand.raise_panel_pending
+    session.panel_status = None
+    session.hand.raise_panel_pending = False
+    session.hand.raise_aggressor_before = None
+    return False
 
 
 def can_check(info):
