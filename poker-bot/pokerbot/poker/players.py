@@ -3,6 +3,8 @@
 Only visible actions are counted, so numbers are approximate.
 """
 
+from collections import Counter
+
 MIN_HANDS = 20  # don't label anyone before this many observed hands
 STATION_VPIP = 0.50  # plays more than half of hands
 NIT_VPIP = 0.15  # plays fewer than 15% of hands
@@ -25,6 +27,44 @@ def key(name):
 def skeleton(name):
     """Letters and digits of a name with look-alike letters merged; punctuation and spaces dropped."""
     return "".join(ch for ch in key(name).translate(LOOKALIKES) if ch.isalnum())
+
+
+def label_key(label):
+    """A complete visible note, without fuzzy edits or the nickname's ten-letter limit."""
+    if (
+        not isinstance(label, str)
+        or "…" in label
+        or "..." in label
+        or not any(ch.isalpha() for ch in label)
+    ):
+        return ""
+    value = "".join(ch for ch in label.casefold().translate(LOOKALIKES) if ch.isalnum())
+    return value if len(value) >= 2 and not value.isdecimal() else ""
+
+
+def duplicate_labels(seats):
+    """A shared note remains ambiguous if one of its copies is hidden later."""
+    counts = Counter(
+        label_key(rec.get("label")) for n, rec in seats.items() if n != "ME"
+    )
+    return {label for label, count in counts.items() if label and count > 1}
+
+
+def label_changed(previous, current):
+    """A different complete note contradicts a known note even when the new note is shared."""
+    before, after = label_key(previous), label_key(current)
+    return bool(before and after and before != after)
+
+
+def unique_labels(seats, excluded=()):
+    """Only notes that distinguish one opponent in this observation."""
+    labels = {n: label_key(rec.get("label")) for n, rec in seats.items() if n != "ME"}
+    counts = Counter(labels.values())
+    return {
+        n: label
+        for n, label in labels.items()
+        if label and counts[label] == 1 and label not in excluded
+    }
 
 
 def _one_edit(a, b):

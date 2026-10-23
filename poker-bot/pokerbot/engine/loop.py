@@ -24,14 +24,13 @@ def collect_step(templates):
 
 
 def pre_step(session, s, args, templates):
-    """Before our turn: select Check/Fold for hands that only check or fold, once per street."""
+    """Observe a pending hand start while waiting; all inputs wait for our actual turn."""
     if not table.pre_buttons(s):
         return
     hole, board, unknown = cards.read_cards(s, templates)
     if not strategy.valid_cards(hole, board):
-        return  # flop still being dealt card by card: wait, or the toggle would be pressed twice per street
-    sig = (tuple(hole), tuple(board))
-    pos, _, size = table.position(s)
+        return  # wait for a complete card state before measuring the deal
+    pos, _, _ = table.position(s)
     if tracking.track_hand(session, hole, board) or session.hand.start_pending:
         items = observations.read_frame_table(s)["items"]
         _, info, _, eff = tracking.table_context(session, s, items)
@@ -39,54 +38,13 @@ def pre_step(session, s, args, templates):
         session.hand.eff, session.hand.eff_bb = (
             eff,
             bb,
-        )  # depth at the start of the hand, for the pre-action
+        )  # depth observed at the start of the hand
         if session.hand.start_pending:
             tracking.record_hand_start(
                 session, info, bb, pos, board=board, persist=not args.dry_run
             )
-    if sig == session.pre_sig:
-        return
-    opp = table.opponents_in_hand(s)
-    pre_ctx = (
-        {"eff": session.hand.eff, "bb": session.hand.eff_bb} if not board else None
-    )
-    if strategy.pre_check_fold(
-        hole, board, pos, size, session.hand.aggressor, opp, pre_ctx
-    ):
-        # The analysis above takes a while; re-check on a fresh frame that the pre-action bar is still
-        # up, otherwise the left button may already be a real Fold (e.g. a free check in the BB).
-        fresh = android.grab()
-        if table.our_turn(fresh) or not table.pre_buttons(fresh):
-            session.pre_sig = None
-            return
-        # Only while the check is free; a pending bet waits for our turn and the normal decision path.
-        fresh_info = observations.read_frame_table(fresh)
-        if table.button_state(fresh_info) != "pre" or not actions.can_check(fresh_info):
-            session.pre_sig = None
-            return
-        # The OCR above takes a while: confirm the pre-action bar once more right before the tap.
-        last = android.grab()
-        if table.our_turn(last) or not table.pre_buttons(last):
-            session.pre_sig = None
-            return
-        logger.log(
-            f"pre: hole={hole} board={board} pos={pos} -> Check/Fold"
-            + (" [dry-run]" if args.dry_run else "")
-        )
-        session.pre_sig = sig
-        events.emit_history(
-            session,
-            "decision",
-            action="pre_check",
-            preselection=True,
-            why="pre_check_fold",
-            board=board,
-        )
-        if not args.dry_run:
-            # The left Check/Fold, never the middle one: a bet arriving during the analysis turns the
-            # middle "Check" into "Call X", and 17:12:50 K8s BB got auto-called for 27.8K that way.
-            # Check/Fold folds instead, which is what these hands do anyway (agreed with the user).
-            actions.tap(session, "left", action="pre_check_fold")
+    # The left Check/Fold becomes Fold when our turn arrives. A frame check cannot make that tap
+    # atomic with the game's transition (TT, 2026-10-23 11:03:45). The ordinary turn path checks for free.
 
 
 def decision_still_current(templates, hole, board):
@@ -181,7 +139,10 @@ def turn_step(session, args, templates):
             )
         profiles = {
             n: players.kind(session.players, session.history.hand.names.get(n))
-            for n in money["obligations"]
+            for n in (
+                hand_analysis.showdown_opponents(session.history.hand)
+                or money["obligations"]
+            )
         }
         equity_result = hand_analysis.context(
             session.history.hand, hole, board, call, profiles, [n for n, _, _ in seats]
@@ -189,7 +150,12 @@ def turn_step(session, args, templates):
         if equity_result is not None:
             ctx["equity"] = equity_result
             events.emit_history(session, "equity_context", **equity_result)
-            if equity_result["known"]:
+            if equity_result["known"] and equity_result.get("scope") == "showdown":
+                money_note += (
+                    f" equity={equity_result['equity']:.1%} n={equity_result['samples']}"
+                    f" [showdown; EV=unknown:{','.join(equity_result['money_reasons'])}]"
+                )
+            elif equity_result["known"]:
                 money_note += (
                     f" equity={equity_result['equity']:.1%} price={equity_result['pot_odds']:.1%}"
                     f" EV={equity_result['call_ev']:.1f} n={equity_result['samples']}"

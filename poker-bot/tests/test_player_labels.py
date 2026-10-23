@@ -1,0 +1,336 @@
+"""Visible player notes from the supplied screenshot and controlled identity variants."""
+
+import gzip
+import json
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.adapters.vision import layout, table
+from pokerbot.poker import analysis, history, players
+from pokerbot.poker.amounts import AmountTracker
+from tests.test_amounts import qdtd, rounded
+from tests.test_history import frame
+from tests.test_pots import snapshot
+
+
+class TestLabelVision(unittest.TestCase):
+    def setUp(self):
+        with gzip.open(
+            Path(__file__).parent / "fixtures" / "player-labels.json.gz", "rt"
+        ) as source:
+            self.fixture = json.load(source)
+        pixels = {(x, y): (r, g, b) for x, y, r, g, b in self.fixture["pixels"]}
+        self.screen = SimpleNamespace(
+            w=self.fixture["width"],
+            h=self.fixture["height"],
+            px=lambda x, y: pixels.get((x, y), (0, 130, 90)),
+        )
+        self.seats = [
+            (seat, x / layout.K, y / layout.K)
+            for seat, (x, y) in self.fixture["avatar_centres"].items()
+        ]
+
+    def read(self, items=None, screen=None):
+        with mock.patch.object(table, "badge", return_value=None):
+            return table.read_seats(
+                self.fixture["items"] if items is None else items,
+                self.seats,
+                self.screen if screen is None else screen,
+            )
+
+    def test_user_screenshot_labels_are_separate_from_nicknames(self):
+        result = self.read()
+        self.assertEqual(
+            {seat: rec.get("label") for seat, rec in result.items() if seat != "ME"},
+            self.fixture["expected"],
+        )
+        self.assertNotIn("label", result["ME"])
+        self.assertEqual(result["TR"]["name"], "Nico R.®")
+        self.assertEqual(result["BL"]["name"], "Диасн")
+
+    def test_white_text_in_label_position_is_not_a_label(self):
+        screen = SimpleNamespace(w=505, h=917, px=lambda x, y: (230, 230, 230))
+        self.assertFalse(
+            any(rec.get("label") for rec in self.read(screen=screen).values())
+        )
+
+    def test_split_words_of_one_note_are_joined_in_screen_order(self):
+        items = [it for it in self.fixture["items"] if it["t"] != "1 рейзит"]
+        items += [
+            {"t": "рейзит", "x": 22, "y": 824, "w": 52, "h": 16},
+            {"t": "1", "x": 9, "y": 824, "w": 9, "h": 16},
+        ]
+        self.assertEqual(self.read(items)["BL"].get("label"), "1 рейзит")
+
+    def test_amount_in_label_position_is_not_an_identity(self):
+        items = deepcopy(self.fixture["items"])
+        next(it for it in items if it["t"] == "dmu")["t"] = "928K"
+        self.assertNotIn("label", self.read(items)["TL"])
+
+    def test_two_text_lines_in_one_label_area_are_ambiguous(self):
+        items = deepcopy(self.fixture["items"])
+        items.append({"t": "second", "x": 25, "y": 35, "w": 33, "h": 12})
+        screen = SimpleNamespace(w=505, h=917, px=lambda x, y: (210, 220, 30))
+        self.assertNotIn("label", self.read(items, screen)["TL"])
+
+
+class TestLabelIdentity(unittest.TestCase):
+    def test_case_spaces_and_script_lookalikes_are_normalized(self):
+        self.assertEqual(players.label_key(" AL FA "), players.label_key("АLFA"))
+
+    def test_similar_codes_and_long_notes_stay_distinct(self):
+        seats = {
+            "TL": {"label": "ALFA"},
+            "TR": {"label": "ALFB"},
+            "BL": {"label": "opponent-alpha"},
+            "BR": {"label": "opponent-bravo"},
+        }
+        self.assertEqual(set(players.unique_labels(seats)), set(seats))
+
+    def test_duplicates_and_incomplete_labels_are_not_evidence(self):
+        seats = {
+            "TL": {"label": "ALFA"},
+            "TR": {"label": "АLFA"},
+            "BL": {"label": "BRAVO..."},
+            "BR": {"label": "CHAR…"},
+            "ME": {"label": "UNIQUE"},
+        }
+        self.assertEqual(players.unique_labels(seats), {})
+        for value in (None, 123, "", "?", "1234"):
+            self.assertEqual(players.label_key(value), "")
+
+
+class TestLabeledHistory(unittest.TestCase):
+    def opening(self, label="ALFA"):
+        s = frame(pot=5000, at_start=True)
+        s["seats"]["TR"].update(name="Pyonari", label=label)
+        return s
+
+    def test_same_label_preserves_player_through_recorded_ocr_variants(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        hand.observe(s)
+        for name in ("Руопані", "Рyoпai"):
+            s["seats"]["TR"]["name"] = name
+            events = hand.observe(s)
+            self.assertFalse(any(e.get("reason") == "player_changed" for e in events))
+            self.assertTrue(hand.pot_ledger.context(1000)["known"])
+        self.assertEqual(hand.events[0]["players"]["TR"]["label"], "ALFA")
+
+    def test_changed_label_invalidates_even_an_identical_nickname(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        hand.observe(s)
+        s["seats"]["TR"]["label"] = "BRAVO"
+        events = hand.observe(s)
+        gap = next((e for e in events if e.get("reason") == "player_changed"), None)
+        self.assertIsNotNone(gap)
+        self.assertEqual((gap["previous_label"], gap["label"]), ("ALFA", "BRAVO"))
+        self.assertFalse(hand.pot_ledger.context(1000)["known"])
+
+    def test_temporarily_hidden_label_is_retained_with_a_readable_name(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        hand.observe(s)
+        del s["seats"]["TR"]["label"]
+        self.assertFalse(
+            any(e.get("reason") == "player_changed" for e in hand.observe(s))
+        )
+        s["seats"]["TR"].update(name="Руопані", label="ALFA")
+        self.assertFalse(
+            any(e.get("reason") == "player_changed" for e in hand.observe(s))
+        )
+
+    def test_duplicate_or_clipped_label_cannot_hide_a_replacement(self):
+        for label in ("ALFA", "ALFA…"):
+            with self.subTest(label=label):
+                hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+                s = self.opening(label)
+                s["seats"]["TL"]["label"] = label
+                hand.observe(s)
+                s["seats"]["TR"]["name"] = "Other player"
+                self.assertTrue(
+                    any(e.get("reason") == "player_changed" for e in hand.observe(s))
+                )
+
+    def test_new_duplicate_cannot_reuse_the_remembered_unique_label(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        hand.observe(s)
+        s["seats"]["TL"]["label"] = "ALFA"
+        s["seats"]["TR"]["name"] = "Other player"
+        self.assertTrue(
+            any(e.get("reason") == "player_changed" for e in hand.observe(s))
+        )
+
+    def test_a_hidden_duplicate_does_not_turn_a_shared_note_into_an_identity(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        s["seats"]["TL"]["label"] = "ALFA"
+        hand.observe(s)
+        del s["seats"]["TL"]["label"]
+        hand.observe(s)
+        s["seats"]["TR"]["name"] = "Other player"
+        self.assertTrue(
+            any(e.get("reason") == "player_changed" for e in hand.observe(s))
+        )
+
+    def test_a_different_shared_note_still_contradicts_the_known_identity(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        hand.observe(s)
+        for rec in (s["seats"]["TL"], s["seats"]["TR"]):
+            rec["label"] = "BRAVO"
+        self.assertTrue(
+            any(
+                e.get("reason") == "player_changed" and e.get("seat") == "TR"
+                for e in hand.observe(s)
+            )
+        )
+
+    def test_unread_nickname_is_allowed_with_the_same_unique_label(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        hand.observe(s)
+        s["seats"]["TR"]["name"] = None
+        self.assertFalse(
+            any(e.get("reason") == "player_changed" for e in hand.observe(s))
+        )
+        self.assertTrue(hand.pot_ledger.context(1000)["known"])
+
+    def test_leaving_a_seat_removes_its_remembered_label(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        hand.observe(s)
+        del s["seats"]["TR"]
+        hand.observe(s)
+        self.assertNotIn("TR", hand.labels)
+
+    def test_unlabeled_frames_keep_the_existing_ocr_policy(self):
+        hand = history.HandHistory("labels:1", ["Ah", "Qh"])
+        s = self.opening()
+        del s["seats"]["TR"]["label"]
+        hand.observe(s)
+        s["seats"]["TR"]["name"] = "Руопані"
+        self.assertTrue(
+            any(e.get("reason") == "player_changed" for e in hand.observe(s))
+        )
+
+
+class TestLabeledAmounts(unittest.TestCase):
+    def opening(self):
+        s = qdtd()
+        s["seats"]["TL"].update(name="Pyonari", label="ALFA")
+        return s
+
+    def paid(self, s):
+        s = deepcopy(s)
+        s["seats"]["TL"]["stack"] = 62627
+        rounded(s["seats"]["TL"], "bet", 10000)
+        return s
+
+    def test_same_label_keeps_exact_stack_anchor_after_name_ocr_changes(self):
+        tracker = AmountTracker()
+        s = self.opening()
+        tracker.accept(s)
+        after = self.paid(s)
+        after["seats"]["TL"]["name"] = "Руопані"
+        result, report = tracker.resolve(after)
+        self.assertEqual(result["seats"]["TL"]["bet"], 10373)
+        self.assertTrue(report["recoveries"])
+
+    def test_changed_label_discards_anchor_even_if_nickname_stays(self):
+        tracker = AmountTracker()
+        s = self.opening()
+        tracker.accept(s)
+        after = self.paid(s)
+        after["seats"]["TL"]["label"] = "BRAVO"
+        result, report = tracker.resolve(after)
+        self.assertEqual(result, after)
+        self.assertFalse(report["recoveries"])
+
+    def test_hidden_then_returning_label_keeps_only_the_same_player_anchor(self):
+        for next_label, expected in (("ALFA", 10373), ("BRAVO", 10000)):
+            with self.subTest(next_label=next_label):
+                tracker = AmountTracker()
+                s = self.opening()
+                tracker.accept(s)
+                hidden = deepcopy(s)
+                del hidden["seats"]["TL"]["label"]
+                tracker.resolve(hidden)
+                after = self.paid(hidden)
+                after["seats"]["TL"].update(name="Руопані", label=next_label)
+                result, _ = tracker.resolve(after)
+                self.assertEqual(result["seats"]["TL"]["bet"], expected)
+
+    def test_an_unreliable_note_does_not_erase_the_last_reliable_note(self):
+        for unreliable in ("BRAVO…", "duplicate"):
+            with self.subTest(unreliable=unreliable):
+                tracker = AmountTracker()
+                s = self.opening()
+                tracker.accept(s)
+                middle = deepcopy(s)
+                middle["seats"]["TL"]["label"] = (
+                    "BRAVO" if unreliable == "duplicate" else unreliable
+                )
+                if unreliable == "duplicate":
+                    middle["seats"]["TR"]["label"] = "BRAVO"
+                tracker.resolve(middle)
+                middle["seats"]["TL"]["label"] = "BRAVO"
+                middle["seats"]["TR"].pop("label", None)
+                tracker.resolve(middle)
+                after = self.paid(middle)
+                after["seats"]["TL"]["name"] = "Other player"
+                result, report = tracker.resolve(after)
+                self.assertEqual(result, after)
+                self.assertFalse(report["recoveries"])
+
+    def test_a_changed_shared_label_cannot_restore_money_from_the_old_player(self):
+        tracker = AmountTracker()
+        s = self.opening()
+        tracker.accept(s)
+        after = self.paid(s)
+        after["seats"]["TL"]["label"] = "BRAVO"
+        after["seats"]["TR"]["label"] = "BRAVO"
+        result, report = tracker.resolve(after)
+        self.assertEqual(result, after)
+        self.assertFalse(report["recoveries"])
+
+    def test_labels_do_not_cross_streets_or_seat_compositions(self):
+        for change in ("board", "seats", "duplicate"):
+            with self.subTest(change=change):
+                tracker = AmountTracker()
+                s = self.opening()
+                tracker.accept(s)
+                after = self.paid(s)
+                after["seats"]["TL"]["name"] = "Руопані"
+                if change == "board":
+                    after["board"].append("Ah")
+                elif change == "seats":
+                    del after["seats"]["BL"]
+                else:
+                    after["seats"]["TR"]["label"] = "ALFA"
+                result, report = tracker.resolve(after)
+                self.assertEqual(result, after)
+                self.assertFalse(report["recoveries"])
+
+
+class TestLabeledEquity(unittest.TestCase):
+    def test_label_preserves_equity_on_a_controlled_variant_of_a_recorded_hand(self):
+        # The established AsAd all-in fixture, with the supplied Pyonari OCR variants.
+        hole, board = ["As", "Ad"], ["Ac", "7d", "2s"]
+        hand = history.HandHistory("labels:1", hole)
+        opening = snapshot({"ME": 100, "A": 100}, {"ME": 1000, "A": 100})
+        opening["seats"]["A"].update(name="Pyonari", label="ALFA")
+        hand.observe(opening)
+        after = snapshot(
+            {"ME": 0, "A": 100}, {"ME": 1000, "A": 0}, board=board, pot=300
+        )
+        after["seats"]["A"].update(name="Руопані", label="ALFA")
+        hand.observe(after)
+        result = analysis.context(hand, hole, board, 100, seat_order=["A", "ME"])
+        self.assertTrue(result["known"], result["reasons"])
+        self.assertTrue(result["required"])

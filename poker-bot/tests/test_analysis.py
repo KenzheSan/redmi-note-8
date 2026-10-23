@@ -428,14 +428,19 @@ class TestAnalysisContext(unittest.TestCase):
         self.assertTrue(next_hand.pot_ledger.context(100)["known"])
         self.assertIn("A", next_hand.pot_ledger.context(100)["all_in"])
 
-    def test_unknown_money_has_reason_and_no_simulation(self):
+    def test_unknown_money_has_showdown_equity_but_no_chip_ev(self):
         h = history.HandHistory("s:1", self.hole)
         h.observe(snapshot({"ME": 0, "A": 100}, {"A": 0}, board=self.board, pot=100))
-        with mock.patch.object(analysis.equity, "estimate") as estimate:
+        with mock.patch.object(
+            analysis.equity, "estimate", wraps=analysis.equity.estimate
+        ) as estimate:
             r = analysis.context(h, self.hole, self.board, 100)
-        estimate.assert_not_called()
-        self.assertFalse(r["known"])
-        self.assertIn("late_start", r["reasons"])
+        self.assertEqual(estimate.call_count, 1)
+        self.assertTrue(r["known"], r["reasons"])
+        self.assertEqual(r["scope"], "showdown")
+        self.assertFalse(r["required"])
+        self.assertIsNone(r["call_ev"])
+        self.assertIn("late_start", r["money_reasons"])
 
     def test_invalid_or_mismatched_cards_never_reuse_estimate(self):
         h = self.hand()

@@ -95,6 +95,17 @@ BET_BOX_BOTTOM = (-90, 90, -200, -119)
 
 NAME_BOX = (-100, 100, 40, 115)
 
+# Yellow user notes, outside the avatar (user screenshot of 2026-10-23, 10:38).
+# Offsets are original pixels at 1080px width; the supplied cropped preview scales with width.
+PLAYER_LABEL_BOX_TOP = (-110, 110, -190, -100)
+PLAYER_LABEL_BOX_BOTTOM = (-110, 110, 110, 245)
+PLAYER_LABEL_SAMPLE_STEP = 3
+PLAYER_LABEL_MIN_RED = 90
+PLAYER_LABEL_MIN_GREEN = 100
+PLAYER_LABEL_BLUE_RATIO = 1.5
+PLAYER_LABEL_MIN_SHARE = 0.03
+PLAYER_LABEL_LINE_TOLERANCE = 0.5  # fraction of text height
+
 BADGE_BOX = (
     -58,
     -22,

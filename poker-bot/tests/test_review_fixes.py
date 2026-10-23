@@ -514,7 +514,7 @@ class TestPreStepBoardDealing(unittest.TestCase):
 
 
 class TestPreActionButtonSafety(unittest.TestCase):
-    """Live 23:21 hand: Jd2c on 5d2s6h; use the separate Check, never the Check/Fold toggle."""
+    """Live TT free-turn fold: preliminary buttons must not send an input."""
 
     # OCR recorded from debug/check-fold-reported.png, including the separate middle Check.
     PRE_CHECK_BUTTONS = [
@@ -528,9 +528,19 @@ class TestPreActionButtonSafety(unittest.TestCase):
     def setUp(self):
         self.session = SessionState()
 
-    def run_pre(self, buttons, repeat=False, dry_run=False, patch_turn=True):
+    def run_pre(
+        self,
+        buttons,
+        repeat=False,
+        dry_run=False,
+        patch_turn=True,
+        hole=None,
+        board=None,
+        pos="BTN",
+    ):
         frame, fresh = object(), object()
-        hole, board = ["Jd", "2c"], ["5d", "2s", "6h"]
+        hole = ["Jd", "2c"] if hole is None else hole
+        board = ["5d", "2s", "6h"] if board is None else board
         with (
             mock.patch.object(self.session, "pre_sig", None),
             mock.patch.multiple(
@@ -548,7 +558,7 @@ class TestPreActionButtonSafety(unittest.TestCase):
             mock.patch.object(
                 card_vision, "read_cards", return_value=(hole, board, [])
             ),
-            mock.patch.object(table_vision, "position", return_value=("BTN", 2, 5)),
+            mock.patch.object(table_vision, "position", return_value=(pos, 2, 5)),
             mock.patch.object(table_vision, "opponents_in_hand", return_value=1),
             mock.patch.object(android, "grab", return_value=fresh),
             mock.patch.object(screen_image, "png_from", return_value="fresh.png"),
@@ -579,12 +589,33 @@ class TestPreActionButtonSafety(unittest.TestCase):
     def test_unread_bar_is_not_pressed(self):
         self.assertEqual(self.run_pre([]), ([], None))
 
-    def test_check_fold_is_selected_only_once(self):
-        # 17:12:50 K8s BB: the middle "Check" became "Call 27.8K" during the OCR and was auto-called.
-        # Only the left Check/Fold is pressed now: a late bet folds the hand instead of calling it.
+    def test_repeated_pre_action_frames_wait_without_sending_input(self):
+        # Neither Check/Fold -> Fold nor Check -> Call can be made safe by a prior frame check.
         taps, sig = self.run_pre(self.PRE_CHECK_BUTTONS, repeat=True)
-        self.assertEqual(taps, ["left"])
-        self.assertEqual(sig, (("Jd", "2c"), ("5d", "2s", "6h")))
+        self.assertEqual((taps, sig), ([], None))
+
+    def test_recorded_tt_turn_does_not_press_a_pre_action(self):
+        # 2026-10-23 11:03:45: the left pre-action was followed by a Fold at zero observed bets.
+        self.assertEqual(
+            self.run_pre(
+                self.PRE_CHECK_BUTTONS,
+                repeat=True,
+                hole=["Ts", "Td"],
+                board=["Qc", "Kh", "6c", "2c"],
+            ),
+            ([], None),
+        )
+
+    def test_free_preflop_bb_waits_for_our_turn_too(self):
+        self.assertEqual(
+            self.run_pre(
+                self.PRE_CHECK_BUTTONS,
+                hole=["8c", "7d"],
+                board=[],
+                pos="BB",
+            ),
+            ([], None),
+        )
 
     def test_turn_arriving_during_ocr_cancels_the_pre_selection(self):
         # The left button is a real Fold once it's our turn: the last frame before the tap must agree.

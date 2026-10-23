@@ -84,6 +84,7 @@ class TestHistoryBot(unittest.TestCase):
         ][0]
         self.assertIsNone(snapshot["seats"]["ME"]["stack"])
         self.assertEqual(snapshot["actor"], "TR")
+        self.assertEqual(snapshot["seat_order"], [n for n, _, _ in layout.SEATS_5])
 
     def test_cooldown_observes_even_on_our_turn_without_any_input(self):
         with (
@@ -306,6 +307,36 @@ class TestHistoryBot(unittest.TestCase):
         self.assertEqual(read.call_count, 1)
         run.assert_not_called()
         return journal_adapter.load(self.journal.path)
+
+    def test_recorded_tt_free_turn_is_checked_automatically(self):
+        hole, board = ["Ts", "Td"], ["Qc", "Kh", "6c", "2c"]
+        raw = {
+            "ME": seat(246000, 0),
+            "TR": seat(400000, 0),
+            "TL": seat(2000000, 0, cards=False, badge="fold"),
+            "BR": seat(1300000, 0, cards=False, badge="fold"),
+        }
+        info = {
+            "items": [],
+            "bb": 10000,
+            "pot": 135000,
+            "call": 0,
+            "buttons": [("Fold", 140, 2150), ("Check", 500, 2140), ("Bet", 835, 2150)],
+        }
+        with mock.patch.object(actions, "tap") as tap:
+            rows = self.run_pot_turn(hole, board, raw, info, dry_run=False, eff=None)
+        tap.assert_called_once_with(self.session, "mid", action="check")
+        decision = [r for r in rows if r["type"] == "decision"][-1]
+        self.assertEqual((decision["action"], decision["call"]), ("check", 0))
+        equity = [r for r in rows if r["type"] == "equity_context"][-1]
+        self.assertTrue(equity["known"], equity["reasons"])
+        self.assertEqual(equity["scope"], "showdown")
+        self.assertFalse(equity["required"])
+        self.assertIsNone(equity["call_ev"])
+        request = next(r for r in rows if r["type"] == "range_request")
+        self.assertEqual(request["baseline_source"], "equity_analysis")
+        self.assertTrue(request["analysis_known"])
+        self.assertIn("EV неизвестен", history_cli.render(rows))
 
     def test_exact_side_pot_context_reaches_decision_and_journal_without_extra_ocr(
         self,

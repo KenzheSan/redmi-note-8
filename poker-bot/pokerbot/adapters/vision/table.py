@@ -521,6 +521,54 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
     }
 
 
+def _yellow_label_text(s, item, scale):
+    """Sample the existing frame; table green and white nicknames are not note text."""
+    step = max(1, round(layout.PLAYER_LABEL_SAMPLE_STEP * scale))
+    yellow, total = 0, 0
+    for y in range(max(0, item["y"]), min(s.h, item["y"] + item["h"]), step):
+        for x in range(max(0, item["x"]), min(s.w, item["x"] + item["w"]), step):
+            r, g, b = s.px(x, y)
+            yellow += (
+                r >= layout.PLAYER_LABEL_MIN_RED
+                and g >= layout.PLAYER_LABEL_MIN_GREEN
+                and min(r, g) > b * layout.PLAYER_LABEL_BLUE_RATIO
+            )
+            total += 1
+    return total > 0 and yellow / total >= layout.PLAYER_LABEL_MIN_SHARE
+
+
+def _seat_label(items, dx, dy, s):
+    if s is None:
+        return None
+    scale = getattr(s, "w", layout.SCREEN_SIZE[0]) / layout.SCREEN_SIZE[0]
+    box = (
+        layout.PLAYER_LABEL_BOX_TOP
+        if dy < layout.TOP_SEAT_Y_MAX * scale
+        else layout.PLAYER_LABEL_BOX_BOTTOM
+    )
+    box = tuple(value * scale for value in box)
+    candidates = [
+        it
+        for it in items
+        if it["t"].strip()
+        and _in_box(it, dx * layout.K, dy * layout.K, box)
+        and _yellow_label_text(s, it, scale)
+    ]
+    if not candidates:
+        return None
+    first = candidates[0]
+    if any(
+        abs(it["y"] + it["h"] / 2 - first["y"] - first["h"] / 2)
+        > min(it["h"], first["h"]) * layout.PLAYER_LABEL_LINE_TOLERANCE
+        for it in candidates
+    ):
+        return None  # two different lines cannot establish one identity
+    text = " ".join(
+        it["t"].strip() for it in sorted(candidates, key=lambda it: it["x"])
+    )
+    return text if len(text) >= 2 and parse_amount(text) is None else None
+
+
 def read_seats(items, seats, s=None, *, precision=False):
     """{seat: {"stack": int|None, "bet": int, "name": str|None}} from full-screen OCR items.
     By default, `s` drops stacks under badges because their leading digits may be hidden.
@@ -553,6 +601,10 @@ def read_seats(items, seats, s=None, *, precision=False):
                 rec["name"] = t
         if precision:
             rec.update(_seat_precision(items, dx, dy, s, rec["stack"]))
+        if name != "ME":
+            label = _seat_label(items, dx, dy, s)
+            if label:
+                rec["label"] = label
         out[name] = rec
     return out
 

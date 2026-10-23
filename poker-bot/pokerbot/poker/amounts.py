@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+from pokerbot.poker import players
+
 
 def _amount(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
@@ -57,7 +59,8 @@ def _scope(snapshot):
     ):
         return None
     return tuple(board), {
-        seat: deepcopy(record.get("name")) for seat, record in seats.items()
+        seat: {"name": deepcopy(record.get("name")), "label": record.get("label")}
+        for seat, record in seats.items()
     }
 
 
@@ -80,17 +83,46 @@ class AmountTracker:
     def clear(self):
         self._identity = None
         self._totals = {}
+        self._labels = {}
+        self._ambiguous_labels = set()
 
     def _same_scope(self, snapshot):
         identity = _scope(snapshot)
         if identity is None:
             self.clear()
             return False
-        if identity != self._identity:
-            self._identity = identity
+        scope_matches = (
+            self._identity is not None
+            and identity[0] == self._identity[0]
+            and identity[1].keys() == self._identity[1].keys()
+        )
+        if not scope_matches:
+            self._labels = {}
+            self._ambiguous_labels = set()
+        self._ambiguous_labels.update(players.duplicate_labels(identity[1]))
+        labels = players.unique_labels(identity[1], self._ambiguous_labels)
+        same = scope_matches
+        if scope_matches:
+            before, after = self._identity[1], identity[1]
+            prior_labels = players.unique_labels(self._labels, self._ambiguous_labels)
+            same = all(
+                not players.label_changed(
+                    self._labels.get(n, {}).get("label"), after[n]["label"]
+                )
+                and (
+                    prior_labels[n] == labels[n]
+                    if n in prior_labels and n in labels
+                    else before[n]["name"] == after[n]["name"]
+                )
+                for n in before
+            )
+        if not same:
             self._totals = {}
-            return False
-        return True
+            self._labels = {}
+        for n in labels:
+            self._labels[n] = {"label": identity[1][n]["label"]}
+        self._identity = identity
+        return same
 
     def accept(self, snapshot):
         """Establish raw exact invariants only after the financial owner accepts them."""

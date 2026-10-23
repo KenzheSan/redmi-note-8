@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from difflib import SequenceMatcher
 
-from pokerbot.poker import action_sizing, history_events, pots
+from pokerbot.poker import action_sizing, history_events, players, pots
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
 
@@ -41,6 +41,8 @@ class HandHistory:
         self.street, self.frame, self.partial = None, 0, True
         self.folded, self.uncertain = set(), set()
         self.names = {}
+        self.labels = {}
+        self.ambiguous_labels = set()
         self.pot_ledger = pots.PotLedger()
         self.equity_cache = None
         self.decision_ranges = None
@@ -137,6 +139,11 @@ class HandHistory:
             self.names = {
                 n: rec.get("name") for n, rec in seats.items() if rec.get("name")
             }
+            self.ambiguous_labels.update(players.duplicate_labels(seats))
+            self.labels = {
+                n: seats[n]["label"]
+                for n in players.unique_labels(seats, self.ambiguous_labels)
+            }
         if new_street:
             if not first:
                 price = max((v for v in self.bets.values() if v is not None), default=0)
@@ -211,6 +218,7 @@ class HandHistory:
             dealer=s.get("dealer"),
             actor=s.get("actor"),
             table_size=s.get("table_size"),
+            **({"seat_order": list(s["seat_order"])} if "seat_order" in s else {}),
             seats=seats,
             all_in=sorted(self.pot_ledger.all_in),
             all_in_states=dict(states),
@@ -226,20 +234,38 @@ class HandHistory:
     def _identities(self, s):
         """Retain the last readable name even when an action badge temporarily hides it."""
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
+        self.ambiguous_labels.update(players.duplicate_labels(seats))
+        labels = players.unique_labels(seats, self.ambiguous_labels)
+        prior_labels = players.unique_labels(
+            {n: {"label": label} for n, label in self.labels.items()},
+            self.ambiguous_labels,
+        )
         replaced = set()
         for n, rec in seats.items():
             before, after = _name(self.names.get(n)), _name(rec.get("name"))
+            labeled = n in prior_labels and n in labels
+            changed = players.label_changed(self.labels.get(n), rec.get("label")) or (
+                not labeled and before and after and not _same_name(before, after)
+            )
             if n not in old:
                 self._gap(now, "seat_joined", seat=n, name=rec.get("name"))
                 self.pot_ledger.invalidate("seat_changed")
                 replaced.add(n)
-            elif before and after and not _same_name(before, after):
+            elif changed:
                 self._gap(
                     now,
                     "player_changed",
                     seat=n,
-                    previous_name=self.names[n],
+                    previous_name=self.names.get(n),
                     name=rec.get("name"),
+                    **(
+                        {
+                            "previous_label": self.labels.get(n),
+                            "label": rec.get("label"),
+                        }
+                        if self.labels.get(n) or rec.get("label")
+                        else {}
+                    ),
                 )
                 self.pot_ledger.invalidate("player_changed")
                 replaced.add(n)
@@ -247,10 +273,14 @@ class HandHistory:
                 self.names[n] = rec["name"]
             if n in replaced:
                 self.folded.discard(n)
+                self.labels.pop(n, None)
+            if n in labels:
+                self.labels[n] = rec["label"]
         for n in old.keys() - seats.keys():
             self._gap(now, "seat_left", seat=n, name=self.names.pop(n, None))
             self.bets.pop(n, None)
             self.uncertain.discard(n)
+            self.labels.pop(n, None)
         return replaced
 
     def _changes(self, s, replaced, financial_known):

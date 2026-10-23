@@ -9,6 +9,56 @@ from pokerbot.poker import equity, history_events, opponent_ranges, pots, strate
 
 SEED_VERSION = "semantic-state-v1"
 
+# These defects affect money, not a complete, independently observed showdown roster.
+SHOWDOWN_MONEY_REASONS = {
+    "amount_conflict",
+    "bet_regressed",
+    "call_mismatch",
+    "card_state_unknown",
+    "contributions_unknown",
+    "hero_stack_unknown",
+    "imprecise_contribution",
+    "initial_pot_rounded",
+    "late_start",
+    "missing_street_action",
+    "missing_street_data",
+    "pot_mismatch",
+    "pot_unread",
+    "round_end_unconfirmed",
+    "unread_bet",
+    "all_in_closure_invalidated",
+}
+
+
+def showdown_opponents(hand):
+    """A complete current roster; a missing card back alone never proves a fold."""
+    if hand.previous is None:
+        return None
+    if any(
+        e.get("type") == "gap"
+        and e.get("reason") in {"player_changed", "seat_joined", "seat_left"}
+        for e in hand.events
+    ):
+        return None
+    seats = hand.previous.get("seats", {})
+    folded = hand.folded | hand.pot_ledger.folded
+    all_in = hand.pot_ledger.all_in
+    if seats.get("ME", {}).get("cards") is not True or "ME" in folded:
+        return None
+    opponents = []
+    for seat, rec in seats.items():
+        if seat == "ME":
+            continue
+        if rec.get("cards") is True:
+            if seat in folded or rec.get("badge") == "fold":
+                return None
+            opponents.append(seat)
+        elif seat in all_in and seat not in folded:
+            opponents.append(seat)
+        elif seat not in folded:
+            return None
+    return sorted(opponents) if opponents else None
+
 
 def decision_events(events):
     """Keep only explicit game evidence in the baseline model and seed."""
@@ -75,6 +125,9 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
         "call_cost": money.get("call_cost"),
         "assumptions": {},
         "seed_version": SEED_VERSION,
+        "money_known": bool(money["known"]),
+        "money_reasons": list(money["reasons"]),
+        "scope": "pot",
     }
     if (
         len(hole) != 2
@@ -86,29 +139,38 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
     ):
         result["reasons"] = ["cards_mismatch"]
         return result
-    if not money["known"]:
-        result["reasons"] = list(money["reasons"])
-        return result
+    showdown = not money["known"]
+    if showdown:
+        opponents = showdown_opponents(hand)
+        if set(money["reasons"]) - SHOWDOWN_MONEY_REASONS or opponents is None:
+            result["reasons"] = list(money["reasons"])
+            if opponents is None:
+                result["reasons"].append("participants_unknown")
+            return result
+        result.update(scope="showdown", required=False)
+        layers, cost = [{"amount": 1, "eligible": ["ME"] + opponents}], 0
+    else:
+        opponents = sorted(money["obligations"])
+        layers, cost = money["pots"], money["call_cost"]
     events = decision_events(hand.events)
-    opponents = sorted(money["obligations"])
     positions = _positions(hand, seat_order)
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
     table_size = start.get("table_size") or (9 if len(seat_order) == 9 else 5)
-    state = json.dumps(
-        {
-            "hole": hole,
-            "board": board,
-            "money": money,
-            "events": events,
-            "stacks": hand.pot_ledger.stacks,
-            "profiles": profiles or {},
-            "positions": positions,
-            "table_size": table_size,
-            "version": opponent_ranges.VERSION,
-            "seed_version": SEED_VERSION,
-        },
-        sort_keys=True,
-    )
+    semantic_state = {
+        "hole": hole,
+        "board": board,
+        "money": money,
+        "events": events,
+        "stacks": hand.pot_ledger.stacks,
+        "profiles": profiles or {},
+        "positions": positions,
+        "table_size": table_size,
+        "version": opponent_ranges.VERSION,
+        "seed_version": SEED_VERSION,
+    }
+    if showdown:
+        semantic_state.update(scope="showdown", opponents=opponents)
+    state = json.dumps(semantic_state, sort_keys=True)
     cached = getattr(hand, "equity_cache", None)
     if cached is not None and cached[0] == state:
         hand.decision_ranges = cached[2]
@@ -121,8 +183,8 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
         hole,
         board,
         model["ranges"],
-        money["pots"],
-        call_cost=money["call_cost"],
+        layers,
+        call_cost=cost,
         seed=seed,
         time_budget=max(0.0, min(0.35, 0.5 - (time.monotonic() - started))),
     )
@@ -133,9 +195,20 @@ def context(hand, hole, board, call, profiles=None, seat_order=()):
         hole=list(hole),
         board=list(board),
         pot_odds=money["call_cost"] / money["eligible_pot_after_call"]
-        if money["eligible_pot_after_call"]
+        if not showdown and money.get("eligible_pot_after_call")
         else None,
     )
+    if showdown:
+        result["stderr_equity"] = result.get("stderr_return")
+        result["per_pot"] = []
+        for field in (
+            "call_cost",
+            "call_ev",
+            "expected_return",
+            "eligible_pot_after_call",
+            "stderr_return",
+        ):
+            result[field] = None
     # The model is read-only after construction; diagnostics can retain this same object.
     hand.decision_ranges = {
         "hole": list(hole),

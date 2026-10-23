@@ -79,11 +79,19 @@ def render(rows):
         elif kind == "equity_context":
             scope = "решение" if e.get("required") else "диагностика"
             if e.get("known"):
-                lines.append(
-                    f"    Шансы ({scope}): доля {e['equity']:.1%}; цена {e['pot_odds']:.1%}; "
-                    f"EV {e['call_ev']:.1f}; погрешность выплаты {e['stderr_return']:.1f}; "
-                    f"{e['method']} n={e['samples']}"
-                )
+                if e.get("scope") == "showdown":
+                    lines.append(
+                        f"    Шансы ({scope}, вскрытие): доля {e['equity']:.1%}; "
+                        f"EV неизвестен ({', '.join(e.get('money_reasons', []))}); "
+                        f"погрешность доли {e['stderr_equity']:.1%}; "
+                        f"{e['method']} n={e['samples']}"
+                    )
+                else:
+                    lines.append(
+                        f"    Шансы ({scope}): доля {e['equity']:.1%}; цена {e['pot_odds']:.1%}; "
+                        f"EV {e['call_ev']:.1f}; погрешность выплаты {e['stderr_return']:.1f}; "
+                        f"{e['method']} n={e['samples']}"
+                    )
                 for p in e["per_pot"]:
                     lines.append(
                         f"      {p['amount']}: {', '.join(p['eligible'])}; победа {p['win']:.1%}; "

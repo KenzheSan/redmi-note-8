@@ -68,6 +68,7 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             "bb": bb,
             "dealer": dealer,
             "table_size": len(seats),
+            "seat_order": [name for name, _, _ in seats],
             "actor": table.acting_seat(s, seats),
             "seats": raw,
             "at_start": bool(at_start),

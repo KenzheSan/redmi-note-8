@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from pokerbot.poker import forced_bets
 from pokerbot.poker.allin import AllInTracker
 from pokerbot.poker.amounts import AmountTracker
 
@@ -294,6 +295,9 @@ class PotLedger:
         if self.permanent:
             self.amounts.clear()
         else:
+            blind_recoveries = []
+            if not self.initialized:
+                s, blind_recoveries = forced_bets.recover(s)
             prior = (
                 self.prior
                 if self.initialized
@@ -303,6 +307,7 @@ class PotLedger:
                 else None
             )
             s, self.amount_recovery = self.amounts.resolve(s, prior)
+            self.amount_recovery["recoveries"].extend(blind_recoveries)
             if self.amount_recovery["conflicts"]:
                 self.errors.add("amount_conflict")
                 return
