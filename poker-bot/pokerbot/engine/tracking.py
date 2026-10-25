@@ -6,7 +6,7 @@ import time
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import table
 from pokerbot.engine import events, observations
-from pokerbot.poker import amounts, opponent_samples, players, strategy
+from pokerbot.poker import amounts, forced_bets, opponent_samples, players, strategy
 
 
 def track_hand(session, hole, board=None, dealer=None, *, observation=None):
@@ -163,6 +163,20 @@ def dealt_seats(session):
     return seen | {"ME"} if seen else None
 
 
+def blind_button(session):
+    """The button proven by this deal's posted blinds (first frame that proves it), or None."""
+    hand = session.history.hand if session.history is not None else None
+    if hand is None or session.history.key != session.hand.history_id:
+        return None
+    dealt = dealt_seats(session) or set()
+    for event in hand.events:
+        if event.get("type") == "snapshot":
+            button = forced_bets.button_from_blinds(event, dealt)
+            if button is not None:
+                return button
+    return None
+
+
 def hand_position(session, s, board, *, observation=None):
     """Fix position only with a confirmed dealer; a pending change waits for the next normal frame.
     Early dealer movement updates the current hand without rewriting an already fixed position."""
@@ -170,12 +184,22 @@ def hand_position(session, s, board, *, observation=None):
         return (
             session.hand.position
             if session.hand.position is not None
-            else table.position(s, dealt=dealt_seats(session))
+            else table.position(
+                s, dealt=dealt_seats(session), dealer=blind_button(session)
+            )
         )
     dealer = table.dealer_seat(s, table.table_layout(s))
     token = s if observation is None else observation
     if _observe_dealer(session, dealer, token):
         return None  # track_hand must apply a confirmed boundary before a decision.
+    # Posted blinds prove the button even while the chip is misread or still moving (01:49:41).
+    button = blind_button(session)
+    if button is not None:
+        if session.hand.position is None:
+            session.hand.position = table.position(
+                s, dealt=dealt_seats(session), dealer=button
+            )
+        return session.hand.position
     if (
         dealer is None
         or dealer != session.hand.dealer

@@ -45,6 +45,53 @@ def _blind_seats(snapshot):
     )
 
 
+def button_from_blinds(snapshot, dealt):
+    """The button proven by posted blinds in one raw snapshot, or None.
+
+    Exactly one seat of the deal shows the small blind (its interval holds BB/2 and stays below BB),
+    and the next seat of the deal has at least the big blind; the button is the seat before the small
+    blind, or the small blind itself heads-up. Limpers bet a full BB, so they cannot look like the
+    small blind. Any unread bet of a dealt seat proves nothing."""
+    order, seats, bb = (
+        snapshot.get("seat_order"),
+        snapshot.get("seats"),
+        snapshot.get("bb"),
+    )
+    if (
+        not isinstance(order, list)
+        or not isinstance(seats, dict)
+        or not isinstance(bb, int)
+        or isinstance(bb, bool)
+        or bb < 2
+    ):
+        return None
+    if any(seat not in seats for seat in dealt if seat in order):
+        return None  # an unread dealt seat could sit between the blinds and the button
+    deal = [seat for seat in order if seat in dealt]
+    if len(deal) < 2:
+        return None
+    blinds = {bb // 2, (bb + 1) // 2}
+    bets = {}
+    for seat in deal:
+        record = seats[seat]
+        interval = _interval(record, "bet") if isinstance(record, dict) else None
+        if interval is None:
+            return None
+        bets[seat] = interval
+    small = [
+        seat
+        for seat, (low, high) in bets.items()
+        if any(low <= blind <= high for blind in blinds) and high < bb
+    ]
+    if len(small) != 1:
+        return None
+    i = deal.index(small[0])
+    low, high = bets[deal[(i + 1) % len(deal)]]
+    if low <= max(blinds) or high < bb:
+        return None
+    return small[0] if len(deal) == 2 else deal[i - 1]
+
+
 def _proved(snapshot, small, big, bb):
     posted = {small: bb // 2, big: bb}
     next_action = {small: bb, big: 2 * bb}
