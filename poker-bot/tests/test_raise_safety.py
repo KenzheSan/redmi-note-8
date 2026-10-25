@@ -578,6 +578,27 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(result, "raised via slider=3000")
         self.assertFalse(self.session.hand.raise_panel_pending)
 
+    def test_a_skipped_slider_records_the_labels_it_read(self):
+        # Live K table: 3-bet to 52.5K went out as Pot 50% (47.5K) with no reason in the log.
+        panel = self.panel(
+            min=table_vision.PanelPreset(10000, 712, 1910, 10999),  # "10K"
+            slider=table_vision.PanelPreset(10000, 949, 1187, 10999),
+            half=(47500, 712, 1551),
+            pot=(95000, 715, 1371),
+            allin=table_vision.PanelPreset(978000, 712, 1190, 978999),  # "978K"
+        )
+        with mock.patch.object(actions.events, "emit_history") as emit:
+            result, _, swipe = self.raise_with(panel, 52500)
+        swipe.assert_not_called()
+        self.assertEqual(result, "raised via half=47500")
+        emit.assert_called_once_with(
+            self.session,
+            "slider_skipped",
+            min=[10000, 10999],
+            thumb=[10000, 10999],
+            top=[978000, 978999],
+        )
+
     def test_a_preset_within_five_percent_wins_over_the_slider(self):
         result, tap, swipe = self.raise_with(self.panel(), 930)
         swipe.assert_not_called()

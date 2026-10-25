@@ -217,6 +217,9 @@ def do_raise(
     plan = None if allin or near else slider_plan(raise_to, presets, shove)
     if plan is not None:
         return slide_raise(session, raise_to, *plan)
+    if not allin and not near:
+        # A size between presets that still takes a preset: journal what the slider scale read as.
+        events.emit_history(session, "slider_skipped", **slider_labels(presets, shove))
     if not sizes:
         return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
     # Nearest by ratio, so 3/4 pot is nearer Pot (x1.33) than Pot 50% (x0.67); a tie goes to the
@@ -274,6 +277,21 @@ def slider_plan(raise_to: int, presets, shove) -> Optional[Tuple[int, int]]:
     if upper > raise_to * (1 + SLIDER_MAX_ERROR):
         return None
     return finger_y, math.ceil(upper)
+
+
+def slider_labels(presets, shove) -> dict:
+    """The labels behind a skipped slider bet, as read: [value, upper bound] or None."""
+
+    def span(preset):
+        if preset is None:
+            return None
+        return [preset[0], getattr(preset, "max_amount", preset[0])]
+
+    return {
+        "min": span(presets.get("min")),
+        "thumb": span(presets.get("slider")),
+        "top": span(shove),
+    }
 
 
 def slide_raise(session, raise_to: int, finger_y: int, upper: int) -> str:
