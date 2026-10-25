@@ -15,6 +15,7 @@ from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine import events as engine_events
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import strategy
+from tests.test_parsing import TABLE_HEADER, settled_hand
 
 
 class TestDecisionInputSafety(unittest.TestCase):
@@ -70,7 +71,7 @@ class TestRuntimeInputSafety(unittest.TestCase):
 
     def test_failed_log_after_a_sent_raise_preserves_the_cooldown(self):
         info = {
-            "items": [],
+            "items": TABLE_HEADER,
             "bb": 10,
             "pot": 100,
             "call": 0,
@@ -121,8 +122,9 @@ class TestRuntimeInputSafety(unittest.TestCase):
         tap.assert_not_called()
 
     def test_unknown_preflop_pot_reaches_strategy_and_keeps_base_raise(self):
+        settled_hand(self.session, ("Ad", "Jd"), dealer="BTN", bb=500)
         info = {
-            "items": [],
+            "items": TABLE_HEADER,
             "bb": 500,
             "pot": None,
             "call": 500,
@@ -175,7 +177,7 @@ class TestRuntimeInputSafety(unittest.TestCase):
 
     def test_cancelled_raise_waits_for_a_new_decision(self):
         info = {
-            "items": [],
+            "items": TABLE_HEADER,
             "bb": 10,
             "pot": 100,
             "call": 0,
@@ -217,7 +219,7 @@ class TestRuntimeInputSafety(unittest.TestCase):
 
     def test_postflop_raise_attempt_marks_the_street_until_next_street_or_hand(self):
         info = {
-            "items": [],
+            "items": TABLE_HEADER,
             "bb": 10,
             "pot": 100,
             "call": 20,
@@ -271,7 +273,7 @@ class TestRuntimeInputSafety(unittest.TestCase):
         for board in (["7c"], ["7c", "8d"], ["As", "7c", "8d"], ["7c", "7c", "8d"]):
             for call, label, expected in ((0, "Check", "mid"), (10, "Call 10", "left")):
                 info = {
-                    "items": [],
+                    "items": TABLE_HEADER,
                     "bb": 10,
                     "pot": 100,
                     "call": call,

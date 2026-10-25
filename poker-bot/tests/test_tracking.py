@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -17,7 +18,7 @@ from pokerbot.adapters.vision import cards as card_vision
 from pokerbot.adapters.vision import image as screen_image
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
-from pokerbot.engine import actions, loop, tracking
+from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine.state import HandState, SessionState  # noqa: E402
 from pokerbot.poker import players, strategy
 
@@ -132,10 +133,10 @@ class TestTableThemes(unittest.TestCase):
 class TestPlayers(unittest.TestCase):
     def test_kinds_need_enough_hands(self):
         db = {}
-        for _ in range(10):
+        for _ in range(players.MIN_HANDS - 1):
             players.observe(db, "Station...", True, False)
         self.assertIsNone(players.kind(db, "Station"))
-        for _ in range(15):
+        for _ in range(1):
             players.observe(db, "Station", True, False)
         self.assertEqual(players.kind(db, "station…"), "station")
 
@@ -150,7 +151,10 @@ class TestPlayers(unittest.TestCase):
 
 class TestHandsCsv(unittest.TestCase):
     def setUp(self):
-        self.session = SessionState(hand=HandState(hole=("Ah", "Kd")))
+        # The first deal of a session waits for its start like any new deal.
+        self.session = SessionState(
+            hand=HandState(hole=("Ah", "Kd"), start_pending=True)
+        )
         self.tmp = tempfile.mkdtemp()
         self.patch = mock.patch.object(
             storage, "HANDS", os.path.join(self.tmp, "hands.csv")
@@ -195,21 +199,20 @@ class TestHandsCsv(unittest.TestCase):
         self.assertEqual([r["delta"] for r in rows], ["-4500"])
         self.assertEqual(self.session.hand.start, 630500)
 
-    def test_single_read_is_used_when_the_deal_ends(self):
-        # We fold first and never see a second preflop frame: the hand change keeps the single read.
+    def test_single_read_is_not_used_when_the_deal_ends(self):
+        # We fold first and never see a second preflop frame: one unconfirmed frame never becomes a
+        # start, and the next deal does not merge its result across the gap.
         self.session.hand.hole = ("9h", "4d")
-        self.session.hand.start_pending = True
         tracking.record_hand_start(
             self.session, {"ME": {"stack": 75000, "bet": 0}}, 2000, "MP"
         )
         self.assertTrue(self.session.hand.start_pending)
-        tracking.track_hand(self.session, ["7h", "4s"], board=[])
-        self.assertEqual(self.session.hand.start, 75000)
-        self.assertTrue(
-            self.session.hand.start_pending
-        )  # the new deal waits for its own start
+        tracking.commit_start(self.session)
+        self.assertIsNone(self.session.hand.start)
+        self.assertFalse(self.session.hand.start_pending)
+        self.assertEqual(storage.load_hands(), [])
 
-    def test_single_preflop_read_survives_the_flop(self):
+    def test_single_preflop_read_does_not_survive_the_flop(self):
         # Our first preflop frame was our turn; we called and the next frame we saw was the flop.
         for _ in range(2):
             tracking.record_hand_start(
@@ -220,12 +223,11 @@ class TestHandsCsv(unittest.TestCase):
         tracking.record_hand_start(
             self.session, {"ME": {"stack": 72000, "bet": 2000}}, 2000, "SB"
         )
-        tracking.track_hand(self.session, ["9h", "4d"], board=["2c", "7d", "Ks"])
         tracking.record_hand_start(
             self.session, {"ME": {"stack": 70000, "bet": 0}}, 2000, "SB", board=["2c"]
         )
-        self.assertEqual(float(storage.load_hands()[0]["delta"]), -1000)
-        self.assertEqual(self.session.hand.start, 74000)
+        self.assertEqual(storage.load_hands(), [])
+        self.assertIsNone(self.session.hand.start)
         self.assertFalse(self.session.hand.start_pending)
         self.assertIsNone(self.session.hand.start_candidate)
 
@@ -345,7 +347,11 @@ class TestDryRunTracking(unittest.TestCase):
 
     def test_pre_action_retries_unread_start_in_same_street(self):
         # Pre-action signature is unchanged while OCR retries the hidden 75K stack.
-        frame = TableScreen(layout.SEATS_5, {s[0] for s in layout.SEATS_5})
+        # Each pre_step gets its own frame: one Screen never confirms its own read.
+        frames = [
+            TableScreen(layout.SEATS_5, {s[0] for s in layout.SEATS_5})
+            for _ in range(3)
+        ]
         hole = ["7h", "4s"]
         with (
             mock.patch.multiple(
@@ -374,17 +380,18 @@ class TestDryRunTracking(unittest.TestCase):
                 "table_context",
                 side_effect=[
                     (layout.SEATS_5, {"ME": {"stack": None}}, [], None),
-                    (layout.SEATS_5, {"ME": {"stack": 75000}}, [], None),
-                    (layout.SEATS_5, {"ME": {"stack": 75000}}, [], None),
+                    # An unread bet must not become zero in a starting total.
+                    (layout.SEATS_5, {"ME": {"stack": 75000, "bet": 0}}, [], None),
+                    (layout.SEATS_5, {"ME": {"stack": 75000, "bet": 0}}, [], None),
                 ],
             ),
             mock.patch.object(strategy, "pre_check_fold", return_value=False),
         ):
             args = mock.Mock(dry_run=True, bb=2000)
-            loop.pre_step(self.session, frame, args, [])
-            loop.pre_step(self.session, frame, args, [])
+            loop.pre_step(self.session, frames[0], args, [])
+            loop.pre_step(self.session, frames[1], args, [])
             self.assertTrue(self.session.hand.start_pending)  # one read is not enough
-            loop.pre_step(self.session, frame, args, [])
+            loop.pre_step(self.session, frames[2], args, [])
             self.assertFalse(self.session.hand.start_pending)
             self.assertEqual(self.session.hand.start, 75000)
 
@@ -430,6 +437,14 @@ class TestHandBoundaries(unittest.TestCase):
         self.assertEqual(self.session.pre_sig, sig)
 
     def test_identical_cards_with_new_dealer_are_a_new_hand(self):
+        # A dealer-only boundary needs a second agreeing frame, after the old button had time to settle.
+        self.session.hand.seen_at = (
+            time.monotonic() - 2 * tracking.DEALER_INITIAL_SECONDS
+        )
+        self.assertFalse(
+            tracking.track_hand(self.session, ["9h", "4d"], board=[], dealer="BL")
+        )
+        self.assertTrue(self.session.hand.aggressor)
         self.assertTrue(
             tracking.track_hand(self.session, ["9h", "4d"], board=[], dealer="BL")
         )
@@ -483,6 +498,11 @@ class TestHandBoundaries(unittest.TestCase):
             mock.patch.object(table_vision, "panel_open", return_value=False),
             mock.patch.object(table_vision, "our_turn", return_value=False),
             mock.patch.object(card_vision, "read_cards", return_value=([], [], [])),
+            mock.patch.object(
+                observations,
+                "read_frame_table",
+                return_value={"items": TABLE, "buttons": []},
+            ),
             mock.patch.object(loop, "pre_step"),
             mock.patch.object(tracking, "track_hand") as track,
         ):

@@ -344,8 +344,17 @@ class TestAmountDecisions(unittest.TestCase):
                 opponents,
                 2000,
             )
-        observe.assert_not_called()
-        save.assert_not_called()
+        # The exact bet stays unknown, but the rounded 12K is still the largest proven bet: Nico
+        # raised. Other's 4K is voluntary above the BB without proving who raised.
+        samples = {c.args[1]: c.kwargs for c in observe.call_args_list}
+        self.assertEqual(
+            samples,
+            {
+                "Nico": {"vpip": True, "pfr": True},
+                "Other": {"vpip": True, "pfr": None},
+            },
+        )
+        save.assert_called_once()
 
 
 if __name__ == "__main__":

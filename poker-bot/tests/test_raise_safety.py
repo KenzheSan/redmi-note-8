@@ -10,8 +10,18 @@ from pokerbot.adapters.vision import cards as card_vision
 from pokerbot.adapters.vision import image as screen_image
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
-from pokerbot.engine import actions, loop
+from pokerbot.engine import actions, loop, observations
 from pokerbot.engine.state import HandState, SessionState
+from tests.test_parsing import REAL_PANEL, TABLE_HEADER
+
+# Only a labelled panel is confirmed: Cancel plus at least two aligned presets above it.
+CANCEL = (None, 712, 2120)
+LABELLED_PANEL = {"items": TABLE_HEADER + REAL_PANEL, "buttons": []}
+REAL_CANCEL = table_vision.panel_from_items(REAL_PANEL)["cancel"]
+
+
+def labelled(**presets):
+    return {**presets, "cancel": CANCEL}
 
 
 class TestRaiseSafety(unittest.TestCase):
@@ -22,12 +32,19 @@ class TestRaiseSafety(unittest.TestCase):
         with (
             mock.patch.object(table_vision, "panel_open", return_value=True),
             mock.patch.object(table_vision, "our_turn", return_value=True),
-            mock.patch.object(actions, "tap_at") as tap,
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
             mock.patch.object(logger, "log"),
         ):
-            self.assertTrue(actions.handle_open_panel(self.session, SimpleNamespace()))
+            self.assertTrue(
+                actions.handle_open_panel(
+                    self.session, SimpleNamespace(), LABELLED_PANEL
+                )
+            )
         self.assertEqual(
-            tap.call_args.args, (self.session, *layout.PANEL_CANCEL, "cancel_raise")
+            tap.call_args.args,
+            (self.session, REAL_CANCEL.x, REAL_CANCEL.y, "cancel_raise"),
         )
 
     def test_cancel_does_not_leave_an_unsubmitted_preflop_raise_as_aggressor(self):
@@ -38,19 +55,27 @@ class TestRaiseSafety(unittest.TestCase):
                     self.session.hand, aggressor=True, raise_aggressor_before=previous
                 ),
                 mock.patch.object(table_vision, "panel_open", return_value=True),
-                mock.patch.object(actions, "tap_at"),
+                mock.patch.object(
+                    actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+                ),
                 mock.patch.object(logger, "log"),
             ):
-                actions.handle_open_panel(self.session, SimpleNamespace())
+                actions.handle_open_panel(
+                    self.session, SimpleNamespace(), LABELLED_PANEL
+                )
                 self.assertEqual(self.session.hand.aggressor, previous)
                 self.assertIsNone(self.session.hand.raise_aggressor_before)
 
     def test_oversized_preset_and_unknown_all_in_are_not_selected(self):
         cases = [
-            (100, False, {"pot": (5000, 715, 1371)}),
-            (100, True, {"pot": (100, 715, 1371)}),
-            (100, True, {"allin": (None, 712, 1190)}),
-            (100, True, {"allin": (5000, 712, 1190)}),
+            (
+                100,
+                False,
+                labelled(pot=(5000, 715, 1371), allin=(9000, 712, 1190)),
+            ),
+            (100, True, labelled(pot=(100, 715, 1371), half=(50, 711, 1552))),
+            (100, True, labelled(allin=(None, 712, 1190), pot=(5000, 715, 1371))),
+            (100, True, labelled(allin=(5000, 712, 1190), pot=(5000, 715, 1371))),
         ]
         for target, allin, presets in cases:
             with (
@@ -130,7 +155,9 @@ class TestRaiseSafety(unittest.TestCase):
                 mock.patch.object(table_vision, "panel_open", return_value=True),
                 mock.patch.object(screen_image, "png_from"),
                 mock.patch.object(
-                    table_vision, "read_panel", return_value={"allin": preset}
+                    table_vision,
+                    "read_panel",
+                    return_value=labelled(allin=preset, half=(3000, 711, 1552)),
                 ),
                 mock.patch.object(
                     actions, "tap_at", return_value=SimpleNamespace(returncode=0)
@@ -154,7 +181,9 @@ class TestRaiseSafety(unittest.TestCase):
             mock.patch.object(table_vision, "our_turn", return_value=True),
             mock.patch.object(table_vision, "panel_open", return_value=True),
             mock.patch.object(screen_image, "png_from"),
-            mock.patch.object(table_vision, "read_panel", return_value=presets),
+            mock.patch.object(
+                table_vision, "read_panel", return_value=labelled(**presets)
+            ),
             mock.patch.object(
                 actions, "tap_at", return_value=SimpleNamespace(returncode=0)
             ) as tap,
@@ -169,12 +198,11 @@ class TestRaiseSafety(unittest.TestCase):
             mock.patch.object(table_vision, "panel_open", return_value=True),
             mock.patch.object(table_vision, "our_turn", return_value=True),
             mock.patch.object(
-                table_vision, "read_panel", return_value={"half": (38, 711, 1552)}
-            ),
-            mock.patch.object(actions, "tap_at") as tap,
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
             mock.patch.object(logger, "log"),
         ):
-            actions.handle_open_panel(self.session, SimpleNamespace())
+            actions.handle_open_panel(self.session, SimpleNamespace(), LABELLED_PANEL)
         self.assertEqual(tap.call_args.args[3], "cancel_raise")
 
     def test_unknown_cards_or_failed_open_never_submit_a_preset(self):
@@ -219,6 +247,10 @@ class TestRaiseSafety(unittest.TestCase):
             mock.patch.object(
                 table_vision, "read_panel", return_value={"min": (20, 713, 1911)}
             ),
+            # The kept frame is a file copy; a clean checkout has no debug/last.png.
+            mock.patch.object(
+                actions.storage, "keep_debug", return_value="debug/x.png"
+            ),
             mock.patch.object(actions, "tap_at") as tap,
             mock.patch.object(loop.time, "sleep"),
         ):
@@ -256,7 +288,9 @@ class TestRaiseSafety(unittest.TestCase):
             ),
             mock.patch.object(screen_image, "png_from"),
             mock.patch.object(
-                table_vision, "read_panel", return_value={"min": (100, 713, 1911)}
+                table_vision,
+                "read_panel",
+                return_value=labelled(min=(100, 713, 1911), pot=(200, 715, 1371)),
             ),
             mock.patch.object(
                 actions, "tap_at", return_value=SimpleNamespace(returncode=0)
@@ -278,6 +312,14 @@ class TestRaiseSafety(unittest.TestCase):
                 card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
             ),
             mock.patch.object(table_vision, "our_turn", return_value=False),
+            mock.patch.object(
+                observations,
+                "read_frame_table",
+                return_value={
+                    "items": TABLE_HEADER,
+                    "buttons": [("Check", 132, 2132), ("Fold", 146, 2159)],
+                },
+            ),
             mock.patch.object(actions, "tap") as tap,
             mock.patch.object(screen_image, "png_from") as png,
             mock.patch.object(
@@ -294,8 +336,11 @@ class TestRaiseSafety(unittest.TestCase):
 
     def test_rounded_preset_uses_its_upper_bound(self):
         items = [
+            {"t": "Pot 100%", "x": 598, "y": 1343, "w": 231, "h": 54},
+            {"t": "5K", "x": 683, "y": 1409, "w": 60, "h": 43},
             {"t": "Min", "x": 671, "y": 1889, "w": 82, "h": 41},
             {"t": "1.2K", "x": 682, "y": 1949, "w": 63, "h": 44},
+            {"t": "Отмена", "x": 619, "y": 2098, "w": 186, "h": 44},
         ]
         # "1.2K" (1.20K) may be up to 1209: 800 allows 1200 (cancel), 810 allows 1215 (raise).
         for target in (800, 810):
@@ -383,7 +428,11 @@ class TestRaiseSafety(unittest.TestCase):
                 actions.storage, "keep_debug", return_value="debug/x.png"
             ),
             mock.patch.object(
-                table_vision, "read_panel", return_value={"pot": (48700, 713, 1371)}
+                table_vision,
+                "read_panel",
+                return_value=labelled(
+                    pot=(48700, 713, 1371), allin=(500000, 712, 1190)
+                ),
             ),
             mock.patch.object(
                 actions, "tap_at", return_value=SimpleNamespace(returncode=0)
@@ -410,3 +459,7 @@ class TestRaiseSafety(unittest.TestCase):
                 )
                 self.assertTrue(result.startswith("panel cards changed; cancelled"))
                 self.assertEqual(tap.call_args.args[3], "cancel_raise")
+
+
+if __name__ == "__main__":
+    unittest.main()

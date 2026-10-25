@@ -12,7 +12,6 @@ from pokerbot.engine.state import SessionState
 class TestHandPosition(unittest.TestCase):
     def setUp(self):
         self.session = SessionState()
-        self.screen = SimpleNamespace()
 
     def new_hand(self, prev_dealer, at=100.0):
         self.session.hand.prev_dealer = prev_dealer
@@ -20,13 +19,15 @@ class TestHandPosition(unittest.TestCase):
         self.session.hand.position = None
 
     def position(self, dealer, pos, now, board=()):
+        """A dealer read is confirmed by two distinct frames; return the second frame's result."""
         with (
             mock.patch.object(table, "table_layout", return_value=[]),
             mock.patch.object(table, "dealer_seat", return_value=dealer),
             mock.patch.object(table, "position", return_value=(pos, 5, 5)),
             mock.patch.object(tracking.time, "monotonic", return_value=now),
         ):
-            return tracking.hand_position(self.session, self.screen, list(board))
+            tracking.hand_position(self.session, SimpleNamespace(), list(board))
+            return tracking.hand_position(self.session, SimpleNamespace(), list(board))
 
     def test_waits_while_the_button_chip_is_still_on_the_previous_dealer(self):
         # 14:54:40 98s: new cards with the chip still on TL gave MP; two seconds later it was the BB.
@@ -60,10 +61,19 @@ class TestRoundedResults(unittest.TestCase):
         # Since 2026-10-21 no hand reached hands.csv: "198K" is never an exact stack.
         session = SessionState()
         session.hand.start_pending = True
-        rounded = {
-            "ME": {"stack": None, "bet": 2000, "shown_stack": 198000, "shown_bet": 2000}
-        }
         for _ in range(2):  # a start needs two agreeing frames
+            rounded = {
+                "ME": {
+                    "stack": None,
+                    "bet": 2000,
+                    "shown_stack": 198000,
+                    "shown_bet": 2000,
+                    "stack_step": 1000,
+                    "stack_exact": False,
+                    "bet_step": 1,
+                    "bet_exact": True,
+                }
+            }
             tracking.record_hand_start(session, rounded, 2000, "BB", persist=False)
         self.assertEqual(session.hand.start, 200000)
         self.assertFalse(session.hand.start_pending)
@@ -78,12 +88,27 @@ class TestRoundedResults(unittest.TestCase):
 
 class TestStopLoss(unittest.TestCase):
     def test_stops_below_half_of_the_starting_chips(self):
+        # The baseline and a below-limit balance each need two agreeing frames.
         session = SessionState()
-        tracking.check_stop_loss(session, {"ME": {"stack": 198000, "bet": 2000}})
+        for _ in range(2):
+            tracking.check_stop_loss(
+                session, {"ME": {"stack": 198000, "bet": 2000}}, bb=2000
+            )
         self.assertEqual(session.start_chips, 200000)
-        tracking.check_stop_loss(session, {"ME": {"stack": 101000, "bet": 0}})
+        self.assertTrue(
+            tracking.check_stop_loss(
+                session, {"ME": {"stack": 101000, "bet": 0}}, bb=2000
+            )
+        )
+        self.assertFalse(
+            tracking.check_stop_loss(
+                session, {"ME": {"stack": 99000, "bet": 0}}, bb=2000
+            )
+        )
         with self.assertRaises(tracking.StopLoss):
-            tracking.check_stop_loss(session, {"ME": {"stack": 99000, "bet": 0}})
+            tracking.check_stop_loss(
+                session, {"ME": {"stack": 99000, "bet": 0}}, bb=2000
+            )
 
     def test_unread_stack_neither_starts_nor_stops(self):
         session = SessionState()

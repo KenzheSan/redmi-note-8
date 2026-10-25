@@ -3,6 +3,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -21,6 +22,7 @@ from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import opponent_ranges, range_lines, strategy
 from tests.test_amount_accounting import opening, rounded
 from tests.test_history import frame, seat
+from tests.test_parsing import settled_hand, table_header
 from tests.test_pots import snapshot
 
 
@@ -94,6 +96,11 @@ class TestHistoryBot(unittest.TestCase):
                 card_vision, "read_cards", return_value=([], ["3c", "3h", "Kd"], [])
             ),
             mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(
+                observations,
+                "read_frame_table",
+                return_value={"items": table_header(), "buttons": []},
+            ),
             mock.patch.object(actions, "handle_open_panel") as confirm,
             mock.patch.object(loop, "pre_step") as pre,
             mock.patch.object(actions, "tap") as tap,
@@ -106,7 +113,8 @@ class TestHistoryBot(unittest.TestCase):
             )
         observe.assert_called_once()
         confirm.assert_not_called()
-        pre.assert_not_called()
+        # The pending start is still measured passively; pre_step never sends input.
+        pre.assert_called_once()
         tap.assert_not_called()
 
     def test_sent_input_requires_successful_adb_return_code(self):
@@ -139,7 +147,11 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(
                 table_vision,
                 "read_panel",
-                return_value={"pot": (11000, 12, 34), "allin": (99000, 56, 78)},
+                return_value={
+                    "pot": (11000, 12, 34),
+                    "allin": (99000, 56, 78),
+                    "cancel": (None, 40, 2120),
+                },
             ),
             mock.patch.object(loop.time, "sleep"),
             mock.patch.object(
@@ -158,10 +170,11 @@ class TestHistoryBot(unittest.TestCase):
         )
 
     def test_dry_run_records_decision_without_sending_input(self):
+        settled_hand(self.session, ("Qd", "Td"), dealer="BR", bb=2000)
         self.journal.dry_run = True
         s = SimpleNamespace()
         info = {
-            "items": [],
+            "items": table_header(2000),
             "bb": 2000,
             "pot": 5000,
             "call": 2000,
@@ -211,6 +224,12 @@ class TestHistoryBot(unittest.TestCase):
         self.assertGreater(self.session.action_ready_at, 0)
 
     def test_same_hole_new_dealer_gets_new_history_key(self):
+        # A settled hand and two agreeing frames: the moved dealer chip is a new deal.
+        self.session.hand.seen_at = (
+            time.monotonic() - 2 * tracking.DEALER_INITIAL_SECONDS
+        )
+        tracking.track_hand(self.session, ["Qd", "Td"], [], "ME")
+        self.assertEqual(self.session.hand.history_id, 1)
         tracking.track_hand(self.session, ["Qd", "Td"], [], "ME")
         self.assertEqual(self.session.hand.history_id, 2)
 
@@ -220,7 +239,7 @@ class TestHistoryBot(unittest.TestCase):
         after["seats"]["TR"].update(bet=12345, stack=87655)
         raw = rounded(after, "TR", "bet", 12000, 1000)["seats"]
         info = dict(
-            items=[],
+            items=table_header(2000),
             bb=2000,
             pot=13000,
             pot_step=1000,
@@ -246,7 +265,7 @@ class TestHistoryBot(unittest.TestCase):
         ):
             self.session.action_ready_at = 0
             info = dict(
-                items=[],
+                items=table_header(2000),
                 bb=2000,
                 pot=3000,
                 pot_step=1000,
@@ -272,12 +291,30 @@ class TestHistoryBot(unittest.TestCase):
                 )
 
     def run_pot_turn(
-        self, hole, board, raw, info, dry_run=True, our_turns=None, eff=100
+        self,
+        hole,
+        board,
+        raw,
+        info,
+        dry_run=True,
+        our_turns=None,
+        eff=100,
+        fresh_info=None,
     ):
+        """One decision frame; fresh_info is the OCR of a later frame (e.g. an expired turn)."""
         s = SimpleNamespace()
+        me = raw.get("ME", {})
+        balance = (me.get("stack") or 0) + (me.get("bet") or 0) or 1000
+        settled_hand(self.session, hole, dealer="BR", bb=info["bb"], balance=balance)
+        frames = [s] if fresh_info is None else [s, SimpleNamespace()]
+        infos = [info] if fresh_info is None else [info, fresh_info]
         with (
             mock.patch.multiple(self.session.hand, hole=tuple(hole)),
-            mock.patch.object(android, "grab", return_value=s),
+            mock.patch.object(
+                android,
+                "grab",
+                side_effect=lambda: frames.pop(0) if len(frames) > 1 else frames[0],
+            ),
             mock.patch.object(
                 table_vision, "our_turn", return_value=True, side_effect=our_turns
             ),
@@ -293,7 +330,11 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(table_vision, "acting_seat", return_value="ME"),
             mock.patch.object(table_vision, "read_history_seats", return_value=raw),
             mock.patch.object(screen_image, "png_from"),
-            mock.patch.object(table_vision, "read_table", return_value=info) as read,
+            mock.patch.object(
+                table_vision,
+                "read_table",
+                side_effect=lambda png: infos.pop(0) if len(infos) > 1 else infos[0],
+            ) as read,
             mock.patch.object(
                 tracking,
                 "table_context",
@@ -304,7 +345,7 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(android.subprocess, "run") as run,
         ):
             loop.turn_step(self.session, SimpleNamespace(dry_run=dry_run, bb=None), [])
-        self.assertEqual(read.call_count, 1)
+        self.assertEqual(read.call_count, 1 if fresh_info is None else 2)
         run.assert_not_called()
         return journal_adapter.load(self.journal.path)
 
@@ -317,7 +358,7 @@ class TestHistoryBot(unittest.TestCase):
             "BR": seat(1300000, 0, cards=False, badge="fold"),
         }
         info = {
-            "items": [],
+            "items": table_header(10000),
             "bb": 10000,
             "pot": 135000,
             "call": 0,
@@ -370,7 +411,7 @@ class TestHistoryBot(unittest.TestCase):
             "BR": seat(0, 400),
         }
         info = {
-            "items": [],
+            "items": table_header(10),
             "bb": 10,
             "pot": 1200,
             "call": 100,
@@ -398,7 +439,7 @@ class TestHistoryBot(unittest.TestCase):
             "BR": seat(0, 500),
         }
         info = {
-            "items": [],
+            "items": table_header(10),
             "bb": 10,
             "pot": 1200,
             "call": 400,
@@ -426,7 +467,7 @@ class TestHistoryBot(unittest.TestCase):
             )
         raw = {"ME": seat(1000, 0), "A": seat(900, 100)}
         info = {
-            "items": [],
+            "items": table_header(10),
             "bb": 10,
             "pot": 300,
             "call": 100,
@@ -453,6 +494,14 @@ class TestHistoryBot(unittest.TestCase):
         with (
             mock.patch.object(android, "grab", return_value=SimpleNamespace()),
             mock.patch.object(table_vision, "our_turn", return_value=False),
+            mock.patch.object(
+                observations,
+                "read_frame_table",
+                return_value={
+                    "items": table_header(),
+                    "buttons": [("Check", 132, 2132), ("Fold", 146, 2159)],
+                },
+            ),
             mock.patch.object(actions, "tap") as tap,
         ):
             self.assertFalse(
@@ -481,14 +530,24 @@ class TestHistoryBot(unittest.TestCase):
         )
         raw = {"ME": seat(1000, 0), "A": seat(0, 100)}
         info = {
-            "items": [],
+            "items": table_header(10),
             "bb": 10,
             "pot": 300,
             "call": 100,
             "buttons": [("Fold", 140, 2150), ("Call 100", 500, 2140)],
         }
         rows = self.run_pot_turn(
-            hole, board, raw, info, dry_run=False, our_turns=[True, False]
+            hole,
+            board,
+            raw,
+            info,
+            dry_run=False,
+            # turn_step decides from the button bar; the ring is checked only after the analysis.
+            our_turns=[False],
+            fresh_info={
+                "items": table_header(10),
+                "buttons": [("Check", 132, 2132), ("Fold", 146, 2159)],
+            },
         )
         self.assertTrue(any(e["type"] == "equity_context" and e["known"] for e in rows))
         self.assertTrue(
@@ -501,7 +560,7 @@ class TestHistoryBot(unittest.TestCase):
         raw = {"ME": seat(99000, 1000), "TR": seat(98000, 2000)}
         self.journal.observe(1, hole, frame(raw, pot=3000, at_start=True))
         info = {
-            "items": [],
+            "items": table_header(2000),
             "bb": 2000,
             "pot": 3000,
             "call": 1000,

@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -17,6 +18,27 @@ from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop, tracking
 from pokerbot.engine.state import HandState, SessionState  # noqa: E402
 from pokerbot.poker import strategy
+
+
+def table_header(bb=10):
+    """The blinds header proves a poker table: game input waits on any other screen."""
+    return [{"t": f"{bb // 2}/{bb}", "x": 460, "y": 100, "w": 120, "h": 30}]
+
+
+TABLE_HEADER = table_header()
+
+
+def settled_hand(session, hole, dealer="BL", bb=10, balance=1000):
+    """A deal already tracked over earlier frames: confirmed dealer chip and stop-loss baseline.
+    Live play gets both from two distinct frames before the first preflop input."""
+    session.hand.hole = tuple(hole)
+    session.hand.dealer = dealer
+    session.hand.dealer_confirmed = True
+    session.hand.seen_at = time.monotonic() - 2 * tracking.DEALER_SETTLE_SECONDS
+    session.start_chips = balance
+    session.start_chips_bounds = (balance, balance)
+    session.start_chips_bb = bb
+
 
 # OCR output recorded from a real raise panel (blinds 5/10, pot 35).
 REAL_PANEL = [
@@ -383,7 +405,7 @@ class TestUnreadSafety(unittest.TestCase):
             "bb": 10,
             "pot": pot,
             "call": 10,
-            "items": [],
+            "items": TABLE_HEADER,
             "texts": [],
             "buttons": [
                 ("Fold", 140, 2150),

@@ -13,10 +13,10 @@ from pokerbot.adapters import android, storage
 from pokerbot.adapters import journal as journal_adapter
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards as card_vision
-from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop
 from pokerbot.engine.state import SessionState
+from tests.test_parsing import REAL_PANEL, TABLE_HEADER
 
 
 class TestIOSafety(unittest.TestCase):
@@ -187,13 +187,19 @@ class TestIOSafety(unittest.TestCase):
 
     def test_failed_log_after_panel_cancel_cannot_become_a_read_retry(self):
         self.log.side_effect = IOError("log full after cancel")
+        info = {"items": TABLE_HEADER + REAL_PANEL, "buttons": []}
+        cancel = table_vision.panel_from_items(REAL_PANEL)["cancel"]
         with (
             mock.patch.object(table_vision, "panel_open", return_value=True),
-            mock.patch.object(actions, "tap_at") as tap,
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
             mock.patch.object(sys, "stderr", new_callable=io.StringIO),
         ):
-            self.assertTrue(actions.handle_open_panel(self.session, SimpleNamespace()))
-        tap.assert_called_once_with(self.session, *layout.PANEL_CANCEL, "cancel_raise")
+            self.assertTrue(
+                actions.handle_open_panel(self.session, SimpleNamespace(), info)
+            )
+        tap.assert_called_once_with(self.session, cancel.x, cancel.y, "cancel_raise")
 
     def test_tap_timeout_stays_nonretryable_when_gap_logging_fails(self):
         self.session.history = self.journal

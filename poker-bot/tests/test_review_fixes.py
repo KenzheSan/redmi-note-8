@@ -15,10 +15,15 @@ from pokerbot.adapters.vision import image as screen_image
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.cli import label
-from pokerbot.engine import actions, loop, tracking
+from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine.state import SessionState  # noqa: E402
-from pokerbot.poker import players, strategy
+from pokerbot.poker import opponent_samples, players, strategy
 from pokerbot.poker import strategy as st
+from tests.test_parsing import REAL_PANEL, TABLE_HEADER, settled_hand
+
+ACTIVE_BUTTONS = {
+    "buttons": [("Fold", 140, 2150), ("Call", 514, 2131), ("Raise", 835, 2150)]
+}
 
 
 class TestEffectiveStack(unittest.TestCase):
@@ -204,18 +209,27 @@ class TestVillainAndPfr(unittest.TestCase):
         return seen
 
     def test_caller_of_a_raise_gets_no_pfr(self):
-        # Dealer BL -> SB TL (5), BB TR (10). BR raised to 30, nobody matched: BR is the raiser.
+        # Dealer BL -> SB TL (5), BB TR (10). BR raised to 30 and BL is proven to have folded.
+        order = ["TL", "TR", "BR", "ME", "BL"]
+        events = [
+            {"type": "hand_start", "partial": False},
+            {"type": "action", "seat": "BL", "action": "fold", "certainty": "observed"},
+        ]
         info = {
-            "TL": {"name": "sb", "bet": 5},
-            "TR": {"name": "bb", "bet": 10},
-            "BR": {"name": "r", "bet": 30},
+            "TL": {"bet": 5},
+            "TR": {"bet": 10},
+            "BR": {"bet": 30},
+            "ME": {"bet": 0},
+            "BL": {"bet": 0},
         }
-        self.assertIn(("r", True, True), self.observe(info, ["TL", "TR", "BR"]))
-        # Raiser and caller both at 30: can't tell who raised -> nobody gets PFR, both get VPIP.
-        info["TL"] = {"name": "sb", "bet": 30}
-        seen = self.observe(info, ["TL", "TR", "BR"])
-        self.assertIn(("r", True, False), seen)
-        self.assertIn(("sb", True, False), seen)
+        in_hand = ["TL", "TR", "BR"]
+        seen = opponent_samples.collect(info, order, "BL", in_hand, 10, events)
+        self.assertEqual(seen["BR"], {"vpip": True, "pfr": True})
+        # Raiser and caller both at 30: can't tell who raised -> PFR unknown, both get VPIP.
+        info["TL"] = {"bet": 30}
+        seen = opponent_samples.collect(info, order, "BL", in_hand, 10, events)
+        self.assertEqual(seen["BR"], {"vpip": True, "pfr": None})
+        self.assertEqual(seen["TL"], {"vpip": True, "pfr": None})
 
     def test_no_dealer_button_no_stats(self):
         info = {"TL": {"name": "a", "bet": 5}, "TR": {"name": "b", "bet": 10}}
@@ -243,7 +257,7 @@ class TestHandFlags(unittest.TestCase):
             "bb": 10,
             "pot": 75,
             "call": 20,
-            "items": [],
+            "items": TABLE_HEADER,
             "texts": [],
             "buttons": [
                 ("Fold", 140, 2150),
@@ -263,7 +277,7 @@ class TestHandFlags(unittest.TestCase):
             mock.patch.object(
                 table_vision, "table_layout", return_value=layout.SEATS_5
             ),
-            mock.patch.object(table_vision, "dealer_seat", return_value=None),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BL"),
             mock.patch.object(table_vision, "position", return_value=("CO", 5, 5)),
             mock.patch.object(screen_image, "png_from"),
             mock.patch.object(table_vision, "read_table", return_value=info),
@@ -282,7 +296,7 @@ class TestHandFlags(unittest.TestCase):
             loop.turn_step(self.session, args, [])
 
     def test_calling_a_3bet_drops_the_aggressor_flag(self):
-        self.session.hand.hole = ("Ah", "Qd")
+        settled_hand(self.session, ("Ah", "Qd"))
         self.session.hand.aggressor = True
         self.turn(("call", "AQo CO", 0))
         self.assertFalse(self.session.hand.aggressor)
@@ -301,6 +315,11 @@ class TestNotInHand(unittest.TestCase):
             mock.patch.object(table_vision, "panel_open", return_value=False),
             mock.patch.object(table_vision, "our_turn", return_value=True),
             mock.patch.object(card_vision, "read_cards", return_value=([], [], [])),
+            mock.patch.object(
+                observations,
+                "read_frame_table",
+                return_value={"items": TABLE_HEADER, **ACTIVE_BUTTONS},
+            ),
             mock.patch.object(actions, "tap") as tap,
             mock.patch.object(actions, "do_raise") as do_raise,
         ):
@@ -315,8 +334,15 @@ class TestPanelLeftOpen(unittest.TestCase):
         self.session = SessionState()
 
     def test_unowned_panel_is_cancelled_on_next_frame(self):
+        # Only the labelled Cancel of a confirmed panel is pressed, at its OCR coordinates.
         taps = []
+        cancel = table_vision.panel_from_items(REAL_PANEL)["cancel"]
         with (
+            mock.patch.object(
+                observations,
+                "read_frame_table",
+                return_value={"items": TABLE_HEADER + REAL_PANEL, "buttons": []},
+            ),
             mock.patch.object(card_vision, "read_cards", return_value=([], [], [])),
             mock.patch.object(android, "grab"),
             mock.patch.object(table_vision, "panel_open", return_value=True),
@@ -331,7 +357,7 @@ class TestPanelLeftOpen(unittest.TestCase):
         ):
             acted = loop.turn_step(self.session, mock.Mock(dry_run=False, bb=None), [])
         self.assertTrue(acted)
-        self.assertEqual(taps, [tuple(map(str, layout.PANEL_CANCEL))])
+        self.assertEqual(taps, [(str(cancel.x), str(cancel.y))])
 
     def test_not_in_dry_run(self):
         with (
@@ -339,6 +365,11 @@ class TestPanelLeftOpen(unittest.TestCase):
             mock.patch.object(table_vision, "panel_open", return_value=True),
             mock.patch.object(table_vision, "our_turn", return_value=False),
             mock.patch.object(card_vision, "read_cards", return_value=([], [], [])),
+            mock.patch.object(
+                observations,
+                "read_frame_table",
+                return_value={"items": TABLE_HEADER + REAL_PANEL, "buttons": []},
+            ),
             mock.patch.object(loop, "pre_step"),
             mock.patch.object(android.subprocess, "run") as run,
         ):
@@ -374,7 +405,8 @@ class TestPanelNotOpened(unittest.TestCase):
                 self.session, 50, expected_cards=(("As", "Ad"), ())
             )
         self.assertEqual(
-            (result, taps), ("panel not opened; cancelled; shot shot.png", [])
+            (result, taps),
+            ("panel not confirmed; waiting without input; shot shot.png", []),
         )
 
 
@@ -422,11 +454,12 @@ class TestButtonsText(unittest.TestCase):
         )
 
     def test_aa_calls_an_all_in_with_fold_call_panel(self):
+        settled_hand(self.session, ("As", "Ad"))
         info = {
             "bb": 10,
             "pot": 1015,
             "call": 1000,
-            "items": [],
+            "items": TABLE_HEADER,
             "texts": [],
             "buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("1K", 519, 2160)],
         }
@@ -440,7 +473,7 @@ class TestButtonsText(unittest.TestCase):
             mock.patch.object(
                 table_vision, "table_layout", return_value=layout.SEATS_5
             ),
-            mock.patch.object(table_vision, "dealer_seat", return_value=None),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BL"),
             mock.patch.object(table_vision, "position", return_value=("CO", 5, 5)),
             mock.patch.object(screen_image, "png_from"),
             mock.patch.object(table_vision, "read_table", return_value=info),
