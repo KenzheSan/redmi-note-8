@@ -101,6 +101,8 @@ def turn_step(session, args, templates):
             session.hand.between_hands = True
             session.hand.aggressor = False
             session.hand.stacks.clear()
+            session.hand.depth_reads.clear()
+            session.hand.depth_low = None
             session.start_chips = None
             session.start_chips_bounds = None
             session.start_chips_bb = None
@@ -182,6 +184,7 @@ def turn_step(session, args, templates):
         session.hand.observed = True
     ctx = {
         "eff": eff,
+        "eff_low": session.hand.depth_low,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
         "pusher": tracking.villain_pusher(session, board, seat_info, in_hand),

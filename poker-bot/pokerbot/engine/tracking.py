@@ -53,6 +53,7 @@ def track_hand(session, hole, board=None, dealer=None, *, observation=None):
             session.hand.eff_bb,
         ) = not bool(board), None, {}, None, None
         session.chips_candidate = None
+        session.hand.depth_reads, session.hand.depth_low = {}, None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()
         session.hand.position = None
@@ -368,6 +369,7 @@ def table_context(session, s, items):
         "player_changed",
     }:
         cache.clear()
+        session.hand.depth_reads.clear()
     depth_info = {seat: dict(rec) for seat, rec in info.items()}
     for seat, rec in info.items():
         if strategy.valid_amount(rec["stack"]) and strategy.valid_amount(
@@ -382,7 +384,62 @@ def table_context(session, s, items):
             depth_info[seat]["stack"] = _depth_amount(rec, "stack")
             depth_info[seat]["bet"] = _depth_amount(rec, "bet")
     in_hand = table.in_hand_seats(s, seats)
+    session.hand.depth_low = remembered_depth_low(
+        session.hand.depth_reads, info, in_hand
+    )
     return seats, info, in_hand, effective_stack(depth_info, in_hand)
+
+
+def _total_bounds(rec):
+    """Stack plus street bet as an inclusive interval, from exact or fine-grained rounded labels."""
+    total = [0, 0]
+    for field in ("stack", "bet"):
+        if strategy.valid_amount(rec.get(field)):
+            low = high = rec[field]
+        else:
+            value, step = rec.get("shown_" + field), rec.get(field + "_step")
+            if (
+                not strategy.valid_amount(value, positive=True)
+                or not strategy.valid_amount(step, positive=True)
+                or step > value * DEPTH_MAX_ERROR
+            ):
+                return None
+            interval = amounts.bounds(value, step)
+            if interval is None:
+                return None
+            low, high = interval
+        total[0] += low
+        total[1] += high
+    return tuple(total)
+
+
+def remembered_depth_low(reads, info, in_hand):
+    """Lower bound of the effective stack while action badges hide opponents' stacks.
+
+    Within a street stack + bet stays constant. When a street closes, everyone still in the hand
+    matched the same final bet as we did, so a remembered total drops by at most our own drop since
+    that frame. An all-in opponent could not match it and is forgotten. Updates `reads` in place."""
+    ours = _total_bounds(info.get("ME", {}))
+    if ours is None:
+        return None
+    lows, fresh = [], set()
+    for seat, rec in info.items():
+        if seat == "ME":
+            continue
+        if rec.get("badge") == "allin":
+            reads.pop(seat, None)
+            continue
+        total = _total_bounds(rec)
+        if total is not None:
+            reads[seat] = (total, ours)
+            fresh.add(seat)
+    for seat in in_hand:
+        if seat not in reads:
+            continue  # an unknown opponent may only be deeper: the bound stays valid without it
+        (seat_low, _), (_, ours_then_high) = reads[seat]
+        drop = 0 if seat in fresh else max(0, ours_then_high - ours[0])
+        lows.append(max(0, seat_low - drop))
+    return min(ours[0], max(lows)) if lows else None
 
 
 def record_hand_start(

@@ -22,6 +22,10 @@ class HandState:
     # A pending preflop read; hand boundaries discard it rather than accepting a single frame.
     start_candidate: Optional[dict] = None
     stacks: dict = field(default_factory=dict)
+    # Last read totals per opponent with our own total from the same frame, and the resulting lower
+    # bound of the effective stack: one-pair caps only, never the All-in rules.
+    depth_reads: dict = field(default_factory=dict)
+    depth_low: Optional[int] = None
     dealer: Optional[str] = None
     # Dealer reads are confirmed across distinct frames; early movement belongs to the new deal.
     dealer_candidate: Optional[dict] = None

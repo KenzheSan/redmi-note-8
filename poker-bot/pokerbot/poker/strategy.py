@@ -318,10 +318,13 @@ def scary(board):
 def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     """Returns (action, why, bet_to). bet_to is the bet/raise size in chips.
 
-    ctx (optional): {"eff": effective stack behind in chips, "villain": "station" | "nit" | None}.
+    ctx (optional): {"eff": effective stack behind in chips, "villain": "station" | "nit" | None,
+    "eff_low": a proven lower bound of that stack when badges hide it}.
     """
     ctx = ctx or {}
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
+    # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
+    cap_eff = eff if eff else ctx.get("eff_low")
     kind = classify(hole, board)
     street = {3: "flop", 4: "turn", 5: "river"}.get(len(board), "?")
     tex = texture(board)
@@ -348,8 +351,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
 
     def one_pair_size(size):
         """One pair stops at bet()'s All-in threshold unless the stack is already no bigger than the pot."""
-        if eff and eff > pot:
-            return min(size, eff // 2)
+        if cap_eff and cap_eff > pot:
+            return min(size, cap_eff // 2)
         return size
 
     if call == 0:
@@ -393,8 +396,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     # One pair / draws: at most 1/3 of the stack and never more than ONE_PAIR_MAX_BB (deep stacks). If the
     # stack didn't read, only the absolute cap applies - be careful rather than unlimited.
     limit_chips = ranges.ONE_PAIR_MAX_BB * bb if bb else float("inf")
-    if eff:
-        limit_chips = min(limit_chips, eff / 3)
+    if cap_eff:
+        limit_chips = min(limit_chips, cap_eff / 3)
     affordable = call <= limit_chips or committed
     if kind == "strong":
         if street != "river":
