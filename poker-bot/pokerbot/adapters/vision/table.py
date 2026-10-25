@@ -255,12 +255,17 @@ def occupied(s, seats):
     ]
 
 
-def position(s):
-    """Return (position_name, players, layout_size) or (None, players, size) when the button isn't found."""
+def position(s, dealt=None):
+    """Return (position_name, players, layout_size) or (None, players, size) when the button isn't found.
+
+    `dealt`: seats proven to be in this deal. A seated player without cards (sitting out, waiting for
+    the BB) takes no position; the button keeps its seat even when it is dead."""
     seats = table_layout(s)
     size = len(seats)
     occ = occupied(s, seats)
     btn = dealer_seat(s, seats)
+    if dealt:
+        occ = [seat for seat in occ if seat in dealt or seat in ("ME", btn)]
     n = len(occ)
     if btn not in occ or n < 2:
         return None, n, size

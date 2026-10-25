@@ -29,7 +29,7 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
         hole, board, _ = cards.read_cards(s, templates)
     if not strategy.valid_cards(hole, board):
         return  # wait for a complete card state before measuring the deal
-    pos, _, _ = table.position(s)
+    pos, _, _ = table.position(s, dealt=tracking.dealt_seats(session))
     if (
         tracking.track_hand(session, hole, board, observation=s)
         or session.hand.start_pending

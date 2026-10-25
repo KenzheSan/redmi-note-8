@@ -144,6 +144,25 @@ def _observe_dealer(session, dealer, observation):
     return True
 
 
+def dealt_seats(session):
+    """Seats seen in this deal with cards, an action badge or chips in front, plus ours.
+
+    A folded player shows cards earlier or a fold badge later; a seated player sitting out never shows
+    any of them during the deal. None without this hand's journal, so the frame decides as before."""
+    hand = session.history.hand if session.history is not None else None
+    if hand is None or session.history.key != session.hand.history_id:
+        return None
+    seen = set()
+    for event in hand.events:
+        seats = event.get("players") if event.get("type") == "hand_start" else None
+        if event.get("type") == "snapshot":
+            seats = event.get("seats")
+        for seat, rec in (seats or {}).items():
+            if rec.get("cards") or rec.get("badge") or (rec.get("bet") or 0) > 0:
+                seen.add(seat)
+    return seen | {"ME"} if seen else None
+
+
 def hand_position(session, s, board, *, observation=None):
     """Fix position only with a confirmed dealer; a pending change waits for the next normal frame.
     Early dealer movement updates the current hand without rewriting an already fixed position."""
@@ -151,7 +170,7 @@ def hand_position(session, s, board, *, observation=None):
         return (
             session.hand.position
             if session.hand.position is not None
-            else table.position(s)
+            else table.position(s, dealt=dealt_seats(session))
         )
     dealer = table.dealer_seat(s, table.table_layout(s))
     token = s if observation is None else observation
@@ -168,7 +187,7 @@ def hand_position(session, s, board, *, observation=None):
     settling = time.monotonic() - session.hand.seen_at < DEALER_SETTLE_SECONDS
     if settling and dealer == session.hand.prev_dealer:
         return None
-    session.hand.position = table.position(s)
+    session.hand.position = table.position(s, dealt=dealt_seats(session))
     return session.hand.position
 
 
