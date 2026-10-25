@@ -41,6 +41,8 @@ PAIR_TOP_MAX_POT_SHARE = 1.05
 # Air c-bets only on dry boards topped by this rank or higher: they favour the preflop raiser, while low
 # boards hit loose callers (agreed with the user).
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
+# A turn draw this strong (flush plus straight draw) keeps betting after our flop c-bet.
+COMBO_DRAW_OUTS = 12
 
 
 def open_range(pos, size):
@@ -443,8 +445,19 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 and (high or has_something or overcards)
             ):
                 return "raise", why + " c-bet", int(pot / 3)
+            # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
+            if tex == "dry" and kind == "pair_mid":
+                return "raise", why + " c-bet", int(pot / 3)
             if has_something:
                 return bet(why + " c-bet", int(pot * 2 / 3))
+        prev = ctx.get("prev_street_action")
+        if aggressor and street == "turn" and opponents == 1:
+            # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
+            # delayed c-bet with middle pair or a draw. Bluffs without equity stay checks.
+            if prev in ("raise", "allin") and n_outs >= COMBO_DRAW_OUTS:
+                return bet(why + " semi-bluff", one_pair_size(int(pot * 2 / 3)))
+            if prev == "check" and (kind in ("pair_mid", "draw") or n_outs >= 8):
+                return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
         return "check", why, 0
 
     # The displayed pot already contains the bet we face: size limits compare against the pot before it,

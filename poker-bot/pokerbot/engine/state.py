@@ -41,6 +41,8 @@ class HandState:
     prev_hole: Optional[Tuple[str, ...]] = None
     raise_aggressor_before: Optional[bool] = None
     raise_panel_pending: bool = False
+    # Our last decided action per street (keyed by board length): a checked flop allows a delayed c-bet.
+    street_actions: dict = field(default_factory=dict)
     # Board of the last postflop street we tried to raise.
     raised_board: Optional[Tuple[str, ...]] = None
     # Dealer of the previous hand and when this one was first seen: the button chip can still be on its old

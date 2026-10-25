@@ -408,12 +408,13 @@ class TestTexture(unittest.TestCase):
                 st.decide(hole, board, 0, 14000, 2000, "BTN", 5, True, 1, {"eff": eff}),
                 ("raise", f"{kind} flop dry vs1 c-bet", 4666),
             )
-        # Low dry boards hit loose callers: air and weak pairs check, draws still bet 1/3.
-        for hole, board in (
-            (["Ks", "Jc"], ["4s", "3s", "3h"]),
-            (["As", "5d"], ["8c", "5h", "2s"]),
-        ):
-            self.assertEqual(st.postflop(hole, board, 0, 90, True, 1)[0], "check")
+        # Low dry boards hit loose callers: air checks, draws still bet 1/3, and since 2026-10-26 so
+        # does middle pair (A5 on 8-5-2).
+        self.assertEqual(
+            st.postflop(["Ks", "Jc"], ["4s", "3s", "3h"], 0, 90, True, 1)[0], "check"
+        )
+        action, _, size = st.postflop(["As", "5d"], ["8c", "5h", "2s"], 0, 90, True, 1)
+        self.assertEqual((action, size), ("raise", 30))
         action, _, size = st.postflop(["7s", "6d"], ["8c", "5h", "2s"], 0, 90, True, 1)
         self.assertEqual((action, size), ("raise", 30))
 
