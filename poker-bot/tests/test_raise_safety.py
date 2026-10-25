@@ -648,6 +648,71 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(tap.call_args.args[1:4], (712, 1190, "allin"))
         self.assertEqual(result, "raised via max=6130")
 
+    def cover(self, panel, target=67050):
+        with (
+            mock.patch.object(
+                actions, "tap", return_value=SimpleNamespace(returncode=0)
+            ),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(table_vision, "read_panel", return_value=panel),
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
+            mock.patch.object(
+                android, "swipe", return_value=SimpleNamespace(returncode=0)
+            ) as swipe,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            result = actions.do_raise(
+                self.session, target, allin=True, expected_cards=(("As", "Ad"), ())
+            )
+        return result, tap, swipe
+
+    def deep_panel(self, **extra):
+        # Live 02:04: we had 891K against 60.1K and 67.1K; the push target was 67050.
+        presets = dict(
+            min=exact(10000),
+            slider=exact(10000, x=949, y=1187),
+            half=(40000, 712, 1551),
+            pot=(80000, 715, 1371),
+            allin=table_vision.PanelPreset(891000, 712, 1190, 891999),
+        )
+        presets.update(extra)
+        return labelled(**presets)
+
+    def test_a_push_while_deeper_covers_the_villain_with_the_slider(self):
+        # Agreed 2026-10-26: the bet covers the effective stack (+3% for its rounded label).
+        result, tap, swipe = self.cover(self.deep_panel())
+        self.assertEqual(result, "raised via slider=69062")
+        swipe.assert_called_once()
+        tap.assert_not_called()
+
+    def test_a_push_while_deeper_falls_back_to_the_smallest_covering_preset(self):
+        panel = self.deep_panel()
+        panel.pop("slider")
+        result, tap, swipe = self.cover(panel)
+        swipe.assert_not_called()
+        self.assertEqual(result, "raised via pot=80000")
+        self.assertEqual(tap.call_args.args[1:4], (715, 1371, "raise"))
+
+    def test_a_push_while_deeper_without_a_covering_size_cancels(self):
+        panel = self.deep_panel(pot=(60000, 715, 1371))
+        panel.pop("slider")
+        result, tap, _ = self.cover(panel)
+        self.assertEqual(result, "panel no safe preset; cancelled")
+        self.assertEqual(tap.call_args.args[3], "cancel_raise")
+
+    def test_a_push_while_shorter_still_presses_all_in(self):
+        panel = self.deep_panel(allin=table_vision.PanelPreset(67100, 712, 1190, 67199))
+        result, tap, swipe = self.cover(panel)
+        swipe.assert_not_called()
+        self.assertEqual(result, "raised via allin=67100")
+
     def test_thumb_amount_is_read_only_on_a_labelled_panel(self):
         stray = {"t": "J", "x": 930, "y": 1160, "w": 40, "h": 50}
         self.assertEqual(table_vision.panel_from_items([stray]), {})

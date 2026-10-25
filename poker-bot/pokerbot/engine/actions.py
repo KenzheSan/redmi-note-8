@@ -25,6 +25,9 @@ SLIDER_MAX_ERROR = 0.05
 SLIDER_DRIFT = 0.015
 # A regular size never slides within this share of the top preset (the whole stack or Max).
 SLIDER_TOP_SHARE = 0.9
+# A push while we are deeper bets the effective stack plus this margin: the depth is the lowest
+# value of a rounded label and the slider lands up to ~1.3% short (agreed 2026-10-26).
+COVER_MARGIN = 0.03
 
 
 class InputUncertain(RuntimeError):
@@ -214,6 +217,9 @@ def do_raise(
         abs(math.log(v[0] / raise_to)) <= math.log(1 + SLIDER_PRESET_TOLERANCE)
         for v in sizes.values()
     )
+    if allin and not sizes and shove is not None and shove[0] > limit:
+        # We are deeper: the All-in button would risk our whole stack for a shorter villain.
+        return cover_raise(session, opened, raise_to, presets, shove)
     plan = None if allin or near else slider_plan(raise_to, presets, shove)
     if plan is not None:
         return slide_raise(session, raise_to, *plan)
@@ -292,6 +298,46 @@ def slider_labels(presets, shove) -> dict:
         "thumb": span(presets.get("slider")),
         "top": span(shove),
     }
+
+
+def cover_raise(session, opened, raise_to: int, presets, shove) -> str:
+    """Push against shorter stacks: cover the effective stack, never our own All-in.
+
+    Anything above the deepest villain's stack is returned uncalled, so the chips at risk match an
+    All-in. The slider is preferred; otherwise the smallest preset at least as large as the target."""
+    cover = math.ceil(raise_to * (1 + COVER_MARGIN))
+    plan = slider_plan(cover, presets, shove)
+    if plan is not None:
+        return slide_raise(session, cover, *plan)
+    floor = raise_to * (1 + ALLIN_DISPLAY_ERROR)
+    covering = {
+        k: v
+        for k, v in presets.items()
+        if k in ("pot", "half", "plus2", "min")
+        and strategy.valid_amount(v[0], positive=True)
+        and v[0] >= floor
+        and getattr(v, "max_amount", v[0]) < shove[0]
+    }
+    if not covering:
+        return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
+    key, selected = min(covering.items(), key=lambda kv: kv[1][0])
+    amount, x, y = selected[:3]
+    upper = getattr(selected, "max_amount", amount)
+    result = tap_at(
+        session,
+        x,
+        y,
+        "raise",
+        requested_to=raise_to,
+        actual_to=amount,
+        actual_to_exact=upper == amount,
+        max_actual_to=upper,
+        preset=key,
+    )
+    if getattr(result, "returncode", None) != 0:
+        return "raise input unconfirmed; waiting"
+    session.hand.raise_panel_pending = False
+    return f"raised via {key}={amount}"
 
 
 def slide_raise(session, raise_to: int, finger_y: int, upper: int) -> str:
