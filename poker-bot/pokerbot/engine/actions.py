@@ -217,6 +217,11 @@ def do_raise(
         abs(math.log(v[0] / raise_to)) <= math.log(1 + SLIDER_PRESET_TOLERANCE)
         for v in sizes.values()
     )
+    top_max = presets.get("max")
+    if not allin and not top_unread and top_max is not None and raise_to >= top_max[0]:
+        # A bet of at least the shorter villain's whole stack: "Max" puts exactly that in
+        # (agreed 2026-10-26). Our own All-in button stays out of regular raises.
+        return press_preset(session, "max", top_max, raise_to)
     if allin and not sizes and shove is not None and shove[0] > limit:
         # We are deeper: the All-in button would risk our whole stack for a shorter villain.
         return cover_raise(session, opened, raise_to, presets, shove)
@@ -225,7 +230,14 @@ def do_raise(
         return slide_raise(session, raise_to, *plan)
     if not allin and not near:
         # A size between presets that still takes a preset: journal what the slider scale read as.
-        events.emit_history(session, "slider_skipped", **slider_labels(presets, shove))
+        labels = slider_labels(presets, shove)
+        if labels["top"] is None and session.history is not None:
+            # No All-in/Max label: keep the panel frame to learn how the top preset reads.
+            try:
+                labels["shot"] = storage.keep_debug("panel-no-top")
+            except OSError:
+                pass  # a missing diagnostic frame never affects the raise
+        events.emit_history(session, "slider_skipped", **labels)
     if not sizes:
         return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
     # Nearest by ratio, so 3/4 pot is nearer Pot (x1.33) than Pot 50% (x0.67); a tie goes to the
@@ -253,33 +265,39 @@ def do_raise(
     return f"raised via {key}={amount}"
 
 
-def _exact(preset) -> bool:
-    return (
-        preset is not None
-        and strategy.valid_amount(preset[0], positive=True)
-        and getattr(preset, "max_amount", preset[0]) == preset[0]
-    )
+def _span(preset) -> Optional[Tuple[int, int]]:
+    """A read amount label as (value, upper bound), or None when unread."""
+    if preset is None or not strategy.valid_amount(preset[0], positive=True):
+        return None
+    upper = getattr(preset, "max_amount", preset[0])
+    return (preset[0], upper) if strategy.valid_amount(upper, positive=True) else None
 
 
 def slider_plan(raise_to: int, presets, shove) -> Optional[Tuple[int, int]]:
     """(finger y, proven upper amount) for a slider bet, or None to keep the presets.
 
-    Releasing the thumb sends the bet, so everything is proven before the swipe: an exact Min,
-    the thumb's own label showing that Min, a read top preset, a real upward drag, and an upper
-    bound (rounded top label, pixel rounding and measured drift) within SLIDER_MAX_ERROR."""
-    low, mark = presets.get("min"), presets.get("slider")
-    if not (_exact(low) and _exact(mark) and mark[0] == low[0]) or shove is None:
+    Releasing the thumb sends the bet, so everything is proven before the swipe: a read Min and
+    the thumb's own label showing that same Min, a read top preset, a real upward drag, and an
+    upper bound (rounded Min and top labels, pixel rounding and measured drift) within
+    SLIDER_MAX_ERROR. K tables print Min rounded ('10.0K' = 10000..10099, live 2026-10-26)."""
+    low, mark, top = (
+        _span(presets.get("min")),
+        _span(presets.get("slider")),
+        _span(shove),
+    )
+    if low is None or top is None or mark != low:
         return None
-    lo, top_low = low[0], shove[0]
-    top_high = getattr(shove, "max_amount", top_low)
-    if not strategy.valid_amount(top_high, positive=True) or top_low <= lo:
+    (lo, lo_high), (top_low, top_high) = low, top
+    if top_low <= lo_high:
         return None
-    if not lo < raise_to <= SLIDER_TOP_SHARE * top_low:
+    if not lo_high < raise_to <= SLIDER_TOP_SHARE * top_low:
         return None
+    # The amount grows with both ends of the scale: aim with the lowest values, bound with the
+    # highest ones.
     finger_y = table.slider_finger_y(raise_to, lo, top_low)
     if finger_y > layout.PANEL_CONFIRM[1] - layout.SLIDER_MIN_TRAVEL:
         return None
-    upper = table.slider_amount(finger_y - 0.5, lo, top_high) * (1 + SLIDER_DRIFT)
+    upper = table.slider_amount(finger_y - 0.5, lo_high, top_high) * (1 + SLIDER_DRIFT)
     if upper > raise_to * (1 + SLIDER_MAX_ERROR):
         return None
     return finger_y, math.ceil(upper)
@@ -321,6 +339,27 @@ def cover_raise(session, opened, raise_to: int, presets, shove) -> str:
     if not covering:
         return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
     key, selected = min(covering.items(), key=lambda kv: kv[1][0])
+    amount, x, y = selected[:3]
+    upper = getattr(selected, "max_amount", amount)
+    result = tap_at(
+        session,
+        x,
+        y,
+        "raise",
+        requested_to=raise_to,
+        actual_to=amount,
+        actual_to_exact=upper == amount,
+        max_actual_to=upper,
+        preset=key,
+    )
+    if getattr(result, "returncode", None) != 0:
+        return "raise input unconfirmed; waiting"
+    session.hand.raise_panel_pending = False
+    return f"raised via {key}={amount}"
+
+
+def press_preset(session, key: str, selected, raise_to: int) -> str:
+    """Tap one labelled preset as the raise."""
     amount, x, y = selected[:3]
     upper = getattr(selected, "max_amount", amount)
     result = tap_at(

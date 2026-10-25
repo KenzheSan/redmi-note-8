@@ -512,6 +512,32 @@ class TestSlider(unittest.TestCase):
                 self.assertIsNone(actions.slider_plan(target, panel, top))
         self.assertIsNone(actions.slider_plan(3000, self.panel(), None))
 
+    def test_rounded_k_table_min_counts_its_error_instead_of_blocking(self):
+        # Live 02:16:56: Min and thumb read "10.0K" (10000..10099), top "204K"; the 20K isolation
+        # went out as Pot 22.5K because the Min was not exact.
+        rounded = table_vision.PanelPreset(10000, 712, 1910, 10099)
+        panel = self.panel(
+            min=rounded, slider=table_vision.PanelPreset(10000, 949, 1187, 10099)
+        )
+        top = table_vision.PanelPreset(204000, 712, 1190, 204999)
+        y, upper = actions.slider_plan(20000, panel, top)
+        self.assertEqual(y, table_vision.slider_finger_y(20000, 10000, 204000))
+        self.assertGreaterEqual(upper, 20000)
+        self.assertLessEqual(upper, 20000 * (1 + actions.SLIDER_MAX_ERROR))
+
+    def test_a_coarse_min_or_a_different_thumb_label_blocks_the_slider(self):
+        top = table_vision.PanelPreset(204000, 712, 1190, 204999)
+        coarse = table_vision.PanelPreset(10000, 712, 1910, 14999)
+        panel = self.panel(
+            min=coarse, slider=table_vision.PanelPreset(10000, 949, 1187, 14999)
+        )
+        self.assertIsNone(actions.slider_plan(20000, panel, top))
+        moved = self.panel(
+            min=table_vision.PanelPreset(10000, 712, 1910, 10099),
+            slider=table_vision.PanelPreset(12000, 949, 1187, 12099),
+        )
+        self.assertIsNone(actions.slider_plan(20000, moved, top))
+
     def test_rounded_top_label_may_not_overshoot_past_the_tolerance(self):
         # Min 40 exact, top "1.2K" (up to 1299): a 600 target could post ~638.
         rounded_top = table_vision.PanelPreset(1200, 712, 1190, 1299)
@@ -712,6 +738,21 @@ class TestSlider(unittest.TestCase):
         result, tap, swipe = self.cover(panel)
         swipe.assert_not_called()
         self.assertEqual(result, "raised via allin=67100")
+
+    def test_a_bet_at_least_max_presses_max(self):
+        # Live 02:17:28: 82125 into a villain with 12.5K behind went out as +2BB (10K).
+        panel = self.panel(
+            plus2=(10000, 709, 1729),
+            max=table_vision.PanelPreset(12500, 712, 1190, 12599),
+        )
+        panel.pop("allin")
+        result, tap, swipe = self.raise_with(panel, 82125)
+        swipe.assert_not_called()
+        self.assertEqual(tap.call_args.args[1:4], (712, 1190, "raise"))
+        self.assertEqual(result, "raised via max=12500")
+        # Below Max the regular sizes decide as before (here the slider).
+        result, _, _ = self.raise_with(panel, 9000)
+        self.assertEqual(result, "raised via slider=9000")
 
     def test_thumb_amount_is_read_only_on_a_labelled_panel(self):
         stray = {"t": "J", "x": 930, "y": 1160, "w": 40, "h": 50}
