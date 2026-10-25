@@ -91,6 +91,8 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
             ("allin", tag + " reshove", eff) if code in call_range else ("fold", tag, 0)
         )
 
+    if size == 5 and pos in ("MP", "CO", "BTN", "SB", "BB"):
+        return _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx)
     if facing == 0:  # big blind, nobody raised
         return ("raise", tag, iso_to) if code in OPEN_RAISE else ("check", tag, 0)
     # Unraised pot: open / isolate with the blue chart, else fold. In the big blind any call
@@ -112,6 +114,63 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     if pos == "BB" and code in ranges.BB_DEFEND:
         return "call", tag, 0
     return ("call", tag, 0) if code in OPEN_RAISE else ("fold", tag, 0)
+
+
+def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx):
+    """The agreed 5-max chart (2026-10-26); short stacks are handled before this."""
+    if facing == 0:  # big blind, checked to: raise limpers with the MP range
+        return (
+            ("raise", tag, iso_to)
+            if code in ranges.ISO_5MAX["BB"]
+            else ("check", tag, 0)
+        )
+    if facing <= bb and pos != "BB":  # unraised: raise or fold
+        chart = ranges.OPEN_5MAX[pos] if limpers == 0 else ranges.ISO_5MAX[pos]
+        return ("raise", tag, iso_to) if code in chart else ("fold", tag, 0)
+    aggressor = ctx.get("aggressor")
+    posted = 0 if aggressor else {"BB": bb, "SB": bb // 2}.get(pos, 0)
+    raise_size = facing + posted
+    in_position = pos in ("CO", "BTN")
+    three_bet = (3 if in_position else 4) * raise_size
+    if code in VS_BIG_RAISE:
+        if facing > PREMIUM_CALL_ABOVE_BB * bb:
+            return "call", tag + " vs big raise", 0
+        if aggressor:
+            return "raise", tag + " 4bet", 3 * (facing + bb)
+        return "raise", tag + " 3bet", three_bet
+    if ctx.get("villain") == "nit":
+        return "fold", tag + " vs nit", 0
+    if facing > 4 * bb:
+        if (
+            aggressor
+            and in_position
+            and code in ranges.VS_3BET_CALL
+            and facing <= ranges.VS_3BET_CALL_MAX_BB * bb
+        ):
+            return "call", tag + " vs 3bet", 0
+        return "fold", tag, 0
+    if not aggressor and pos in ("BTN", "SB", "BB") and code in ranges.THREE_BET_LATE:
+        return "raise", tag + " 3bet", three_bet
+    if pos == "BB":
+        calls = (
+            ranges.BB_DEFEND
+            if raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb
+            else ranges.BB_VS_RAISE
+        )
+    else:
+        calls = ranges.CALL_IP_5MAX if in_position else ranges.CALL_OOP_5MAX
+    if code not in calls:
+        return "fold", tag, 0
+    if code in ranges.SET_MINE:
+        eff = ctx.get("eff")
+        deep = (
+            eff >= ranges.SET_MINE_DEPTH * facing
+            if eff
+            else raise_size <= ranges.SET_MINE_BLIND_MAX_RAISE_BB * bb
+        )
+        if not deep:
+            return "fold", tag + " no set odds", 0
+    return "call", tag, 0
 
 
 # ---------- postflop ----------
@@ -510,6 +569,9 @@ def decide(
             action = "call" if ev > 2 * error else "fold"
             return action, f"equity EV={ev:.1f} margin={2 * error:.1f}", 0
     if len(board) == 0:
+        ctx["aggressor"] = (
+            aggressor  # we already raised this hand: a raise now is a 3-bet
+        )
         return preflop(hole, call, bb, pos, size, pot or 0, ctx)
     return postflop(
         hole, board, call, pot or 0, aggressor, opponents, dict(ctx or {}, bb=bb)
@@ -520,6 +582,9 @@ def playable_preflop(hole, pos, size, eff=None, bb=None):
     """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
     code = hand_codes.hand_code(*hole)
     keep = VS_BIG_RAISE | OPEN_RAISE
+    if size == 5:
+        keep |= ranges.OPEN_5MAX.get(pos, frozenset()) | ranges.ISO_5MAX.get(pos, set())
+        keep |= ranges.CALL_IP_5MAX | ranges.BB_VS_RAISE
     # Short-stack push/re-shove hands stay playable unless we know the stack is deep.
     if not (eff and bb and eff > ranges.SHORT_BB * bb):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL

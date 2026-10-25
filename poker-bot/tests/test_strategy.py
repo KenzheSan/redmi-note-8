@@ -51,7 +51,8 @@ class TestPreflop(unittest.TestCase):
                 self.assertEqual(
                     st.decide(hole, [], 2000, pot, 2000, pos, 5)[0], expected
                 )
-        for size in (5, 9):
+        # 9-seat tables keep the blue chart; 5-seat ones use OPEN_5MAX (tests/test_preflop_5max.py).
+        for size in (9,):
             for pos in ("UTG", "MP", "CO", "BTN", "SB"):
                 for hole, expected in (
                     (["Ah", "8h"], "raise"),
@@ -90,7 +91,8 @@ class TestPreflop(unittest.TestCase):
     def test_big_blind_vs_min_raise_is_a_raise(self):
         # Review fix: a min-raise costs the BB exactly 1bb; must not be treated as a limp.
         self.assertEqual(self.act(["Ks", "9s"], 10, "BB", 35), "call")
-        self.assertEqual(self.act(["Ks", "9s"], 20, "BB", 45), "call")
+        # A 3bb raise is past the wide 2.5bb defence on 5 seats (agreed 2026-10-26).
+        self.assertEqual(self.act(["Ks", "9s"], 20, "BB", 45), "fold")
         self.assertEqual(self.act(["7s", "2d"], 10, "BB", 35), "fold")
         self.assertEqual(self.act(["Qs", "Qd"], 10, "BB", 35), "raise")
 
@@ -701,11 +703,12 @@ class TestLiveHands20261022(unittest.TestCase):
 
     """Spots from the 25/50 session on 2026-10-22 (bot.log 14:09-14:24)."""
 
-    def test_late_position_isolates_only_with_the_blue_chart(self):
-        # 14:15:50 KTo CO and 16:07:54 A9o BTN over one limper: no wider isolation (agreed 2026-10-22).
+    def test_late_position_isolates_one_step_tighter(self):
+        # 14:15:50 KTo CO stays a fold over one limper (CO isolates with the MP range); 16:07:54 A9o
+        # BTN now isolates with the CO range (agreed 2026-10-26).
         self.assertEqual(st.decide(["Ks", "Tc"], [], 50, 125, 50, "CO", 5)[0], "fold")
         self.assertEqual(
-            st.decide(["Ah", "9d"], [], 2000, 4995, 2000, "BTN", 5)[0], "fold"
+            st.decide(["Ah", "9d"], [], 2000, 4995, 2000, "BTN", 5)[0], "raise"
         )
         self.assertEqual(
             st.decide(["Ah", "Td"], [], 2000, 4995, 2000, "BTN", 5),
@@ -718,8 +721,8 @@ class TestLiveHands20261022(unittest.TestCase):
         self.assertEqual(st.decide(["As", "3d"], [], 50, 125, 50, "CO", 5)[0], "fold")
         self.assertEqual(st.decide(["Ks", "Tc"], [], 50, 125, 50, "MP", 5)[0], "fold")
         self.assertEqual(
-            st.decide(["Ks", "Tc"], [], 50, None, 50, "CO", 5)[0], "fold"
-        )  # unknown pot: no proven limper
+            st.decide(["Ks", "Tc"], [], 50, None, 50, "CO", 5)[0], "raise"
+        )  # unknown pot: no proven limper, so the CO first-in range (KTo+) applies
 
     def test_flush_draw_with_two_overcards_calls_a_fifth_of_the_pot(self):
         # 14:19:25 KQs on 4s Tc 2s: call 406 into "Pot: 1.62K" (1615); 9 + 4 outs = 26% > 20%.
