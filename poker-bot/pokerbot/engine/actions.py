@@ -17,6 +17,14 @@ PRESET_OVERSHOOT = 1.5
 # The All-in preset is the whole remaining depth; on K tables both it and our depth estimate are
 # three-significant-digit labels, so they may differ by under 1% (agreed with the user).
 ALLIN_DISPLAY_ERROR = 0.01
+# A preset this close to the target is pressed; otherwise the slider selects the exact size.
+SLIDER_PRESET_TOLERANCE = 0.05
+# The slider may only overshoot the target by the same share, including every known error.
+SLIDER_MAX_ERROR = 0.05
+# Live slider bets missed the model by up to 1.3% (2026-10-26).
+SLIDER_DRIFT = 0.015
+# A regular size never slides within this share of the top preset (the whole stack or Max).
+SLIDER_TOP_SHARE = 0.9
 
 
 class InputUncertain(RuntimeError):
@@ -26,8 +34,25 @@ class InputUncertain(RuntimeError):
 def tap_at(
     session, x: int, y: int, action: str, **details: object
 ) -> subprocess.CompletedProcess:
+    return _send(session, lambda: android.tap(x, y), [x, y], action, details)
+
+
+def swipe_at(
+    session, start, end, ms: int, action: str, **details: object
+) -> subprocess.CompletedProcess:
+    """A swipe is one input like a tap: the slider sends the bet when the thumb is released."""
+    return _send(
+        session,
+        lambda: android.swipe(*start, *end, ms),
+        [*start, *end],
+        action,
+        details,
+    )
+
+
+def _send(session, send, coordinates, action, details) -> subprocess.CompletedProcess:
     try:
-        result = android.tap(x, y)
+        result = send()
     except subprocess.TimeoutExpired as exc:
         try:
             events.emit_history(
@@ -36,7 +61,7 @@ def tap_at(
                 reason="input_unconfirmed",
                 action=action,
                 certainty="unknown",
-                coordinates=[x, y],
+                coordinates=coordinates,
                 **details,
             )
         finally:
@@ -48,7 +73,11 @@ def tap_at(
         try:
             if getattr(result, "returncode", None) == 0:
                 events.emit_history(
-                    session, "input_sent", action=action, coordinates=[x, y], **details
+                    session,
+                    "input_sent",
+                    action=action,
+                    coordinates=coordinates,
+                    **details,
                 )
             else:
                 events.emit_history(
@@ -155,17 +184,39 @@ def do_raise(
     limit = int(
         raise_to * (1 + ALLIN_DISPLAY_ERROR) if allin else raise_to * PRESET_OVERSHOOT
     )
-    shove = presets.get("allin")
+    # A shorter opponent's "Max" caps the panel like All-in: neither is a regular size. An unread
+    # top amount leaves that cap unknown, so no regular size is proven below it.
+    tops = [presets[k] for k in ("allin", "max") if k in presets]
+    top_unread = any(not strategy.valid_amount(v[0], positive=True) for v in tops)
+    shove = None if top_unread or not tops else tops[0]
     sizes = {
         k: v
         for k, v in presets.items()
-        if (k == "allin" if allin else k not in ("cancel", "allin"))
+        # A push may press "Max": it puts the shorter opponent all-in (agreed 2026-10-26).
+        if (
+            k in ("allin", "max")
+            if allin
+            else k not in ("cancel", "allin", "max", "slider")
+        )
         and strategy.valid_amount(v[0], positive=True)
         and strategy.valid_amount(getattr(v, "max_amount", v[0]), positive=True)
         and getattr(v, "max_amount", v[0]) <= limit
         # Rounding up must never reach our whole stack: that preset is an All-in in disguise.
-        and (allin or shove is None or getattr(v, "max_amount", v[0]) < shove[0])
+        and (
+            allin
+            or (
+                not top_unread
+                and (shove is None or getattr(v, "max_amount", v[0]) < shove[0])
+            )
+        )
     }
+    near = any(
+        abs(math.log(v[0] / raise_to)) <= math.log(1 + SLIDER_PRESET_TOLERANCE)
+        for v in sizes.values()
+    )
+    plan = None if allin or near else slider_plan(raise_to, presets, shove)
+    if plan is not None:
+        return slide_raise(session, raise_to, *plan)
     if not sizes:
         return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
     # Nearest by ratio, so 3/4 pot is nearer Pot (x1.33) than Pot 50% (x0.67); a tie goes to the
@@ -191,6 +242,59 @@ def do_raise(
         return "raise input unconfirmed; waiting"
     session.hand.raise_panel_pending = False
     return f"raised via {key}={amount}"
+
+
+def _exact(preset) -> bool:
+    return (
+        preset is not None
+        and strategy.valid_amount(preset[0], positive=True)
+        and getattr(preset, "max_amount", preset[0]) == preset[0]
+    )
+
+
+def slider_plan(raise_to: int, presets, shove) -> Optional[Tuple[int, int]]:
+    """(finger y, proven upper amount) for a slider bet, or None to keep the presets.
+
+    Releasing the thumb sends the bet, so everything is proven before the swipe: an exact Min,
+    the thumb's own label showing that Min, a read top preset, a real upward drag, and an upper
+    bound (rounded top label, pixel rounding and measured drift) within SLIDER_MAX_ERROR."""
+    low, mark = presets.get("min"), presets.get("slider")
+    if not (_exact(low) and _exact(mark) and mark[0] == low[0]) or shove is None:
+        return None
+    lo, top_low = low[0], shove[0]
+    top_high = getattr(shove, "max_amount", top_low)
+    if not strategy.valid_amount(top_high, positive=True) or top_low <= lo:
+        return None
+    if not lo < raise_to <= SLIDER_TOP_SHARE * top_low:
+        return None
+    finger_y = table.slider_finger_y(raise_to, lo, top_low)
+    if finger_y > layout.PANEL_CONFIRM[1] - layout.SLIDER_MIN_TRAVEL:
+        return None
+    upper = table.slider_amount(finger_y - 0.5, lo, top_high) * (1 + SLIDER_DRIFT)
+    if upper > raise_to * (1 + SLIDER_MAX_ERROR):
+        return None
+    return finger_y, math.ceil(upper)
+
+
+def slide_raise(session, raise_to: int, finger_y: int, upper: int) -> str:
+    """Drag the thumb from Min to the computed size; releasing it sends the bet."""
+    x, y = layout.PANEL_CONFIRM
+    result = swipe_at(
+        session,
+        (x, y),
+        (x, finger_y),
+        layout.SLIDER_SWIPE_MS,
+        "raise",
+        requested_to=raise_to,
+        actual_to=raise_to,
+        actual_to_exact=False,
+        max_actual_to=upper,
+        preset="slider",
+    )
+    if getattr(result, "returncode", None) != 0:
+        return "raise input unconfirmed; waiting"
+    session.hand.raise_panel_pending = False
+    return f"raised via slider={raise_to}"
 
 
 def handle_open_panel(session, s: image.Screen, info=None) -> bool:

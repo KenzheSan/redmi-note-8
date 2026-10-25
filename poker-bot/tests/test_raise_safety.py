@@ -123,8 +123,9 @@ class TestRaiseSafety(unittest.TestCase):
             "allin": (200000, 712, 1190),
         }
         self.assertEqual(self.raise_tap(presets, 8962), (715, 1371))
-        # A 1/3-pot c-bet (4000) takes Pot 50% rather than a smaller preset.
-        presets["min"] = (2000, 700, 1700)
+        # Without a proven slider scale (a rounded Min), a 1/3-pot c-bet (4000) takes Pot 50%
+        # rather than a smaller preset.
+        presets["min"] = table_vision.PanelPreset(2000, 700, 1700, 2099)
         self.assertEqual(self.raise_tap(presets, 4000), (711, 1552))
 
     def test_rounding_up_never_reaches_the_all_in_amount(self):
@@ -459,6 +460,198 @@ class TestRaiseSafety(unittest.TestCase):
                 )
                 self.assertTrue(result.startswith("panel cards changed; cancelled"))
                 self.assertEqual(tap.call_args.args[3], "cancel_raise")
+
+
+def exact(amount, x=712, y=1910):
+    return table_vision.PanelPreset(amount, x, y, amount)
+
+
+class TestSlider(unittest.TestCase):
+    """Live 2026-10-26: releasing the slider thumb sends the bet at once, so the size is proven
+    before the swipe from the panel's own Min and top labels."""
+
+    def setUp(self):
+        self.session = SessionState(hand=HandState(hole=("As", "Ad"), history_id=101))
+
+    def test_finger_position_matches_live_bets(self):
+        # Swipes to these positions posted 9870 and 2980.
+        self.assertEqual(table_vision.slider_finger_y(10000, 400, 40100), 1624)
+        self.assertEqual(table_vision.slider_finger_y(3000, 200, 37500), 1775)
+        self.assertAlmostEqual(table_vision.slider_amount(1775, 200, 37500), 3000, -1)
+
+    def test_plan_logs_a_proven_upper_bound(self):
+        top = table_vision.PanelPreset(37500, 712, 1190, 37599)  # "37.5K"
+        y, upper = actions.slider_plan(3000, self.panel(allin=top), top)
+        self.assertEqual(y, 1775)
+        self.assertGreaterEqual(upper, 3000)
+        self.assertLessEqual(upper, 3000 * (1 + actions.SLIDER_MAX_ERROR))
+
+    def test_unproven_scale_or_unsafe_move_has_no_slider(self):
+        top = exact(37500, y=1190)
+        cases = {
+            "rounded Min": (
+                3000,
+                {"min": table_vision.PanelPreset(200, 712, 1910, 299)},
+            ),
+            "no Min": (3000, {"min": None}),
+            "thumb not proven at Min": (3000, {"slider": exact(450, x=949, y=1187)}),
+            "unread thumb amount": (3000, {"slider": None}),
+            "not above Min": (200, {}),
+            "near the whole stack": (34000, {}),
+            # A move under SLIDER_MIN_TRAVEL px could act as a tap on the confirm arrow.
+            "too short a move": (230, {}),
+        }
+        for name, (target, changes) in cases.items():
+            with self.subTest(name):
+                panel = self.panel()
+                for key, value in changes.items():
+                    if value is None:
+                        panel.pop(key)
+                    else:
+                        panel[key] = value
+                self.assertIsNone(actions.slider_plan(target, panel, top))
+        self.assertIsNone(actions.slider_plan(3000, self.panel(), None))
+
+    def test_rounded_top_label_may_not_overshoot_past_the_tolerance(self):
+        # Min 40 exact, top "1.2K" (up to 1299): a 600 target could post ~638.
+        rounded_top = table_vision.PanelPreset(1200, 712, 1190, 1299)
+        panel = self.panel(min=exact(40), slider=exact(40, x=949, y=1187))
+        self.assertIsNone(actions.slider_plan(600, panel, rounded_top))
+        self.assertIsNotNone(actions.slider_plan(600, panel, exact(1200, y=1190)))
+
+    def test_unread_top_amount_cancels_instead_of_crashing(self):
+        for key in ("allin", "max"):
+            with self.subTest(key=key):
+                panel = self.panel()
+                panel.pop("allin")
+                panel[key] = table_vision.PanelPreset(None, 712, 1190, None)
+                result, tap, swipe = self.raise_with(panel, 500)
+                swipe.assert_not_called()
+                self.assertEqual(result, "panel no safe preset; cancelled")
+                self.assertEqual(tap.call_args.args[3], "cancel_raise")
+
+    def raise_with(self, presets, target, swipe_result=None):
+        with (
+            mock.patch.object(
+                actions, "tap", return_value=SimpleNamespace(returncode=0)
+            ),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(table_vision, "read_panel", return_value=presets),
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
+            mock.patch.object(
+                android,
+                "swipe",
+                return_value=SimpleNamespace(returncode=0),
+                side_effect=swipe_result,
+            ) as swipe,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            result = actions.do_raise(
+                self.session, target, expected_cards=(("As", "Ad"), ())
+            )
+        return result, tap, swipe
+
+    def panel(self, **extra):
+        presets = dict(
+            min=exact(200),
+            slider=exact(200, x=949, y=1187),  # the thumb's amount above the track
+            plus2=(600, 709, 1729),
+            half=(450, 712, 1551),
+            pot=(900, 715, 1371),
+            allin=exact(37500, y=1190),
+        )
+        presets.update(extra)
+        return labelled(**presets)
+
+    def test_size_between_presets_uses_the_slider(self):
+        result, tap, swipe = self.raise_with(self.panel(), 3000)
+        x, y = layout.PANEL_CONFIRM
+        swipe.assert_called_once_with(x, y, x, 1775, layout.SLIDER_SWIPE_MS)
+        tap.assert_not_called()
+        self.assertEqual(result, "raised via slider=3000")
+        self.assertFalse(self.session.hand.raise_panel_pending)
+
+    def test_a_preset_within_five_percent_wins_over_the_slider(self):
+        result, tap, swipe = self.raise_with(self.panel(), 930)
+        swipe.assert_not_called()
+        self.assertEqual(tap.call_args.args[1:4], (715, 1371, "raise"))
+        self.assertEqual(result, "raised via pot=900")
+
+    def test_near_shove_size_never_slides_toward_all_in(self):
+        # The preset rules stay unchanged there; the slider never moves near the whole stack.
+        result, tap, swipe = self.raise_with(self.panel(), 34000)
+        swipe.assert_not_called()
+        self.assertEqual(result, "raised via pot=900")
+
+    def test_swipe_timeout_is_an_uncertain_input(self):
+        import subprocess
+
+        with self.assertRaises(actions.InputUncertain):
+            self.raise_with(
+                self.panel(), 3000, swipe_result=subprocess.TimeoutExpired("swipe", 5)
+            )
+
+    def test_push_against_a_shorter_opponent_presses_max(self):
+        # Agreed 2026-10-26: the "Max" preset puts the shorter opponent all-in, like All-in.
+        panel = self.panel()
+        panel.pop("allin")
+        panel["max"] = table_vision.PanelPreset(6130, 712, 1190, 6139)  # "6.13K"
+        with (
+            mock.patch.object(
+                actions, "tap", return_value=SimpleNamespace(returncode=0)
+            ),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(
+                card_vision, "read_cards", return_value=(["As", "Ad"], [], [])
+            ),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(table_vision, "read_panel", return_value=panel),
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ) as tap,
+            mock.patch.object(android, "swipe") as swipe,
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            result = actions.do_raise(
+                self.session, 6125, allin=True, expected_cards=(("As", "Ad"), ())
+            )
+        swipe.assert_not_called()
+        self.assertEqual(tap.call_args.args[1:4], (712, 1190, "allin"))
+        self.assertEqual(result, "raised via max=6130")
+
+    def test_thumb_amount_is_read_only_on_a_labelled_panel(self):
+        stray = {"t": "J", "x": 930, "y": 1160, "w": 40, "h": 50}
+        self.assertEqual(table_vision.panel_from_items([stray]), {})
+        presets = table_vision.panel_from_items(REAL_PANEL + [stray])
+        self.assertNotIn("slider", presets)  # not an amount: the slider stays unproven
+
+    def test_max_label_caps_the_slider_and_is_never_a_regular_raise(self):
+        # A shorter opponent: the top preset reads "Max 40.0K" instead of "All-in".
+        items = [
+            {"t": "Max", "x": 658, "y": 1166, "w": 100, "h": 47},
+            {"t": "40.0K", "x": 638, "y": 1227, "w": 140, "h": 44},
+            {"t": "400", "x": 903, "y": 1163, "w": 95, "h": 48},  # thumb amount
+        ] + REAL_PANEL
+        presets = table_vision.panel_from_items(items)
+        self.assertEqual(presets["max"].amount, 40000)
+        self.assertEqual(presets["slider"].amount, 400)
+        self.assertTrue(table_vision.confirmed_panel(presets))
+        panel = self.panel()
+        del panel["allin"]
+        panel["max"] = exact(37500, y=1190)
+        result, _, swipe = self.raise_with(panel, 3000)
+        self.assertEqual(swipe.call_args.args[3], 1775)
+        result, tap, swipe = self.raise_with(panel, 36000)
+        swipe.assert_not_called()
+        self.assertEqual(result, "raised via pot=900")
 
 
 if __name__ == "__main__":

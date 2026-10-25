@@ -1,6 +1,7 @@
 """Amounts, table state, seats and calibrated betting controls."""
 
 import json
+import math
 import re
 from decimal import ROUND_CEILING, Decimal
 from typing import Dict, NamedTuple, Optional, Tuple
@@ -311,6 +312,8 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
 
     labels = {
         "allin": "allin",
+        # A shorter opponent caps the panel: its top preset reads "Max" instead of "All-in".
+        "max": "max",
         "pot100%": "pot",
         "pot50%": "half",
         "+2bb": "plus2",
@@ -357,6 +360,25 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
         elif key in found and amount is not None:
             upper = max(found[key].max_amount, upper)
         found[key] = PanelPreset(amount, cx, cy, upper)
+    if not confirmed_panel(found):
+        return found
+    # The thumb's current amount is printed above the slider; one clear reading or nothing. Only
+    # a labelled panel has it: text there on a plain table frame must not look like a panel.
+    sx, sy, sw, sh = layout.SLIDER_LABEL
+    marks = [
+        it
+        for it in items
+        if sx <= it["x"] + it["w"] / 2 <= sx + sw
+        and sy <= it["y"] + it["h"] / 2 <= sy + sh
+    ]
+    raw = _amount_value(marks[0]["t"]) if len(marks) == 1 else None
+    if raw is not None:
+        value, step = raw
+        upper = int((value + step - 1).to_integral_value(rounding=ROUND_CEILING))
+        it = marks[0]
+        found["slider"] = PanelPreset(
+            parse_amount(it["t"]), it["x"] + it["w"] // 2, it["y"] + it["h"] // 2, upper
+        )
     return found
 
 
@@ -364,7 +386,9 @@ def confirmed_panel(presets):
     """Require Cancel and multiple aligned presets above it, not an isolated white patch."""
     cancel = presets.get("cancel")
     choices = [
-        presets[k] for k in ("allin", "pot", "half", "plus2", "min") if k in presets
+        presets[k]
+        for k in ("allin", "max", "pot", "half", "plus2", "min")
+        if k in presets
     ]
     return bool(
         cancel is not None
@@ -376,6 +400,19 @@ def confirmed_panel(presets):
         )
         and len({choice[2] for choice in choices}) == len(choices)
     )
+
+
+def slider_finger_y(target, low, top):
+    """Finger y that selects `target` between the Min (`low`) and top amounts of one panel.
+    Measured scale: amount = Min * (Top / Min) ** ((zero - y) / span)."""
+    share = math.log(target / low) / math.log(top / low)
+    return round(layout.SLIDER_FINGER_ZERO_Y - layout.SLIDER_SPAN * share)
+
+
+def slider_amount(finger_y, low, top):
+    """The amount a release at `finger_y` selects on the same measured scale."""
+    share = (layout.SLIDER_FINGER_ZERO_Y - finger_y) / layout.SLIDER_SPAN
+    return low * (top / low) ** share
 
 
 def screen_kind(info):

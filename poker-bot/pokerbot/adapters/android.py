@@ -103,3 +103,10 @@ def tap(x, y):
     return subprocess.run(
         ["adb", "shell", "input", "tap", str(x), str(y)], timeout=IO_TIMEOUT
     )
+
+
+def swipe(x1, y1, x2, y2, ms):
+    return subprocess.run(
+        ["adb", "shell", "input", "swipe"] + [str(v) for v in (x1, y1, x2, y2, ms)],
+        timeout=IO_TIMEOUT,
+    )

@@ -74,6 +74,22 @@ PANEL_SHADOW_LEFT = 576
 
 PANEL_CONFIRM = (949, 2141)  # round arrow button under the slider
 
+# Bet slider, measured live on 2026-10-26. Its thumb is the PANEL_CONFIRM arrow, at Min when the
+# panel opens, and releasing it sends the bet at once. The amount grows exponentially from the Min
+# preset to the top (All-in/Max) preset; the thumb sits ~67 px above the finger.
+SLIDER_FINGER_ZERO_Y = 2207  # finger y that selects Min
+SLIDER_SPAN = 835  # finger travel from Min to the top preset
+SLIDER_SWIPE_MS = 500  # 3000 -> 2980 and 10000 -> 9870 at this speed
+SLIDER_MIN_TRAVEL = (
+    60  # a shorter drag from the thumb could act as a tap on the confirm arrow
+)
+SLIDER_LABEL = (
+    850,
+    1130,
+    200,
+    110,
+)  # x, y, w, h: the thumb's amount printed above the track
+
 PANEL_CANCEL = (712, 2121)  # "Отмена" preset, used when OCR can't find it
 
 PANEL_ALLIN = (
