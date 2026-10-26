@@ -68,7 +68,7 @@ def open_range(pos, size):
 def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     """Returns (action, why, raise_to). raise_to is the total bet size in chips for 'raise'.
 
-    ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | None,
+    ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | "maniac" | None,
     "pusher": the raiser shoves preflop often}.
     """
     ctx = ctx or {}
@@ -174,25 +174,39 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
             and facing <= ranges.VS_3BET_CALL_MAX_BB * bb
         ):
             return "call", tag + " vs 3bet", 0
+        # A call that would leave less than two such calls behind belongs to the All-in decision instead.
+        if (
+            aggressor
+            and ctx.get("villain") == "maniac"
+            and code in ranges.VS_3BET_CALL_MANIAC
+            and facing <= ranges.VS_3BET_CALL_MANIAC_MAX_BB * bb
+            and not (eff and facing > eff / 3)
+        ):
+            return "call", tag + " vs maniac 3bet", 0
         return "fold", tag, 0
     if not aggressor and pos in ("BTN", "SB", "BB") and code in ranges.THREE_BET_LATE:
         return "raise", tag + " 3bet", three_bet
     # A station calls 3-bets with worse, so more hands 3-bet for value against it (agreed 2026-10-26).
+    # A maniac opens so wide that the same hands are ahead of his range (agreed with the user 2026-10-26).
+    villain = ctx.get("villain")
     if (
         not aggressor
-        and ctx.get("villain") == "station"
+        and villain in ("station", "maniac")
         and code in ranges.THREE_BET_VS_STATION
     ):
-        return "raise", tag + " 3bet vs station", three_bet
+        return "raise", f"{tag} 3bet vs {villain}", three_bet
     if pos == "BB":
         # Callers already in make the price good enough for the wide chart: 10:27 Qh8h folded 10000
         # into 44950 (agreed with the user 2026-10-26). An unread pot (0) never widens it.
-        cheap = bool(pot) and facing / (pot + facing) <= ranges.BB_DEFEND_MAX_PRICE
+        price = facing / (pot + facing) if pot else 1.0
         calls = (
             ranges.BB_DEFEND
-            if raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb or cheap
+            if raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb
+            or price <= ranges.BB_DEFEND_MAX_PRICE
             else ranges.BB_VS_RAISE
         )
+        if price <= ranges.BB_DEFEND_CHEAP_PRICE:
+            calls = calls | ranges.BB_DEFEND_CHEAP
     else:
         calls = ranges.CALL_IP_5MAX if in_position else ranges.CALL_OOP_5MAX
     if code not in calls:
@@ -418,7 +432,7 @@ def scary(board):
 def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     """Returns (action, why, bet_to). bet_to is the bet/raise size in chips.
 
-    ctx (optional): {"eff": effective stack behind in chips, "villain": "station" | "nit" | None,
+    ctx (optional): {"eff": effective stack behind in chips, "villain": "station" | "nit" | "maniac" | None,
     "eff_low": a proven lower bound of that stack when badges hide it}.
     """
     ctx = ctx or {}
@@ -438,7 +452,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         + (f" outs{n_outs}" if n_outs else "")
         + (f" {villain}" if villain else "")
     )
-    value_frac = 0.75 if villain == "station" else 0.5
+    # A maniac pays like a station (vasya calls shoves, agreed with the user 2026-10-26).
+    loose = villain in ("station", "maniac")
+    value_frac = 0.75 if loose else 0.5
     # Play-money tables are mostly loose: unknown opponents pay 3/4 on the flop/turn like stations. The river
     # keeps value_frac, since only made hands call there (agreed with the user).
     early_value_frac = 0.5 if villain == "nit" else 0.75
@@ -461,7 +477,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # Scary boards keep 3/4: there mostly better hands call (agreed with the user).
             if scary(board):
                 frac = 0.75
-            elif street == "river" and villain == "station":
+            elif street == "river" and loose:
                 frac = 1.25
             else:
                 frac = 1.0
@@ -473,8 +489,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         if kind == "pair_top" and opponents == 3 and street != "river" and tex == "dry":
             return bet(why + " value", one_pair_size(int(pot / 2)))
         # Two loose callers on the river still pay top pair: 13:25 JdTc checked a T river three-way
-        # (agreed with the user 2026-10-26).
-        if kind == "pair_top" and opponents <= 2:
+        # (agreed with the user 2026-10-26). A regular calls the river only with better (2026-10-26).
+        if kind == "pair_top" and opponents <= 2 and villain != "reg":
             return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
         # A station pays a small river bet with ace-high and missed draws: thin value heads-up with
         # middle pair (scary boards already made it weak; agreed 2026-10-26).
@@ -495,11 +511,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # checked a 3-bet pot there and folded the turn (agreed with the user).
             hole_ranks = [hand_codes.RV[c[0]] for c in hole]
             overcards = hand_codes.RV["A"] in hole_ranks and min(hole_ranks) > board_top
-            if (
-                tex == "dry"
-                and villain != "station"
-                and (high or has_something or overcards)
-            ):
+            # A maniac raises a c-bet without a hand: no air c-bets into him (agreed 2026-10-26).
+            if tex == "dry" and not loose and (high or has_something or overcards):
                 return "raise", why + " c-bet", int(pot / 3)
             # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
             if tex == "dry" and kind == "pair_mid":
@@ -567,12 +580,13 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
     # A station that raises our bet almost always has two pair or better: one pair gives up (agreed with the user).
+    # So does a strong regular (agreed with the user 2026-10-26).
     if (
         kind in ("pair_top", "pair_scary")
-        and villain == "station"
+        and villain in ("station", "reg")
         and ctx.get("raised_this_street")
     ):
-        return "fold", why + " raised by station", 0
+        return "fold", f"{why} raised by {villain}", 0
     if kind == "pair_top" and opponents == 1 and affordable:
         win = range_equity(ctx.get("equity"), hole, board)
         if win is not None and win >= price + RANGE_CALL_MARGIN:
@@ -601,6 +615,24 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and affordable
     ):
         return "call", why + " small river bet", 0
+    # A maniac bets without a hand (jit, vasya; agreed with the user 2026-10-26): heads-up, middle pair
+    # catches a half-pot river bet, and ace-high floats a half-pot flop bet once.
+    # 19:11 AsJh folded 45000 into 89500 on 6c-3h-5s to vasya.
+    bluff_catch = (
+        villain == "maniac"
+        and opponents == 1
+        and call <= before * PAIR_MID_MAX_POT_SHARE
+        and affordable
+    )
+    if bluff_catch and kind == "pair_mid" and street == "river":
+        return "call", why + " bluff-catch", 0
+    if (
+        bluff_catch
+        and kind == "weak"
+        and street == "flop"
+        and "A" in (hole[0][0], hole[1][0])
+    ):
+        return "call", why + " ace-high float", 0
     # Rule of 2 one card at a time; calling all-in on the flop sees both turn and river.
     all_in_call = eff is not None and call >= eff
     cards_to_come = 2 if all_in_call and street == "flop" else 1
@@ -717,7 +749,7 @@ def playable_preflop(hole, pos, size, eff=None, bb=None):
     if not (eff and bb and eff > ranges.SHORT_BB * bb):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
     if pos == "BB":
-        keep |= ranges.BB_DEFEND
+        keep |= ranges.BB_DEFEND | ranges.BB_DEFEND_CHEAP
     return code in keep
 
 

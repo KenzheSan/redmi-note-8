@@ -7,7 +7,7 @@ from pokerbot.poker import ranges as preflop_ranges
 from pokerbot.poker.equity import rank
 
 VERSION = "soft-actions-v2"
-TAIL = {"unknown": 0.25, "station": 0.50, "nit": 0.05}
+TAIL = {"unknown": 0.25, "station": 0.50, "nit": 0.05, "maniac": 0.50}
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
 
 

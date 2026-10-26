@@ -86,15 +86,15 @@ class TestPreActionKeepsShortStackHands(unittest.TestCase):
         self.assertTrue(st.pre_check_fold(["7s", "2d"], [], "UTG", 5))
 
     def test_known_deep_stack_pre_folds_short_stack_hands(self):
-        # K9s MP facing a limp with 100bb: not an open, so pre-select Check/Fold instead of waiting.
+        # K8s MP facing a limp with 100bb: not an open, so pre-select Check/Fold instead of waiting.
         self.assertTrue(
-            st.pre_check_fold(["Kc", "9c"], [], "MP", 5, ctx={"eff": 50000, "bb": 500})
+            st.pre_check_fold(["Kc", "8c"], [], "MP", 5, ctx={"eff": 50000, "bb": 500})
         )
         self.assertFalse(
-            st.pre_check_fold(["Kc", "9c"], [], "MP", 5, ctx={"eff": 5000, "bb": 500})
+            st.pre_check_fold(["Kc", "8c"], [], "MP", 5, ctx={"eff": 5000, "bb": 500})
         )  # 10bb
         self.assertFalse(
-            st.pre_check_fold(["Kc", "9c"], [], "CO", 5, ctx={"eff": None, "bb": 500})
+            st.pre_check_fold(["Kc", "8c"], [], "CO", 5, ctx={"eff": None, "bb": 500})
         )  # unknown
 
 

@@ -40,10 +40,10 @@ class TestPreflop(unittest.TestCase):
         return st.preflop(hole, call, bb, pos, size, pot)[0]
 
     def test_tight_blue_chart_in_every_position(self):
-        # Real hands: 98o and K4s on the BTN (ecbf3f69eeaf:7, :14) were opened, now fold;
-        # A8s CO (ecbf3f69eeaf:3) folded, now opens.
+        # Real hands: K4s on the BTN (ecbf3f69eeaf:14) was opened, now folds; A8s CO (ecbf3f69eeaf:3)
+        # folded, now opens. 98o on the BTN (ecbf3f69eeaf:7) opens again since the 2026-10-26 widening.
         for hole, pot, pos, expected in (
-            (["9s", "8d"], 3000, "BTN", "fold"),
+            (["9s", "8d"], 3000, "BTN", "raise"),
             (["Ks", "4s"], 3000, "BTN", "fold"),
             (["As", "8s"], 5000, "CO", "raise"),
         ):

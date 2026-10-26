@@ -609,8 +609,15 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
 
 
 def villain_kind(session, board, info, in_hand):
-    """Type of the opponent we're up against: the only one left, or preflop the biggest bettor."""
-    name = villain_name(board, info, in_hand)
+    """Type of the opponent we're up against: the only one left, or preflop the biggest bettor.
+    The user's note read wins over statistics."""
+    seat = villain_seat(board, info, in_hand)
+    if seat is None:
+        return None
+    noted = players.note_kind(info.get(seat, {}).get("label"))
+    if noted:
+        return noted
+    name = info.get(seat, {}).get("name")
     return players.kind(session.players, name) if name else None
 
 
@@ -622,6 +629,12 @@ def villain_pusher(session, board, info, in_hand):
 
 def villain_name(board, info, in_hand):
     """Name of the only opponent left, or preflop of the single biggest bettor; None when ambiguous."""
+    seat = villain_seat(board, info, in_hand)
+    return info.get(seat, {}).get("name") if seat else None
+
+
+def villain_seat(board, info, in_hand):
+    """Seat of the only opponent left, or preflop of the single biggest bettor; None when ambiguous."""
     if len(in_hand) == 1:
         seat = in_hand[0]
     elif not board and in_hand:
@@ -634,4 +647,4 @@ def villain_name(board, info, in_hand):
         seat = next(n for n, b in bets.items() if b == top)
     else:
         return None
-    return info.get(seat, {}).get("name")
+    return seat

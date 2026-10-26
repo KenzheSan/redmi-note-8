@@ -16,7 +16,7 @@ def act(hole, call, pos, pot, **ctx):
 
 class TestOpens(unittest.TestCase):
     def test_range_sizes(self):
-        for pos, pct in (("MP", 15.2), ("CO", 23.1), ("BTN", 25.8), ("SB", 24.3)):
+        for pos, pct in (("MP", 16.4), ("CO", 24.6), ("BTN", 33.9), ("SB", 24.3)):
             with self.subTest(pos=pos):
                 self.assertAlmostEqual(
                     combos(ranges.OPEN_5MAX[pos]) / 1326 * 100, pct, delta=0.1
@@ -27,7 +27,11 @@ class TestOpens(unittest.TestCase):
             ("MP", ["6c", "6d"], "raise"),
             ("MP", ["Ah", "5h"], "raise"),
             ("MP", ["Kd", "Jc"], "raise"),
-            ("MP", ["Ad", "Tc"], "fold"),  # ATo left the first-in range
+            ("MP", ["Ad", "Tc"], "raise"),  # 17:57 ATo MP folded unopened
+            ("MP", ["Ad", "9c"], "fold"),
+            ("CO", ["Ah", "8s"], "raise"),  # 17:50 / 18:04 A8o CO folded
+            ("CO", ["Kh", "8h"], "raise"),  # 18:12 K8s CO folded
+            ("CO", ["Kd", "7d"], "fold"),
             ("CO", ["Ah", "2h"], "raise"),
             ("CO", ["Qd", "Tc"], "raise"),
             ("CO", ["8h", "7h"], "raise"),
@@ -35,7 +39,10 @@ class TestOpens(unittest.TestCase):
             ("BTN", ["Kh", "8h"], "raise"),
             ("BTN", ["Ad", "8c"], "raise"),
             ("BTN", ["Kd", "9c"], "raise"),
-            ("BTN", ["9s", "8d"], "fold"),  # BTN starts at 25%, not the 33% chart
+            ("BTN", ["9s", "8d"], "raise"),  # BTN widened to ~34% (2026-10-26)
+            ("BTN", ["Ad", "6s"], "raise"),  # 18:10 A6o BTN folded
+            ("BTN", ["Tc", "8s"], "raise"),  # 17:50 T8o BTN folded
+            ("BTN", ["9d", "7s"], "fold"),
             ("BTN", ["5h", "4h"], "fold"),
             ("SB", ["Ad", "8c"], "raise"),
             ("SB", ["Qh", "8h"], "fold"),

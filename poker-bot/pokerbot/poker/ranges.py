@@ -37,27 +37,29 @@ OPEN_9MAX = {
     "SB": OPEN_6MAX["SB"],
 }
 
-# Our 5-max chart, agreed with the user on 2026-10-26: positional opens (BTN starts at ~26% until the
-# postflop rules catch up), value-only 3-bets and position-dependent calls. Seat names come from
-# table.position on a 5-seat table: MP acts first, then CO, BTN, SB, BB.
-_CO_5MAX = expand(
+# Our 5-max chart, agreed with the user on 2026-10-26. Seat names come from table.position on a 5-seat
+# table: MP acts first, then CO, BTN, SB, BB. Over limpers we isolate one step tighter with the first chart;
+# the BB raises checked-to limpers with the MP range.
+_ISO_MP = expand("22+, A8s+, A5s, A4s, KTs+, QTs+, JTs, T9s, 98s, AJo+, KJo+")  # ~15.2%
+_ISO_CO = expand(
     "22+, A2s+, K9s+, Q9s+, J9s+, T9s, 98s, 87s, A9o+, KTo+, QTo+, JTo"
 )  # ~23.1%
+# Opens were widened the same day: the 17:36 session folded ATo MP, A8o CO and A6o BTN unopened at a loose
+# play-money table (agreed with the user); isolation keeps the first chart.
+_CO_5MAX = _ISO_CO | expand("K8s, Q8s, A8o")  # ~24.6%
 OPEN_5MAX = {
-    "MP": expand(
-        "22+, A8s+, A5s, A4s, KTs+, QTs+, JTs, T9s, 98s, AJo+, KJo+"
-    ),  # ~15.2%
+    "MP": _ISO_MP | expand("K9s, ATo"),  # ~16.4%
     "CO": _CO_5MAX,
-    "BTN": _CO_5MAX | expand("K8s, Q8s, J8s, A8o, K9o"),  # ~25.8%
-    "SB": _CO_5MAX | expand("K8s, A8o"),  # ~24.3%, raise or fold against the BB
+    "BTN": _CO_5MAX | expand("K5s+, J8s, A2o+, K9o, T8o, 98o"),  # ~33.9%
+    "SB": _ISO_CO
+    | expand("K8s, A8o"),  # ~24.3%, unchanged; raise or fold against the BB
 }
-# Over limpers we isolate one step tighter; the BB raises checked-to limpers with the MP range.
 ISO_5MAX = {
-    "MP": OPEN_5MAX["MP"],
-    "CO": OPEN_5MAX["MP"],
-    "SB": OPEN_5MAX["MP"],
-    "BTN": OPEN_5MAX["CO"],
-    "BB": OPEN_5MAX["MP"],
+    "MP": _ISO_MP,
+    "CO": _ISO_MP,
+    "SB": _ISO_MP,
+    "BTN": _ISO_CO,
+    "BB": _ISO_MP,
 }
 THREE_BET_LATE = expand("JJ, AQs")  # value 3-bets added on the BTN and in the blinds
 THREE_BET_VS_STATION = expand(
@@ -83,11 +85,20 @@ SET_MINE_BLIND_MAX_RAISE_BB = (
 )
 VS_3BET_CALL = expand("JJ-TT, AQs")  # after our open, in position (CO / BTN)
 VS_3BET_CALL_MAX_BB = 10
+# Against a maniac's 3-bet of our open, from any seat: 17:47 TdTc in the SB folded to a 12.6bb 3-bet from a
+# player raising 52% preflop (agreed with the user 2026-10-26). QQ+/AK keep VS_BIG_RAISE.
+VS_3BET_CALL_MANIAC = expand("JJ-99, AQs, AQo")
+VS_3BET_CALL_MANIAC_MAX_BB = 15
 
 # Big blind vs a single raise of <= 3bb: defend by calling.
 BB_DEFEND = expand(
     "22+, A2s+, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo+, KTo+, QTo+, JTo"
 )
+
+# Offsuit connectors the BB adds when the call is a small share of the final pot: 17:40 8h7d folded
+# 20050 into 109500 (15%; agreed with the user 2026-10-26).
+BB_DEFEND_CHEAP = expand("T9o, 98o, 87o")
+BB_DEFEND_CHEAP_PRICE = 0.20
 
 
 def iso_size(bb, limpers):

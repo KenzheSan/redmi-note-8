@@ -13,10 +13,25 @@ NIT_VPIP = 0.15  # plays fewer than 15% of hands
 # a station is also one entering more than 60% of at least 15 known chances (agreed 2026-10-26).
 STATION_KNOWN_MIN_HANDS = 15
 STATION_KNOWN_VPIP = 0.60
+# A maniac raises preflop too often to be a station: vasya ran VPIP 62% / PFR 52% and was labelled a station,
+# so the bot bet thin into him and folded TT to his 3-bet (session 2026-10-26 17:36, agreed with the user).
+# Proven raises are counted over known VPIP chances: a cold call of a raise stays an unknown PFR chance, so
+# the known PFR share is inflated (t1mkyz: 5 of 5 known, 5 raises in 19 known chances). vasya is 16/40.
+MANIAC_MIN_HANDS = 15
+MANIAC_PFR = 0.30
 PUSHER_RATE = (
     0.10  # preflop All-in in at least 10% of journal hands (agreed with the user)
 )
 POSTFLOP = ("flop", "turn", "river")
+# The user's own reads by the in-app note, ahead of statistics that need 15+ hands (2026-10-26): jit bluffs
+# without a hand, vasya raises half his hands and calls shoves, ufl, tochka and fiolet are strong regulars.
+NOTE_KINDS = {
+    "vasya": "maniac",
+    "jit": "maniac",
+    "ufl": "reg",
+    "tochka": "reg",
+    "fiolet": "reg",
+}
 
 
 # OCR mixes Latin look-alikes into Cyrillic names ("Ton oд" for "Топ од"); compare both scripts as one.
@@ -163,10 +178,28 @@ def rate_bounds(record, metric):
     return positive / total, (positive + unknown) / total
 
 
+def note_kind(label):
+    """The user's read of the player behind this note ('maniac', 'reg', ...), else None."""
+    key_ = label_key(label)
+    return next(
+        (
+            kind_
+            for note, kind_ in NOTE_KINDS.items()
+            if key_ and label_key(note) == key_
+        ),
+        None,
+    )
+
+
 def kind(db, name):
-    """'station', 'nit' or None (unknown / regular / too few hands)."""
+    """'maniac', 'station', 'nit' or None (unknown / regular / too few hands)."""
     p = db.get(resolve(db, name))
-    if not p or sample_count(p, "vpip") < MIN_HANDS:
+    if not p:
+        return None
+    chances = sample_count(p, "vpip")
+    if chances >= MANIAC_MIN_HANDS and p.get("pfr", 0) / chances > MANIAC_PFR:
+        return "maniac"
+    if sample_count(p, "vpip") < MIN_HANDS:
         return None
     lower, upper = rate_bounds(p, "vpip")
     known = sample_count(p, "vpip")

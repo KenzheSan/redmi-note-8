@@ -378,7 +378,11 @@ def _profile_lines(profiles, selected):
         names, key=lambda name: -players.sample_count(profiles[name], "vpip")
     )[:3]
     lines = ["Соперники (накопленные наблюдения, до 3 профилей этой сессии):"]
-    kinds = {"station": "часто входит в банк", "nit": "редко входит в банк"}
+    kinds = {
+        "station": "часто входит в банк",
+        "nit": "редко входит в банк",
+        "maniac": "часто повышает до флопа",
+    }
     for name in chosen:
         profile = profiles[name]
         metrics = []
