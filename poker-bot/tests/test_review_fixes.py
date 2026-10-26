@@ -231,6 +231,64 @@ class TestVillainAndPfr(unittest.TestCase):
         self.assertEqual(seen["BR"], {"vpip": True, "pfr": None})
         self.assertEqual(seen["TL"], {"vpip": True, "pfr": None})
 
+    def recorded_fold(self):
+        """Real hand 7e3d6b0991b4:21 (16:01, dealer TR): first seen after the blinds, TR left and came
+        back, TL was dealt in and folded before our first decision; every sample stayed unknown."""
+        dealt = {n: {"cards": True, "badge": None, "bet": 0} for n in self.ORDER}
+        folded = dict(dealt, TL={"cards": False, "badge": "fold", "bet": 0})
+        folded["TR"] = {"cards": False, "badge": None, "bet": 0}
+        events = [
+            {"type": "hand_start", "partial": True, "players": dealt},
+            {"type": "snapshot", "seats": dealt},
+            {"type": "gap", "reason": "seat_left", "seat": "TR"},
+            {"type": "gap", "reason": "seat_joined", "seat": "TR"},
+            {"type": "gap", "reason": "cards_disappeared", "seat": "TL"},
+            {"type": "action", "seat": "TL", "action": "fold", "certainty": "observed"},
+            {"type": "snapshot", "seats": folded},
+        ]
+        info = {
+            "TL": {"bet": 0},
+            "TR": {"bet": 0},
+            "BR": {"bet": 2000},
+            "ME": {"bet": 1000},
+            "BL": {"bet": 2000},
+        }
+        return events, info
+
+    ORDER = ["TL", "TR", "BR", "ME", "BL"]
+
+    def test_fold_before_our_decision_is_no_vpip(self):
+        events, info = self.recorded_fold()
+        seen = opponent_samples.collect(
+            info, self.ORDER, "TR", ["BR", "BL"], 2000, events
+        )
+        self.assertEqual(seen["TL"], {"vpip": False, "pfr": False})
+        # The seat change still leaves the blinds and the others unproven.
+        self.assertEqual(seen["BR"], {"vpip": None, "pfr": None})
+        self.assertEqual(seen["TR"], {"vpip": None, "pfr": None})
+
+    def test_fold_badge_alone_is_not_a_fold(self):
+        events, info = self.recorded_fold()
+        # Never seen with cards (sitting out, or a badge left from the last hand): unknown.
+        never_dealt = [e for e in events if e["type"] != "action"]
+        for e in never_dealt:
+            if "players" in e:
+                e["players"] = dict(e["players"], TL={"cards": False, "badge": None})
+            if e["type"] == "snapshot" and e["seats"]["TL"]["cards"] is True:
+                e["seats"] = dict(
+                    e["seats"], TL={"cards": False, "badge": None, "bet": 0}
+                )
+        seen = opponent_samples.collect(
+            info, self.ORDER, "TR", ["BR", "BL"], 2000, never_dealt
+        )
+        self.assertEqual(seen["TL"], {"vpip": None, "pfr": None})
+        # A new player on that seat may not be the one who folded.
+        replaced = events + [{"type": "gap", "reason": "player_changed", "seat": "TL"}]
+        seen = opponent_samples.collect(
+            info, self.ORDER, "TR", ["BR", "BL"], 2000, replaced
+        )
+        self.assertEqual(seen["TL"], {"vpip": None, "pfr": None})
+
     def test_no_dealer_button_no_stats(self):
         info = {"TL": {"name": "a", "bet": 5}, "TR": {"name": "b", "bet": 10}}
         self.assertEqual(self.observe(info, ["TL", "TR"], dealer=None), [])

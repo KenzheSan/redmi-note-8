@@ -6,6 +6,8 @@ contributions without proving which player raised. Nothing here reads or stores 
 
 from pokerbot.poker import amounts, history_events
 
+IDENTITY_GAPS = ("player_changed", "seat_joined", "seat_left", "seat_changed")
+
 
 def _amount(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
@@ -59,7 +61,15 @@ def _incomplete(state):
 
 def _history(events, order, posted):
     evidence = {
-        seat: {"vpip": None, "pfr": None, "complete": False, "acted": False}
+        seat: {
+            "vpip": None,
+            "pfr": None,
+            "complete": False,
+            "acted": False,
+            "held": False,
+            "folded": False,
+            "identity": False,
+        }
         for seat in order
     }
     blocked, returns = set(), False
@@ -71,7 +81,9 @@ def _history(events, order, posted):
             complete = event.get("partial") is False
             for state in evidence.values():
                 state["complete"] = complete
+            _cards(evidence, event.get("players"))
         elif kind == "snapshot":
+            _cards(evidence, event.get("seats"))
             for seat, record in event.get("seats", {}).items():
                 if seat in evidence:
                     interval = _bet_interval(record)
@@ -83,19 +95,46 @@ def _history(events, order, posted):
                 _incomplete(evidence[seat])
             if event.get("reason") == "bet_decreased":
                 returns = True
-            if event.get("reason") in (
-                "player_changed",
-                "seat_joined",
-                "seat_left",
-                "seat_changed",
-            ):
+            if event.get("reason") in IDENTITY_GAPS:
                 # Current occupied order may no longer describe the dealt blinds.
                 blocked.update(order)
+                if event.get("seat") in evidence:
+                    evidence[event["seat"]]["identity"] = True
         elif kind == "uncalled_return":
             returns = True
         elif kind == "action" and event.get("seat") in evidence:
             _action(evidence[event["seat"]], event)
+            if event.get("action") == "fold" and event.get("certainty") in (
+                "observed",
+                "inferred",
+            ):
+                evidence[event["seat"]]["folded"] = True
     return evidence, blocked, returns
+
+
+def _cards(evidence, seats):
+    """Remember who was dealt in and who shows a fold badge without cards."""
+    if not isinstance(seats, dict):
+        return
+    for seat, record in seats.items():
+        if seat not in evidence or not isinstance(record, dict):
+            continue
+        if record.get("cards") is True:
+            evidence[seat]["held"] = True
+        elif record.get("badge") == "fold":
+            evidence[seat]["folded"] = True
+
+
+def _folded_first(state):
+    """Dealt in and folded before our first decision: nobody acts twice before it, so that fold was
+    this player's first preflop action, whatever the hand's start or seat changes elsewhere. 2026-10-26
+    left 328 such folds unknown against 22 known, as most hands are first seen after an action."""
+    return (
+        state["held"]
+        and state["folded"]
+        and not state["identity"]
+        and state["vpip"] is not True
+    )
 
 
 def _action(state, event):
@@ -185,6 +224,11 @@ def collect(info, order, dealer, in_hand, bb, events=()):
         ):
             # A visible limp/short call did act, but never raised above the BB.
             pfr = False
+        if _folded_first(state) and not (
+            interval and interval[0] > posted.get(seat, 0)
+        ):
+            result[seat] = {"vpip": False, "pfr": False}
+            continue
         result[seat] = (
             {"vpip": None, "pfr": None}
             if seat in blocked
