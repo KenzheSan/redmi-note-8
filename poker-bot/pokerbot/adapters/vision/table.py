@@ -126,6 +126,13 @@ def can_raise(info):
     )
 
 
+def can_open_raise_panel(info):
+    """Raise / Bet on the bar: only they open the amount panel. A lone All-in button is a direct
+    shove - 12:46 2026-10-26 'raise to ~207900' tapped it and pushed our stack into two all-ins."""
+    words = " ".join(t for t, _, _ in info["buttons"]).lower()
+    return bool(re.search(r"\b(raise|bet)\b", words))
+
+
 def mid_button_text(info):
     return " ".join(
         t

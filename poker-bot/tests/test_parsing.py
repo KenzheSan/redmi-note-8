@@ -399,7 +399,7 @@ class TestUnreadSafety(unittest.TestCase):
         self.assertEqual(hole, ["??", "??"])
         self.assertEqual(board, ["??"] * 5)
 
-    def turn(self, pot, board=("Ac", "7d", "2s")):
+    def turn(self, pot, board=("Ac", "7d", "2s"), right=("Raise", 835, 2150)):
         """Run one turn_step with a set of aces facing a 10-chip bet; returns (taps, raises)."""
         info = {
             "bb": 10,
@@ -411,7 +411,7 @@ class TestUnreadSafety(unittest.TestCase):
                 ("Fold", 140, 2150),
                 ("Call", 514, 2131),
                 ("10", 519, 2160),
-                ("Raise", 835, 2150),
+                right,
             ],
         }
         args = mock.Mock(dry_run=False, bb=None)
@@ -444,6 +444,12 @@ class TestUnreadSafety(unittest.TestCase):
 
     def test_read_pot_plays_normally(self):
         self.assertEqual(self.turn(pot=40)[1], 1)  # set of aces raises for value
+
+    def test_all_in_button_is_not_a_raise_panel(self):
+        # 12:46:14 AcAd9... AA7 trips vs two all-ins: the bar's right button was All-in, a direct
+        # shove with no panel. "raise to ~207900" tapped it and pushed our stack; only the
+        # opponents' all-ins returned the excess. Without Raise/Bet the bot takes its fallback call.
+        self.assertEqual(self.turn(pot=40, right=("All-in", 835, 2150)), (["mid"], 0))
 
     def test_unread_board_card_folds(self):
         self.assertEqual(self.turn(pot=40, board=("Ac", "7d", "??")), (["left"], 0))

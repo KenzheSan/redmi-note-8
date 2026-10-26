@@ -310,8 +310,11 @@ def turn_step(session, args, templates):
         board=board,
         fallback=fallback,
     )
-    # No Raise/Bet/All-in button (e.g. facing an all-in): go straight to the fallback check/call.
-    aggressive = action in ("raise", "allin") and raise_to and table.can_raise(info)
+    # No Raise/Bet button (facing an all-in, or a lone All-in that would shove at once): go straight
+    # to the fallback check/call.
+    aggressive = (
+        action in ("raise", "allin") and raise_to and table.can_open_raise_panel(info)
+    )
     target = "ALL-IN" if action == "allin" else f"raise to ~{raise_to}"
     if aggressive and not args.dry_run:
         final = target
