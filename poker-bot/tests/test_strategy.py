@@ -651,6 +651,33 @@ class TestVillainTypes(unittest.TestCase):
 
 
 class TestLiveHands20261026(unittest.TestCase):
+    def test_raise_sizes_use_the_total_shown_on_call(self):
+        # 14:52:50 KhKs CO opened 8000 and faced a 3-bet to 14100: the increment 6015 sized a 4-bet to
+        # 24045 (pressed Min 20200). Re-raises size from the total ('Call 14.1K'), prices from the
+        # increment - as before the increment fix of 2026-10-26.
+        ctx = {"shown_call": 14100}
+        self.assertEqual(
+            st.decide(["Ks", "Kh"], [], 6015, 27150, 2000, "CO", 5, True, 1, ctx),
+            ("raise", "KK CO 4bet", 48300),
+        )
+        # Postflop: our 100 bet raised to 300 (increment 200): a set re-raises to 3x the total.
+        board = ["7d", "Ks", "2h"]
+        self.assertEqual(
+            st.decide(
+                ["7c", "7s"],
+                board,
+                200,
+                700,
+                10,
+                "BTN",
+                5,
+                True,
+                1,
+                {"shown_call": 300, "eff": 100000},
+            )[::2],
+            ("raise", 900),
+        )
+
     def test_big_blind_defends_wide_at_a_multiway_price(self):
         # 10:01 JdTc called 11700 into 45050 (21%) and folded: the 3bb+ raise picked the narrow chart
         # (agreed with the user 2026-10-26). 10:27 Qh8h at 18% stays a fold: BB_DEFEND starts at Q9s.

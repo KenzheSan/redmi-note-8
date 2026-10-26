@@ -77,6 +77,10 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     facing = ctx.get(
         "street_call", call
     )  # a stack-capped payment must not turn a raise into an unopened pot
+    # Facing a re-raise of our own open, the charts and sizes were built on the total the Call button
+    # prints (14:52 KhKs 4-bet only to 20200 from the 6015 increment; agreed 2026-10-26).
+    if ctx.get("aggressor") and valid_amount(ctx.get("shown_call"), positive=True):
+        facing = max(facing, ctx["shown_call"])
     unraised = facing == 0 or (facing <= bb and pos != "BB")
 
     # Short stack: push/fold. All-in with the push range, re-shove a raise only with premiums.
@@ -483,6 +487,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if cap_eff:
         limit_chips = min(limit_chips, cap_eff / 3)
     affordable = call <= limit_chips or committed
+    # Re-raises size from the opponent's total (the Call button), prices from our increment.
+    shown = ctx.get("shown_call")
+    to = shown if valid_amount(shown, positive=True) and shown > call else call
     # An overpair defends a pot already bigger than the one-pair cap; top pair keeps the cap:
     # 12:59 AhAc folded 120000 into 175500 after our 3-bet (agreed with the user 2026-10-26).
     board_top = max(hand_codes.RV[c[0]] for c in board)
@@ -490,7 +497,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     pair_affordable = affordable or (overpair and call <= before)
     if kind == "strong":
         if street != "river":
-            return bet(why + " raise for value", 3 * call)
+            return bet(why + " raise for value", 3 * to)
         # River: amateurs rarely bluff, so raise only with a set or better (two pair just calls), never vs a
         # nit, on a scary board or against a re-raise of our own river raise (agreed with the user). A full
         # house or better is not scared of a paired or flushy board (agreed with the user).
@@ -505,7 +512,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         ):
             return bet(
                 why + " river nuts raise for value",
-                max(int(call * 2.5), int(pot * 0.75)),
+                max(int(to * 2.5), int(pot * 0.75)),
             )
         made = best(hole + board)[0]
         if (
@@ -514,7 +521,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             and villain != "nit"
             and not ctx.get("raised_this_street")
         ):
-            return bet(why + " river raise for value", int(call * 2.5))
+            return bet(why + " river raise for value", int(to * 2.5))
         return "call", why, 0
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
