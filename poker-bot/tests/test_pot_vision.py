@@ -267,6 +267,41 @@ class TestPotVision(unittest.TestCase):
             {"ME": {"stack": 120000, "bet": 1300, "name": None}},
         )
 
+    def test_player_level_under_the_stack_does_not_unprove_it(self):
+        # The level printed under an opponent's stack ('11', '80') sits inside STACK_BOX one line
+        # lower; it disagreed with the stack and left 939 frames of 2026-10-26 with stack_step 0
+        # (eff=None). OCR items of debug/094611-unsure.png (BR) and debug/143657-unsure.png (BL).
+        cases = (
+            (
+                layout.SEATS_5[2],
+                [
+                    {"t": "X", "x": 920, "y": 1567, "w": 37, "h": 40},
+                    {"t": "971K", "x": 957, "y": 1564, "w": 98, "h": 38},
+                    {"t": "11", "x": 1025, "y": 1601, "w": 33, "h": 27},
+                ],
+                (971000, 1000),
+            ),
+            (
+                layout.SEATS_5[4],
+                [
+                    {"t": "80", "x": 129, "y": 1601, "w": 30, "h": 27},
+                    {"t": "12.8K", "x": 64, "y": 1571, "w": 95, "h": 30},
+                ],
+                (12800, 100),
+            ),
+        )
+        for seat, items, expected in cases:
+            with self.subTest(seat=seat[0]):
+                rec = table_vision.read_seats(items, [seat], precision=True)[seat[0]]
+                self.assertEqual((rec["stack"], rec["stack_step"]), expected)
+        # Two numbers on the stack's own line still have to agree.
+        items = [
+            {"t": "971K", "x": 957, "y": 1564, "w": 98, "h": 38},
+            {"t": "97K", "x": 960, "y": 1566, "w": 80, "h": 36},
+        ]
+        rec = table_vision.read_seats(items, [layout.SEATS_5[2]], precision=True)["BR"]
+        self.assertEqual(rec["stack_step"], 0)
+
     def test_explicitly_disabled_precision_keeps_the_legacy_dictionary(self):
         self.assertEqual(
             table_vision.read_seats([], [layout.SEATS_5[3]], precision=False),

@@ -566,6 +566,15 @@ def _in_box(item, cx, cy, box):
     return box[0] <= ix - cx <= box[1] and box[2] <= iy - cy <= box[3]
 
 
+def _stack_line(items):
+    """Stack tokens on the topmost line only: the player's level ('11', '80') is printed one line
+    lower inside STACK_BOX (2026-10-26: it unproved or replaced 939 opponent stacks)."""
+    if not items:
+        return []
+    top = min(items, key=lambda it: it["y"])
+    return [it for it in items if it["y"] + it["h"] / 2 < top["y"] + top["h"]]
+
+
 def _matching_amount_step(value, items):
     """Keep precision only when every printed numeric token agrees with the selected value."""
     if value is None or not items:
@@ -600,13 +609,15 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
     cx, cy = dx * layout.K, dy * layout.K
     box = layout.BET_BOX_TOP if dy < layout.TOP_SEAT_Y_MAX else layout.BET_BOX_BOTTOM
     bet, bet_step = _seat_bet(items, cx, cy, box, s)
-    stack_items = [
-        it
-        for it in items
-        if NUMERIC.fullmatch(it["t"].strip())
-        and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
-        and _in_box(it, cx, cy, layout.STACK_BOX)
-    ]
+    stack_items = _stack_line(
+        [
+            it
+            for it in items
+            if NUMERIC.fullmatch(it["t"].strip())
+            and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
+            and _in_box(it, cx, cy, layout.STACK_BOX)
+        ]
+    )
     if (
         allin
         and _matching_amount_step(0, stack_items) > 0
@@ -691,14 +702,20 @@ def read_seats(items, seats, s=None, *, precision=False):
         top = dy < layout.TOP_SEAT_Y_MAX
         covered = s is not None and badge(s, dx, dy)
         rec = {"stack": None, "bet": 0, "name": None}
+        line = _stack_line(
+            [
+                it
+                for it in items
+                if NUMERIC.match(it["t"].strip())
+                and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
+                and _in_box(it, cx, cy, layout.STACK_BOX)
+            ]
+        )
+        stack_item = line[0] if line else None
         for it in items:
             t = it["t"].strip()
             if NUMERIC.match(t):
-                if (
-                    it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
-                    and _in_box(it, cx, cy, layout.STACK_BOX)
-                    and rec["stack"] is None
-                ):
+                if it is stack_item:
                     rec["stack"] = None if covered else parse_amount(t)
                 elif _in_box(
                     it, cx, cy, layout.BET_BOX_TOP if top else layout.BET_BOX_BOTTOM
