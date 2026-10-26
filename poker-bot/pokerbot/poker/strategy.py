@@ -97,7 +97,7 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         )
 
     if size == 5 and pos in ("MP", "CO", "BTN", "SB", "BB"):
-        return _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx)
+        return _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot)
     if facing == 0:  # big blind, nobody raised
         return ("raise", tag, iso_to) if code in OPEN_RAISE else ("check", tag, 0)
     # Unraised pot: open / isolate with the blue chart, else fold. In the big blind any call
@@ -121,7 +121,7 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     return ("call", tag, 0) if code in OPEN_RAISE else ("fold", tag, 0)
 
 
-def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx):
+def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
     """The agreed 5-max chart (2026-10-26); short stacks are handled before this."""
     if facing == 0:  # big blind, checked to: raise limpers with the MP range
         return (
@@ -157,9 +157,12 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx):
     if not aggressor and pos in ("BTN", "SB", "BB") and code in ranges.THREE_BET_LATE:
         return "raise", tag + " 3bet", three_bet
     if pos == "BB":
+        # Callers already in make the price good enough for the wide chart: 10:27 Qh8h folded 10000
+        # into 44950 (agreed with the user 2026-10-26). An unread pot (0) never widens it.
+        cheap = bool(pot) and facing / (pot + facing) <= ranges.BB_DEFEND_MAX_PRICE
         calls = (
             ranges.BB_DEFEND
-            if raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb
+            if raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb or cheap
             else ranges.BB_VS_RAISE
         )
     else:

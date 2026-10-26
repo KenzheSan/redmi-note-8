@@ -651,6 +651,25 @@ class TestVillainTypes(unittest.TestCase):
 
 
 class TestLiveHands20261026(unittest.TestCase):
+    def test_big_blind_defends_wide_at_a_multiway_price(self):
+        # 10:01 JdTc called 11700 into 45050 (21%) and folded: the 3bb+ raise picked the narrow chart
+        # (agreed with the user 2026-10-26). 10:27 Qh8h at 18% stays a fold: BB_DEFEND starts at Q9s.
+        self.assertEqual(
+            st.decide(["Jd", "Tc"], [], 11700, 45050, 5000, "BB", 5),
+            ("call", "JTo BB", 0),
+        )
+        self.assertEqual(
+            st.decide(["Qh", "8h"], [], 10000, 44950, 5000, "BB", 5)[0], "fold"
+        )
+        # Heads-up against a 3bb raise (31%) the narrow chart still decides.
+        self.assertEqual(
+            st.decide(["Jd", "Tc"], [], 10000, 22500, 5000, "BB", 5)[0], "fold"
+        )
+        # An unread pot never widens the defence.
+        self.assertEqual(
+            st.decide(["Jd", "Tc"], [], 11700, 0, 5000, "BB", 5)[0], "fold"
+        )
+
     def test_top_pair_bets_the_river_into_two(self):
         # 13:25:16 JdTc BTN on 3s 9h 2s 7c Th: top pair checked the river three-way (agreed 2026-10-26).
         board = ["3s", "9h", "2s", "7c", "Th"]

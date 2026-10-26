@@ -68,6 +68,9 @@ BB_VS_RAISE = expand(
     "22+, A9s+, KTs+, QTs+, JTs, T9s, 98s, ATo+, KJo+"
 )  # BB vs 2.5-4bb raises
 BB_DEFEND_MAX_RAISE_BB = 2.5  # up to this raise the BB defends with BB_DEFEND
+BB_DEFEND_MAX_PRICE = (
+    0.25  # ...and at any raise up to 4bb when the call is this share of the final pot
+)
 SET_MINE = expand("66-22")
 SET_MINE_DEPTH = (
     15  # a small pair calls only with this many calls behind in the known stack
