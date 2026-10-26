@@ -43,6 +43,9 @@ PAIR_TOP_MAX_POT_SHARE = 1.05
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
 # A turn draw this strong (flush plus straight draw) keeps betting after our flop c-bet.
 COMBO_DRAW_OUTS = 12
+# River middle pair calls a small bet: a quarter of the pot plus rounding (pot reads as its lower bound).
+# 10:03 KdTc folded 10000 with 122500 shown after an ace fell (agreed with the user 2026-10-26).
+PAIR_MID_RIVER_POT_SHARE = 0.27
 
 
 def open_range(pos, size):
@@ -429,6 +432,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             return bet(why + " value", int(pot * frac))
         if kind == "pair_top" and opponents <= 2 and street != "river":
             return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
+        # Three loose callers on a dry board still pay top pair: 10:02 KdTc on 2-Q-K checked flop and
+        # turn of a 102500 pot (agreed with the user 2026-10-26).
+        if kind == "pair_top" and opponents == 3 and street != "river" and tex == "dry":
+            return bet(why + " value", one_pair_size(int(pot / 2)))
         if kind == "pair_top" and opponents == 1:
             return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
         if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
@@ -477,6 +484,19 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         # River: amateurs rarely bluff, so raise only with a set or better (two pair just calls), never vs a
         # nit, on a scary board or against a re-raise of our own river raise (agreed with the user). A full
         # house or better is not scared of a paired or flushy board (agreed with the user).
+        # The nuts made with our own cards raises at least 3/4 pot on any board and against a nit: 09:44
+        # Ah7h nut flush called 10000 into 112500 on a "scary" three-heart board (agreed with the user
+        # 2026-10-26). A board everyone shares is only a split and stays below. raised_this_street is
+        # also set by a cancelled raise panel: re-raising then would retry until the turn timer folds.
+        if (
+            not ctx.get("raised_this_street")
+            and unbeatable(hole, board)
+            and best(hole + board) > best(board)
+        ):
+            return bet(
+                why + " river nuts raise for value",
+                max(int(call * 2.5), int(pot * 0.75)),
+            )
         made = best(hole + board)[0]
         if (
             made >= 3
@@ -512,6 +532,13 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and affordable
     ):
         return "call", why, 0
+    if (
+        kind == "pair_mid"
+        and street == "river"
+        and call <= before * PAIR_MID_RIVER_POT_SHARE
+        and affordable
+    ):
+        return "call", why + " small river bet", 0
     # Rule of 2 one card at a time; calling all-in on the flop sees both turn and river.
     all_in_call = eff is not None and call >= eff
     cards_to_come = 2 if all_in_call and street == "flop" else 1

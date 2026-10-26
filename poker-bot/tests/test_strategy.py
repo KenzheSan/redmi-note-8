@@ -146,11 +146,12 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(
             st.classify(["Kd", "Qc"], ["As", "Ah", "Ac", "Ad", "2s"]), "weak"
         )  # kicker to quads
+        # The nut straight on a four-to-a-straight board raises the river (agreed 2026-10-26).
         self.assertEqual(
             st.postflop(
                 ["Ts", "Jc"], ["5h", "6d", "7s", "8c", "9h"], 100, 400, False, 1
             )[0],
-            "call",
+            "raise",
         )
 
     def test_one_card_straight_or_flush_is_medium(self):
@@ -646,6 +647,137 @@ class TestVillainTypes(unittest.TestCase):
         self.assertEqual(
             st.preflop(["Ah", "Kd"], 30, 10, "CO", 5, 45, {"villain": "nit"})[0],
             "raise",
+        )
+
+
+class TestLiveHands20261026(unittest.TestCase):
+    def test_nut_flush_raises_the_river_on_a_three_suit_board(self):
+        # 09:44:37 Ah7h BTN on 2h Th Kc 8d 6h: the nut flush only called 10000 into 112500 because three
+        # hearts made the board "scary". The nuts now raises to 3/4 of the pot shown.
+        board = ["2h", "Th", "Kc", "8d", "6h"]
+        self.assertEqual(
+            st.decide(["Ah", "7h"], board, 10000, 112500, 5000, "BTN", 5, True, 1),
+            ("raise", "strong river wet vs1 river nuts raise for value", 84375),
+        )
+        # A nit does not stop the nuts.
+        self.assertEqual(
+            st.decide(
+                ["Ah", "7h"],
+                board,
+                10000,
+                112500,
+                5000,
+                "BTN",
+                5,
+                True,
+                1,
+                {"villain": "nit"},
+            )[0],
+            "raise",
+        )
+        # After our raise attempt on this street (re-raised, or a cancelled panel) it only calls:
+        # retrying a raise could run out the turn timer.
+        self.assertEqual(
+            st.decide(
+                ["Ah", "7h"],
+                board,
+                10000,
+                112500,
+                5000,
+                "BTN",
+                5,
+                True,
+                1,
+                {"raised_this_street": True},
+            )[0],
+            "call",
+        )
+        # Above half the stack the general rule goes All-in.
+        self.assertEqual(
+            st.decide(
+                ["Ah", "7h"],
+                board,
+                10000,
+                112500,
+                5000,
+                "BTN",
+                5,
+                True,
+                1,
+                {"eff": 150000},
+            )[0],
+            "allin",
+        )
+        # A big bet keeps the 2.5x raise when it is larger than 3/4 pot.
+        self.assertEqual(
+            st.decide(["Ah", "7h"], board, 60000, 160000, 5000, "BTN", 5, True, 1)[2],
+            150000,
+        )
+        # A lower flush on the same board still just calls: an ace-high flush beats it.
+        self.assertEqual(
+            st.decide(["Qh", "7h"], board, 10000, 112500, 5000, "BTN", 5, True, 1)[0],
+            "call",
+        )
+
+    def test_middle_pair_calls_a_small_river_bet(self):
+        # 10:03:13 KdTc BTN on 2s Qd Kh 8c As: the ace made our kings middle pair and we folded 10000
+        # into 122500 three-way. Up to a quarter of the pot it calls; a half-pot bet still folds.
+        board = ["2s", "Qd", "Kh", "8c", "As"]
+        self.assertEqual(
+            st.decide(["Kd", "Tc"], board, 10000, 122500, 5000, "BTN", 5, True, 3),
+            ("call", "pair_mid river wet vs3 small river bet", 0),
+        )
+        self.assertEqual(
+            st.decide(["Kd", "Tc"], board, 50000, 162500, 5000, "BTN", 5, True, 3)[0],
+            "fold",
+        )
+
+    def test_top_pair_bets_into_three_on_a_dry_board(self):
+        # 10:02:50 KdTc BTN on 2s Qd Kh checked a 102500 pot three-way, and the 8c turn too.
+        self.assertEqual(
+            st.decide(
+                ["Kd", "Tc"], ["2s", "Qd", "Kh"], 0, 102500, 5000, "BTN", 5, True, 3
+            ),
+            ("raise", "pair_top flop dry vs3 value", 51250),
+        )
+        self.assertEqual(
+            st.decide(
+                ["Kd", "Tc"],
+                ["2s", "Qd", "Kh", "8c"],
+                0,
+                102500,
+                5000,
+                "BTN",
+                5,
+                True,
+                3,
+            )[0],
+            "raise",
+        )
+        # A wet board or four opponents still check.
+        for board, opponents in ((["Kh", "Jh", "4d"], 3), (["2s", "Qd", "Kh"], 4)):
+            self.assertEqual(
+                st.decide(
+                    ["Kd", "Tc"], board, 0, 102500, 5000, "BTN", 5, True, opponents
+                )[0],
+                "check",
+            )
+
+    def test_a_shared_broadway_board_only_calls(self):
+        # Everyone has the board straight: unbeatable, but a raise wins nothing.
+        self.assertEqual(
+            st.decide(
+                ["2c", "3d"],
+                ["Ah", "Kd", "Qc", "Js", "Th"],
+                10000,
+                112500,
+                5000,
+                "BTN",
+                5,
+                True,
+                1,
+            )[0],
+            "call",
         )
 
 
