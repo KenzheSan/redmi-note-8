@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import math
 import time
 from copy import deepcopy
 
@@ -273,23 +272,12 @@ def range_advice(result, hole, board, call, pot):
         pot, positive=True
     ):
         return None
-    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
-    seen = result.get("assumptions") or {}
-    if not seen or any(
-        a.get("skipped")
-        or not any(e.get("street") == street for e in a.get("actions") or ())
-        for a in seen.values()
-    ):
-        return None
-    win, error = result.get("equity"), result.get("stderr_equity")
-    if not all(
-        isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
-        for x in (win, error)
-    ):
+    low = strategy.range_equity(result, hole, board)
+    if low is None:
         return None
     price = round(call / (pot + call), 4)
     return {
-        "action": "call" if win - 2 * error >= price else "fold",
-        "equity": win,
+        "action": "call" if low >= price else "fold",
+        "equity": result["equity"],
         "price": price,
     }

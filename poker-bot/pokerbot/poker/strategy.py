@@ -43,6 +43,10 @@ PAIR_TOP_MAX_POT_SHARE = 1.05
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
 # A turn draw this strong (flush plus straight draw) keeps betting after our flop c-bet.
 COMBO_DRAW_OUTS = 12
+# Top pair or an overpair heads-up calls past the one-pair pot limit when its equity against the range
+# model, less two standard errors, beats the price by this much: 15:24 KhKc folded at 76% for a 40% price
+# to a fish's 3x-pot raise (agreed with the user 2026-10-26).
+RANGE_CALL_MARGIN = 0.10
 # River middle pair calls a small bet: a quarter of the pot plus rounding (pot reads as its lower bound).
 # 10:03 KdTc folded 10000 with 122500 shown after an ace fell (agreed with the user 2026-10-26).
 PAIR_MID_RIVER_POT_SHARE = 0.27
@@ -478,7 +482,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
 
     # The displayed pot already contains the bet we face: size limits compare against the pot before it,
     # while the price of a call is our share of the final pot.
-    before = max(pot - call, 0)
+    # Re-raises size from the opponent's total (the Call button), prices from our increment; the pot
+    # before the bet removes that total, our own street bet stays in it.
+    shown = ctx.get("shown_call")
+    to = shown if valid_amount(shown, positive=True) and shown > call else call
+    before = max(pot - to, 0)
     price = call / (pot + call) if pot + call else 1.0
     committed = eff is not None and eff <= before  # stack-to-pot <= 1: we're in anyway
     # One pair / draws: at most 1/3 of the stack and never more than ONE_PAIR_MAX_BB (deep stacks). If the
@@ -487,9 +495,6 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if cap_eff:
         limit_chips = min(limit_chips, cap_eff / 3)
     affordable = call <= limit_chips or committed
-    # Re-raises size from the opponent's total (the Call button), prices from our increment.
-    shown = ctx.get("shown_call")
-    to = shown if valid_amount(shown, positive=True) and shown > call else call
     # An overpair defends a pot already bigger than the one-pair cap; top pair keeps the cap:
     # 12:59 AhAc folded 120000 into 175500 after our 3-bet (agreed with the user 2026-10-26).
     board_top = max(hand_codes.RV[c[0]] for c in board)
@@ -532,6 +537,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and ctx.get("raised_this_street")
     ):
         return "fold", why + " raised by station", 0
+    if kind == "pair_top" and opponents == 1 and affordable:
+        win = range_equity(ctx.get("equity"), hole, board)
+        if win is not None and win >= price + RANGE_CALL_MARGIN:
+            return "call", why + f" range eq{win:.0%} price{price:.0%}", 0
     if kind == "pair_top":
         limit = before / 3 if villain == "nit" else before * PAIR_TOP_MAX_POT_SHARE
         if call <= limit and pair_affordable:
@@ -563,6 +572,31 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if draw_total and price <= draw_equity(draw_total, cards_to_come) and affordable:
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
     return "fold", why, 0
+
+
+def range_equity(result, hole, board):
+    """Our equity against the range model less two standard errors, or None. Only when every opponent's
+    range already applied a bet or call on this street and skipped none: without that it is close to
+    random hands (10:27 AhJc's 43.9% had no villain action)."""
+    if not result or not result.get("known") or len(board) not in (3, 4, 5):
+        return None
+    if result.get("hole") != list(hole) or result.get("board") != list(board):
+        return None
+    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
+    seen = result.get("assumptions") or {}
+    if not seen or any(
+        a.get("skipped")
+        or not any(e.get("street") == street for e in a.get("actions") or ())
+        for a in seen.values()
+    ):
+        return None
+    win, error = result.get("equity"), result.get("stderr_equity")
+    if not all(
+        isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+        for x in (win, error)
+    ):
+        return None
+    return win - 2 * error
 
 
 def would_bet_first(hole, board, aggressor, opponents, ctx=None):

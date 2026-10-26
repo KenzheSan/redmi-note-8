@@ -651,6 +651,45 @@ class TestVillainTypes(unittest.TestCase):
 
 
 class TestLiveHands20261026(unittest.TestCase):
+    KK_EQUITY = {
+        # Journal 15:24:09: the range model applied the villain's preflop call and flop raise.
+        "known": True,
+        "equity": 0.763671875,
+        "stderr_equity": 0.006622982336505705,
+        "hole": ["Kh", "Kc"],
+        "board": ["Tc", "3h", "4s"],
+        "assumptions": {
+            "BL": {
+                "actions": [
+                    {"street": "preflop", "action": "call", "group": "call"},
+                    {"street": "flop", "action": "raise", "group": "made_or_draw"},
+                ],
+                "skipped": [],
+            }
+        },
+    }
+
+    def kk(self, equity=None, call=72750):
+        ctx = {"shown_call": 84000}
+        if equity is not None:
+            ctx["equity"] = equity
+        return st.decide(
+            ["Kh", "Kc"], ["Tc", "3h", "4s"], call, 109500, 2000, "MP", 5, True, 1, ctx
+        )
+
+    def test_overpair_calls_an_overbet_raise_the_range_model_beats(self):
+        # 15:24:10 KhKc c-bet 11250 on Tc 3h 4s, a fish raised to 84000 (3x pot): the shadow said
+        # call at 76% for a 40% price, the one-pair rule folded (agreed with the user 2026-10-26).
+        self.assertEqual(
+            self.kk(self.KK_EQUITY),
+            ("call", "pair_top flop dry vs1 range eq75% price40%", 0),
+        )
+        # Without a proven range the rule still folds; so does a thin edge.
+        self.assertEqual(self.kk()[0], "fold")
+        self.assertEqual(self.kk(dict(self.KK_EQUITY, equity=0.48))[0], "fold")
+        # A call above the 40bb cap with an unread stack still folds.
+        self.assertEqual(self.kk(self.KK_EQUITY, call=90000)[0], "fold")
+
     def test_raise_sizes_use_the_total_shown_on_call(self):
         # 14:52:50 KhKs CO opened 8000 and faced a 3-bet to 14100: the increment 6015 sized a 4-bet to
         # 24045 (pressed Min 20200). Re-raises size from the total ('Call 14.1K'), prices from the
