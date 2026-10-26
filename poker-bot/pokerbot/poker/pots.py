@@ -288,7 +288,9 @@ class PotLedger:
             self.awaiting_close = True
         self.board = list(board)
         for n in seats.keys() - self.bets.keys():
-            self.permanent.add("seat_changed")
+            # Someone sitting down without cards or chips in front takes no part in this hand.
+            if seats[n].get("cards") is not False or (seats[n].get("bet") or 0) > 0:
+                self.permanent.add("seat_changed")
             self.prior[n], self.bets[n], self.precise[n] = 0, 0, True
         for n in self.bets.keys() - seats.keys():
             if n not in self.folded:

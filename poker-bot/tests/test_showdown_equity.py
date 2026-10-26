@@ -174,3 +174,51 @@ class TestShowdownEquity(unittest.TestCase):
         self.assertFalse(result["known"])
         self.assertEqual(result["reasons"], ["cards_mismatch"])
         estimate.assert_not_called()
+
+
+class TestRosterThroughSeatChanges(unittest.TestCase):
+    """2026-10-26: seat_joined/seat_left blocked the roster in ~60 of 203 postflop decisions, though
+    most were players without cards sitting down or leaving, or a card-holding seat flickering."""
+
+    board = ["Qc", "Kh", "6c"]
+
+    def hand(self):
+        hand = history.HandHistory("s:1", ["Ts", "Td"])
+        s = snapshot({"ME": 0, "A": 0}, board=self.board, pot=10000)
+        hand.observe(s)
+        return hand, s
+
+    def test_player_sitting_down_without_cards_keeps_the_roster(self):
+        hand, s = self.hand()
+        s["seats"]["B"] = {
+            "bet": 0,
+            "stack": 5000,
+            "cards": False,
+            "badge": None,
+            "name": "B",
+        }
+        hand.observe(s)
+        self.assertEqual(analysis.showdown_opponents(hand), ["A"])
+        self.assertTrue(analysis.context(hand, ["Ts", "Td"], self.board, 0)["known"])
+
+    def test_card_holding_seat_flicker_keeps_the_roster(self):
+        hand, s = self.hand()
+        gone = dict(s, seats={"ME": s["seats"]["ME"]})
+        hand.observe(gone)
+        hand.observe(s)
+        self.assertEqual(analysis.showdown_opponents(hand), ["A"])
+        self.assertTrue(analysis.context(hand, ["Ts", "Td"], self.board, 0)["known"])
+
+    def test_folded_player_leaving_keeps_the_roster(self):
+        hand = history.HandHistory("s:1", ["Ts", "Td"])
+        s = snapshot(
+            {"ME": 0, "A": 0, "B": 0}, board=self.board, pot=10000, folded=("B",)
+        )
+        hand.observe(s)
+        hand.observe(dict(s, seats={n: r for n, r in s["seats"].items() if n != "B"}))
+        self.assertEqual(analysis.showdown_opponents(hand), ["A"])
+
+    def test_card_holder_gone_for_good_stays_unknown(self):
+        hand, s = self.hand()
+        hand.observe(dict(s, seats={"ME": s["seats"]["ME"]}))
+        self.assertIsNone(analysis.showdown_opponents(hand))

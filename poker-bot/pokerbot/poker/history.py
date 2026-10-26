@@ -322,7 +322,11 @@ class HandHistory:
                 changed = False
             if n not in old:
                 self._gap(now, "seat_joined", seat=n, name=rec.get("name"))
-                self.pot_ledger.invalidate("seat_changed")
+                if n in self.pot_ledger.bets:
+                    # A seat of this hand back after a missed frame: its actions meanwhile are unseen.
+                    self.pot_ledger.invalidate("missing_street_action")
+                elif rec.get("cards") is True or (rec.get("bet") or 0) > 0:
+                    self.pot_ledger.invalidate("seat_changed")
                 replaced.add(n)
             elif changed:
                 self._gap(

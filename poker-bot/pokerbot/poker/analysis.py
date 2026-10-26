@@ -42,20 +42,41 @@ def showdown_opponents(hand):
     """A complete current roster; a missing card back alone never proves a fold."""
     if hand.previous is None:
         return None
-    if any(
-        e.get("type") == "gap"
-        and e.get("reason") in {"player_changed", "seat_joined", "seat_left"}
-        for e in hand.events
-    ):
-        return None
     seats = hand.previous.get("seats", {})
+    # Only seats that held cards this hand are participants. A seat change elsewhere (someone sitting
+    # down or a folded player leaving) or a card holder back with cards (a missed frame) keeps the
+    # roster; 2026-10-26 these blocked ~60 of 203 postflop decisions.
+    held = {
+        n
+        for e in hand.events
+        if e.get("type") in ("snapshot", "hand_start")
+        for n, rec in (e.get("seats") or e.get("players") or {}).items()
+        if rec.get("cards") is True
+    }
+    for e in hand.events:
+        reason = e.get("reason") if e.get("type") == "gap" else None
+        if reason not in {"player_changed", "seat_joined", "seat_left"}:
+            continue
+        seat = e.get("seat")
+        if seat is not None and seat not in held:
+            continue
+        back = seats.get(seat, {}).get("cards") is True
+        if seat is not None and reason != "player_changed" and back:
+            continue
+        return None
+    # Sat down during this hand without ever holding cards: not dealt in.
+    late = {
+        e.get("seat")
+        for e in hand.events
+        if e.get("type") == "gap" and e.get("reason") == "seat_joined"
+    } - held
     folded = hand.folded | hand.pot_ledger.folded
     all_in = hand.pot_ledger.all_in
     if seats.get("ME", {}).get("cards") is not True or "ME" in folded:
         return None
     opponents = []
     for seat, rec in seats.items():
-        if seat == "ME":
+        if seat == "ME" or seat in late:
             continue
         if rec.get("cards") is True:
             if seat in folded or rec.get("badge") == "fold":
