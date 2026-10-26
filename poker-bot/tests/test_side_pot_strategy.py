@@ -211,7 +211,9 @@ class TestSidePotHistory(unittest.TestCase):
         s["seats"]["A"]["name"] = "Alice…"
         h.observe(s)
         self.assertTrue(h.pot_ledger.context(0)["known"])
-        s["seats"]["A"]["name"] = "Robert"
+        s["seats"]["A"].update(
+            name="Robert", stack=555
+        )  # a new player brings his own chips
         h.observe(s)
         self.assertFalse(h.pot_ledger.context(0)["known"])
 

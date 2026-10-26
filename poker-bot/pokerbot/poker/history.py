@@ -49,6 +49,39 @@ def _name(value):
     return "".join(c for c in (value or "").lower() if c.isalnum())
 
 
+def _chip_bounds(rec, fields):
+    """Inclusive chips behind `fields` of one seat read, or None when any part is unproven."""
+    low = high = 0
+    for field in fields:
+        value, step = _amount(rec.get(field)), rec.get(field + "_step", 1)
+        if value is None:
+            return None
+        if step == 1 and rec.get(field + "_exact", True) is True:
+            interval = value, value
+        elif isinstance(step, int) and step > 1:
+            interval = amounts.bounds(value, step)
+        else:
+            return None
+        if interval is None:
+            return None
+        low, high = low + interval[0], high + interval[1]
+    return low, high
+
+
+def _chips_jumped(before, after):
+    """Proven different chips: neither the stack nor stack plus street bet can match (chips only move
+    from stack to bet). A read hidden by an action badge proves nothing."""
+    read = False
+    for fields in (("stack",), ("stack", "bet")):
+        a, b = _chip_bounds(before, fields), _chip_bounds(after, fields)
+        if a is None or b is None:
+            continue
+        read = True
+        if a[0] <= b[1] and b[0] <= a[1]:
+            return False
+    return read
+
+
 def _same_name(before, after):
     # Prefixes/suffixes occur with clipped names and badge text; tolerate small OCR edits only.
     return (
@@ -278,6 +311,15 @@ class HandHistory:
             changed = players.label_changed(self.labels.get(n), rec.get("label")) or (
                 not labeled and before and after and not _same_name(before, after)
             )
+            # Nobody replaces a player holding cards mid-hand: unless the chips prove a jump, a new name
+            # or note is OCR noise ('Bсe oуa' / 'все оу', 'moon' / 'noon'; 1349 resets on 2026-10-26).
+            if (
+                changed
+                and n in old
+                and old[n].get("cards") is True
+                and not _chips_jumped(old[n], rec)
+            ):
+                changed = False
             if n not in old:
                 self._gap(now, "seat_joined", seat=n, name=rec.get("name"))
                 self.pot_ledger.invalidate("seat_changed")

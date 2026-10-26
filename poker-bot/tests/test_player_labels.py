@@ -124,7 +124,9 @@ class TestLabeledHistory(unittest.TestCase):
         hand = history.HandHistory("labels:1", ["Ah", "Qh"])
         s = self.opening()
         hand.observe(s)
-        s["seats"]["TR"]["label"] = "BRAVO"
+        s["seats"]["TR"].update(
+            label="BRAVO", stack=55555
+        )  # a new player brings his own chips
         events = hand.observe(s)
         gap = next((e for e in events if e.get("reason") == "player_changed"), None)
         self.assertIsNotNone(gap)
@@ -151,7 +153,7 @@ class TestLabeledHistory(unittest.TestCase):
                 s = self.opening(label)
                 s["seats"]["TL"]["label"] = label
                 hand.observe(s)
-                s["seats"]["TR"]["name"] = "Other player"
+                s["seats"]["TR"].update(name="Other player", stack=55555)
                 self.assertTrue(
                     any(e.get("reason") == "player_changed" for e in hand.observe(s))
                 )
@@ -161,7 +163,7 @@ class TestLabeledHistory(unittest.TestCase):
         s = self.opening()
         hand.observe(s)
         s["seats"]["TL"]["label"] = "ALFA"
-        s["seats"]["TR"]["name"] = "Other player"
+        s["seats"]["TR"].update(name="Other player", stack=55555)
         self.assertTrue(
             any(e.get("reason") == "player_changed" for e in hand.observe(s))
         )
@@ -173,7 +175,7 @@ class TestLabeledHistory(unittest.TestCase):
         hand.observe(s)
         del s["seats"]["TL"]["label"]
         hand.observe(s)
-        s["seats"]["TR"]["name"] = "Other player"
+        s["seats"]["TR"].update(name="Other player", stack=55555)
         self.assertTrue(
             any(e.get("reason") == "player_changed" for e in hand.observe(s))
         )
@@ -184,6 +186,7 @@ class TestLabeledHistory(unittest.TestCase):
         hand.observe(s)
         for rec in (s["seats"]["TL"], s["seats"]["TR"]):
             rec["label"] = "BRAVO"
+        s["seats"]["TR"]["stack"] = 55555
         self.assertTrue(
             any(
                 e.get("reason") == "player_changed" and e.get("seat") == "TR"
@@ -214,8 +217,10 @@ class TestLabeledHistory(unittest.TestCase):
         s = self.opening()
         del s["seats"]["TR"]["label"]
         hand.observe(s)
+        # The same nickname read in two scripts, cards held and chips unchanged: OCR noise, not a new
+        # player (this pair used to reset the pot ledger; changed 2026-10-26).
         s["seats"]["TR"]["name"] = "Руопані"
-        self.assertTrue(
+        self.assertFalse(
             any(e.get("reason") == "player_changed" for e in hand.observe(s))
         )
 

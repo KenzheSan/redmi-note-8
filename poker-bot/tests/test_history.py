@@ -275,7 +275,7 @@ class TestHandHistory(unittest.TestCase):
     def test_new_player_on_same_seat_does_not_inherit_bet(self):
         self.hand.observe(frame())
         s = frame()
-        s["seats"]["TR"].update(name="Other player", bet=12000)
+        s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
         self.assertTrue(
@@ -287,7 +287,7 @@ class TestHandHistory(unittest.TestCase):
         s = frame()
         s["seats"]["TR"]["name"] = None
         self.hand.observe(s)
-        s["seats"]["TR"].update(name="Other player", bet=12000)
+        s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
         self.assertTrue(any(e.get("reason") == "player_changed" for e in events))
@@ -302,12 +302,30 @@ class TestHandHistory(unittest.TestCase):
                 any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
             )
 
+    def test_seat_holding_cards_keeps_its_player_through_ocr_noise(self):
+        # 2026-10-26: 1349 player_changed gaps, mostly one player read in two scripts ('Bсe oуa' /
+        # 'все оу') or a note misread ('moon' / 'noon'); each reset the pot ledger. A seat holding
+        # cards with unchanged chips cannot be a new player mid-hand.
+        s = frame()
+        s["seats"]["TR"].update(name="Bсe oуa", label="moon")
+        self.hand.observe(s)
+        for name, label in (("все оу", "noon"), ("Lumkys", "uoou")):
+            s["seats"]["TR"].update(name=name, label=label)
+            self.assertFalse(
+                any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
+            )
+        # A jump in chips still marks a replacement.
+        s["seats"]["TR"].update(name="Other player", label="zeta", stack=50000)
+        self.assertTrue(
+            any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
+        )
+
     def test_new_player_on_new_street_is_marked(self):
         self.hand.observe(frame())
         s = frame(board=["3c", "3h", "Kd"])
         for rec in s["seats"].values():
             rec["bet"] = 0
-        s["seats"]["TR"]["name"] = "Other player"
+        s["seats"]["TR"].update(name="Other player", stack=55555)
         self.assertTrue(
             any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
         )

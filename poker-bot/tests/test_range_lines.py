@@ -401,7 +401,7 @@ class TestRangeLines(unittest.TestCase):
         before = model.build(hole, flop, ["TR"], hand.events)
 
         snapshot["board"] = flop + ["5s"]
-        snapshot["seats"]["TR"]["name"] = "Other player"
+        snapshot["seats"]["TR"].update(name="Other player", stack=55555)
         for record in snapshot["seats"].values():
             record["bet"] = 0
         later = hand.observe(snapshot)
