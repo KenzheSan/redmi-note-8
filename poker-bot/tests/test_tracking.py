@@ -140,6 +140,20 @@ class TestPlayers(unittest.TestCase):
             players.observe(db, "Station", True, False)
         self.assertEqual(players.kind(db, "station…"), "station")
 
+    def test_station_from_known_hands_when_unknowns_dominate(self):
+        # players.json 2026-10-26: geist entered 61 of 61 known pots with 67 unknown, диас 21 of 23 with
+        # 113 unknown; counting every unknown as a fold kept both unlabelled (agreed with the user).
+        db = {
+            "geist": {"vpip_hands": 61, "vpip": 61, "vpip_unknown": 67},
+            "диас": {"vpip_hands": 23, "vpip": 21, "vpip_unknown": 113},
+            "few": {"vpip_hands": 14, "vpip": 14, "vpip_unknown": 40},
+            "loose": {"vpip_hands": 20, "vpip": 12, "vpip_unknown": 40},
+        }
+        self.assertEqual(players.kind(db, "geist"), "station")
+        self.assertEqual(players.kind(db, "диас"), "station")
+        self.assertIsNone(players.kind(db, "few"))  # under 15 known hands
+        self.assertIsNone(players.kind(db, "loose"))  # 60% is not above 60%
+
     def test_nit_and_regular(self):
         db = {}
         for i in range(30):

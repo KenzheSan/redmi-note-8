@@ -9,6 +9,10 @@ MIN_HANDS = 10  # agreed minimum of proven VPIP observations before a station/ni
 PUSHER_MIN_HANDS = 20  # journal-hand requirement is independent of VPIP availability
 STATION_VPIP = 0.50  # plays more than half of hands
 NIT_VPIP = 0.15  # plays fewer than 15% of hands
+# Folds are read reliably from their badge, so unknown VPIP chances are mostly unclassified entries:
+# a station is also one entering more than 60% of at least 15 known chances (agreed 2026-10-26).
+STATION_KNOWN_MIN_HANDS = 15
+STATION_KNOWN_VPIP = 0.60
 PUSHER_RATE = (
     0.10  # preflop All-in in at least 10% of journal hands (agreed with the user)
 )
@@ -164,7 +168,11 @@ def kind(db, name):
     if not p or sample_count(p, "vpip") < MIN_HANDS:
         return None
     lower, upper = rate_bounds(p, "vpip")
-    if lower > STATION_VPIP:
+    known = sample_count(p, "vpip")
+    if lower > STATION_VPIP or (
+        known >= STATION_KNOWN_MIN_HANDS
+        and p.get("vpip", 0) / known > STATION_KNOWN_VPIP
+    ):
         return "station"
     if upper < NIT_VPIP:
         return "nit"
