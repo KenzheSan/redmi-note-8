@@ -311,8 +311,11 @@ def turn_step(session, args, templates):
         fallback=fallback,
     )
     # No Raise/Bet button (facing an all-in, or a lone All-in that would shove at once): go straight
-    # to the fallback check/call.
-    aggressive = (
+    # to the fallback check/call. Only an agreed push presses a lone All-in, since that is the push.
+    push_button = bool(
+        action == "allin" and raise_to and table.lone_all_in_button(info)
+    )
+    aggressive = push_button or bool(
         action in ("raise", "allin") and raise_to and table.can_open_raise_panel(info)
     )
     target = "ALL-IN" if action == "allin" else f"raise to ~{raise_to}"
@@ -334,6 +337,11 @@ def turn_step(session, args, templates):
             session.hand.aggressor = (
                 True  # so c-bet logic can be checked in dry-run too
             )
+    elif push_button:
+        actions.tap(session, "right", action="allin")
+        logger.safe_log("  pushed via the all-in button")
+        if not board:
+            session.hand.aggressor = True
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor

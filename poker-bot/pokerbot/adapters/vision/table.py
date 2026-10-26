@@ -133,6 +133,14 @@ def can_open_raise_panel(info):
     return bool(re.search(r"\b(raise|bet)\b", words))
 
 
+def lone_all_in_button(info):
+    """An All-in label on the right of a bar without Raise/Bet: pressing it shoves at once."""
+    return not can_open_raise_panel(info) and any(
+        re.fullmatch(r"all[- ]?in", t.strip().lower()) and x > layout.MID_BUTTON_X[1]
+        for t, x, _ in info["buttons"]
+    )
+
+
 def mid_button_text(info):
     return " ".join(
         t

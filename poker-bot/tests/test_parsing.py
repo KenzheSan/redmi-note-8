@@ -399,7 +399,9 @@ class TestUnreadSafety(unittest.TestCase):
         self.assertEqual(hole, ["??", "??"])
         self.assertEqual(board, ["??"] * 5)
 
-    def turn(self, pot, board=("Ac", "7d", "2s"), right=("Raise", 835, 2150)):
+    def turn(
+        self, pot, board=("Ac", "7d", "2s"), right=("Raise", 835, 2150), decision=None
+    ):
         """Run one turn_step with a set of aces facing a 10-chip bet; returns (taps, raises)."""
         info = {
             "bb": 10,
@@ -435,6 +437,12 @@ class TestUnreadSafety(unittest.TestCase):
             mock.patch.object(actions, "tap") as tap,
             mock.patch.object(actions, "do_raise") as do_raise,
             mock.patch.object(loop.time, "sleep"),
+            mock.patch.object(
+                strategy,
+                "decide",
+                side_effect=None if decision is None else lambda *a, **k: decision,
+                wraps=None if decision is not None else strategy.decide,
+            ),
         ):
             loop.turn_step(self.session, args, [])
         return [c.args[1] for c in tap.call_args_list], do_raise.call_count
@@ -450,6 +458,20 @@ class TestUnreadSafety(unittest.TestCase):
         # shove with no panel. "raise to ~207900" tapped it and pushed our stack; only the
         # opponents' all-ins returned the excess. Without Raise/Bet the bot takes its fallback call.
         self.assertEqual(self.turn(pot=40, right=("All-in", 835, 2150)), (["mid"], 0))
+
+    def test_push_presses_a_lone_all_in_button(self):
+        # A push (agreed All-in) with no Raise/Bet panel: the lone All-in button is the push itself.
+        decision = ("allin", "test push", 500)
+        self.assertEqual(
+            self.turn(pot=40, right=("All-in", 835, 2150), decision=decision),
+            (["right"], 0),
+        )
+        # A regular raise never presses it; it takes the fallback call.
+        decision = ("raise", "test raise", 40)
+        self.assertEqual(
+            self.turn(pot=40, right=("All-in", 835, 2150), decision=decision),
+            (["mid"], 0),
+        )
 
     def test_unread_board_card_folds(self):
         self.assertEqual(self.turn(pot=40, board=("Ac", "7d", "??")), (["left"], 0))
