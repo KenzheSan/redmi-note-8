@@ -76,6 +76,9 @@ class TestParseAmount(unittest.TestCase):
             "1,5K": 1500,
             "37.50": 38,
             "1O0": 100,
+            # 14:28 and 15:01 2026-10-26: 'Call 13.0K' read as '13.OK' left the call unknown and
+            # folded KTs with a pair and an open-ender.
+            "13.OK": 13000,
             "Pot: 25": 25,
             "2M": 2000000,
         }

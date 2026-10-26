@@ -28,7 +28,8 @@ def our_turn(s):
 def _amount_value(t: str) -> Optional[Tuple[Decimal, int]]:
     """Normalize a complete token once so its value and display precision cannot disagree."""
     t = re.sub(r"^(?:pot|call)\s*:?\s*", "", t.strip(), flags=re.IGNORECASE)
-    t = re.sub(r"(?<=\d)O|O(?=\d)", "0", t.replace(" ", "").upper())
+    # OCR prints a zero as the letter O, also right after the decimal point ('13.OK', 2026-10-26).
+    t = re.sub(r"(?<=[\d.,])O|O(?=\d)", "0", t.replace(" ", "").upper())
     if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?[KM]?", t):
         t = t.replace(",", "")
     else:
