@@ -293,6 +293,18 @@ def turn_step(session, args, templates):
             "equity: turn/cards changed before input; waiting for a fresh decision"
         )
         return False
+    # Shadow mode: what the range model would do against this bet, logged only (agreed 2026-10-26).
+    shadow = (
+        hand_analysis.range_advice(equity_result, hole, board, call, info["pot"])
+        if board and equity_result is not None
+        else None
+    )
+    if shadow is not None:
+        money_note += (
+            f" range={shadow['action']}"
+            f"[eq{shadow['equity']:.0%} price{shadow['price']:.0%}]"
+        )
+        events.emit_history(session, "range_shadow", rule_action=action, **shadow)
     range_request = range_diagnostics.prepare(
         session, hole, board, profiles, [n for n, _, _ in seats]
     )

@@ -468,3 +468,50 @@ class TestAnalysisContext(unittest.TestCase):
             "A", analysis.context(h, self.hole, self.board, 100)["assumptions"]
         )
         self.assertIn("A", h.decision_ranges["model"]["assumptions"])
+
+
+class TestRangeAdvice(unittest.TestCase):
+    """Shadow advice: what the range model would do against a bet; it never changes the decision."""
+
+    def result(self, equity=0.439, stderr=0.0, actions=(("river", "bet"),), skipped=()):
+        return {
+            "known": True,
+            "hole": ["Ah", "Jc"],
+            "board": ["4s", "Ks", "7s", "7h", "Qd"],
+            "equity": equity,
+            "stderr_equity": stderr,
+            "assumptions": {
+                "TR": {
+                    "actions": [{"street": s, "action": a} for s, a in actions],
+                    "skipped": list(skipped),
+                }
+            },
+        }
+
+    def advice(self, result, call=22500, pot=67450):
+        return analysis.range_advice(result, ["Ah", "Jc"], result["board"], call, pot)
+
+    def test_call_when_equity_beats_the_price(self):
+        # 10:27 AhJc: 22500 into 67450 is a 25% price.
+        self.assertEqual(
+            self.advice(self.result()),
+            {"action": "call", "equity": 0.439, "price": 0.2501},
+        )
+        self.assertEqual(self.advice(self.result(equity=0.2))["action"], "fold")
+
+    def test_standard_error_counts_against_a_call(self):
+        self.assertEqual(
+            self.advice(self.result(equity=0.27, stderr=0.02))["action"], "fold"
+        )
+
+    def test_no_advice_without_the_bet_in_the_model(self):
+        # 10:27 the real model had no villain action at all: random hands, no advice.
+        self.assertIsNone(self.advice(self.result(actions=())))
+        self.assertIsNone(self.advice(self.result(actions=(("turn", "bet"),))))
+        self.assertIsNone(self.advice(self.result(skipped=("river:board_unknown",))))
+
+    def test_no_advice_without_a_price_or_a_known_estimate(self):
+        self.assertIsNone(self.advice(self.result(), call=0))
+        self.assertIsNone(self.advice(self.result(), pot=None))
+        self.assertIsNone(self.advice(dict(self.result(), known=False)))
+        self.assertIsNone(self.advice(dict(self.result(), hole=["As", "Kd"])))

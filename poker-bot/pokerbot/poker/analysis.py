@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import time
 from copy import deepcopy
 
@@ -236,3 +237,38 @@ def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=Non
     }
     hand.equity_cache = state, deepcopy(result), hand.decision_ranges
     return result
+
+
+def range_advice(result, hole, board, call, pot):
+    """Shadow advice against a bet: call when our equity against the range model, less two standard
+    errors, covers the price. Only when every opponent's range already applied a bet or call on this
+    street - without it the range is near-random hands. Logged beside the rule decision, never used
+    to act (agreed with the user 2026-10-26)."""
+    if not result or not result.get("known") or len(board) not in (3, 4, 5):
+        return None
+    if result.get("hole") != list(hole) or result.get("board") != list(board):
+        return None
+    if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
+        pot, positive=True
+    ):
+        return None
+    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
+    seen = result.get("assumptions") or {}
+    if not seen or any(
+        a.get("skipped")
+        or not any(e.get("street") == street for e in a.get("actions") or ())
+        for a in seen.values()
+    ):
+        return None
+    win, error = result.get("equity"), result.get("stderr_equity")
+    if not all(
+        isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+        for x in (win, error)
+    ):
+        return None
+    price = round(call / (pot + call), 4)
+    return {
+        "action": "call" if win - 2 * error >= price else "fold",
+        "equity": win,
+        "price": price,
+    }
