@@ -79,7 +79,26 @@ def _chips_jumped(before, after):
         read = True
         if a[0] <= b[1] and b[0] <= a[1]:
             return False
-    return read
+    return read and not _bet_counting_up(before, after)
+
+
+def _bet_counting_up(before, after):
+    """The app counts a new bet up while the stack already shows the drop: 16:16 BL went 40.3K/0 ->
+    38.3K/1.20K -> 2.00K, 16:21 a 7000 raise showed 2620. Fewer chips behind and a growing bet that does
+    not exceed them is chips moving into the pot, not another player."""
+    stacks = _chip_bounds(before, ("stack",)), _chip_bounds(after, ("stack",))
+    bets = _chip_bounds(before, ("bet",)), _chip_bounds(after, ("bet",))
+    totals = (
+        _chip_bounds(before, ("stack", "bet")),
+        _chip_bounds(after, ("stack", "bet")),
+    )
+    if None in stacks + bets + totals:
+        return False
+    return (
+        stacks[1][0] < stacks[0][1]
+        and bets[1][1] > bets[0][0]
+        and totals[1][0] <= totals[0][1]
+    )
 
 
 def _same_name(before, after):

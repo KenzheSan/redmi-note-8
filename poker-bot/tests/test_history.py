@@ -275,7 +275,7 @@ class TestHandHistory(unittest.TestCase):
     def test_new_player_on_same_seat_does_not_inherit_bet(self):
         self.hand.observe(frame())
         s = frame()
-        s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
+        s["seats"]["TR"].update(name="Other player", bet=12000, stack=255555)
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
         self.assertTrue(
@@ -287,7 +287,7 @@ class TestHandHistory(unittest.TestCase):
         s = frame()
         s["seats"]["TR"]["name"] = None
         self.hand.observe(s)
-        s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
+        s["seats"]["TR"].update(name="Other player", bet=12000, stack=255555)
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
         self.assertTrue(any(e.get("reason") == "player_changed" for e in events))
@@ -319,6 +319,27 @@ class TestHandHistory(unittest.TestCase):
         self.assertTrue(
             any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
         )
+
+    def test_bet_counting_up_is_not_a_new_player(self):
+        # 16:16 BL posted 2000: the stack showed 38.3K at once while the bet still counted up through
+        # 1.20K, so stack plus bet fell 800 short and a card holder was logged as replaced.
+        s = frame()
+        s["seats"]["TR"].update(
+            name="livanıy", stack=40300, stack_step=100, stack_exact=False, bet=0
+        )
+        self.hand.observe(s)
+        s["seats"]["TR"].update(
+            name="avanIv", stack=38300, bet=1200, bet_step=10, bet_exact=False
+        )
+        events = self.hand.observe(s)
+        self.assertFalse(any(e.get("reason") == "player_changed" for e in events))
+
+    def test_more_chips_than_before_is_still_a_new_player(self):
+        s = frame()
+        self.hand.observe(s)
+        s["seats"]["TR"].update(name="Other player", stack=190000, bet=2500)
+        events = self.hand.observe(s)
+        self.assertTrue(any(e.get("reason") == "player_changed" for e in events))
 
     def test_new_player_on_new_street_is_marked(self):
         self.hand.observe(frame())
