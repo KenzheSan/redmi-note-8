@@ -185,12 +185,12 @@ class TestPostflop(unittest.TestCase):
         self.assertEqual(
             (action, size), ("raise", 150)
         )  # unknown: 3/4 pot like a station
+        # River top pair: half pot into two (agreed 2026-10-26), a check into three.
+        river = ["Ad", "9c", "4d", "2c", "Js"]
         self.assertEqual(
-            st.postflop(["Ah", "7h"], ["Ad", "9c", "4d", "2c", "Js"], 0, 200, False, 2)[
-                0
-            ],
-            "check",
+            st.postflop(["Ah", "7h"], river, 0, 200, False, 2)[::2], ("raise", 100)
         )
+        self.assertEqual(st.postflop(["Ah", "7h"], river, 0, 200, False, 3)[0], "check")
 
     def test_facing_bets(self):
         self.assertEqual(
@@ -651,6 +651,19 @@ class TestVillainTypes(unittest.TestCase):
 
 
 class TestLiveHands20261026(unittest.TestCase):
+    def test_top_pair_bets_the_river_into_two(self):
+        # 13:25:16 JdTc BTN on 3s 9h 2s 7c Th: top pair checked the river three-way (agreed 2026-10-26).
+        board = ["3s", "9h", "2s", "7c", "Th"]
+        self.assertEqual(
+            st.decide(["Jd", "Tc"], board, 0, 17950, 2000, "BTN", 5, True, 2),
+            ("raise", "pair_top river wet vs2 thin value", 8975),
+        )
+        # Three opponents still check.
+        self.assertEqual(
+            st.decide(["Jd", "Tc"], board, 0, 17950, 2000, "BTN", 5, True, 3)[0],
+            "check",
+        )
+
     def test_aces_call_when_the_pot_already_exceeds_the_one_pair_cap(self):
         # 12:59:04 AhAc BB after our 3-bet and a 57300 c-bet on 3c Qc 9s: 120000 into 175500 three-way
         # folded as "too big" - the 40bb cap (80000, stack unread) ignored a pot twice that size.

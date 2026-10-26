@@ -436,7 +436,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         # turn of a 102500 pot (agreed with the user 2026-10-26).
         if kind == "pair_top" and opponents == 3 and street != "river" and tex == "dry":
             return bet(why + " value", one_pair_size(int(pot / 2)))
-        if kind == "pair_top" and opponents == 1:
+        # Two loose callers on the river still pay top pair: 13:25 JdTc checked a T river three-way
+        # (agreed with the user 2026-10-26).
+        if kind == "pair_top" and opponents <= 2:
             return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
         if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
             has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
