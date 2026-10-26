@@ -52,12 +52,14 @@ def showdown_opponents(hand):
         for n, rec in (e.get("seats") or e.get("players") or {}).items()
         if rec.get("cards") is True
     }
+    folded = hand.folded | hand.pot_ledger.folded
     for e in hand.events:
         reason = e.get("reason") if e.get("type") == "gap" else None
         if reason not in {"player_changed", "seat_joined", "seat_left"}:
             continue
         seat = e.get("seat")
-        if seat is not None and seat not in held:
+        # A folded seat is out of the pot whoever sits there now (16:17 As3h: a note flickered on TL).
+        if seat is not None and (seat not in held or seat in folded):
             continue
         back = seats.get(seat, {}).get("cards") is True
         if seat is not None and reason != "player_changed" and back:
@@ -69,7 +71,6 @@ def showdown_opponents(hand):
         for e in hand.events
         if e.get("type") == "gap" and e.get("reason") == "seat_joined"
     } - held
-    folded = hand.folded | hand.pot_ledger.folded
     all_in = hand.pot_ledger.all_in
     if seats.get("ME", {}).get("cards") is not True or "ME" in folded:
         return None
@@ -83,9 +84,25 @@ def showdown_opponents(hand):
             opponents.append(seat)
         elif seat in all_in and seat not in folded:
             opponents.append(seat)
+        elif _sitting_out(seat, rec, held):
+            continue
         elif seat not in folded:
             return None
     return sorted(opponents) if opponents else None
+
+
+def _sitting_out(seat, rec, held):
+    """Occupied but never dealt in: chips behind, no cards and no bet the whole hand.
+
+    15:55 KhTh 4of5 lost three streets of equity to such a seat. A zero or unread stack may be an
+    unconfirmed all-in, so it still blocks the roster."""
+    return (
+        seat not in held
+        and rec.get("cards") is False
+        and isinstance(rec.get("stack"), (int, float))
+        and rec["stack"] > 0
+        and not rec.get("bet")
+    )
 
 
 def decision_events(events):

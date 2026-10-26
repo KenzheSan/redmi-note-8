@@ -81,6 +81,11 @@ class TestLabelIdentity(unittest.TestCase):
     def test_case_spaces_and_script_lookalikes_are_normalized(self):
         self.assertEqual(players.label_key(" AL FA "), players.label_key("АLFA"))
 
+    def test_dotless_i_is_the_same_note(self):
+        # 2026-10-26 16:14-16:23: 'niran' / 'nıran' flickered on TL every few frames, ~20 resets.
+        self.assertEqual(players.label_key("nıran"), players.label_key("niran"))
+        self.assertFalse(players.label_changed("niran", "nıran"))
+
     def test_similar_codes_and_long_notes_stay_distinct(self):
         seats = {
             "TL": {"label": "ALFA"},

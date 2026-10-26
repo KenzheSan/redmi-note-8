@@ -20,7 +20,8 @@ POSTFLOP = ("flop", "turn", "river")
 
 
 # OCR mixes Latin look-alikes into Cyrillic names ("Ton oд" for "Топ од"); compare both scripts as one.
-LOOKALIKES = str.maketrans("abcehkmnoprtxyfil1|", "авсенкмпоргтхудіііі")
+# The dotless 'ı' flickered with 'i' in one note ('nıran' / 'niran', ~20 false resets 2026-10-26).
+LOOKALIKES = str.maketrans("abcehkmnoprtxyfil1|ı", "авсенкмпоргтхудііііі")
 MATCH_MIN_LEN = 4  # shorter skeletons must match exactly
 
 
