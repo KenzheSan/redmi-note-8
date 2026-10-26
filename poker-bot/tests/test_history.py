@@ -485,6 +485,57 @@ class TestRoundedActions(unittest.TestCase):
         self.assertEqual(self.act("TR", 15000, stack=0)["action"], "contribution")
 
 
+class TestSequencedActions(unittest.TestCase):
+    """Several bets in one frame: the seat to act now shows who acted last (2026-10-26: 69 voluntary
+    frames, ~128 opponent actions, stayed 'contribution')."""
+
+    ORDER = ["TL", "TR", "BR", "ME", "BL"]
+
+    def opening(self):
+        hand = history.HandHistory("s:1", ["Qd", "Td"])
+        seats = {
+            n: dict(seat(400000, 5000 if n in ("TL", "TR") else 0), name=n)
+            for n in self.ORDER
+        }
+        s = frame(seats=seats, pot=12000, bb=2000, seat_order=self.ORDER, actor="TL")
+        hand.observe(s)
+        return hand, s
+
+    def act(self, hand, s, bets, actor):
+        s = deepcopy(s)
+        for n, bet in bets.items():
+            s["seats"][n].update(rounded(bet, 100) if bet % 1000 else {"bet": bet})
+        s["actor"] = actor
+        return {e["seat"]: e for e in actions(hand.observe(s))}
+
+    def test_raise_then_call_in_one_frame(self):
+        # Real preflop frame: TL and TR from 5000 to 25300 with BR to act - TL raised, TR called.
+        hand, s = self.opening()
+        acts = self.act(hand, s, {"TL": 25300, "TR": 25300}, "BR")
+        self.assertEqual(
+            {n: (e["action"], e["certainty"]) for n, e in acts.items()},
+            {"TL": ("raise", "inferred"), "TR": ("call", "inferred")},
+        )
+        self.assertTrue(all(e.get("sequence") for e in acts.values()))
+
+    def test_unknown_actor_or_a_lower_later_bet_stays_unknown(self):
+        hand, s = self.opening()
+        acts = self.act(hand, s, {"TL": 25300, "TR": 25300}, None)
+        self.assertEqual({e["action"] for e in acts.values()}, {"contribution"})
+        hand, s = self.opening()
+        # TR acted after TL but bet less without an all-in: the order cannot be right.
+        acts = self.act(hand, s, {"TL": 25300, "TR": 15300}, "BR")
+        self.assertEqual({e["action"] for e in acts.values()}, {"contribution"})
+
+    def test_blinds_posted_together_stay_unknown(self):
+        hand = history.HandHistory("s:1", ["Qd", "Td"])
+        seats = {n: dict(seat(400000, 0), name=n) for n in self.ORDER}
+        s = frame(seats=seats, pot=0, bb=2000, seat_order=self.ORDER, actor=None)
+        hand.observe(s)
+        acts = self.act(hand, s, {"TR": 1000, "BR": 2000}, "ME")
+        self.assertEqual({e["action"] for e in acts.values()}, {"contribution"})
+
+
 class TestJournal(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

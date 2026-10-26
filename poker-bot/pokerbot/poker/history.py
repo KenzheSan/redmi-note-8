@@ -373,6 +373,51 @@ class HandHistory:
             return None
         return max(low, own[0]), max(high, own[1])
 
+    def _maybe_all_in(self, seat, rec):
+        """An all-in that rounding cannot rule out: a badge, a zero stack or an unconfirmed all-in.
+        'pending' alone only means the frame is not accepted yet - every positive stack has it."""
+        return (
+            seat in self.pot_ledger.all_in
+            or rec.get("badge") == "allin"
+            or rec.get("stack") == 0
+            or self.pot_ledger.all_in_status.reasons.get(seat)
+            in ("all_in_unconfirmed", "badge_stack_conflict")
+        )
+
+    def _sequence(self, changed, s, bb):
+        """{seat: action} for several bets in one frame, or {}. The seat to act now shows who acted
+        last; the others acted before it around the table. Each bet is read against the price the
+        earlier ones left (2026-10-26: 69 voluntary frames, ~128 opponent actions were unknown)."""
+        order = s.get("seat_order") or self.previous.get("seat_order") or []
+        actor = s.get("actor")
+        seats = [n for n, _, _ in changed]
+        if actor not in order or actor in seats or any(n not in order for n in seats):
+            return {}
+        if any(previous is None for _, _, previous in changed):
+            return {}
+        others = [self.bounds.get(m) for m in self.bets if m not in seats]
+        before = [self.bounds.get(n) for n in seats]
+        if any(b is None for b in others + before):
+            return {}
+        price = (max(b[0] for b in others + before), max(b[1] for b in others + before))
+        if self.street == "preflop" and bb and price[1] < bb:
+            return {}  # blinds still being posted
+        here = order.index(actor)
+        records = {n: rec for n, rec, _ in changed}
+        result = {}
+        for n in sorted(
+            seats, key=lambda m: (here - order.index(m)) % len(order), reverse=True
+        ):
+            own, bet = self.bounds.get(n), _bet_bounds(records[n])
+            if bet is None or own[0] > price[1]:
+                return {}
+            action = _rounded_action(bet, price, bb, self._maybe_all_in(n, records[n]))
+            if action is None:
+                return {}
+            result[n] = action
+            price = (max(price[0], bet[0]), max(price[1], bet[1]))
+        return result
+
     def _changes(self, s, replaced, financial_known):
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
         changed = []
@@ -409,8 +454,11 @@ class HandHistory:
             if not rec.get("bet_exact", True):
                 self.uncertain.add(n)
         known_price = known_price and not self.uncertain and not replaced
+        sequence = {}
         if len(changed) > 1:
             self._gap(now, "ambiguous_actions", seats=[n for n, _, _ in changed])
+            if not replaced:
+                sequence = self._sequence(changed, s, s.get("bb"))
         for n, rec, previous_bet in changed:
             bet = rec["bet"]
             allin = n in self.pot_ledger.all_in
@@ -438,16 +486,16 @@ class HandHistory:
                 and not (self.street == "preflop" and bb and price < bb and bet <= bb)
             ):
                 # K/M labels (2026-10-26: 388 of 396 single opponent actions stayed unknown).
-                maybe_all_in = (
-                    allin
-                    or rec.get("stack") == 0
-                    or self.pot_ledger.all_in_status.states.get(n) == "pending"
-                )
                 guess = _rounded_action(
-                    _bet_bounds(rec), self._price_against(n), bb, maybe_all_in
+                    _bet_bounds(rec),
+                    self._price_against(n),
+                    bb,
+                    self._maybe_all_in(n, rec),
                 )
                 if guess is not None:
                     action, rounded = guess, True
+            if n in sequence:
+                action = sequence[n]
             if action == "contribution" and len(changed) == 1:
                 self._gap(now, "unknown_action", seat=n, to=bet)
             self.record(
@@ -462,6 +510,7 @@ class HandHistory:
                 certainty="inferred" if action != "contribution" else "unknown",
                 source="bet_delta",
                 **({"rounded": True} if rounded else {}),
+                **({"sequence": True} if n in sequence else {}),
                 sizing=action_sizing.describe(
                     self.previous, s, n, previous_bet, price, certain, financial_known
                 ),
