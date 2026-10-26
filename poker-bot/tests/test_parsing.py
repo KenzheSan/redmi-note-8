@@ -400,13 +400,19 @@ class TestUnreadSafety(unittest.TestCase):
         self.assertEqual(board, ["??"] * 5)
 
     def turn(
-        self, pot, board=("Ac", "7d", "2s"), right=("Raise", 835, 2150), decision=None
+        self,
+        pot,
+        board=("Ac", "7d", "2s"),
+        right=("Raise", 835, 2150),
+        decision=None,
+        seat_info=None,
+        call=10,
     ):
         """Run one turn_step with a set of aces facing a 10-chip bet; returns (taps, raises)."""
         info = {
             "bb": 10,
             "pot": pot,
-            "call": 10,
+            "call": call,
             "items": TABLE_HEADER,
             "texts": [],
             "buttons": [
@@ -430,7 +436,7 @@ class TestUnreadSafety(unittest.TestCase):
             mock.patch.object(
                 tracking,
                 "table_context",
-                return_value=(layout.SEATS_5, {}, ["TL"], None),
+                return_value=(layout.SEATS_5, seat_info or {}, ["TL"], None),
             ),
             mock.patch.object(storage, "keep_debug", return_value="x.png"),
             mock.patch.object(logger, "log"),
@@ -442,9 +448,10 @@ class TestUnreadSafety(unittest.TestCase):
                 "decide",
                 side_effect=None if decision is None else lambda *a, **k: decision,
                 wraps=None if decision is not None else strategy.decide,
-            ),
+            ) as decide,
         ):
             loop.turn_step(self.session, args, [])
+        self.decide_args = decide.call_args.args if decide.called else None
         return [c.args[1] for c in tap.call_args_list], do_raise.call_count
 
     def test_unread_pot_folds_instead_of_raising(self):
@@ -472,6 +479,21 @@ class TestUnreadSafety(unittest.TestCase):
             self.turn(pot=40, right=("All-in", 835, 2150), decision=decision),
             (["mid"], 0),
         )
+
+    def test_call_button_amount_becomes_the_increment(self):
+        # RST prints the total to call ('Call 120K'); strategy and pot ledger expect what we add.
+        # 12:59:04 AhAc had 57300 in front facing 120000: the bot priced 120000, not 62700.
+        me = {"bet": None, "shown_bet": 57300, "bet_step": 100, "bet_exact": False}
+        fold = ("fold", "t", 0)
+        self.turn(pot=295500, seat_info={"ME": me}, call=120000, decision=fold)
+        # The rounded '57.3K' counts at its lowest chips: the increment can only be overstated.
+        self.assertEqual(self.decide_args[2], 120000 - 57250)
+        exact = {"bet": 2000, "shown_bet": 2000, "bet_step": 1, "bet_exact": True}
+        self.turn(pot=22150, seat_info={"ME": exact}, call=7000, decision=fold)
+        self.assertEqual(self.decide_args[2], 5000)
+        # Our bet unread: the shown amount stays, as before.
+        self.turn(pot=22150, seat_info={"ME": {"bet": None}}, call=7000, decision=fold)
+        self.assertEqual(self.decide_args[2], 7000)
 
     def test_unread_board_card_folds(self):
         self.assertEqual(self.turn(pot=40, board=("Ac", "7d", "??")), (["left"], 0))

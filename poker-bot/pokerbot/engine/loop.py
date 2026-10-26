@@ -192,8 +192,8 @@ def turn_step(session, args, templates):
         ),
         "pusher": tracking.villain_pusher(session, board, seat_info, in_hand),
     }
-    call = info["call"]
-    money_note = ""
+    call = tracking.call_increment(info["call"], seat_info.get("ME"))
+    money_note = f" shown_call={info['call']}" if call != info["call"] else ""
     equity_result = None
     profiles = {}
     if (

@@ -127,7 +127,9 @@ def _precise_enough(value, step):
 
 
 def _exact_displayed_call(ledger, money, info):
-    """Both full debt and the stack-capped payment are accepted UI representations."""
+    """The exact total the Call button stands for. RST prints the total to call, our street bet plus
+    the debt (12:59 2026-10-26: 'Call 120K' with 57.3K in front); both the full debt and the
+    stack-capped payment are accepted. The loop turns the total into the increment."""
     if ledger is None or not info.get("call_known", True):
         return None
     obligations = money.get("obligations", {})
@@ -144,12 +146,13 @@ def _exact_displayed_call(ledger, money, info):
     candidates = {
         value
         for value in (cost, owed)
-        if cost > 0 and _fits_display(info.get("call"), info.get("call_step"), value)
+        if cost > 0
+        and _fits_display(info.get("call"), info.get("call_step"), ours + value)
     }
     if len(candidates) != 1:
         return None
     value = candidates.pop()
-    return value if ledger.context(value)["known"] else None
+    return ours + value if ledger.context(value)["known"] else None
 
 
 def decision_table(session, s, info):
@@ -157,7 +160,19 @@ def decision_table(session, s, info):
     view, recoveries = dict(info), []
     captured = current_amounts(session, s)
     ledger = captured["hand"].pot_ledger if captured is not None else None
-    money = ledger.context(info.get("call")) if ledger is not None else {}
+    ours = ledger.bets.get("ME") if ledger is not None else None
+
+    def owed(total):
+        """The ledger prices the increment; the button shows our street bet plus it."""
+        if (
+            strategy.valid_amount(ours)
+            and strategy.valid_amount(total)
+            and total >= ours
+        ):
+            return total - ours
+        return total
+
+    money = ledger.context(owed(info.get("call"))) if ledger is not None else {}
     call_step = info.get("call_step", 1)
     if type(call_step) is not int or call_step != 1:
         expected = _exact_displayed_call(ledger, money, info)
@@ -173,7 +188,7 @@ def decision_table(session, s, info):
                 )
             )
             view.update(call=expected, call_step=1)
-            money = ledger.context(expected)
+            money = ledger.context(owed(expected))
         elif not _precise_enough(info.get("call"), call_step):
             view["call_known"] = False
     pot_step = info.get("pot_step", 1)

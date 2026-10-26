@@ -243,10 +243,11 @@ class TestHistoryBot(unittest.TestCase):
             bb=2000,
             pot=13000,
             pot_step=1000,
-            call=11000,
+            # RST prints the total to call: 1000 in front + 11345 owed reads 'Call 12K'.
+            call=12000,
             call_step=1000,
             call_known=True,
-            buttons=[("Fold", 140, 2150), ("Call 11K", 500, 2140)],
+            buttons=[("Fold", 140, 2150), ("Call 12K", 500, 2140)],
         )
         with mock.patch.object(
             strategy, "decide", return_value=("call", "test", 0)

@@ -386,6 +386,16 @@ def _depth_amount(rec, field):
     return interval[0] if interval else None
 
 
+def call_increment(shown, me):
+    """The chips we add to call. RST prints the total to call ('Call 120K' with our 57.3K in front,
+    12:59 2026-10-26); strategy and the pot ledger expect the increment. A rounded own bet counts at
+    its lowest chips, so the increment is never understated; an unread own bet keeps the shown total."""
+    own = _depth_amount(me or {}, "bet")
+    if not strategy.valid_amount(shown, positive=True) or not own or own >= shown:
+        return shown
+    return shown - own
+
+
 def table_context(session, s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
     seats = table.table_layout(s)

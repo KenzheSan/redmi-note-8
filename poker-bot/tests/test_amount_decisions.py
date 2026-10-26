@@ -61,15 +61,16 @@ class TestAmountDecisions(unittest.TestCase):
         after = opening()
         after["seats"]["TR"].update(bet=12345, stack=87655)
         after.update(pot=13000, pot_step=1000, at_start=False)
+        # The button prints the total to call: our 1000 plus the 11345 owed reads 'Call 12K'.
         screen, info = self.observe(
-            rounded(after, "TR", "bet", 12000, 1000), 11000, 1000
+            rounded(after, "TR", "bet", 12000, 1000), 12000, 1000
         )
         original = deepcopy(info)
         with mock.patch.object(
             table.android, "ocr", side_effect=AssertionError("extra OCR")
         ):
             view = observations.decision_table(self.session, screen, info)
-        self.assertEqual((view["call"], view["pot"]), (11345, 13345))
+        self.assertEqual((view["call"], view["pot"]), (12345, 13345))
         self.assertTrue(view["call_known"])
         self.assertEqual((view["call_step"], view["pot_step"]), (1, 1))
         self.assertEqual(info, original)
@@ -232,12 +233,13 @@ class TestAmountDecisions(unittest.TestCase):
         after = deepcopy(before)
         after["seats"]["TR"].update(bet=13345, stack=86655)
         after["pot"] = 14345
-        screen, info = self.observe(after, 12000, 1000)
+        # The full total (1000 in front + 12345 owed) prints as 'Call 13K'.
+        screen, info = self.observe(after, 13000, 1000)
         view = observations.decision_table(self.session, screen, info)
         self.assertTrue(view["call_known"])
-        self.assertEqual(view["call"], 12345)
+        self.assertEqual(view["call"], 13345)
         self.assertEqual(
-            self.journal.hand.pot_ledger.context(view["call"])["call_cost"], 5000
+            self.journal.hand.pot_ledger.context(view["call"] - 1000)["call_cost"], 5000
         )
 
     def test_two_display_compatible_call_prices_are_not_arbitrarily_selected(self):
@@ -247,7 +249,8 @@ class TestAmountDecisions(unittest.TestCase):
         after = deepcopy(before)
         after["seats"]["TR"].update(bet=12000, stack=88000)
         after["pot"] = 13000
-        screen, info = self.observe(after, 11000, 1000)
+        # 'Call 12K' fits both totals: 1000 + 11000 owed and 1000 + 10500 stack-capped.
+        screen, info = self.observe(after, 12000, 1000)
         view = observations.decision_table(self.session, screen, info)
         self.assertFalse(view["call_known"])
 
