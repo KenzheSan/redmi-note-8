@@ -478,6 +478,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if cap_eff:
         limit_chips = min(limit_chips, cap_eff / 3)
     affordable = call <= limit_chips or committed
+    # An overpair defends a pot already bigger than the one-pair cap; top pair keeps the cap:
+    # 12:59 AhAc folded 120000 into 175500 after our 3-bet (agreed with the user 2026-10-26).
+    board_top = max(hand_codes.RV[c[0]] for c in board)
+    overpair = hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > board_top
+    pair_affordable = affordable or (overpair and call <= before)
     if kind == "strong":
         if street != "river":
             return bet(why + " raise for value", 3 * call)
@@ -517,10 +522,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "fold", why + " raised by station", 0
     if kind == "pair_top":
         limit = before / 3 if villain == "nit" else before * PAIR_TOP_MAX_POT_SHARE
-        if call <= limit and affordable:
+        if call <= limit and pair_affordable:
             return "call", why, 0
         return "fold", why + (" vs nit" if villain == "nit" else " too big"), 0
-    if kind == "pair_scary" and call <= before / 2 and affordable:
+    if kind == "pair_scary" and call <= before / 2 and pair_affordable:
         return "call", why, 0
     # Middle pair continues once against a c-bet-sized bet: up to half the pot, plus PAIR_MID_ROUNDING for
     # rounded K/M pots, heads-up or three-way, before the river (agreed with the user).

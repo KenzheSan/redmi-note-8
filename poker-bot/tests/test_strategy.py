@@ -651,6 +651,30 @@ class TestVillainTypes(unittest.TestCase):
 
 
 class TestLiveHands20261026(unittest.TestCase):
+    def test_aces_call_when_the_pot_already_exceeds_the_one_pair_cap(self):
+        # 12:59:04 AhAc BB after our 3-bet and a 57300 c-bet on 3c Qc 9s: 120000 into 175500 three-way
+        # folded as "too big" - the 40bb cap (80000, stack unread) ignored a pot twice that size.
+        board = ["3c", "Qc", "9s"]
+        self.assertEqual(
+            st.decide(["Ah", "Ac"], board, 120000, 295500, 2000, "BB", 5, True, 3)[0],
+            "call",
+        )
+        # A small pot keeps the cap: 120000 into 60000 is still too big for one pair.
+        self.assertEqual(
+            st.decide(["Ah", "Ac"], board, 120000, 180000, 2000, "BB", 5, True, 3),
+            ("fold", "pair_top flop dry vs3 too big", 0),
+        )
+        # Top pair (not an overpair) keeps the agreed one-pair cap in the same spot.
+        self.assertEqual(
+            st.decide(["Ah", "Qd"], board, 120000, 295500, 2000, "BB", 5, True, 3)[0],
+            "fold",
+        )
+        # The pot-size limit of top pair still applies: a 2x overbet folds.
+        self.assertEqual(
+            st.decide(["Ah", "Ac"], board, 360000, 535500, 2000, "BB", 5, True, 3)[0],
+            "fold",
+        )
+
     def test_nut_flush_raises_the_river_on_a_three_suit_board(self):
         # 09:44:37 Ah7h BTN on 2h Th Kc 8d 6h: the nut flush only called 10000 into 112500 because three
         # hearts made the board "scary". The nuts now raises to 3/4 of the pot shown.
