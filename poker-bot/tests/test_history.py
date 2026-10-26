@@ -275,7 +275,9 @@ class TestHandHistory(unittest.TestCase):
     def test_new_player_on_same_seat_does_not_inherit_bet(self):
         self.hand.observe(frame())
         s = frame()
-        s["seats"]["TR"].update(name="Other player", bet=12000, stack=255555)
+        s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
+        # Fewer chips and a higher bet look like a bet counting up for one frame.
+        self.assertEqual(self.hand.observe(s), [])
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
         self.assertTrue(
@@ -287,7 +289,9 @@ class TestHandHistory(unittest.TestCase):
         s = frame()
         s["seats"]["TR"]["name"] = None
         self.hand.observe(s)
-        s["seats"]["TR"].update(name="Other player", bet=12000, stack=255555)
+        s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
+        # Fewer chips and a higher bet look like a bet counting up for one frame.
+        self.assertEqual(self.hand.observe(s), [])
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
         self.assertTrue(any(e.get("reason") == "player_changed" for e in events))
@@ -322,7 +326,7 @@ class TestHandHistory(unittest.TestCase):
 
     def test_bet_counting_up_is_not_a_new_player(self):
         # 16:16 BL posted 2000: the stack showed 38.3K at once while the bet still counted up through
-        # 1.20K, so stack plus bet fell 800 short and a card holder was logged as replaced.
+        # 1.20K, so a card holder was logged as replaced and 1200 + 800 were split into two actions.
         s = frame()
         s["seats"]["TR"].update(
             name="livanıy", stack=40300, stack_step=100, stack_exact=False, bet=0
@@ -331,13 +335,31 @@ class TestHandHistory(unittest.TestCase):
         s["seats"]["TR"].update(
             name="avanIv", stack=38300, bet=1200, bet_step=10, bet_exact=False
         )
+        self.assertEqual(self.hand.observe(s), [])
+        s["seats"]["TR"].update(name="ivaniv", bet=2000)
         events = self.hand.observe(s)
         self.assertFalse(any(e.get("reason") == "player_changed" for e in events))
+        self.assertEqual([e["amount"] for e in actions(events)], [2000])
 
-    def test_more_chips_than_before_is_still_a_new_player(self):
+    def test_exact_raise_counting_up_is_skipped(self):
+        # 16:21 BL raised 2000 -> 7000: the stack showed 42.1K while the bet read an exact 2620.
         s = frame()
+        s["seats"]["TR"].update(
+            name="vaniy", stack=47100, stack_step=100, stack_exact=False, bet=2000
+        )
         self.hand.observe(s)
-        s["seats"]["TR"].update(name="Other player", stack=190000, bet=2500)
+        s["seats"]["TR"].update(name="18&882", stack=42100, bet=2620)
+        self.assertEqual(self.hand.observe(s), [])
+        s["seats"]["TR"].update(name="Ivaniv", bet=7000)
+        events = self.hand.observe(s)
+        self.assertFalse(any(e.get("reason") == "player_changed" for e in events))
+        self.assertNotIn(2620, [e["amount"] for e in actions(events)])
+
+    def test_unchanged_rounded_bet_is_not_counting_up(self):
+        s = frame()
+        s["seats"]["TR"].update(bet=2000, bet_step=10, bet_exact=False)
+        self.hand.observe(s)
+        s["seats"]["TR"].update(name="Other player", stack=50000)
         events = self.hand.observe(s)
         self.assertTrue(any(e.get("reason") == "player_changed" for e in events))
 

@@ -79,25 +79,21 @@ def _chips_jumped(before, after):
         read = True
         if a[0] <= b[1] and b[0] <= a[1]:
             return False
-    return read and not _bet_counting_up(before, after)
+    return read
 
 
 def _bet_counting_up(before, after):
     """The app counts a new bet up while the stack already shows the drop: 16:16 BL went 40.3K/0 ->
-    38.3K/1.20K -> 2.00K, 16:21 a 7000 raise showed 2620. Fewer chips behind and a growing bet that does
-    not exceed them is chips moving into the pot, not another player."""
+    38.3K/1.20K -> 2.00K, 16:21 a 7000 raise showed 2620. Proven: the stack fell, the bet rose, and
+    stack plus bet fell short of the earlier chips. A zero stack is left to the all-in confirmation."""
     stacks = _chip_bounds(before, ("stack",)), _chip_bounds(after, ("stack",))
     bets = _chip_bounds(before, ("bet",)), _chip_bounds(after, ("bet",))
-    totals = (
-        _chip_bounds(before, ("stack", "bet")),
-        _chip_bounds(after, ("stack", "bet")),
-    )
-    if None in stacks + bets + totals:
+    if None in stacks + bets:
         return False
     return (
-        stacks[1][0] < stacks[0][1]
-        and bets[1][1] > bets[0][0]
-        and totals[1][0] <= totals[0][1]
+        0 < stacks[1][1] < stacks[0][0]
+        and bets[1][0] > bets[0][1]
+        and stacks[1][1] + bets[1][1] < stacks[0][0] + bets[0][0]
     )
 
 
@@ -126,6 +122,8 @@ class HandHistory:
         self.labels = {}
         self.ambiguous_labels = set()
         self.pot_ledger = pots.PotLedger()
+        # Raw last accepted frame and the seats whose bet was counting up in the skipped one after it.
+        self.previous_raw, self.counting = None, set()
         self.equity_cache = None
         self.decision_ranges = None
         self.range_request_key = None
@@ -153,6 +151,8 @@ class HandHistory:
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
     def observe(self, snapshot):
+        if self._counting_up(snapshot):
+            return []
         start = len(self.events)
         s = deepcopy(snapshot)
         financial_known = (
@@ -312,7 +312,27 @@ class HandHistory:
             ),
         )
         self.previous = s
+        self.previous_raw = deepcopy(snapshot)
         return self.events[start:]
+
+    def _counting_up(self, snapshot):
+        """Skip a frame whose bet is still counting up; the settled frame is compared with the one
+        before it. Twice in a row for a seat is read as it is, so a real replacement still shows."""
+        old = self.previous_raw
+        if old is None or len(snapshot.get("board") or []) != len(
+            old.get("board") or []
+        ):
+            self.counting = set()
+            return False
+        before = old.get("seats") or {}
+        seats = {
+            n
+            for n, rec in (snapshot.get("seats") or {}).items()
+            if n in before and _bet_counting_up(before[n], rec)
+        }
+        fresh = seats - self.counting
+        self.counting = seats
+        return bool(fresh)
 
     def _identities(self, s):
         """Retain the last readable name even when an action badge temporarily hides it."""
