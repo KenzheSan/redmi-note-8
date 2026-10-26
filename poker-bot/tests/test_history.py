@@ -402,6 +402,71 @@ class TestHandHistory(unittest.TestCase):
         self.assertEqual(actions([decision, sent]), [])
 
 
+def rounded(bet, step=100):
+    return {"bet": bet, "bet_step": step, "bet_exact": step == 1}
+
+
+class TestRoundedActions(unittest.TestCase):
+    """K labels ('15K' = 14950..15099) still tell a bet from a call: a raise adds at least a big blind.
+
+    Real 2026-10-26 turn 09:52:45 Qc 4s Ah 8h (bb 5000): TL bet '15K' into checks, which stayed
+    'contribution' and never reached the range model, VPIP or profiles."""
+
+    BOARD = ["Qc", "4s", "Ah", "8h"]
+
+    def setUp(self):
+        self.hand = history.HandHistory("session:1", ["Qd", "Td"])
+        s = frame(board=self.BOARD, pot=30000, bb=5000)
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        self.hand.observe(s)
+        self.s = s
+
+    def act(self, seat, bet, step=100, **fields):
+        self.s = deepcopy(self.s)
+        self.s["seats"][seat].update(rounded(bet, step), **fields)
+        return actions(self.hand.observe(self.s))[0]
+
+    def test_rounded_first_bet_is_a_bet(self):
+        event = self.act("TL", 15000)
+        self.assertEqual(
+            (event["action"], event["certainty"], event["rounded"]),
+            ("bet", "inferred", True),
+        )
+        # Sizing still needs exact chips.
+        self.assertFalse(event["sizing"]["known"])
+
+    def test_rounded_same_label_is_a_call_and_larger_is_a_raise(self):
+        self.act("TL", 15000)
+        self.assertEqual(self.act("TR", 15000)["action"], "call")
+        self.assertEqual(self.act("ME", 45000)["action"], "raise")
+
+    def test_overlap_wider_than_a_big_blind_stays_unknown(self):
+        # '50K' printed in tens of thousands could hide a min-raise over 45000.
+        self.act("TL", 45000, step=1)
+        event = self.act("TR", 50000, step=10000)
+        self.assertEqual(
+            (event["action"], event["certainty"]), ("contribution", "unknown")
+        )
+
+    def test_growing_our_own_leading_bet_is_not_a_raise(self):
+        # Replayed 2026-10-26 flop: BR '8.75K' -> '10K' with everyone else at 0 (an animation or a
+        # misread); nobody raises his own bet.
+        self.act("TL", 8750, step=10)
+        event = self.act("TL", 10000)
+        self.assertEqual(event["action"], "contribution")
+
+    def test_unread_other_bet_still_blocks(self):
+        self.s["seats"]["TR"]["bet"] = None
+        self.hand.observe(self.s)
+        self.assertEqual(self.act("TL", 15000)["action"], "contribution")
+
+    def test_rounded_all_in_overlapping_the_price_stays_unknown(self):
+        # A short all-in may raise by less than a big blind; a rounded one is not even confirmed.
+        self.act("TL", 15000)
+        self.assertEqual(self.act("TR", 15000, stack=0)["action"], "contribution")
+
+
 class TestJournal(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

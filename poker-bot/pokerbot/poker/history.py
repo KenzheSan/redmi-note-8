@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from difflib import SequenceMatcher
 
-from pokerbot.poker import action_sizing, history_events, players, pots
+from pokerbot.poker import action_sizing, amounts, history_events, players, pots
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
 
@@ -15,6 +15,34 @@ def _amount(value):
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0
         else None
     )
+
+
+def _bet_bounds(rec):
+    """Inclusive chips a bet label may stand for: exact, a K/M label's rounding interval, or None."""
+    value, step = _amount(rec.get("bet")), rec.get("bet_step", 1)
+    if value is None:
+        return None
+    if rec.get("bet_exact", True) is True and step == 1:
+        return value, value
+    shown = _amount(rec.get("shown_bet"))
+    if rec.get("bet_exact") is False and isinstance(step, int) and step > 1:
+        return amounts.bounds(value if shown is None else shown, step)
+    return None
+
+
+def _rounded_action(bet, price, bb, allin):
+    """bet/raise/call from rounding intervals, or None. A raise adds at least a big blind, so labels
+    whose combined interval is narrower than that can only be a call; a short all-in may add less."""
+    if bet is None or price is None or not _amount(bb):
+        return None
+    (lo, hi), (price_lo, price_hi) = bet, price
+    if lo > price_hi:
+        if price_lo > 0:
+            return "raise"
+        return "bet" if price_hi == 0 else None
+    if allin or hi < price_lo:
+        return None
+    return "call" if max(hi, price_hi) - min(lo, price_lo) < bb else None
 
 
 def _name(value):
@@ -38,6 +66,8 @@ class HandHistory:
     def __init__(self, hand_id, hole, dry_run=False):
         self.hand_id, self.hole, self.dry_run = hand_id, list(hole), dry_run
         self.events, self.previous, self.bets = [], None, {}
+        # Rounding interval behind each entry of self.bets; None once that seat's bet is unproven.
+        self.bounds = {}
         self.street, self.frame, self.partial = None, 0, True
         self.folded, self.uncertain = set(), set()
         self.names = {}
@@ -164,6 +194,7 @@ class HandHistory:
             ):
                 self._gap(now, "skipped_street")
             self.bets = {n: rec["bet"] for n, rec in seats.items()}
+            self.bounds = {n: _bet_bounds(rec) for n, rec in seats.items()}
             self.uncertain = {
                 n
                 for n, bet in self.bets.items()
@@ -279,9 +310,22 @@ class HandHistory:
         for n in old.keys() - seats.keys():
             self._gap(now, "seat_left", seat=n, name=self.names.pop(n, None))
             self.bets.pop(n, None)
+            self.bounds.pop(n, None)
             self.uncertain.discard(n)
             self.labels.pop(n, None)
         return replaced
+
+    def _price_against(self, seat):
+        """Rounding interval of the price `seat` faced, or None when any bet is unproven or the seat
+        already led the betting (nobody raises their own bet). Read after this frame's unread bets."""
+        others = [self.bounds.get(m) for m in self.bets if m != seat]
+        own = self.bounds.get(seat)
+        if not others or own is None or any(b is None for b in others):
+            return None
+        low, high = max(b[0] for b in others), max(b[1] for b in others)
+        if own[0] > high:
+            return None
+        return max(low, own[0]), max(high, own[1])
 
     def _changes(self, s, replaced, financial_known):
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
@@ -295,22 +339,26 @@ class HandHistory:
         for n, rec in seats.items():
             if n in replaced:
                 self.bets[n] = rec["bet"]
+                self.bounds[n] = _bet_bounds(rec)
                 continue
             bet, previous_bet = rec["bet"], self.bets.get(n)
             if bet is None:
                 if old[n].get("bet") is not None:
                     self._gap(now, "unread_bet", seat=n)
                 self.uncertain.add(n)
+                self.bounds[n] = None
             elif previous_bet is not None and bet < previous_bet:
                 if old[n].get("bet") != bet:
                     self._gap(
                         now, "bet_decreased", seat=n, previous=previous_bet, to=bet
                     )
                 self.uncertain.add(n)
+                self.bounds[n] = None
             elif bet > (previous_bet or 0):
                 changed.append((n, rec, previous_bet))
             else:
                 self.bets[n] = bet
+                self.bounds[n] = _bet_bounds(rec)
                 self.uncertain.discard(n)
             if not rec.get("bet_exact", True):
                 self.uncertain.add(n)
@@ -331,12 +379,29 @@ class HandHistory:
                 certain = (
                     False  # blinds may have appeared after our first baseline frame
                 )
-            action = "contribution"
+            action, rounded = "contribution", False
             if certain:
                 if bet > price:
                     action = "raise" if price else "bet"
                 elif bet == price or allin:
                     action = "call"
+            elif (
+                len(changed) == 1
+                and previous_bet is not None
+                and not replaced
+                and not (self.street == "preflop" and bb and price < bb and bet <= bb)
+            ):
+                # K/M labels (2026-10-26: 388 of 396 single opponent actions stayed unknown).
+                maybe_all_in = (
+                    allin
+                    or rec.get("stack") == 0
+                    or self.pot_ledger.all_in_status.states.get(n) == "pending"
+                )
+                guess = _rounded_action(
+                    _bet_bounds(rec), self._price_against(n), bb, maybe_all_in
+                )
+                if guess is not None:
+                    action, rounded = guess, True
             if action == "contribution" and len(changed) == 1:
                 self._gap(now, "unknown_action", seat=n, to=bet)
             self.record(
@@ -350,11 +415,13 @@ class HandHistory:
                 allin=allin,
                 certainty="inferred" if action != "contribution" else "unknown",
                 source="bet_delta",
+                **({"rounded": True} if rounded else {}),
                 sizing=action_sizing.describe(
                     self.previous, s, n, previous_bet, price, certain, financial_known
                 ),
             )
             self.bets[n] = bet
+            self.bounds[n] = _bet_bounds(rec)
             self.uncertain.discard(n)
         acted = {n for n, _, _ in changed}
         for n, rec in seats.items():

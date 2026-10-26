@@ -125,7 +125,9 @@ class TestAmountAccounting(unittest.TestCase):
         self.assertEqual(report[0]["before"], 12000)
         self.assertEqual(report[0]["value"], 12345)
 
-    def test_unresolved_rounded_action_does_not_become_trusted_range_evidence(self):
+    def test_unresolved_rounded_action_keeps_its_size_unproven(self):
+        # '12K' (11500..12999) over a 2000 price can only be a raise: its type is range evidence
+        # (agreed with the user 2026-10-26), but the rounded chips never become a proven size.
         hand = history.HandHistory("s:qtd", ["Qd", "Td"])
         hand.observe(opening())
         after = rounded(raised(), "ME", "bet", 12000, 1000)
@@ -133,8 +135,11 @@ class TestAmountAccounting(unittest.TestCase):
         after.update(pot=14000, pot_step=1000)
         events = hand.observe(after)
         action = next(row for row in events if row["type"] == "action")
-        self.assertEqual(action["certainty"], "unknown")
-        self.assertEqual(action["action"], "contribution")
+        self.assertEqual(
+            (action["action"], action["certainty"], action["rounded"]),
+            ("raise", "inferred", True),
+        )
+        self.assertFalse(action["sizing"]["known"])
 
     def test_stack_first_refund_does_not_replace_the_last_accepted_invariant(self):
         ledger = pots.PotLedger()
