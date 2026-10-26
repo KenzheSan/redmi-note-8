@@ -227,7 +227,7 @@ class TestPostflop(unittest.TestCase):
         )
         # Low dry board: no air c-bet, so Check/Fold may be pre-selected.
         self.assertTrue(
-            st.pre_check_fold(["Ks", "Jc"], ["4s", "3s", "3h"], "BTN", 5, True, 1)
+            st.pre_check_fold(["Ks", "Jc"], ["8c", "4h", "2s"], "BTN", 5, True, 1)
         )
 
 
@@ -412,12 +412,42 @@ class TestTexture(unittest.TestCase):
         # Low dry boards hit loose callers: air checks, draws still bet 1/3, and since 2026-10-26 so
         # does middle pair (A5 on 8-5-2).
         self.assertEqual(
-            st.postflop(["Ks", "Jc"], ["4s", "3s", "3h"], 0, 90, True, 1)[0], "check"
+            st.postflop(["Ks", "Jc"], ["8c", "4h", "2s"], 0, 90, True, 1)[0], "check"
         )
         action, _, size = st.postflop(["As", "5d"], ["8c", "5h", "2s"], 0, 90, True, 1)
         self.assertEqual((action, size), ("raise", 30))
         action, _, size = st.postflop(["7s", "6d"], ["8c", "5h", "2s"], 0, 90, True, 1)
         self.assertEqual((action, size), ("raise", 30))
+
+    def test_air_cbets_paired_low_boards(self):
+        # Real hand 15:55 KhTh CO opened 6000 and checked 2d-7d-2c heads-up on flop and turn (pot
+        # 13950): a paired flop favours the raiser at any height (agreed 2026-10-26).
+        self.assertEqual(
+            st.postflop(["Kh", "Th"], ["2d", "7d", "2c"], 0, 13950, True, 1),
+            ("raise", "weak flop dry vs1 c-bet", 4650),
+        )
+        self.assertEqual(
+            st.postflop(["Ks", "Jc"], ["4s", "3s", "3h"], 0, 90, True, 1)[0], "raise"
+        )
+        # Not against a station, not multiway, not as the caller.
+        for aggressor, opponents, ctx in (
+            (True, 1, {"villain": "station"}),
+            (True, 2, None),
+            (False, 1, None),
+        ):
+            with self.subTest(aggressor=aggressor, opponents=opponents, ctx=ctx):
+                self.assertEqual(
+                    st.postflop(
+                        ["Kh", "Th"],
+                        ["2d", "7d", "2c"],
+                        0,
+                        13950,
+                        aggressor,
+                        opponents,
+                        ctx,
+                    )[0],
+                    "check",
+                )
 
     def test_ace_with_two_overcards_cbets_low_dry_boards(self):
         # Real hand 09:57 AhKd SB 3-bet, heads-up on 9h-9c-3s: c-bet 1/3 instead of checking.
@@ -431,7 +461,7 @@ class TestTexture(unittest.TestCase):
         )
         # Not an ace, an ace without two overcards, a wet board or a station: still check.
         for hole, board, ctx in (
-            (["Ks", "Qd"], ["9h", "9c", "3s"], None),
+            (["Ks", "Qd"], ["8c", "4h", "2s"], None),
             (["As", "7d"], ["8c", "4h", "2s"], None),
             (["Ah", "Kd"], ["9h", "8h", "6c"], None),
             (["Ah", "Kd"], ["9h", "9c", "3s"], {"villain": "station"}),
@@ -901,6 +931,87 @@ class TestLiveHands20261026(unittest.TestCase):
             )[0],
             "call",
         )
+
+
+class TestAgreedAdjustments20261026(unittest.TestCase):
+    """Agreed 2026-10-26 after comparing the rules with regulars' advice."""
+
+    def test_squeeze_adds_a_raise_size_per_caller(self):
+        # Real hand 14:21 AsAd BB (opp=4): 7005 raise and three callers, SB included, pot 29950; the
+        # 3-bet was 4 x 7005 = 28020.
+        self.assertEqual(
+            st.decide(["As", "Ad"], [], 5005, 29950, 2000, "BB", 5, False, 4),
+            ("raise", "AA BB 3bet", 49035),
+        )
+        # Real hand 10:13 AhKh BB: 18700 raise, no caller, pot 32450 -> 4 x 18700 as before.
+        self.assertEqual(
+            st.decide(["Ah", "Kh"], [], 13700, 32450, 5000, "BB", 5, False, 2)[2], 74800
+        )
+        # Only the SB called: one caller, not hidden by the SB's half blind.
+        self.assertEqual(
+            st.decide(["As", "Ad"], [], 5000, 16000, 2000, "BB", 5, False, 2)[2], 35000
+        )
+        # Players in the hand bound the callers: a pot full of dead money cannot add three.
+        self.assertEqual(
+            st.decide(["As", "Ad"], [], 5000, 30000, 2000, "BB", 5, False, 2)[2], 35000
+        )
+        # The squeeze part stops at half the stack: BTN AK, 60000 deep, 6000 raise and three callers.
+        self.assertEqual(
+            st.decide(
+                ["Ah", "Kd"], [], 6000, 27000, 2000, "BTN", 5, False, 4, {"eff": 60000}
+            ),
+            ("raise", "AKo BTN 3bet", 30000),
+        )
+
+    def test_station_raiser_meets_more_value_3bets(self):
+        # TT, AQo, AJs and KQs 3-bet a station's 3bb open; against anyone else they keep calling.
+        # No real hand yet: a station's open never met these hands in the journal (2026-10-26).
+        for hole in (
+            ["Jh", "Jd"],
+            ["Th", "Td"],
+            ["Ah", "Qh"],
+            ["Ah", "Qd"],
+            ["Ah", "Jh"],
+            ["Kh", "Qh"],
+        ):
+            with self.subTest(hole=hole):
+                action, why, size = st.preflop(
+                    hole, 6000, 2000, "CO", 5, 9000, {"villain": "station"}
+                )
+                self.assertEqual((action, size), ("raise", 18000))
+                self.assertIn("3bet vs station", why)
+                self.assertEqual(st.preflop(hole, 6000, 2000, "CO", 5, 9000)[0], "call")
+        # Above 4bb the station rule does not apply.
+        self.assertEqual(
+            st.preflop(
+                ["Th", "Td"], 10000, 2000, "CO", 5, 13000, {"villain": "station"}
+            )[0],
+            "fold",
+        )
+
+    def test_middle_pair_bets_thin_into_a_station_on_the_river(self):
+        # No real hand yet: no middle pair checked to us on a river against a station (2026-10-26).
+        hole, board = ["Jh", "9h"], ["Kc", "9d", "4s", "2h", "7c"]
+        self.assertEqual(
+            st.postflop(hole, board, 0, 20000, False, 1, {"villain": "station"}),
+            ("raise", "pair_mid river wet vs1 station thin value", 6666),
+        )
+        for opponents, ctx, river in (
+            (1, None, "7c"),
+            (2, {"villain": "station"}, "7c"),
+            (
+                1,
+                {"villain": "station"},
+                "4c",
+            ),  # paired river: scary, middle pair is weak
+        ):
+            with self.subTest(opponents=opponents, ctx=ctx, river=river):
+                self.assertEqual(
+                    st.postflop(
+                        hole, board[:4] + [river], 0, 20000, False, opponents, ctx
+                    )[0],
+                    "check",
+                )
 
 
 class TestLiveHands20261022(unittest.TestCase):

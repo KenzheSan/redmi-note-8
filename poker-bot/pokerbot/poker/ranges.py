@@ -60,6 +60,9 @@ ISO_5MAX = {
     "BB": OPEN_5MAX["MP"],
 }
 THREE_BET_LATE = expand("JJ, AQs")  # value 3-bets added on the BTN and in the blinds
+THREE_BET_VS_STATION = expand(
+    "JJ, TT, AQs, AQo, AJs, KQs"
+)  # value 3-bets against a station raiser on any seat (JJ/AQs too: stronger hands never just call)
 CALL_IP_5MAX = expand(
     "JJ-22, ATs, AJs, AQs, KJs+, QJs, JTs, T9s, AJo, AQo, KQo"
 )  # CO / BTN vs <= 4bb

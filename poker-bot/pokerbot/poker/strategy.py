@@ -144,7 +144,20 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
     posted = 0 if aggressor else {"BB": bb, "SB": bb // 2}.get(pos, 0)
     raise_size = facing + posted
     in_position = pos in ("CO", "BTN")
-    three_bet = (3 if in_position else 4) * raise_size
+    base = (3 if in_position else 4) * raise_size
+    # A squeeze adds one raise size per caller already in (agreed 2026-10-26): 14:21 AsAd in the BB
+    # faced 7005 and three callers, SB included (pot 29950), and 3-bet 28020, now 49035. Callers are the
+    # pot less the raise and our own blind, in raise sizes; dead blinds and a pot read at its lower bound
+    # stay under one raise. Players still in the hand bound them from above (those behind us included).
+    callers = 0
+    if pot and not aggressor:
+        callers = int((pot - raise_size - posted) / raise_size + 0.05)
+        callers = max(0, min(callers, ctx.get("opponents", 1) - 1))
+    three_bet = base + callers * raise_size
+    # The squeeze part never takes a raise past half the stack (that would be an All-in path).
+    eff = ctx.get("eff")
+    if eff and three_bet > eff / 2:
+        three_bet = max(base, int(eff // 2))
     if code in VS_BIG_RAISE:
         if facing > PREMIUM_CALL_ABOVE_BB * bb:
             return "call", tag + " vs big raise", 0
@@ -164,6 +177,13 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
         return "fold", tag, 0
     if not aggressor and pos in ("BTN", "SB", "BB") and code in ranges.THREE_BET_LATE:
         return "raise", tag + " 3bet", three_bet
+    # A station calls 3-bets with worse, so more hands 3-bet for value against it (agreed 2026-10-26).
+    if (
+        not aggressor
+        and ctx.get("villain") == "station"
+        and code in ranges.THREE_BET_VS_STATION
+    ):
+        return "raise", tag + " 3bet vs station", three_bet
     if pos == "BB":
         # Callers already in make the price good enough for the wide chart: 10:27 Qh8h folded 10000
         # into 44950 (agreed with the user 2026-10-26). An unread pot (0) never widens it.
@@ -370,11 +390,16 @@ def straighty(board, need):
     return any(len(vals & set(range(lo, lo + 5))) >= need for lo in range(1, 11))
 
 
+def paired(board):
+    """Two or more board cards of one rank."""
+    return len({c[0] for c in board}) < len(board)
+
+
 def texture(board):
     """'wet' (monotone, or two-tone/straight-ish and connected) or 'dry'."""
     if suits_on(board) >= 3:
         return "wet"
-    if len({c[0] for c in board}) < len(board):
+    if paired(board):
         return "dry"  # paired boards hit few hands
     if straighty(board, 3):
         return "wet"
@@ -451,10 +476,21 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         # (agreed with the user 2026-10-26).
         if kind == "pair_top" and opponents <= 2:
             return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
+        # A station pays a small river bet with ace-high and missed draws: thin value heads-up with
+        # middle pair (scary boards already made it weak; agreed 2026-10-26).
+        if (
+            kind == "pair_mid"
+            and street == "river"
+            and opponents == 1
+            and villain == "station"
+        ):
+            return bet(why + " thin value", one_pair_size(int(pot / 3)))
         if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
             has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
             board_top = max(hand_codes.RV[c[0]] for c in board)
-            high = board_top >= CBET_AIR_MIN_RANK
+            # A paired flop favours the preflop raiser at any height: 15:55 KhTh checked 2-7-2 through
+            # heads-up after opening (agreed 2026-10-26).
+            high = board_top >= CBET_AIR_MIN_RANK or paired(board)
             # Ace with two overcards (AK, AQ on 9-9-3) still c-bets small on a low dry board: 09:57 AhKd
             # checked a 3-bet pot there and folded the turn (agreed with the user).
             hole_ranks = [hand_codes.RV[c[0]] for c in hole]
@@ -663,6 +699,7 @@ def decide(
         ctx["aggressor"] = (
             aggressor  # we already raised this hand: a raise now is a 3-bet
         )
+        ctx["opponents"] = opponents  # an upper bound on callers for squeeze sizing
         return preflop(hole, call, bb, pos, size, pot or 0, ctx)
     return postflop(
         hole, board, call, pot or 0, aggressor, opponents, dict(ctx or {}, bb=bb)
