@@ -760,6 +760,31 @@ class TestSlider(unittest.TestCase):
         presets = table_vision.panel_from_items(REAL_PANEL + [stray])
         self.assertNotIn("slider", presets)  # not an amount: the slider stays unproven
 
+    def test_max_label_with_a_stray_glyph_still_reads(self):
+        # 10:13:19 AKs 3-bet to 74800: OCR read the top label as 'Maxр', the top preset was lost and
+        # the slider skipped, so Pot 55K was pressed. OCR items of debug/101319-panel-no-top.png.
+        items = [
+            {"x": 661, "w": 100, "y": 1169, "h": 42, "t": "Maxр"},
+            {"x": 649, "w": 126, "y": 1229, "h": 44, "t": "951K"},
+            {"x": 600, "w": 229, "y": 1342, "h": 59, "t": "Pot 100%"},
+            {"x": 663, "w": 98, "y": 1410, "h": 43, "t": "55K"},
+            {"x": 609, "w": 209, "y": 1522, "h": 57, "t": "Pot 50%"},
+            {"x": 642, "w": 142, "y": 1590, "h": 48, "t": "38.7K"},
+            {"x": 631, "w": 152, "y": 1708, "h": 42, "t": "+2 BB"},
+            {"x": 641, "w": 144, "y": 1765, "h": 52, "t": "23.7K"},
+            {"x": 672, "w": 82, "y": 1892, "h": 40, "t": "Min"},
+            {"x": 641, "w": 142, "y": 1949, "h": 48, "t": "22.5K"},
+            {"x": 879, "w": 142, "y": 1163, "h": 48, "t": "22.5K"},
+            {"x": 619, "w": 186, "y": 2101, "h": 41, "t": "Отмена"},
+        ]
+        presets = table_vision.panel_from_items(items)
+        self.assertEqual(presets["max"].amount, 951000)
+        self.assertIsNotNone(actions.slider_plan(74800, presets, presets["max"]))
+        # Only one stray non-Latin glyph on a Latin label is forgiven.
+        for text in ("Maxрр", "Maxx", "Mа"):
+            stray = dict(items[0], t=text)
+            self.assertNotIn("max", table_vision.panel_from_items([stray] + items[1:]))
+
     def test_max_label_caps_the_slider_and_is_never_a_regular_raise(self):
         # A shorter opponent: the top preset reads "Max 40.0K" instead of "All-in".
         items = [

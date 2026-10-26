@@ -327,9 +327,20 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
         "отмена": "cancel",
         "cancel": "cancel",
     }
+
+    def key_of(text):
+        text = label(text)
+        if text in labels:
+            return labels[text]
+        # OCR may glue one stray non-Latin glyph to a Latin label: 'Maxр' at 10:13 2026-10-26 lost
+        # the top preset and with it the slider. Cyrillic labels ('отмена') must still match exactly.
+        if text[-1:] and not text[-1].isascii() and text[:-1].isascii():
+            return labels.get(text[:-1])
+        return None
+
     found = {}
     for it in items:
-        key = labels.get(label(it["t"]))
+        key = key_of(it["t"])
         if not key:
             continue
         cx, cy = it["x"] + it["w"] // 2, it["y"] + it["h"] // 2
@@ -344,7 +355,7 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
             < o["y"] - it["y"]
             < layout.PANEL_AMOUNT_Y_GAP[1]
             and abs((o["x"] + o["w"] // 2) - cx) < layout.PANEL_AMOUNT_X_TOLERANCE
-            and label(o["t"]) not in labels
+            and key_of(o["t"]) is None
         ]
         values = [parse_amount(o["t"]) for o in below]
         amount = (
