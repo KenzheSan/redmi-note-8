@@ -3,7 +3,7 @@
 import time
 
 from pokerbot.adapters import storage
-from pokerbot.adapters.vision import image, table
+from pokerbot.adapters.vision import cards, image, table
 from pokerbot.engine import events
 from pokerbot.poker import amounts, players, strategy
 from pokerbot.settings import HISTORY_INTERVAL
@@ -88,6 +88,29 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         except (AttributeError, TypeError):
             pass
     session.history_last_at = time.monotonic()
+
+
+def observe_shown(session, s, templates, board):
+    """Journal face-up opponent cards once per seat and hand: who showed what at showdown."""
+    if (
+        len(board) != 5
+        or session.history is None
+        or session.history.key != session.hand.history_id
+        or session.history.hand is None
+    ):
+        return
+    for seat, shown in cards.read_shown(s, templates, board).items():
+        if session.hand.shown.get(seat) == shown:
+            continue
+        session.hand.shown[seat] = shown
+        events.emit_history(
+            session,
+            "shown_cards",
+            seat=seat,
+            cards=shown,
+            name=session.history.hand.names.get(seat),
+            board=list(board),
+        )
 
 
 def current_amounts(session, s):

@@ -45,6 +45,8 @@ class HandState:
     street_actions: dict = field(default_factory=dict)
     # Board of the last postflop street we tried to raise.
     raised_board: Optional[Tuple[str, ...]] = None
+    # Face-up opponent cards already journaled this hand, per seat.
+    shown: dict = field(default_factory=dict)
     # Dealer of the previous hand and when this one was first seen: the button chip can still be on its old
     # seat while the new cards are already dealt.
     prev_dealer: Optional[str] = None

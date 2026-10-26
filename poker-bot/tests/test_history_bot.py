@@ -323,6 +323,7 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(
                 card_vision, "read_cards", return_value=(hole, board, [])
             ),
+            mock.patch.object(card_vision, "read_shown", return_value={}),
             mock.patch.object(
                 table_vision, "table_layout", return_value=layout.SEATS_5
             ),

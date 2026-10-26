@@ -134,6 +134,7 @@ def turn_step(session, args, templates):
         info=info,
         force=table.button_state(info) == "active",
     )
+    observations.observe_shown(session, s, templates, board)
     pre_step(session, s, args, templates, hole=hole, board=board, info=info)
     if cooldown:
         return False

@@ -136,6 +136,19 @@ HISTORY_BET_STEP = 6  # original px between samples of printed bets
 # Card-face scans, original px: width from left edge, top and bottom.
 BOARD_FACE_SCAN = (190, 885, 1150)
 HOLE_FACE_SCAN = (100, 1862, 2008)
+# Face-up opponent cards at showdown, original px, measured 2026-10-26 on 1080x2340 frames: two
+# overlapping cards the size of our hole cards, left edges per seat and the card top.
+SHOWN_LEFT = {"TL": (6, 69), "TR": (903, 966), "BL": (6, 69), "BR": (902, 966)}
+SHOWN_TOP = {"TL": 538, "TR": 538, "BL": 1365, "BR": 1365}
+SHOWN_CORNER = (
+    2,
+    84,
+)  # rank/suit rows below the card top, as HOLE_Y is to the hole card top 1862
+SHOWN_FACE_SCAN = (
+    50,
+    20,
+    150,
+)  # width visible under the overlap, top and bottom below the card top
 CARD_FACE_INSET = 6  # original px from the card's left edge
 CARD_FACE_X_STEP = 8  # original px between face samples
 CARD_FACE_Y_STEP = 10  # original px between face samples

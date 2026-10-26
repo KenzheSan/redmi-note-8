@@ -138,6 +138,45 @@ def hole_unchanged(before, after):
     )
 
 
+def shown_present(s, left, top):
+    """The visible strip of a face-up opponent card is mostly white; table blue or a faded card is not."""
+    cw, y0, y1 = layout.SHOWN_FACE_SCAN
+    pts = [
+        (x, y)
+        for x in range(
+            left + layout.CARD_FACE_INSET, left + cw, layout.CARD_FACE_X_STEP
+        )
+        for y in range(top + y0, top + y1, layout.CARD_FACE_Y_STEP)
+    ]
+    return sum(is_white(s.px(x, y)) for x, y in pts) > len(pts) * 0.3
+
+
+def read_shown(s, templates, board=()):
+    """Face-up opponent cards per seat at showdown: {seat: ['Kc', '7d']}. A seat is returned only when
+    both cards read as distinct known cards that are not on the board."""
+    shown = {}
+    for seat, lefts in layout.SHOWN_LEFT.items():
+        top = layout.SHOWN_TOP[seat]
+        pair = []
+        for left in lefts:
+            if not shown_present(s, left, top):
+                break
+            g = glyph(
+                s,
+                left,
+                top + layout.SHOWN_CORNER[0],
+                top + layout.SHOWN_CORNER[1],
+                layout.HOLE_W,
+            )
+            rank = match(g[0], templates)[0] if g else None
+            if rank is None:
+                break
+            pair.append(rank + g[1])
+        if len(pair) == 2 and pair[0] != pair[1] and not set(pair) & set(board):
+            shown[seat] = pair
+    return shown
+
+
 def read_cards(s, templates):
     """Return (hole, board, unknown_glyphs). Cards are strings like 'Ah'; unknown -> '?'+suit."""
     hole, board, unknown = [], [], []
