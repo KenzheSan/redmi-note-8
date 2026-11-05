@@ -105,15 +105,18 @@ def suggest(event, prefix, profiles):
         folds = _qualified(response, "fold", FOLD_RATE)
         aggression = _qualified(after_check, "bet", CHECK_BET_RATE)
         chosen = None
-        # A check can induce a bet only from an opponent still to act after us.
-        if (
+        if seat in snapshot.get("all_in", []):
+            advice["reason"] = (
+                "Соперник уже в all-in: добор, блеф и чек-ловушка против него неприменимы."
+            )
+        elif (
             aggression
             and strong
             and mode == "heads_up"
             and event.get("call") == 0
             and seat in acts_after
-            and seat not in snapshot.get("all_in", [])
         ):
+            # A check can induce a bet only from an opponent still to act after us.
             chosen = max(aggression, key=lambda item: item[1]["opportunities"])
             advice["reason"] = (
                 "Часто ставит после нашего чека: рассмотреть чек сильной руки один на один на безопасном борде."

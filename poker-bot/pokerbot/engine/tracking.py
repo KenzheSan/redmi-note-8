@@ -429,6 +429,7 @@ def table_context(session, s, items):
     if captured is not None and captured["hand"].pot_ledger.permanent & {
         "seat_changed",
         "player_changed",
+        "missing_street_action",
     }:
         cache.clear()
         session.hand.depth_reads.clear()

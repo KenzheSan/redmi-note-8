@@ -147,9 +147,10 @@ class HandHistory:
         start = len(self.events)
         s = deepcopy(snapshot)
         identity_changes = self._identity_changes(s.get("seats", {}))
-        if any(change["money_changed"] for change in identity_changes.values()):
-            # Invalidate before amount recovery can reuse the previous occupant.
-            self.pot_ledger.invalidate("player_changed")
+        for change in identity_changes.values():
+            if change["money_reason"]:
+                # Clear monetary anchors before recovery, preserving the evidence's meaning.
+                self.pot_ledger.invalidate(change["money_reason"])
         financial_known = (
             self.pot_ledger.initialized
             and not self.pot_ledger.permanent
@@ -347,7 +348,14 @@ class HandHistory:
             visible_after = None if seat in self.identity_blocked else current.get(seat)
             reason = None
             if seat not in old:
-                reason = "seat_joined"
+                previous_identity = self.identity_history.get(seat)
+                reason = (
+                    "player_changed"
+                    if previous_identity
+                    and current.get(seat)
+                    and previous_identity != current[seat]
+                    else "seat_joined"
+                )
             elif seat not in seats:
                 reason = "seat_left"
             elif self.profile_ids.get(seat) != visible_after:
@@ -369,7 +377,17 @@ class HandHistory:
                     and rec.get("cards") is False
                     and rec.get("bet") == 0
                 )
-                changes[seat] = {"reason": reason, "money_changed": not idle_join}
+                if idle_join:
+                    money_reason = None
+                elif reason == "seat_left" or (
+                    reason == "seat_joined" and seat in self.pot_ledger.bets
+                ):
+                    money_reason = "missing_street_action"
+                elif reason == "seat_joined":
+                    money_reason = "seat_changed"
+                else:
+                    money_reason = "player_changed"
+                changes[seat] = {"reason": reason, "money_reason": money_reason}
         return changes
 
     def _identities(self, s, changes):
@@ -395,8 +413,6 @@ class HandHistory:
                     if before and after
                     else "label_unknown",
                 )
-                if change["money_changed"]:
-                    self.pot_ledger.invalidate("player_changed")
                 replaced.add(seat)
                 self.bets.pop(seat, None)
                 self.bounds.pop(seat, None)
