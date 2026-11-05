@@ -55,6 +55,13 @@ def suggest(event, prefix, profiles):
     street = event.get("street")
     board = event.get("board", [])
     start = next((e for e in prefix if e.get("type") == "hand_start"), {})
+    acts_after = (
+        opponent_responses.after_hero(
+            snapshot.get("seat_order"), snapshot.get("dealer"), set(active), "ME"
+        )
+        if snapshot.get("dealer") == start.get("dealer")
+        else None
+    ) or []
     hole = start.get("hole", [])
     safe = strategy.valid_cards(hole, board) and _safe_board(board)
     strong = safe and strategy.classify(hole, board) == "strong"
@@ -98,8 +105,15 @@ def suggest(event, prefix, profiles):
         folds = _qualified(response, "fold", FOLD_RATE)
         aggression = _qualified(after_check, "bet", CHECK_BET_RATE)
         chosen = None
-        # A free check must be available to consider an induced bet.
-        if aggression and strong and mode == "heads_up" and event.get("call") == 0:
+        # A check can induce a bet only from an opponent still to act after us.
+        if (
+            aggression
+            and strong
+            and mode == "heads_up"
+            and event.get("call") == 0
+            and seat in acts_after
+            and seat not in snapshot.get("all_in", [])
+        ):
             chosen = max(aggression, key=lambda item: item[1]["opportunities"])
             advice["reason"] = (
                 "Часто ставит после нашего чека: рассмотреть чек сильной руки один на один на безопасном борде."

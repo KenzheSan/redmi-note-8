@@ -73,7 +73,7 @@ def _check(profile, key, action):
     row[action if action in ("bet", "check") else "unknown"] += 1
 
 
-def _after_hero(order, dealer, active, hero):
+def after_hero(order, dealer, active, hero):
     """Postflop order is clockwise from the button, including heads-up."""
     if (
         not isinstance(order, (list, tuple))
@@ -115,8 +115,8 @@ def collect(events, hero="ME"):
             return {"profiles": {}, "skipped": "action_order_unknown"}
     start = next(e for e in events if e.get("type") == "hand_start")
     seats = start.get("players", {})
-    identities = players.identities(seats)
-    if any(n != hero and n not in identities for n in seats):
+    identities = players.history_identities(events, hero)
+    if identities is None:
         return {"profiles": {}, "skipped": "ambiguous_identity"}
     observed_folds = set()
     for event in events:
@@ -127,9 +127,6 @@ def collect(events, hero="ME"):
         ):
             observed_folds.add(event.get("seat"))
         if event.get("type") == "snapshot":
-            current = players.identities(event.get("seats", {}))
-            if current != identities:
-                return {"profiles": {}, "skipped": "ambiguous_identity"}
             if any(
                 rec.get("badge") == "fold"
                 and rec.get("cards") is False
@@ -213,7 +210,7 @@ def collect(events, hero="ME"):
             ):
                 flush()
                 mode = "heads_up" if len(active) == 2 else "multiway"
-                check_order = _after_hero(order, dealer, active, hero) or []
+                check_order = after_hero(order, dealer, active, hero) or []
                 check_key = street + "|" + mode
                 checks = (set(check_order) - allin) & identities.keys()
     flush()

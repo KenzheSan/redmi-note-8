@@ -105,6 +105,24 @@ def identities(seats, excluded=()):
     }
 
 
+def history_identities(events, hero="ME"):
+    """Stable unique labels across a hand, independently of response sampling."""
+    starts = [event for event in events if event.get("type") == "hand_start"]
+    if len(starts) != 1:
+        return None
+    seats = starts[0].get("players", {})
+    known = identities(seats)
+    if any(seat != hero and seat not in known for seat in seats):
+        return None
+    if any(
+        identities(event.get("seats", {})) != known
+        for event in events
+        if event.get("type") == "snapshot"
+    ):
+        return None
+    return known
+
+
 def _one_edit(a, b):
     if len(a) == len(b):
         return sum(x != y for x, y in zip(a, b)) <= 1

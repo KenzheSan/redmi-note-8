@@ -556,7 +556,7 @@ def _result_attribution(session, low, high):
             "attributed": False,
             "attribution_reason": "incomplete_or_gapped_history",
         }
-    if opponent_responses.collect(hand.events)["skipped"]:
+    if players.history_identities(hand.events) is None:
         return {"attributed": False, "attribution_reason": "ambiguous_identity"}
     ledger = hand.pot_ledger
     if (
