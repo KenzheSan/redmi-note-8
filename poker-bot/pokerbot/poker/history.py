@@ -146,12 +146,10 @@ class HandHistory:
             return []
         start = len(self.events)
         s = deepcopy(snapshot)
-        if self.previous is not None:
-            raw_seats = s.get("seats", {})
-            excluded = self.ambiguous_labels | players.duplicate_labels(raw_seats)
-            if players.identities(raw_seats, excluded) != self.profile_ids:
-                # Invalidate before amount recovery can reuse the previous occupant.
-                self.pot_ledger.invalidate("player_changed")
+        identity_changes = self._identity_changes(s.get("seats", {}))
+        if any(change["money_changed"] for change in identity_changes.values()):
+            # Invalidate before amount recovery can reuse the previous occupant.
+            self.pot_ledger.invalidate("player_changed")
         financial_known = (
             self.pot_ledger.initialized
             and not self.pot_ledger.permanent
@@ -197,7 +195,7 @@ class HandHistory:
             )
         first = self.previous is None
         new_street = street != self.street
-        replaced = self._identities(s) if not first else set()
+        replaced = self._identities(s, identity_changes) if not first else set()
         self.street = street
         if first:
             self.partial = (
@@ -334,7 +332,47 @@ class HandHistory:
         self.counting = seats
         return bool(fresh)
 
-    def _identities(self, s):
+    def _identity_changes(self, seats):
+        """Detect monetary discontinuities independently of profile identification."""
+        if self.previous is None:
+            return {}
+        old = self.previous["seats"]
+        excluded = self.ambiguous_labels | players.duplicate_labels(seats)
+        current = players.identities(seats, excluded)
+        changes = {}
+        for seat in old.keys() | seats.keys():
+            if seat == "ME":
+                continue
+            rec = seats.get(seat, {})
+            visible_after = None if seat in self.identity_blocked else current.get(seat)
+            reason = None
+            if seat not in old:
+                reason = "seat_joined"
+            elif seat not in seats:
+                reason = "seat_left"
+            elif self.profile_ids.get(seat) != visible_after:
+                reason = "player_changed"
+            elif not self.profile_ids.get(seat) and not current.get(seat):
+                before, after = _name(self.names.get(seat)), _name(rec.get("name"))
+                if (
+                    before
+                    and after
+                    and before != after
+                    and _chips_jumped(old[seat], rec)
+                ):
+                    reason = "player_changed"
+            if reason:
+                # A new observer has no previous contribution or monetary state.
+                idle_join = (
+                    reason == "seat_joined"
+                    and seat not in self.pot_ledger.bets
+                    and rec.get("cards") is False
+                    and rec.get("bet") == 0
+                )
+                changes[seat] = {"reason": reason, "money_changed": not idle_join}
+        return changes
+
+    def _identities(self, s, changes):
         """Labels establish identity; nicknames are retained for display only."""
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
         self.ambiguous_labels.update(players.duplicate_labels(seats))
@@ -344,20 +382,12 @@ class HandHistory:
             if seat == "ME":
                 continue
             before = self.identity_history.get(seat)
-            visible_before = self.profile_ids.get(seat)
             after = current.get(seat)
-            visible_after = None if seat in self.identity_blocked else after
-            reason = None
-            if seat not in old:
-                reason = "seat_joined"
-            elif seat not in seats:
-                reason = "seat_left"
-            elif visible_before != visible_after:
-                reason = "player_changed"
-            if reason:
+            change = changes.get(seat)
+            if change:
                 self._gap(
                     now,
-                    reason,
+                    change["reason"],
                     seat=seat,
                     previous_label=self.labels.get(seat),
                     label=seats.get(seat, {}).get("label"),
@@ -365,7 +395,8 @@ class HandHistory:
                     if before and after
                     else "label_unknown",
                 )
-                self.pot_ledger.invalidate("player_changed")
+                if change["money_changed"]:
+                    self.pot_ledger.invalidate("player_changed")
                 replaced.add(seat)
                 self.bets.pop(seat, None)
                 self.bounds.pop(seat, None)

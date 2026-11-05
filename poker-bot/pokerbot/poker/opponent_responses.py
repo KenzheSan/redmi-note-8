@@ -118,11 +118,27 @@ def collect(events, hero="ME"):
     identities = players.identities(seats)
     if any(n != hero and n not in identities for n in seats):
         return {"profiles": {}, "skipped": "ambiguous_identity"}
+    observed_folds = set()
     for event in events:
+        if (
+            event.get("type") == "action"
+            and event.get("action") == "fold"
+            and event.get("certainty") in ("observed", "inferred")
+        ):
+            observed_folds.add(event.get("seat"))
         if event.get("type") == "snapshot":
             current = players.identities(event.get("seats", {}))
             if current != identities:
                 return {"profiles": {}, "skipped": "ambiguous_identity"}
+            if any(
+                rec.get("badge") == "fold"
+                and rec.get("cards") is False
+                and seats.get(seat, {}).get("cards") is True
+                and seat not in observed_folds
+                for seat, rec in event.get("seats", {}).items()
+            ):
+                # The fold is proven, but its order relative to wagers is not.
+                return {"profiles": {}, "skipped": "snapshot_fold_without_action"}
     profiles = {identity: _profile() for identity in identities.values()}
     for profile in profiles.values():
         profile["hands"] = 1
