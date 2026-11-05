@@ -45,7 +45,7 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
         if session.hand.start_pending:
             tracking.record_hand_start(
                 session,
-                info,
+                observations.balance_info(s, info) if not board else info,
                 bb,
                 pos,
                 board=board,
@@ -118,6 +118,7 @@ def turn_step(session, args, templates):
     if (
         not cooldown
         and not args.dry_run
+        and not session.stop_loss_pending
         and actions.handle_open_panel(session, s, info)
     ):
         time.sleep(1.0)
@@ -155,7 +156,7 @@ def turn_step(session, args, templates):
     if session.hand.start_pending:
         tracking.record_hand_start(
             session,
-            seat_info,
+            observations.balance_info(s, seat_info) if not board else seat_info,
             bb,
             pos,
             board=board,
@@ -164,7 +165,11 @@ def turn_step(session, args, templates):
         )
     if not board and not session.hand.observed and not args.dry_run:
         if not tracking.check_stop_loss(
-            session, seat_info, bb=bb, pos=pos, observation=s
+            session,
+            observations.balance_info(s, seat_info),
+            bb=bb,
+            pos=pos,
+            observation=s,
         ):
             reason = (
                 "balance_confirmation"

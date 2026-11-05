@@ -345,7 +345,6 @@ class HandHistory:
             if seat == "ME":
                 continue
             rec = seats.get(seat, {})
-            visible_after = None if seat in self.identity_blocked else current.get(seat)
             reason = None
             if seat not in old:
                 previous_identity = self.identity_history.get(seat)
@@ -358,9 +357,13 @@ class HandHistory:
                 )
             elif seat not in seats:
                 reason = "seat_left"
-            elif self.profile_ids.get(seat) != visible_after:
+            elif players.label_changed(self.labels.get(seat), rec.get("label")):
                 reason = "player_changed"
-            elif not self.profile_ids.get(seat) and not current.get(seat):
+            elif not (
+                current.get(seat)
+                and current[seat] == self.identity_history.get(seat)
+                and seat not in self.identity_blocked
+            ):
                 before, after = _name(self.names.get(seat)), _name(rec.get("name"))
                 if (
                     before
@@ -402,6 +405,9 @@ class HandHistory:
             before = self.identity_history.get(seat)
             after = current.get(seat)
             change = changes.get(seat)
+            if not change and self.profile_ids.get(seat) and not after:
+                # A lost/ambiguous OCR note removes profile evidence, not the card holder.
+                self.record("identity_unavailable", now, seat=seat)
             if change:
                 self._gap(
                     now,
@@ -417,9 +423,9 @@ class HandHistory:
                 self.bets.pop(seat, None)
                 self.bounds.pop(seat, None)
                 self.uncertain.discard(seat)
-                self.folded.discard(seat)
+                # Replacing an already folded occupant cannot put that seat back in the pot.
                 # A newly different note cannot relabel earlier actions in this hand.
-                if before and after and before != after:
+                if change["reason"] == "player_changed":
                     self.identity_blocked.add(seat)
                 self.labels.pop(seat, None)
             if seat in seats and seats[seat].get("name"):

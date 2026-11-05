@@ -400,6 +400,9 @@ class TestDryRunTracking(unittest.TestCase):
                 ],
             ),
             mock.patch.object(strategy, "pre_check_fold", return_value=False),
+            mock.patch.object(
+                table_vision, "read_balance_stack", return_value=(75000, 1)
+            ),
         ):
             args = mock.Mock(dry_run=True, bb=2000)
             loop.pre_step(self.session, frames[0], args, [])

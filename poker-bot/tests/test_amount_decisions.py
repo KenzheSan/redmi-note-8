@@ -11,6 +11,7 @@ from pokerbot.adapters import journal
 from pokerbot.adapters.vision import layout, table
 from pokerbot.engine import observations, tracking
 from pokerbot.engine.state import HandState, SessionState
+from pokerbot.poker import players
 from tests.test_amount_accounting import opening, rounded
 
 
@@ -312,8 +313,14 @@ class TestAmountDecisions(unittest.TestCase):
                 "bet_exact": False,
                 "bet_step": 1000,
                 "name": "Nico",
+                "label": "nico-note",
             },
-            "BR": {"stack": 96000, "bet": 4000, "name": "Other"},
+            "BR": {
+                "stack": 96000,
+                "bet": 4000,
+                "name": "Other",
+                "label": "other-note",
+            },
         }
         with (
             mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
@@ -353,8 +360,8 @@ class TestAmountDecisions(unittest.TestCase):
         self.assertEqual(
             samples,
             {
-                "Nico": {"vpip": True, "pfr": True},
-                "Other": {"vpip": True, "pfr": None},
+                players.profile_id("nico-note"): {"vpip": True, "pfr": True},
+                players.profile_id("other-note"): {"vpip": True, "pfr": None},
             },
         )
         save.assert_called_once()

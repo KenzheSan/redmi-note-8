@@ -22,6 +22,33 @@ def read_frame_table(s):
     return info
 
 
+def balance_info(s, seat_info):
+    """A separate balance-only copy: full-frame and stack-crop OCR must agree on this frame."""
+    attributes = getattr(s, "__dict__", {})
+    if "_bot_balance_stack" not in attributes:
+        try:
+            reading = table.read_balance_stack(image.png_from(s), s)
+        except IOError:
+            reading = None
+        try:
+            s._bot_balance_stack = reading
+        except (AttributeError, TypeError):
+            pass
+    else:
+        reading = attributes["_bot_balance_stack"]
+    me = seat_info.get("ME", {})
+    shown = me.get("shown_stack", me.get("stack"))
+    step = me.get("stack_step", 1)
+    verified = bool(
+        reading is not None
+        and reading[0] == shown
+        and amounts.bounds(shown, step) is not None
+        and reading[1] == step
+        and me.get("stack_exact", step == 1) == (step == 1)
+    )
+    return dict(seat_info, ME=dict(me), _balance_verified=verified)
+
+
 def observe_history(session, s, args, hole, board, info=None, force=False):
     """Observe raw values without strategy caches; keep watching after our cards disappear."""
     if session.history is None or not session.hand.hole or not session.hand.history_id:

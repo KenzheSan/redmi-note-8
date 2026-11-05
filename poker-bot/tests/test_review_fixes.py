@@ -177,17 +177,32 @@ class TestVillainAndPfr(unittest.TestCase):
         self.session = SessionState()
 
     def test_equal_bets_are_ambiguous(self):
-        info = {"TL": {"name": "Station", "bet": 30}, "TR": {"name": "Nit", "bet": 30}}
-        with mock.patch.object(players, "kind", side_effect=lambda db, name: name):
+        info = {
+            "TL": {"name": "Station", "label": "station-note", "bet": 30},
+            "TR": {"name": "Nit", "label": "nit-note", "bet": 30},
+        }
+        with mock.patch.object(
+            players, "kind", side_effect=lambda db, name: name
+        ) as kind:
             self.assertIsNone(
                 tracking.villain_kind(self.session, [], info, ["TL", "TR"])
             )
+            kind.assert_not_called()
 
     def test_unique_raiser_is_the_villain(self):
-        info = {"TL": {"name": "Nit", "bet": 30}, "TR": {"name": "Other", "bet": 10}}
-        with mock.patch.object(players, "kind", side_effect=lambda db, name: name):
+        info = {
+            "TL": {"name": "Nit", "label": "nit-note", "bet": 30},
+            "TR": {"name": "Other", "label": "other-note", "bet": 10},
+        }
+        with mock.patch.object(
+            players, "kind", side_effect=lambda db, name: name
+        ) as kind:
             self.assertEqual(
-                tracking.villain_kind(self.session, [], info, ["TL", "TR"]), "Nit"
+                tracking.villain_kind(self.session, [], info, ["TL", "TR"]),
+                players.profile_id("nit-note"),
+            )
+            kind.assert_called_once_with(
+                self.session.players, players.profile_id("nit-note")
             )
 
     def observe(self, info, in_hand, dealer="BL"):
@@ -342,7 +357,12 @@ class TestHandFlags(unittest.TestCase):
             mock.patch.object(
                 tracking,
                 "table_context",
-                return_value=(layout.SEATS_5, {}, ["TL"], None),
+                return_value=(
+                    layout.SEATS_5,
+                    {"ME": {"stack": 1000, "bet": 0}},
+                    ["TL"],
+                    None,
+                ),
             ),
             mock.patch.object(tracking, "observe_opponents"),
             mock.patch.object(tracking, "record_hand_start"),
@@ -353,7 +373,8 @@ class TestHandFlags(unittest.TestCase):
         ):
             loop.turn_step(self.session, args, [])
 
-    def test_calling_a_3bet_drops_the_aggressor_flag(self):
+    @mock.patch.object(table_vision, "read_balance_stack", return_value=(1000, 1))
+    def test_calling_a_3bet_drops_the_aggressor_flag(self, _crop):
         settled_hand(self.session, ("Ah", "Qd"))
         self.session.hand.aggressor = True
         self.turn(("call", "AQo CO", 0))
@@ -511,7 +532,8 @@ class TestButtonsText(unittest.TestCase):
             "pre",
         )
 
-    def test_aa_calls_an_all_in_with_fold_call_panel(self):
+    @mock.patch.object(table_vision, "read_balance_stack", return_value=(1000, 1))
+    def test_aa_calls_an_all_in_with_fold_call_panel(self, _crop):
         settled_hand(self.session, ("As", "Ad"))
         info = {
             "bb": 10,
@@ -538,7 +560,12 @@ class TestButtonsText(unittest.TestCase):
             mock.patch.object(
                 tracking,
                 "table_context",
-                return_value=(layout.SEATS_5, {}, ["TL"], None),
+                return_value=(
+                    layout.SEATS_5,
+                    {"ME": {"stack": 1000, "bet": 0}},
+                    ["TL"],
+                    None,
+                ),
             ),
             mock.patch.object(tracking, "observe_opponents"),
             mock.patch.object(tracking, "record_hand_start"),

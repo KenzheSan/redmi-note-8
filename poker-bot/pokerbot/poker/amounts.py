@@ -112,7 +112,8 @@ class AmountTracker:
                 and (
                     prior_labels[n] == labels[n]
                     if n in prior_labels and n in labels
-                    else before[n]["name"] == after[n]["name"]
+                    else (n == "ME" or bool(before[n]["name"]))
+                    and before[n]["name"] == after[n]["name"]
                 )
                 for n in before
             )

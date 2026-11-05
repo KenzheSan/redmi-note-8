@@ -306,15 +306,14 @@ class TestHandHistory(unittest.TestCase):
                 any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
             )
 
-    def test_seat_holding_cards_keeps_its_player_through_ocr_noise(self):
-        # 2026-10-26: 1349 player_changed gaps, mostly one player read in two scripts ('Bсe oуa' /
-        # 'все оу') or a note misread ('moon' / 'noon'); each reset the pot ledger. A seat holding
-        # cards with unchanged chips cannot be a new player mid-hand.
+    def test_seat_holding_cards_keeps_its_player_when_a_note_is_unread(self):
+        # Missing notes are not replacements. A different complete note still contradicts
+        # the old identity, even when the seat holds cards and its chips have not changed.
         s = frame()
         s["seats"]["TR"].update(name="Bсe oуa", label="moon")
         self.hand.observe(s)
-        for name, label in (("все оу", "noon"), ("Lumkys", "uoou")):
-            s["seats"]["TR"].update(name=name, label=label)
+        for name in ("все оу", "Lumkys"):
+            s["seats"]["TR"].update(name=name, label=None)
             self.assertFalse(
                 any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
             )

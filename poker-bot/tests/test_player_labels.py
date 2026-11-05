@@ -70,6 +70,34 @@ class TestLabelVision(unittest.TestCase):
         next(it for it in items if it["t"] == "dmu")["t"] = "928K"
         self.assertNotIn("label", self.read(items)["TL"])
 
+    def test_showdown_captions_are_not_player_notes(self):
+        # 2026-11-05 17:15-17:18: TL's 'aarrs' was replaced by 'Ong pair'
+        # and 'Straight', producing false player_changed events at showdown.
+        for caption in (
+            "High card",
+            "One pair",
+            "Ong pair",
+            "Ong Rair",
+            "Two pair",
+            "Three of a kind",
+            "Straight",
+            "  STRAIGHT  ",
+            "Flush",
+            "Full house",
+            "Four of a kind",
+            "Straight flush",
+            "Royal flush",
+        ):
+            with self.subTest(caption=caption):
+                items = deepcopy(self.fixture["items"])
+                next(it for it in items if it["t"] == "dmu")["t"] = caption
+                self.assertNotIn("label", self.read(items)["TL"])
+
+    def test_caption_word_inside_a_user_note_is_preserved(self):
+        items = deepcopy(self.fixture["items"])
+        next(it for it in items if it["t"] == "dmu")["t"] = "straight-player"
+        self.assertEqual(self.read(items)["TL"]["label"], "straight-player")
+
     def test_two_text_lines_in_one_label_area_are_ambiguous(self):
         items = deepcopy(self.fixture["items"])
         items.append({"t": "second", "x": 25, "y": 35, "w": 33, "h": 12})
@@ -78,13 +106,13 @@ class TestLabelVision(unittest.TestCase):
 
 
 class TestLabelIdentity(unittest.TestCase):
-    def test_case_spaces_and_script_lookalikes_are_normalized(self):
-        self.assertEqual(players.label_key(" AL FA "), players.label_key("АLFA"))
+    def test_case_and_repeated_spaces_are_normalized_without_merging_scripts(self):
+        self.assertEqual(players.label_key(" AL  FA "), players.label_key("al fa"))
+        self.assertNotEqual(players.label_key("ALFA"), players.label_key("АLFA"))
 
-    def test_dotless_i_is_the_same_note(self):
-        # 2026-10-26 16:14-16:23: 'niran' / 'nıran' flickered on TL every few frames, ~20 resets.
-        self.assertEqual(players.label_key("nıran"), players.label_key("niran"))
-        self.assertFalse(players.label_changed("niran", "nıran"))
+    def test_dotless_i_cannot_prove_the_same_profile(self):
+        self.assertNotEqual(players.label_key("nıran"), players.label_key("niran"))
+        self.assertTrue(players.label_changed("niran", "nıran"))
 
     def test_similar_codes_and_long_notes_stay_distinct(self):
         seats = {
@@ -98,7 +126,7 @@ class TestLabelIdentity(unittest.TestCase):
     def test_duplicates_and_incomplete_labels_are_not_evidence(self):
         seats = {
             "TL": {"label": "ALFA"},
-            "TR": {"label": "АLFA"},
+            "TR": {"label": " alfa "},
             "BL": {"label": "BRAVO..."},
             "BR": {"label": "CHAR…"},
             "ME": {"label": "UNIQUE"},

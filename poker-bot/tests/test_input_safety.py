@@ -121,7 +121,11 @@ class TestRuntimeInputSafety(unittest.TestCase):
         raise_action.assert_called_once()
         tap.assert_not_called()
 
-    def test_unknown_preflop_pot_reaches_strategy_and_keeps_base_raise(self):
+    @mock.patch.object(observations.image, "png_from", return_value="balance.png")
+    @mock.patch.object(table_vision, "read_balance_stack", return_value=(1000, 1))
+    def test_unknown_preflop_pot_reaches_strategy_and_keeps_base_raise(
+        self, _crop, _png
+    ):
         settled_hand(self.session, ("Ad", "Jd"), dealer="BTN", bb=500)
         info = {
             "items": TABLE_HEADER,
@@ -155,7 +159,12 @@ class TestRuntimeInputSafety(unittest.TestCase):
             mock.patch.object(
                 tracking,
                 "table_context",
-                return_value=(layout.SEATS_5, {}, ["BL", "TR"], None),
+                return_value=(
+                    layout.SEATS_5,
+                    {"ME": {"stack": 1000, "bet": 0}},
+                    ["BL", "TR"],
+                    None,
+                ),
             ),
             mock.patch.object(tracking, "observe_opponents"),
             mock.patch.object(engine_events, "emit_history"),

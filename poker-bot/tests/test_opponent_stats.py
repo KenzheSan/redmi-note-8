@@ -1,10 +1,12 @@
 """Opponent statistics from finished journal hands: c-bet folds, preflop pushes, postflop aggression."""
 
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from pokerbot.adapters import storage
+from pokerbot.adapters import journal, storage
 from pokerbot.adapters.vision import layout, table
 from pokerbot.engine import observations, tracking
 from pokerbot.engine.state import SessionState
@@ -94,16 +96,36 @@ class TestObserveHand(unittest.TestCase):
 
 class TestRuntimeCounting(unittest.TestCase):
     def run_switch(self, dry_run):
-        finished = SimpleNamespace(
-            events=[action(5, "preflop", "TL", "raise", allin=True)],
-            names={"TL": "Bob"},
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        history = journal.Journal(
+            os.path.join(temporary.name, "history.jsonl"),
+            dry_run=dry_run,
+            session_id="s",
         )
-        history = SimpleNamespace(key=1, hand=finished)
-
-        def observe(key, hole, snapshot):
-            history.key, history.hand = key, SimpleNamespace(events=[], names={})
-
-        history.observe = observe
+        history.observe(
+            1,
+            ["As", "Kd"],
+            {
+                "time": "t1",
+                "board": [],
+                "pot": 15,
+                "bb": 10,
+                "dealer": "ME",
+                "at_start": True,
+                "seats": {
+                    "ME": {"stack": 990, "bet": 10, "cards": True},
+                    "TL": {
+                        "stack": 995,
+                        "bet": 5,
+                        "cards": True,
+                        "name": "Bob",
+                        "label": "bob-note",
+                    },
+                },
+            },
+        )
+        history.event("action", "t2", seat="TL", action="raise", allin=True)
         session = SessionState(history=history)
         session.hand.hole, session.hand.history_id = ("As", "Kd"), 2
         info = {"items": [], "bb": 10, "pot": 15}
@@ -114,19 +136,22 @@ class TestRuntimeCounting(unittest.TestCase):
             mock.patch.object(table, "acting_seat", return_value=None),
             mock.patch.object(storage, "save_players") as save,
         ):
-            observations.observe_history(
-                session,
-                SimpleNamespace(),
-                SimpleNamespace(dry_run=dry_run, bb=None),
-                ["As", "Kd"],
-                [],
-                info=info,
-            )
+            for _ in range(2):
+                observations.observe_history(
+                    session,
+                    SimpleNamespace(),
+                    SimpleNamespace(dry_run=dry_run, bb=None),
+                    ["As", "Kd"],
+                    [],
+                    info=info,
+                    force=True,
+                )
         return session, save
 
     def test_finished_hand_is_counted_once_and_saved(self):
         session, save = self.run_switch(dry_run=False)
-        self.assertEqual(session.players["bob"]["pushes"], 1)
+        self.assertEqual(session.players[players.profile_id("bob-note")]["pushes"], 1)
+        self.assertNotIn("bob", session.players)
         save.assert_called_once_with(session.players)
 
     def test_dry_run_does_not_touch_statistics(self):
@@ -231,11 +256,15 @@ class TestStatsInStrategy(unittest.TestCase):
                 )
 
     def test_villain_pusher_uses_the_single_raiser(self):
-        db = {"bob": {"hands": 0, "vpip": 0, "pfr": 0, "seen": 20, "pushes": 2}}
+        identity = players.profile_id("bob-note")
+        db = {identity: {"hands": 0, "vpip": 0, "pfr": 0, "seen": 20, "pushes": 2}}
         session = SessionState(players=db)
-        info = {"TL": {"name": "Bob", "bet": 100}, "TR": {"name": "Ann", "bet": 0}}
+        info = {
+            "TL": {"name": "Bob", "label": "bob-note", "bet": 100},
+            "TR": {"name": "Ann", "label": "ann-note", "bet": 0},
+        }
         self.assertTrue(tracking.villain_pusher(session, [], info, ["TL", "TR"]))
-        tied = dict(info, TR={"name": "Ann", "bet": 100})
+        tied = dict(info, TR=dict(info["TR"], bet=100))
         self.assertFalse(tracking.villain_pusher(session, [], tied, ["TL", "TR"]))
 
 

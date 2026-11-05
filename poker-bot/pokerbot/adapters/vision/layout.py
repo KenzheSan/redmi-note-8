@@ -104,6 +104,8 @@ PANEL_PROBE = [
 ]  # white background left of the slider
 
 STACK_BOX = (-60, 80, -118, -60)  # dx_min, dx_max, dy_min, dy_max
+# Original px from the floored hero avatar centre; (450, 1620, 200, 90) on 1080x2340.
+BALANCE_STACK_CROP = (-89, -123, 200, 90)
 
 BET_BOX_TOP = (-90, 90, 180, 290)
 

@@ -243,12 +243,14 @@ class TestRosterThroughSeatChanges(unittest.TestCase):
         # 16:17 As3h BB: TL had folded when its note flickered and a player_changed gap was logged.
         hand = history.HandHistory("s:1", ["As", "3h"])
         s = snapshot({"ME": 0, "A": 0, "B": 0}, board=["6c", "9h", "Jc"], pot=9000)
+        s["seats"]["B"]["label"] = "BEFORE"
         hand.observe(s)
         s = snapshot(
             {"ME": 0, "A": 0, "B": 0}, board=["6c", "9h", "Jc"], pot=9000, folded=("B",)
         )
         hand.observe(s)
         s["seats"]["B"]["name"] = "Someone else"
+        s["seats"]["B"]["label"] = "AFTER"
         events = hand.observe(s)
         self.assertTrue(any(e.get("reason") == "player_changed" for e in events))
         self.assertEqual(analysis.showdown_opponents(hand), ["A"])

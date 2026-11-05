@@ -15,6 +15,24 @@ NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 # RST Poker prints K/M amounts with three significant digits and strips trailing zeros: "2K" is 2.00K,
 # "5.5K" is 5.50K, next to "1.62K", "12.8K" and "118K" (screens of 2026-10-21/22, agreed with the user).
 DISPLAY_SIG_DIGITS = 3
+# Showdown text can occupy the yellow note area (2026-11-05 session).
+# Keep the observed OCR variant; do not fuzzy-match genuine player notes.
+SHOWDOWN_CAPTIONS = frozenset(
+    {
+        "high card",
+        "one pair",
+        "ong pair",
+        "ong rair",
+        "two pair",
+        "three of a kind",
+        "straight",
+        "flush",
+        "full house",
+        "four of a kind",
+        "straight flush",
+        "royal flush",
+    }
+)
 
 
 def our_turn(s):
@@ -275,14 +293,16 @@ def position(s, dealt=None, dealer=None):
     """Return (position_name, players, layout_size) or (None, players, size) when the button isn't found.
 
     `dealt`: seats proven to be in this deal. A seated player without cards (sitting out, waiting for
-    the BB) takes no position; the button keeps its seat even when it is dead. `dealer`: a button
-    proven otherwise (posted blinds) replaces the chip read."""
+    the BB) takes no position; proven seats survive missed avatars, and the button keeps its seat
+    even when it is dead. `dealer`: a button proven otherwise (posted blinds) replaces the chip read.
+    """
     seats = table_layout(s)
     size = len(seats)
-    occ = occupied(s, seats)
     btn = dealer or dealer_seat(s, seats)
-    if dealt:
-        occ = [seat for seat in occ if seat in dealt or seat in ("ME", btn)]
+    if dealt is not None:
+        occ = [name for name, _, _ in seats if name in dealt or name in ("ME", btn)]
+    else:
+        occ = occupied(s, seats)
     n = len(occ)
     if btn not in occ or n < 2:
         return None, n, size
@@ -601,6 +621,26 @@ def _matching_amount_step(value, items):
     return max(step for _, step in observations)
 
 
+def read_balance_stack(png, s):
+    """Read only the hero's displayed stack for balance verification, never for decisions."""
+    _, dx, dy = next(seat for seat in table_layout(s) if seat[0] == "ME")
+    cx, cy = dx * layout.K, dy * layout.K
+    x, y, width, height = layout.BALANCE_STACK_CROP
+    items = android.ocr(png, (int(cx) + x, int(cy) + y, width, height))
+    line = _stack_line(
+        [
+            it
+            for it in items
+            if NUMERIC.fullmatch(it["t"].strip())
+            and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
+            and _in_box(it, cx, cy, layout.STACK_BOX)
+        ]
+    )
+    value = parse_amount(line[0]["t"]) if line else None
+    step = _matching_amount_step(value, line)
+    return (value, step) if step else None
+
+
 def _seat_bet(items, cx, cy, box, s):
     """An empty sampled bet region proves zero; missing OCR alone does not."""
     printed_numbers = [
@@ -705,6 +745,8 @@ def _seat_label(items, dx, dy, s):
     text = " ".join(
         it["t"].strip() for it in sorted(candidates, key=lambda it: it["x"])
     )
+    if " ".join(text.casefold().split()) in SHOWDOWN_CAPTIONS:
+        return None
     return text if len(text) >= 2 and parse_amount(text) is None else None
 
 

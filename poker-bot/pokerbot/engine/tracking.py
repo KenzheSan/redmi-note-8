@@ -259,6 +259,12 @@ def _observe_chips(session, info, bb, pos, observation):
     """Confirm compatible intervals from separate frames in one hand, blind level and position.
     Pass the frame itself as observation; repeated calls with that object cannot confirm a read.
     Without a frame token, only distinct info objects count as separate observations."""
+    if info.get("_balance_verified") is False:
+        # A failed independent view is not the ordinary permissive unread-stack case.
+        session.stop_loss_pending = True
+        session.chips_candidate = None
+        session.hand.start_candidate = None
+        return None
     read = _chip_read(info)
     if read is None:
         session.chips_candidate = None
