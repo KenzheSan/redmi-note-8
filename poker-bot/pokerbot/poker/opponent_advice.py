@@ -48,7 +48,12 @@ def suggest(event, prefix, profiles):
     """Return advice beside the actual action, never an executable replacement."""
     snapshot = next((e for e in reversed(prefix) if e.get("type") == "snapshot"), {})
     seats = snapshot.get("seats", {})
-    ids = players.identities(seats)
+    ambiguous_labels = set()
+    for observation in prefix:
+        if observation.get("type") in ("hand_start", "snapshot"):
+            observed_seats = observation.get("players", observation.get("seats", {}))
+            ambiguous_labels.update(players.duplicate_labels(observed_seats))
+    ids = players.identities(seats, ambiguous_labels)
     active = [n for n, rec in seats.items() if rec.get("cards") is True]
     opponents = [n for n in active if n != "ME"]
     mode = "heads_up" if len(active) == 2 else "multiway"
