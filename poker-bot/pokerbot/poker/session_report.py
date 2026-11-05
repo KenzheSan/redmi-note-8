@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from math import isfinite
 
-from pokerbot.poker import history_events, players
+from pokerbot.poker import history_events, opponent_advice, opponent_responses, players
 
 STREETS = {"preflop": "префлоп", "flop": "флоп", "turn": "тёрн", "river": "ривер"}
 ACTIONS = {
@@ -129,12 +129,14 @@ def _selected_csv(rows, selected, all_sessions):
     ]
 
 
-def _confirmed_results(rows, session_ids):
+def _confirmed_results(rows, session_ids, attributed=True):
     results, conflicts = {}, set()
     for event in rows:
         hand_id = event.get("result_hand_id", "")
         if (
-            event.get("type") != "hand_result"
+            event.get("type") not in ("hand_result", "unattributed_balance_change")
+            or (event.get("attributed") is True) != attributed
+            or (attributed and event.get("type") != "hand_result")
             or event.get("dry_run")
             or str(hand_id).split(":", 1)[0] not in session_ids
             or event.get("quality") != "confirmed_display"
@@ -355,6 +357,16 @@ def _decision_line(item):
         lines.append(
             "    Оценка шансов и ожидаемой выгоды до этого решения не сохранена."
         )
+    for advice in item.get("advice", []):
+        label = advice.get("label") or "неизвестна"
+        bucket = advice.get("bucket") or "размер неизвестен"
+        size = _number(advice.get("requested_to"))
+        size_text = _fmt(size) if size is not None else "не задан"
+        lines.append(
+            f"    Офлайн-гипотеза, метка {label}: {advice['reason']} "
+            f"Наблюдений {advice['opportunities']}, неизвестно {advice['unknown']}; "
+            f"группа {bucket}; размер реального решения {size_text}."
+        )
     return lines
 
 
@@ -366,13 +378,13 @@ def _profile_lines(profiles, selected):
         if event.get("type") in ("hand_start", "snapshot"):
             seats = event.get("players", event.get("seats", {}))
             for seat, rec in seats.items():
-                if seat != "ME" and rec.get("name"):
-                    name = players.resolve(profiles, rec["name"])
+                if seat != "ME" and seat in players.identities(seats):
+                    name = players.identities(seats)[seat]
                     if name in profiles and name not in names:
                         names.append(name)
     if not names:
         return [
-            "Соперники: имена этой сессии не сопоставлены с сохранёнными профилями."
+            "Соперники: уникальные метки этой сессии не сопоставлены с профилями. Старые записи по никам не подтверждают личность."
         ]
     chosen = sorted(
         names, key=lambda name: -players.sample_count(profiles[name], "vpip")
@@ -435,6 +447,9 @@ def render(
     for events in hands.values():
         events.sort(key=lambda event: event.get("seq", 0))
     results, conflicts = _confirmed_results(live, chosen_ids)
+    display_changes, display_conflicts = _confirmed_results(
+        live, chosen_ids, attributed=False
+    )
     finished = {
         hid
         for hid, events in hands.items()
@@ -455,7 +470,7 @@ def render(
         for result in results.values():
             grouped[result["bb"]].append(result)
         lines.append(
-            f"Результат подтверждён повторными показаниями для {len(results)} раздач; округление учтено:"
+            f"Атрибутированный покерный результат для {len(results)} раздач; денежные события согласованы, округление учтено:"
         )
         for bb, group in sorted(grouped.items()):
             delta, low, high = (
@@ -469,6 +484,27 @@ def render(
         lines.append(
             "Подтверждённый результат неизвестен: надёжных записей результата пока нет."
         )
+    if display_changes:
+        old = sum(
+            r["event"].get("type") == "hand_result" for r in display_changes.values()
+        )
+        lines.append(
+            f"Экранный стек подтверждён, связь с раздачей не проверена: {len(display_changes)} изменений "
+            f"(старых событий {old}; непривязанных изменений баланса {len(display_changes) - old}). "
+            "В покерный результат не включены; ребай по ним не доказан."
+        )
+        changes_by_bb = defaultdict(list)
+        for result in display_changes.values():
+            changes_by_bb[result["bb"]].append(result)
+        for bb, group in sorted(changes_by_bb.items()):
+            delta = sum(r["delta"] for r in group)
+            lines.append(
+                f"  Изменение баланса при ББ {_fmt(bb)}: ≈{_fmt(delta, True)} фишек / {delta / bb:+.2f} ББ."
+            )
+    if display_conflicts:
+        lines.append(
+            f"Противоречивых непривязанных изменений: {display_conflicts}; суммы исключены."
+        )
     missing = set(hands) - set(results)
     if missing:
         lines.append(
@@ -479,7 +515,9 @@ def render(
             f"Противоречивых записей результата: {conflicts}; в итог не включены."
         )
     selected_csv = _selected_csv(csv_rows, selected, all_sessions)
-    legacy, usable_legacy, suspicious = _legacy_rows(selected_csv, results)
+    legacy, usable_legacy, suspicious = _legacy_rows(
+        selected_csv, {**results, **display_changes}
+    )
     if legacy:
         note = (
             f"; строк с подозрительными скачками или обратными скачками: {suspicious}"
@@ -496,6 +534,9 @@ def render(
         if d["event"].get("action") in GAME_INPUTS
         and not d["event"].get("preselection")
     ]
+    advice = opponent_advice.at_decisions(live)
+    for item in decisions:
+        item["advice"] = advice.get((item["hand_id"], item["event"].get("seq")), [])
     postflop = [
         d for d in decisions if d["event"].get("street") in ("flop", "turn", "river")
     ]
@@ -585,4 +626,32 @@ def render(
             f"В старой записи отправлено предварительных кнопок: {preselected}; фактические действия после смены хода по ним не восстанавливаются."
         )
     lines.extend(_profile_lines(profiles, selected))
+    responses = opponent_responses.aggregate(selected)
+    lines.append("Ответы на ставки (завершённые истории, по уникальным меткам):")
+    if not responses["profiles"]:
+        lines.append(
+            "  Частоты неизвестны: пригодных полных историй с точными размерами и метками пока нет."
+        )
+    for identity, profile in sorted(responses["profiles"].items()):
+        label = identity.removeprefix(players.LABEL_PREFIX)
+        lines.append(f"  Метка {label}: завершённых раздач {profile['hands']}.")
+        for bucket, row in sorted(profile["responses"].items()):
+            known = row["opportunities"] - row["unknown"]
+            lines.append(
+                f"    {bucket}: fold {row['fold']}/{known}, call {row['call']}/{known}, "
+                f"raise {row['raise']}/{known}; возможностей {row['opportunities']}, неизвестно {row['unknown']}."
+            )
+        for bucket, row in sorted(profile["after_check"].items()):
+            known = row["opportunities"] - row["unknown"]
+            lines.append(
+                f"    После нашего чека {bucket}: bet {row['bet']}/{known}; возможностей {row['opportunities']}, неизвестно {row['unknown']}."
+            )
+    skipped = sum(responses["skipped"].values())
+    if skipped:
+        lines.append(
+            f"  Неполных, неоднозначных или пропущенных историй: {skipped}; неизвестное не превращается в фолд."
+        )
+    lines.append(
+        "Офлайн-гипотезы используют только завершённые раздачи до решения; минимум 20 возможностей в группе, неизвестные снижают долю. Это не доказательство преимущества; игровые правила не меняются."
+    )
     return "\n".join(lines)

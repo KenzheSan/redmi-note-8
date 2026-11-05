@@ -65,6 +65,10 @@ class SessionState:
     history_last_at: float = 0.0
     action_ready_at: float = 0.0
     players: dict = field(default_factory=dict)
+    # Long-term profiles stay in players; visits contain only the current seat context.
+    opponent_seats: dict = field(default_factory=dict)
+    opponent_visits: dict = field(default_factory=dict)
+    finished_history: Optional[object] = None
     vision: VisionCache = field(default_factory=VisionCache)
     # One bounded current-hand observation shared by result tracking and the stop-loss.
     chips_candidate: Optional[dict] = None

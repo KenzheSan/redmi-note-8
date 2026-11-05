@@ -6,7 +6,14 @@ import time
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import table
 from pokerbot.engine import events, observations
-from pokerbot.poker import amounts, forced_bets, opponent_samples, players, strategy
+from pokerbot.poker import (
+    amounts,
+    forced_bets,
+    opponent_responses,
+    opponent_samples,
+    players,
+    strategy,
+)
 
 
 def track_hand(session, hole, board=None, dealer=None, *, observation=None):
@@ -530,6 +537,65 @@ def commit_start(session):
         session.chips_candidate = None
 
 
+def _result_attribution(session, low, high):
+    """Only exact reconciled contributions and a proven fold outcome explain a delta.
+
+    No payout event is currently observed at showdown. Its stack delta therefore
+    stays unattributed, rather than guessing a winner from later cards or money.
+    """
+    hand = session.finished_history
+    expected_id = (
+        f"{getattr(session.history, 'session_id', '')}:{session.hand.start_history_id}"
+    )
+    if (
+        hand is None
+        or hand.hand_id != expected_id
+        or not opponent_responses.complete(hand.events)
+    ):
+        return {
+            "attributed": False,
+            "attribution_reason": "incomplete_or_gapped_history",
+        }
+    if opponent_responses.collect(hand.events)["skipped"]:
+        return {"attributed": False, "attribution_reason": "ambiguous_identity"}
+    ledger = hand.pot_ledger
+    if (
+        not ledger.initialized
+        or ledger.permanent
+        or ledger.errors
+        or ledger.awaiting_close
+        or not all(ledger.precise.values())
+    ):
+        return {"attributed": False, "attribution_reason": "unreconciled_money_events"}
+    totals = ledger._totals()
+    if "ME" not in totals or any(type(v) is not int or v < 0 for v in totals.values()):
+        return {"attributed": False, "attribution_reason": "contributions_unknown"}
+    folds = {
+        e.get("seat")
+        for e in hand.events
+        if e.get("type") == "action"
+        and e.get("action") == "fold"
+        and e.get("certainty") in ("observed", "inferred")
+    }
+    if "ME" in folds:
+        expected, reason = -totals["ME"], "hero_fold_reconciled"
+    elif set(totals) - folds == {"ME"}:
+        expected, reason = (
+            sum(totals.values()) - totals["ME"],
+            "uncontested_pot_reconciled",
+        )
+    else:
+        return {"attributed": False, "attribution_reason": "payout_unobserved"}
+    if not low <= expected <= high:
+        return {"attributed": False, "attribution_reason": "balance_not_reconciled"}
+    return {
+        "attributed": True,
+        "attribution_reason": reason,
+        "reconciled_delta": expected,
+        "contributions": totals,
+    }
+
+
 def _commit_start(session, now, bb, pos, persist, bounds):
     prev_bb = session.hand.bb
     # A different blind level may include a new table or buy-in, not a result of the old hand.
@@ -552,9 +618,17 @@ def _commit_start(session, now, bb, pos, persist, bounds):
             and session.hand.start_history_id is not None
             and session.hand.start_bounds is not None
         ):
+            delta_bounds = [
+                bounds[0] - session.hand.start_bounds[1],
+                bounds[1] - session.hand.start_bounds[0],
+            ]
+            attribution = _result_attribution(session, *delta_bounds)
             events.emit_history(
                 session,
-                "hand_result",
+                "hand_result"
+                if attribution["attributed"]
+                else "unattributed_balance_change",
+                **attribution,
                 result_hand_id=f"{session_id}:{session.hand.start_history_id}",
                 quality="confirmed_display",
                 stack_start=row["stack_start"],
@@ -562,10 +636,7 @@ def _commit_start(session, now, bb, pos, persist, bounds):
                 delta=delta,
                 delta_bb=row["delta_bb"],
                 bb=prev_bb,
-                delta_bounds=[
-                    bounds[0] - session.hand.start_bounds[1],
-                    bounds[1] - session.hand.start_bounds[0],
-                ],
+                delta_bounds=delta_bounds,
                 samples=2,
                 csv_time=row["time"],
             )
@@ -596,35 +667,51 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
     )
     recorded = {}
     for seat, sample in samples.items():
-        name = info.get(seat, {}).get("name") or (
-            hand.names.get(seat) if hand else None
-        )
-        if not players.resolve(session.players, name):
+        identity = current_identity(session, info, seat)
+        if not identity:
             continue
-        players.observe(session.players, name, **sample)
-        recorded[seat] = dict(sample, name=name)
+        players.observe(session.players, identity, **sample)
+        if identity in session.opponent_visits:
+            session.opponent_visits[identity]["hands"] += 1
+        recorded[seat] = dict(
+            sample,
+            profile_id=identity,
+            label=info.get(seat, {}).get("label"),
+            name=info.get(seat, {}).get("name"),
+        )
     storage.save_players(session.players)
     if recorded:
         events.emit_history(session, "opponent_samples", samples=recorded)
 
 
-def villain_kind(session, board, info, in_hand):
-    """Type of the opponent we're up against: the only one left, or preflop the biggest bettor.
-    The user's note read wins over statistics."""
-    seat = villain_seat(board, info, in_hand)
-    if seat is None:
+def current_identity(session, info, seat):
+    """Use only the current unique visible label, never a nickname or stale note."""
+    identity = players.identities(info).get(seat)
+    hand = session.history.hand if session.history is not None else None
+    if hand is not None and (
+        session.history.key != session.hand.history_id
+        or hand.profile_ids.get(seat) != identity
+    ):
         return None
-    noted = players.note_kind(info.get(seat, {}).get("label"))
-    if noted:
-        return noted
-    name = info.get(seat, {}).get("name")
-    return players.kind(session.players, name) if name else None
+    return identity
+
+
+def villain_kind(session, board, info, in_hand):
+    """Preserve existing note reads and thresholds, gated by confirmed label identity."""
+    seat = villain_seat(board, info, in_hand)
+    identity = current_identity(session, info, seat)
+    if not identity:
+        return None
+    return players.note_kind(info[seat].get("label")) or players.kind(
+        session.players, identity
+    )
 
 
 def villain_pusher(session, board, info, in_hand):
-    """True when that opponent shoves preflop often (players.pusher)."""
-    name = villain_name(board, info, in_hand)
-    return bool(name) and players.pusher(session.players, name)
+    """True when that uniquely labelled opponent has enough proven shove observations."""
+    seat = villain_seat(board, info, in_hand)
+    identity = current_identity(session, info, seat)
+    return bool(identity) and players.pusher(session.players, identity)
 
 
 def villain_name(board, info, in_hand):

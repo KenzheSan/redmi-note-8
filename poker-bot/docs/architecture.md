@@ -32,6 +32,7 @@
 | [poker/action_sizing.py](../pokerbot/poker/action_sizing.py), [range_lines.py](../pokerbot/poker/range_lines.py), [range_sizing.py](../pokerbot/poker/range_sizing.py), [range_predictions.py](../pokerbot/poker/range_predictions.py), [range_replay.py](../pokerbot/poker/range_replay.py) | Точные финансовые признаки, последовательные модели и мягкая поправка за размер, упаковка весов и чистое офлайн-воспроизведение |
 | [engine/range_diagnostics.py](../pokerbot/engine/range_diagnostics.py), [cli/ranges.py](../pokerbot/cli/ranges.py) | Короткий срез перед вводом, запись после ввода и явное сравнение по сохранённой истории |
 | [poker/players.py](../pokerbot/poker/players.py) | Чистые функции наблюдения VPIP/PFR, классификации и сводки |
+| [poker/opponent_responses.py](../pokerbot/poker/opponent_responses.py), [opponent_advice.py](../pokerbot/poker/opponent_advice.py) | Ответы на точные размеры ставок и офлайн-рекомендации по предшествующим наблюдениям; не управляют игровыми действиями |
 | [adapters/android.py](../pokerbot/adapters/android.py) | Запуск внешних процессов через `subprocess.run`: ADB-захват, настройки, нажатия, вызов `ocr` |
 | [adapters/vision/layout.py](../pokerbot/adapters/vision/layout.py) | Вся геометрия экрана: координаты, области и шаги |
 | [adapters/vision/image.py](../pokerbot/adapters/vision/image.py), [cards.py](../pokerbot/adapters/vision/cards.py), [table.py](../pokerbot/adapters/vision/table.py), [cache.py](../pokerbot/adapters/vision/cache.py) | `Screen`, PNG, карты, разбор OCR, позиции, кнопки, исходные стеки/ставки, `VisionCache` |
@@ -99,6 +100,18 @@ OCR вызывает только `adapters/android.py`. Для обычного
 `pokerbot.main.main()` создаёт новый `SessionState` на каждый запуск и явно передаёт его runtime-функциям первым аргументом. Создание объекта не читает файлы и не обращается к телефону. Изменяемых глобальных переменных бота и скрытых кешей шаблонов в адаптерах распознавания нет.
 
 Сессия содержит `HandState`, журнал, профили соперников, таймеры и `VisionCache`. Отдельные сессии не разделяют словари, списки или кеши. Константы калибровки и стратегические таблицы остаются данными модулей.
+
+Долговременный профиль соперника привязан к уникальной пользовательской метке.
+Ник остаётся подписью для отображения. Старые профили по никам сохраняются как
+архив: автоматически переносить их наблюдения в профиль метки нельзя. При
+пересадке или новом заходе денежное состояние места читается заново; сохранённый
+профиль не доказывает прежний стек. Неоднозначная метка не разрешает перенос
+статистики.
+
+Повторное чтение стека подтверждает показание экрана. Чтобы приписать изменение
+результату раздачи, дополнительно нужна завершённая история и согласованные
+денежные события без пропусков. Непривязанные изменения баланса сохраняются
+отдельно; их причина не угадывается.
 
 | Переменная | Где | Зачем |
 |---|---|---|

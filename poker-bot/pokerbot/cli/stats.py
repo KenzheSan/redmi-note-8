@@ -15,7 +15,16 @@ def main():
     selection.add_argument(
         "--session", metavar="ID", help="идентификатор сохранённой сессии"
     )
+    parser.add_argument(
+        "--decisions",
+        type=int,
+        default=3,
+        metavar="N",
+        help="число решений с офлайн-гипотезами (по умолчанию 3)",
+    )
     args = parser.parse_args()
+    if args.decisions < 0:
+        parser.error("--decisions должен быть неотрицательным")
     rows = journal.load()
     if args.session and not any(
         not row.get("dry_run")
@@ -30,5 +39,6 @@ def main():
             storage.load_players(),
             session_id=args.session,
             all_sessions=args.all,
+            max_decisions=args.decisions,
         )
     )

@@ -101,6 +101,9 @@ def turn_step(session, args, templates):
             session.hand.between_hands = True
             session.hand.aggressor = False
             session.hand.stacks.clear()
+            session.opponent_seats.clear()
+            session.opponent_visits.clear()
+            session.finished_history = None
             session.hand.depth_reads.clear()
             session.hand.depth_low = None
             session.start_chips = None
@@ -213,7 +216,7 @@ def turn_step(session, args, templates):
                 else f" sidepots=unknown[{','.join(money['reasons'])}]"
             )
         profiles = {
-            n: players.kind(session.players, session.history.hand.names.get(n))
+            n: players.kind(session.players, session.history.hand.profile_ids.get(n))
             for n in (
                 hand_analysis.showdown_opponents(session.history.hand)
                 or money["obligations"]

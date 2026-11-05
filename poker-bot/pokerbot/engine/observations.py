@@ -5,7 +5,7 @@ import time
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import cards, image, table
 from pokerbot.engine import events
-from pokerbot.poker import amounts, players, strategy
+from pokerbot.poker import amounts, opponent_responses, players, strategy
 from pokerbot.settings import HISTORY_INTERVAL
 
 
@@ -75,10 +75,37 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         },
     )
     if finished is not None and not args.dry_run:
-        players.observe_hand(session.players, finished.events, finished.names)
+        session.finished_history = finished
+        if opponent_responses.complete(finished.events):
+            players.observe_hand(session.players, finished.events, finished.profile_ids)
+        samples = opponent_responses.collect(finished.events)["profiles"]
+        for identity, sample in samples.items():
+            record = players._record(session.players, identity)
+            previous = record.get("response_profile", {})
+            record["response_profile"] = opponent_responses.merge(
+                {identity: previous} if previous else {}, {identity: sample}
+            )[identity]
         storage.save_players(session.players)
     hand = session.history.hand
     if hand is not None:
+        current = hand.profile_ids
+        changed = {
+            seat
+            for seat in session.opponent_seats.keys() | current.keys()
+            if session.opponent_seats.get(seat) != current.get(seat)
+        }
+        for seat in changed:
+            session.hand.stacks.pop(seat, None)
+            session.hand.depth_reads.pop(seat, None)
+            session.hand.depth_low = None
+            before = session.opponent_seats.get(seat)
+            if before:
+                session.opponent_visits.pop(before, None)
+        for seat in changed:
+            after = current.get(seat)
+            if after:
+                session.opponent_visits[after] = {"seat": seat, "hands": 0}
+        session.opponent_seats = dict(current)
         try:
             s._bot_amounts = {
                 "hand": hand,

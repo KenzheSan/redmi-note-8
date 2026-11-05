@@ -5,6 +5,8 @@ Only visible actions are counted, so numbers are approximate.
 
 from collections import Counter
 
+LABEL_PREFIX = "label:"
+
 MIN_HANDS = 10  # agreed minimum of proven VPIP observations before a station/nit label
 PUSHER_MIN_HANDS = 20  # journal-hand requirement is independent of VPIP availability
 STATION_VPIP = 0.50  # plays more than half of hands
@@ -59,8 +61,9 @@ def label_key(label):
         or not any(ch.isalpha() for ch in label)
     ):
         return ""
-    value = "".join(ch for ch in label.casefold().translate(LOOKALIKES) if ch.isalnum())
-    return value if len(value) >= 2 and not value.isdecimal() else ""
+    # Labels are identity evidence: preserve spelling and punctuation instead of
+    # merging OCR look-alikes or applying nickname similarity.
+    return " ".join(label.casefold().split())
 
 
 def duplicate_labels(seats):
@@ -88,6 +91,20 @@ def unique_labels(seats, excluded=()):
     }
 
 
+def profile_id(label):
+    """Namespaced identity; legacy nickname keys are never promoted to labels."""
+    value = label_key(label)
+    return LABEL_PREFIX + value if value else ""
+
+
+def identities(seats, excluded=()):
+    """Current unique visible labels only; a missing label stays unknown."""
+    return {
+        seat: profile_id(label)
+        for seat, label in unique_labels(seats, excluded).items()
+    }
+
+
 def _one_edit(a, b):
     if len(a) == len(b):
         return sum(x != y for x, y in zip(a, b)) <= 1
@@ -108,11 +125,17 @@ def same_player(a, b):
 def resolve(db, name):
     """Existing db key for an OCR variant of this name (the most observed one), else a new key.
     Empty for unreadable names and misread amounts such as '25K)'."""
+    if isinstance(name, str) and name.startswith(LABEL_PREFIX):
+        return name if profile_id(name[len(LABEL_PREFIX) :]) == name else ""
     k, s = key(name), skeleton(name)
     if len(s) < 2 or s[0].isdigit():
         return ""
     # An exact key does not win by itself: older players.json files already hold split OCR variants.
-    matches = [other for other in db if same_player(skeleton(other), s)]
+    matches = [
+        other
+        for other in db
+        if not other.startswith(LABEL_PREFIX) and same_player(skeleton(other), s)
+    ]
     if not matches:
         return k
     return max(
@@ -257,10 +280,10 @@ def pusher(db, name):
 
 
 def summary(db):
-    rows = sorted(db.items(), key=lambda kv: -kv[1]["hands"])
+    rows = sorted(db.items(), key=lambda kv: -kv[1].get("hands", 0))
     out = []
     for name, p in rows:
-        h, seen = p["hands"], p.get("seen", 0)
+        h, seen = p.get("hands", 0), p.get("seen", 0)
         faced, aggr, calls = (
             p.get("cbet_faced", 0),
             p.get("post_aggr", 0),

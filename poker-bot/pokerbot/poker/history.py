@@ -2,7 +2,6 @@
 
 import json
 from copy import deepcopy
-from difflib import SequenceMatcher
 
 from pokerbot.poker import action_sizing, amounts, history_events, players, pots
 
@@ -97,17 +96,6 @@ def _bet_counting_up(before, after):
     )
 
 
-def _same_name(before, after):
-    # Prefixes/suffixes occur with clipped names and badge text; tolerate small OCR edits only.
-    return (
-        before.startswith(after)
-        or after.startswith(before)
-        or before.endswith(after)
-        or after.endswith(before)
-        or SequenceMatcher(None, before, after).ratio() >= 0.65
-    )
-
-
 class HandHistory:
     """Derive only supported events from consecutive snapshots of one hand."""
 
@@ -121,6 +109,9 @@ class HandHistory:
         self.names = {}
         self.labels = {}
         self.ambiguous_labels = set()
+        self.profile_ids = {}
+        self.identity_history = {}
+        self.identity_blocked = set()
         self.pot_ledger = pots.PotLedger()
         # Raw last accepted frame and the seats whose bet was counting up in the skipped one after it.
         self.previous_raw, self.counting = None, set()
@@ -155,6 +146,12 @@ class HandHistory:
             return []
         start = len(self.events)
         s = deepcopy(snapshot)
+        if self.previous is not None:
+            raw_seats = s.get("seats", {})
+            excluded = self.ambiguous_labels | players.duplicate_labels(raw_seats)
+            if players.identities(raw_seats, excluded) != self.profile_ids:
+                # Invalidate before amount recovery can reuse the previous occupant.
+                self.pot_ledger.invalidate("player_changed")
         financial_known = (
             self.pot_ledger.initialized
             and not self.pot_ledger.permanent
@@ -226,6 +223,9 @@ class HandHistory:
                 n: seats[n]["label"]
                 for n in players.unique_labels(seats, self.ambiguous_labels)
             }
+        if first:
+            self.profile_ids = players.identities(seats, self.ambiguous_labels)
+            self.identity_history = dict(self.profile_ids)
         if new_street:
             if not first:
                 price = max((v for v in self.bets.values() if v is not None), default=0)
@@ -335,69 +335,58 @@ class HandHistory:
         return bool(fresh)
 
     def _identities(self, s):
-        """Retain the last readable name even when an action badge temporarily hides it."""
+        """Labels establish identity; nicknames are retained for display only."""
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
         self.ambiguous_labels.update(players.duplicate_labels(seats))
-        labels = players.unique_labels(seats, self.ambiguous_labels)
-        prior_labels = players.unique_labels(
-            {n: {"label": label} for n, label in self.labels.items()},
-            self.ambiguous_labels,
-        )
+        current = players.identities(seats, self.ambiguous_labels)
         replaced = set()
-        for n, rec in seats.items():
-            before, after = _name(self.names.get(n)), _name(rec.get("name"))
-            labeled = n in prior_labels and n in labels
-            changed = players.label_changed(self.labels.get(n), rec.get("label")) or (
-                not labeled and before and after and not _same_name(before, after)
-            )
-            # Nobody replaces a player holding cards mid-hand: unless the chips prove a jump, a new name
-            # or note is OCR noise ('Bсe oуa' / 'все оу', 'moon' / 'noon'; 1349 resets on 2026-10-26).
-            if (
-                changed
-                and n in old
-                and old[n].get("cards") is True
-                and not _chips_jumped(old[n], rec)
-            ):
-                changed = False
-            if n not in old:
-                self._gap(now, "seat_joined", seat=n, name=rec.get("name"))
-                if n in self.pot_ledger.bets:
-                    # A seat of this hand back after a missed frame: its actions meanwhile are unseen.
-                    self.pot_ledger.invalidate("missing_street_action")
-                elif rec.get("cards") is True or (rec.get("bet") or 0) > 0:
-                    self.pot_ledger.invalidate("seat_changed")
-                replaced.add(n)
-            elif changed:
+        for seat in old.keys() | seats.keys():
+            if seat == "ME":
+                continue
+            before = self.identity_history.get(seat)
+            visible_before = self.profile_ids.get(seat)
+            after = current.get(seat)
+            visible_after = None if seat in self.identity_blocked else after
+            reason = None
+            if seat not in old:
+                reason = "seat_joined"
+            elif seat not in seats:
+                reason = "seat_left"
+            elif visible_before != visible_after:
+                reason = "player_changed"
+            if reason:
                 self._gap(
                     now,
-                    "player_changed",
-                    seat=n,
-                    previous_name=self.names.get(n),
-                    name=rec.get("name"),
-                    **(
-                        {
-                            "previous_label": self.labels.get(n),
-                            "label": rec.get("label"),
-                        }
-                        if self.labels.get(n) or rec.get("label")
-                        else {}
-                    ),
+                    reason,
+                    seat=seat,
+                    previous_label=self.labels.get(seat),
+                    label=seats.get(seat, {}).get("label"),
+                    identity_reason="label_changed"
+                    if before and after
+                    else "label_unknown",
                 )
                 self.pot_ledger.invalidate("player_changed")
-                replaced.add(n)
-            if after and (n in replaced or len(after) >= len(before)):
-                self.names[n] = rec["name"]
-            if n in replaced:
-                self.folded.discard(n)
-                self.labels.pop(n, None)
-            if n in labels:
-                self.labels[n] = rec["label"]
-        for n in old.keys() - seats.keys():
-            self._gap(now, "seat_left", seat=n, name=self.names.pop(n, None))
-            self.bets.pop(n, None)
-            self.bounds.pop(n, None)
-            self.uncertain.discard(n)
-            self.labels.pop(n, None)
+                replaced.add(seat)
+                self.bets.pop(seat, None)
+                self.bounds.pop(seat, None)
+                self.uncertain.discard(seat)
+                self.folded.discard(seat)
+                # A newly different note cannot relabel earlier actions in this hand.
+                if before and after and before != after:
+                    self.identity_blocked.add(seat)
+                self.labels.pop(seat, None)
+            if seat in seats and seats[seat].get("name"):
+                self.names[seat] = seats[seat]["name"]
+            elif seat not in seats:
+                self.names.pop(seat, None)
+            if after and seat not in self.identity_blocked:
+                self.labels[seat] = seats[seat]["label"]
+                self.identity_history[seat] = after
+        self.profile_ids = {
+            seat: identity
+            for seat, identity in current.items()
+            if seat not in self.identity_blocked
+        }
         return replaced
 
     def _price_against(self, seat):

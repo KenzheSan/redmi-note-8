@@ -29,7 +29,7 @@ def _reference(session, hand, profiles, seat_order):
         "opponents": opponents,
         "profiles": {
             n: profiles.get(n)
-            or players.kind(session.players, hand.names.get(n))
+            or players.kind(session.players, hand.profile_ids.get(n))
             or "unknown"
             for n in opponents
         },
