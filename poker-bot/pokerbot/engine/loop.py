@@ -10,6 +10,7 @@ from pokerbot.poker import analysis as hand_analysis
 from pokerbot.poker import (
     cbet_context,
     cbet_policy,
+    history_events,
     opponent_responses,
     players,
     strategy,
@@ -237,6 +238,10 @@ def turn_step(session, args, templates):
             {4: 3, 5: 4}.get(len(board))
         ),
         "pusher": tracking.villain_pusher(session, board, seat_info, in_hand),
+        "villain_raised_preflop": history_hand is not None
+        and history_events.preflop_raiser_in_hand(history_hand.events, in_hand),
+        "flop_bet_delivered": bool(board)
+        and session.hand.bet_delivered_board == tuple(board[:3]),
     }
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
     ctx["shown_call"] = info["call"]

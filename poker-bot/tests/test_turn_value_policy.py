@@ -220,6 +220,7 @@ class TestRuntime(unittest.TestCase):
         handled=False,
         all_in=(),
         stack=50000,
+        extra_events=(),
     ):
         hand = current_hand()
         hand.hole = list(HOLE)
@@ -231,6 +232,7 @@ class TestRuntime(unittest.TestCase):
             "obligations": [],
         }
         hand.pot_ledger.all_in = set(all_in)
+        hand.events.extend(extra_events)
         for seat in SEATS:
             hand.previous["seats"][seat] = {"cards": True, "stack": stack, "bet": 0}
         hand.decision_ranges = decision_ranges()
@@ -299,7 +301,7 @@ class TestRuntime(unittest.TestCase):
             patch(loop.logger, "log")
             patch(loop.logger, "safe_log")
             patch(loop, "decision_still_current", return_value=fresh)
-            patch(
+            decide = patch(
                 loop.strategy,
                 "decide",
                 return_value=("raise", "pair_top turn dry vs3 value", 75000),
@@ -320,6 +322,7 @@ class TestRuntime(unittest.TestCase):
             raise_bet = patch(loop.actions, "do_raise", return_value="raised via x=1")
             tap = patch(loop.actions, "tap")
             loop.turn_step(session, SimpleNamespace(dry_run=dry_run, bb=5000), [])
+            self.decide_ctx = decide.call_args.args[9]
         return rows, raise_bet, tap, session
 
     def policy_rows(self, rows):
@@ -384,6 +387,21 @@ class TestRuntime(unittest.TestCase):
     def test_unread_opponent_stack_keeps_the_bet(self):
         _, raise_bet, _, _ = self.run_turn(stack=None)
         raise_bet.assert_called_once()
+
+    def test_strategy_learns_about_the_raiser_and_our_flop_bet(self):
+        raise_event = {
+            "type": "action",
+            "seat": "TL",
+            "action": "raise",
+            "street": "preflop",
+            "certainty": "observed",
+        }
+        self.run_turn(extra_events=[raise_event])
+        self.assertIs(self.decide_ctx["villain_raised_preflop"], True)
+        self.assertIs(self.decide_ctx["flop_bet_delivered"], True)
+        self.run_turn(delivered=False)
+        self.assertIs(self.decide_ctx["villain_raised_preflop"], False)
+        self.assertIs(self.decide_ctx["flop_bet_delivered"], False)
 
     def test_handled_bet_policy_is_not_overridden(self):
         rows, raise_bet, _, _ = self.run_turn(handled=True)

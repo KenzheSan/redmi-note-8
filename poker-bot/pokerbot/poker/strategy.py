@@ -394,6 +394,17 @@ def unbeatable(hole, board):
     return True
 
 
+def weak_top_pair(hole, board):
+    """One pair of the board's top rank whose kicker has two higher ranks off the board: AT on A-9-2."""
+    top = max(hand_codes.RV[c[0]] for c in board)
+    ranks = [hand_codes.RV[c[0]] for c in hole]
+    if top not in ranks or ranks[0] == ranks[1] or best(hole + board)[0] >= 3:
+        return False
+    kicker = min(ranks) if max(ranks) == top else max(ranks)
+    seen = {hand_codes.RV[c[0]] for c in board}
+    return sum(r > kicker and r not in seen for r in range(2, 15)) >= 2
+
+
 def suits_on(board):
     return max(sum(c[1] == s for c in board) for s in "hdcs") if board else 0
 
@@ -484,6 +495,23 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             else:
                 frac = 1.0
             return bet(why + " value", int(pot * frac))
+        # The preflop raiser's calls soon mean a better kicker, and worse hands stop paying: 23:25 AdTs
+        # bet 3/4 twice into AcQc on A-9-2-3 from the big blind (agreed with the user 2026-11-06).
+        if (
+            kind == "pair_top"
+            and not aggressor
+            and ctx.get("villain_raised_preflop")
+            and weak_top_pair(hole, board)
+        ):
+            capped = why + " weak kicker vs raiser"
+            if street == "river" or (
+                street == "turn" and ctx.get("flop_bet_delivered")
+            ):
+                return "check", capped, 0
+            if street == "flop" and (
+                opponents <= 2 or (opponents == 3 and tex == "dry")
+            ):
+                return bet(capped, one_pair_size(int(pot / 3)))
         if kind == "pair_top" and opponents <= 2 and street != "river":
             return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
         # Three loose callers on a dry board still pay top pair: 10:02 KdTc on 2-Q-K checked flop and

@@ -26,3 +26,16 @@ def decision_observations(events):
             continue
         result.append({key: deepcopy(event[key]) for key in fields if key in event})
     return result
+
+
+def preflop_raiser_in_hand(events, seats):
+    """True when a seat still in the hand was seen raising preflop; unknown actions do not count."""
+    return any(
+        event.get("type") == "action"
+        and event.get("street") == "preflop"
+        and event.get("action") in ("bet", "raise")
+        and event.get("certainty") in ("observed", "inferred")
+        and event.get("seat") != "ME"
+        and event.get("seat") in seats
+        for event in events
+    )
