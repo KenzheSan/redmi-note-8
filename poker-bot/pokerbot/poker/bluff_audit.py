@@ -55,15 +55,34 @@ def _valid_frame(event, start_seq):
     )
 
 
+def _valid_boards(prefix, hole, board):
+    previous = []
+    for event in prefix:
+        if event.get("type") not in ("street", "snapshot"):
+            continue
+        observed = event.get("board")
+        if (
+            not isinstance(observed, list)
+            or not strategy.valid_cards(hole, observed)
+            or observed[: len(previous)] != previous
+            or board[: len(observed)] != observed
+        ):
+            return False
+        previous = observed
+    return previous == board
+
+
+def _valid_order(order):
+    return (
+        isinstance(order, list)
+        and all(isinstance(seat, str) for seat in order)
+        and len(set(order)) == len(order)
+    )
+
+
 def _position(prefix, snapshot):
     order, dealer = snapshot.get("seat_order"), snapshot.get("dealer")
-    if (
-        not isinstance(order, list)
-        or not all(isinstance(seat, str) for seat in order)
-        or len(set(order)) != len(order)
-        or dealer not in order
-        or "ME" not in order
-    ):
+    if not _valid_order(order) or dealer not in order or "ME" not in order:
         return None
     dealt = {"ME", dealer}
     for event in prefix:
@@ -152,6 +171,8 @@ def _context(prefix, decision):
         return {}, ["cards_invalid"]
     if decision.get("street") != {3: "flop", 4: "turn", 5: "river"}.get(len(board)):
         return {}, ["invalid_prefix"]
+    if not _valid_boards(prefix, hole, board):
+        return {}, ["invalid_prefix"]
     for event in starts + snapshots:
         seats = (
             event.get("seats")
@@ -179,13 +200,13 @@ def _context(prefix, decision):
             return {}, ["invalid_prefix"]
         if event.get("type") == "snapshot" and (
             not isinstance(event.get("time"), str)
-            or not isinstance(event.get("board"), list)
-            or not strategy.valid_cards(hole, event["board"])
             or event.get("actor") is not None
             and not isinstance(event["actor"], str)
         ):
             return {}, ["invalid_prefix"]
         if event.get("type") == "snapshot":
+            if "seat_order" in event and not _valid_order(event["seat_order"]):
+                return {}, ["invalid_prefix"]
             recovery = event.get("amount_recovery", {})
             if not isinstance(recovery, dict):
                 return {}, ["invalid_prefix"]
@@ -201,12 +222,7 @@ def _context(prefix, decision):
     ):
         return {}, ["stale_snapshot"]
     hand = history.HandHistory(decision["hand_id"], hole)
-    order = snapshot.get("seat_order")
-    if (
-        not isinstance(order, list)
-        or not all(isinstance(seat, str) for seat in order)
-        or len(set(order)) != len(order)
-    ):
+    if not _valid_order(snapshot.get("seat_order")):
         return {}, ["invalid_prefix"]
     for event in prefix:
         if event.get("type") == "snapshot":
@@ -288,15 +304,17 @@ def _context(prefix, decision):
         note = players.note_kind(seats[opponent].get("label"))
         if note in {"station", "maniac"} or villain is None:
             villain = note
-    pot_recovered = _recovered(recoveries, "pot")
+    pot_inexact = (
+        bool(money_conflicts)
+        or _recovered(recoveries, "pot")
+        or snapshot.get("pot_exact", True) is not True
+    )
     return {
         "hole": hole,
         "board": board,
         "call": call,
         "pot": snapshot.get("pot"),
-        "pot_step": 0
-        if money_conflicts or pot_recovered
-        else snapshot.get("pot_step", 0),
+        "pot_step": 0 if pot_inexact else snapshot.get("pot_step", 0),
         "opponents": opponents,
         "position": _position(prefix, snapshot),
         "last_to_act": after == [],

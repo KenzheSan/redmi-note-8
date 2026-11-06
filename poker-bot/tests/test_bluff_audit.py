@@ -120,6 +120,20 @@ class TestBluffAudit(unittest.TestCase):
         self.assertIn("pot_mismatch", result["reasons"])
         self.assertIsNone(result["amount"])
 
+    def test_explicitly_inexact_pot_cannot_supply_sizing(self):
+        rows = prefix()
+        rows[4]["pot_exact"] = False
+        rows += [
+            dict(rows[4], seq=8, frame=3, pot_exact=True),
+            dict(rows[-1], seq=9, frame=3),
+        ]
+        inexact, exact = bluff_audit.audit(rows)
+        self.assertFalse(inexact["candidate"])
+        self.assertIn("pot_inexact", inexact["reasons"])
+        self.assertIsNone(inexact["amount"])
+        self.assertTrue(exact["candidate"], exact["reasons"])
+        self.assertEqual(exact["amount"], 100)
+
     def test_corrected_pot_does_not_repair_an_earlier_conflicting_decision(self):
         rows = prefix(pot=900)
         rows.insert(5, dict(deepcopy(rows[4]), frame=3, pot=300))
@@ -275,6 +289,29 @@ class TestBluffAudit(unittest.TestCase):
                     self.assertTrue(valid["candidate"], valid["reasons"])
                     self.assertEqual(rows, before)
 
+    def test_malformed_seat_order_in_any_snapshot_does_not_abort_the_next_hand(self):
+        for index in (1, 4):
+            for order in (42, None, "TL,ME", {}, [["TL"], "ME"], ["TL", "TL", "ME"]):
+                with self.subTest(index=index, order=order):
+                    rows = prefix()
+                    rows[index]["seat_order"] = order
+                    next_hand = prefix()
+                    for row in next_hand:
+                        row["hand_id"] = "s:2"
+                    rows += next_hand
+                    before = deepcopy(rows)
+                    invalid, valid = bluff_audit.audit(rows)
+                    self.assertFalse(invalid["candidate"])
+                    self.assertIn("invalid_prefix", invalid["reasons"])
+                    self.assertTrue(valid["candidate"], valid["reasons"])
+                    self.assertEqual(rows, before)
+
+    def test_legacy_early_snapshot_can_omit_seat_order(self):
+        rows = prefix()
+        del rows[1]["seat_order"]
+        result = bluff_audit.audit(rows)[0]
+        self.assertTrue(result["candidate"], result["reasons"])
+
     def test_invalid_monetary_scalars_are_rejected_before_snapshot_replay(self):
         cases = (
             (None, "pot", "300"),
@@ -329,6 +366,59 @@ class TestBluffAudit(unittest.TestCase):
         later_cards = dict(rows[5], seq=9, type="shown_cards", cards=["Ah", "Ad"])
         self.assertEqual(bluff_audit.audit(rows + [future, later_cards]), before)
         self.assertFalse(before[0]["candidate"])
+
+    def test_changed_exposed_card_invalidates_only_later_decisions_of_that_hand(self):
+        rows = prefix()
+        changed = ["2s", "8s", "Jd"]
+        rows += [
+            dict(rows[4], seq=8, frame=3, board=changed),
+            dict(rows[-1], seq=9, frame=3, board=changed),
+            dict(rows[4], seq=10, frame=4),
+            dict(rows[-1], seq=11, frame=4),
+        ]
+        next_hand = prefix()
+        for row in next_hand:
+            row["hand_id"] = "s:2"
+        rows += next_hand
+        before = deepcopy(rows)
+        first, changed, corrected, independent = bluff_audit.audit(rows)
+        self.assertTrue(first["candidate"])
+        for result in (changed, corrected):
+            self.assertFalse(result["candidate"])
+            self.assertIn("invalid_prefix", result["reasons"])
+            self.assertIsNone(result["amount"])
+        self.assertTrue(independent["candidate"], independent["reasons"])
+        self.assertEqual(rows, before)
+
+    def test_street_and_snapshot_boards_cannot_contradict_the_decision_prefix(self):
+        for source in ("street", "snapshot"):
+            for board in (["2s", "8s", "Jd"], ["2s", "7s", "Jd", "4c"], [], None):
+                with self.subTest(source=source, board=board):
+                    rows = prefix()
+                    rows.insert(4, dict(rows[4], type=source, board=board))
+                    for seq, row in enumerate(rows, 1):
+                        row["seq"] = seq
+                    result = bluff_audit.audit(rows)[0]
+                    self.assertFalse(result["candidate"])
+                    self.assertIn("invalid_prefix", result["reasons"])
+
+    def test_an_unchanged_flop_continuing_to_the_turn_retains_valid_candidates(self):
+        rows = prefix()
+        rows[0]["hole"] = ["As", "Ks"]
+        flop, turn = ["2s", "7s", "Qd"], ["2s", "7s", "Qd", "Jc"]
+        for index in (3, 4, 6):
+            rows[index]["board"] = list(flop)
+        rows += [
+            dict(rows[-1], seq=8, type="input_sent"),
+            dict(rows[3], seq=9, frame=3, street="turn", board=turn),
+            dict(rows[4], seq=10, frame=3, street="turn", board=turn),
+            dict(rows[5], seq=11, frame=3, street="turn"),
+            dict(rows[-1], seq=12, frame=3, street="turn", board=turn),
+        ]
+        reports = bluff_audit.audit(rows)
+        self.assertEqual(len(reports), 2)
+        for result in reports:
+            self.assertTrue(result["candidate"], result["reasons"])
 
     def test_unknown_current_roster_cannot_be_repaired_by_later_fold(self):
         rows = prefix()
