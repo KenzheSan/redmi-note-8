@@ -28,6 +28,52 @@ from tests.test_pots import snapshot
 
 
 class TestHistoryBot(unittest.TestCase):
+    def test_deferred_replacement_after_missing_label_clears_depth_caches(self):
+        raw = deepcopy(opening()["seats"])
+        info = dict(items=[], bb=2000, pot=3000)
+        with (
+            mock.patch.object(
+                table_vision, "table_layout", return_value=layout.SEATS_5
+            ),
+            mock.patch.object(table_vision, "read_history_seats", return_value=raw),
+            mock.patch.object(table_vision, "acting_seat", return_value=None),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BR"),
+            mock.patch.object(
+                table_vision, "read_seats", side_effect=lambda *a, **k: deepcopy(raw)
+            ),
+            mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+        ):
+            for label in ("moon", None, "zeta"):
+                raw["TR"]["label"] = label
+                if label == "zeta":
+                    raw["TR"].update(stack=None, bet=2500)
+                    info["pot"] = 14000
+                screen = SimpleNamespace()
+                observations.observe_history(
+                    self.session,
+                    screen,
+                    SimpleNamespace(bb=2000, dry_run=True),
+                    ["Qd", "Td"],
+                    [],
+                    info=info,
+                    force=True,
+                )
+                _, seats, _, effective = tracking.table_context(
+                    self.session, screen, []
+                )
+                if label != "zeta":
+                    self.assertEqual(effective, 100000)
+                    self.assertIn("TR", self.session.hand.stacks)
+                    self.assertIn("TR", self.session.hand.depth_reads)
+            self.assertIn("player_changed", self.journal.hand.pot_ledger.permanent)
+            self.assertEqual(self.session.opponent_seats, {})
+            self.assertIsNone(observations.current_amounts(self.session, screen))
+            self.assertIsNone(seats["TR"]["stack"])
+            self.assertIsNone(effective)
+            self.assertIsNone(self.session.hand.depth_low)
+            self.assertNotIn("TR", self.session.hand.stacks)
+            self.assertNotIn("TR", self.session.hand.depth_reads)
+
     def test_deferred_money_never_publishes_previous_frame_amounts(self):
         self.journal.observe(1, ["Qd", "Td"], opening())
         self.assertTrue(self.journal.hand.pot_ledger.context(1000)["known"])

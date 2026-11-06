@@ -432,7 +432,14 @@ def table_context(session, s, items):
                 )
     # Cached totals are conservative depth bounds, never observations of the current bet or stack.
     cache = session.hand.stacks
-    if captured is not None and captured["hand"].pot_ledger.permanent & {
+    # Participant changes revoke cached depth even when this frame's money is deferred.
+    hand = (
+        session.history.hand
+        if session.history is not None
+        and session.history.key == session.hand.history_id
+        else None
+    )
+    if hand is not None and hand.pot_ledger.permanent & {
         "seat_changed",
         "player_changed",
         "missing_street_action",

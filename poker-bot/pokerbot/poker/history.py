@@ -169,7 +169,9 @@ class HandHistory:
         pending = self.pending_pot_snapshot
         board = snapshot.get("board", [])
         candidates = set(self.pending_pot_seats)
+        restored = set()
         collected = False
+        decreased = False
         unread = False
         for seat in candidates:
             current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
@@ -178,13 +180,18 @@ class HandHistory:
             for seat, rec in pending.get("seats", {}).items():
                 observed = _bet_bounds(rec)
                 current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
+                decreased = decreased or (
+                    observed is not None
+                    and current is not None
+                    and current[1] < observed[0]
+                )
                 collected = collected or (
                     observed is not None and observed[0] > 0 and current == (0, 0)
                 )
         if (
             pending is not None
             and len(board) in STREETS
-            and (len(board) > len(pending["board"]) or collected)
+            and (len(board) > len(pending["board"]) or decreased)
             and len(board) >= len(pending["board"])
             and board[: len(pending["board"])] == pending["board"]
             and all(
@@ -199,15 +206,16 @@ class HandHistory:
             self.pending_pot_snapshot = None
             self.pending_pot_seats = set()
             self.price_unconfirmed = True
-            # A collected bet proves neither its final amount nor a missed call.
-            # Another collected wager may also hide whether this was a bet or
-            # a call. Preserve an unknown contribution and the raw evidence.
+            # Collection or a refund proves neither the final wager nor a missed call.
+            # Preserve unknown contributions and the raw evidence without publishing them twice.
             self.record(
                 "observation_restored",
                 snapshot["time"],
                 reason="street_transition"
                 if len(board) > len(pending["board"])
-                else "bet_collected",
+                else "bet_collected"
+                if collected
+                else "bet_decreased",
                 snapshot=deepcopy(pending),
             )
             for seat in sorted(candidates):
@@ -226,16 +234,24 @@ class HandHistory:
                     source="deferred_bet_observation",
                     sizing={"known": False, "reasons": ["deferred_amount_unconfirmed"]},
                 )
+            restored = candidates
             pending = None
-        self._observe(snapshot)
+        self._observe(snapshot, restored)
         if pending is not None and unread:
             # An unread amount is not collection or a settled replacement.
+            # Readable wagers may already have been published by _observe.
+            published = {
+                e.get("seat")
+                for e in self.events[start:]
+                if e["type"] == "action"
+                and e.get("action") in ("bet", "raise", "call", "contribution")
+            }
             self.pending_pot_snapshot = pending
-            self.pending_pot_seats = candidates
+            self.pending_pot_seats = candidates - published
             self.pot_counting = True
         return self.events[start:]
 
-    def _observe(self, snapshot):
+    def _observe(self, snapshot, restored):
         deferred = self._counting_up(snapshot)
         identity_changes = self._identity_changes(
             snapshot.get("seats", {}), monetary=not deferred
@@ -383,6 +399,7 @@ class HandHistory:
                 and not self.pot_ledger.errors
                 and not s.get("amount_recovery", {}).get("recoveries")
                 and not self.previous.get("amount_recovery", {}).get("recoveries"),
+                restored,
             )
         for refund in refunds:
             self.record(
@@ -678,7 +695,7 @@ class HandHistory:
             price = (max(price[0], bet[0]), max(price[1], bet[1]))
         return result
 
-    def _changes(self, s, replaced, financial_known):
+    def _changes(self, s, replaced, financial_known, restored):
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
         changed = []
         price = max((v for v in self.bets.values() if v is not None), default=0)
@@ -689,7 +706,7 @@ class HandHistory:
             and all(rec.get("bet_exact", True) for rec in old.values())
         )
         for n, rec in seats.items():
-            if n in replaced:
+            if n in replaced or n in restored:
                 self.bets[n] = rec["bet"]
                 self.bounds[n] = _bet_bounds(rec)
                 continue

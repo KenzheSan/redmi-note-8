@@ -49,6 +49,70 @@ def actions(events):
 
 
 class TestHandHistory(unittest.TestCase):
+    def test_readable_wager_is_not_restored_again_after_an_unread_peer(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {n: seat(10000, 0) for n in ("ME", "TR", "TL")},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=500)
+        s["seats"]["TL"].update(stack=9000, bet=1000)
+        self.assertEqual(hand.observe(s), [])
+        s["seats"]["TR"]["bet"] = None
+        events = hand.observe(s)
+        wagers = [e for e in actions(events) if e.get("seat") == "TL"]
+        self.assertEqual(len(wagers), 1)
+        self.assertEqual(wagers[0]["to"], 1000)
+        s.update(board=["7d", "Jd", "Ts", "2c"])
+        s["seats"]["TR"].update(stack=9000, bet=0)
+        s["seats"]["TL"]["bet"] = 0
+        hand.observe(s)
+        wagers = [e for e in actions(hand.events) if e.get("seat") == "TL"]
+        self.assertEqual(len(wagers), 1)
+        unknown = [e for e in actions(hand.events) if e.get("seat") == "TR"]
+        self.assertEqual(len(unknown), 1)
+        self.assertEqual(unknown[0]["observed_to"], 500)
+        self.assertEqual(unknown[0]["action"], "contribution")
+        self.assertFalse(unknown[0]["sizing"]["known"])
+
+    def test_nonzero_deferred_refund_cannot_be_a_known_call(self):
+        for step in (1, 100):
+            with self.subTest(step=step):
+                hand = history.HandHistory("s:1", ["Qd", "Td"])
+                s = frame(
+                    {"TR": seat(99000, 1000), "ME": seat(98000, 2000)},
+                    pot=3000,
+                    at_start=True,
+                )
+                hand.observe(s)
+                self.assertFalse(hand.partial)
+                s.update(pot=8000, actor=None)
+                s["seats"]["TR"].update(
+                    stack=None, bet=2500, bet_step=step, bet_exact=step == 1
+                )
+                self.assertEqual(hand.observe(s), [])
+                s.update(pot=4000, actor="TR")
+                s["seats"]["TR"].update(stack=98000, bet=2000)
+                s["seats"]["ME"].update(cards=False, badge="fold")
+                events = hand.observe(s)
+                wagers = [e for e in actions(events) if e.get("seat") == "TR"]
+                self.assertEqual(len(wagers), 1)
+                self.assertEqual(wagers[0]["action"], "contribution")
+                self.assertFalse(wagers[0]["sizing"]["known"])
+                self.assertTrue(hand.partial)
+                model = opponent_ranges.build(hand.hole, [], ["TR"], hand.events)
+                self.assertEqual(model["assumptions"]["TR"]["actions"], [])
+                self.assertTrue(
+                    any(
+                        e["type"] == "observation_restored"
+                        and e["snapshot"]["seats"]["TR"]["bet"] == 2500
+                        for e in events
+                    )
+                )
+
     def test_deferred_identity_change_revokes_anchor_before_label_disappears(self):
         hand = history.HandHistory("s:1", ["Qd", "Td"])
         s = frame(
