@@ -117,6 +117,21 @@ class PotLedger:
     def all_in(self):
         return self.all_in_status.confirmed
 
+    @property
+    def sizing_anchor_known(self):
+        """Accepted accounting may support diagnostics; current-frame permission is separate.
+
+        describe() still requires original exact, balanced source snapshots.
+        Deferral alone revokes current money, without damaging the accepted anchor.
+        """
+        return (
+            self.initialized
+            and not self.permanent
+            and not (self.errors - {"money_frame_deferred"})
+            and not self.awaiting_close
+            and all(self.precise.values())
+        )
+
     def _totals(self, bets=None):
         return {
             n: self.prior.get(n, 0) + b

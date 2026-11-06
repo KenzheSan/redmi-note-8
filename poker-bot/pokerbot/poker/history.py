@@ -259,13 +259,7 @@ class HandHistory:
             if change["money_reason"]:
                 # Clear monetary anchors before recovery, preserving the evidence's meaning.
                 self.pot_ledger.invalidate(change["money_reason"])
-        financial_known = (
-            self.pot_ledger.initialized
-            and not self.pot_ledger.permanent
-            and not self.pot_ledger.errors
-            and not self.pot_ledger.awaiting_close
-            and all(self.pot_ledger.precise.values())
-        )
+        financial_known = self.pot_ledger.sizing_anchor_known
         returns_before = len(self.pot_ledger.returns)
         previous_all_in = self.pot_ledger.all_in
         previous_states = dict(self.pot_ledger.all_in_status.states)

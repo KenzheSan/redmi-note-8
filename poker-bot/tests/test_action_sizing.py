@@ -3,12 +3,69 @@
 import unittest
 from copy import deepcopy
 
-from pokerbot.poker import action_sizing
+from pokerbot.poker import action_sizing, opponent_responses, range_sizing
 from pokerbot.poker.history import HandHistory
 from tests.test_history import actions, frame, seat
 
 
 class TestActionSizing(unittest.TestCase):
+    def observe_after_animation(self, before, after):
+        hand = HandHistory("s:1", ["Qd", "Td"])
+        hand.observe(before)
+        intermediate = deepcopy(before)
+        intermediate["pot"] = 14000
+        intermediate["seats"]["ME"].update(stack=88000, bet=2620)
+        hand.observe(intermediate)
+        self.assertIsNone(hand.pot_ledger.resolved)
+        self.assertFalse(hand.pot_ledger.context(1000)["known"])
+        return actions(hand.observe(after))[0]
+
+    def test_skipped_animation_preserves_exact_settled_sizing(self):
+        before, after = self.snapshots()
+        expected = self.observe(before, after)["sizing"]
+        event = self.observe_after_animation(before, after)
+        self.assertEqual((event["action"], event["to"]), ("raise", 12000))
+        self.assertTrue(event["sizing"]["known"])
+        self.assertEqual(event["sizing"], expected)
+        self.assertTrue(range_sizing.describe(event, "open")["known"])
+        self.assertEqual(opponent_responses.size_band(event), ">2/3")
+
+    def test_animation_does_not_clear_a_real_prior_conflict(self):
+        before, after = self.snapshots()
+        before["pot"] = 3500
+        after["pot"] = 14500
+        hand = HandHistory("s:1", ["Qd", "Td"])
+        hand.observe(before)
+        self.assertIn("pot_mismatch", hand.pot_ledger.errors)
+        intermediate = deepcopy(after)
+        intermediate["seats"]["ME"]["bet"] = 2620
+        hand.observe(intermediate)
+        self.assertFalse(hand.pot_ledger.sizing_anchor_known)
+        event = actions(hand.observe(after))[0]
+        self.assertFalse(event["sizing"]["known"])
+
+    def test_skipped_animation_never_upgrades_inexact_or_conflicting_sources(self):
+        for variant in (
+            "rounded_before",
+            "rounded_after",
+            "recovered_stack",
+            "unbalanced_after",
+        ):
+            with self.subTest(variant=variant):
+                before, after = self.snapshots()
+                if variant == "rounded_before":
+                    before["pot_step"] = 100
+                elif variant == "rounded_after":
+                    after["pot_step"] = 100
+                elif variant == "recovered_stack":
+                    after["seats"]["ME"].update(stack_step=1000, stack_exact=False)
+                else:
+                    after["pot"] = 13000
+                event = self.observe_after_animation(before, after)
+                self.assertFalse(event["sizing"]["known"])
+                self.assertFalse(range_sizing.describe(event, "open")["known"])
+                self.assertIsNone(opponent_responses.size_band(event))
+
     def snapshots(self):
         before = frame(
             {"ME": seat(99000, 1000), "TR": seat(98000, 2000)},
