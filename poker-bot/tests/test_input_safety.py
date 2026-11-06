@@ -348,9 +348,32 @@ class TestRuntimeInputSafety(unittest.TestCase):
             "invalid raise target; cancelled",
             "panel not confirmed; waiting without input",
             "open panel input unconfirmed; waiting",
+            "cancel input failed; waiting",
         ):
             with self.subTest(result=result):
                 self.assertEqual(self.delivery_flags("raise", result)[1], (True, False))
+
+    def test_real_refusal_before_any_input_is_not_delivered(self):
+        # The fresh frame shows other cards: do_raise refuses before touching the screen.
+        with (
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(
+                card_vision,
+                "read_cards",
+                return_value=(["Ac", "Ad"], ["7d", "Ks", "8h"], []),
+            ),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(actions.image, "png_from"),
+            mock.patch.object(actions.storage, "keep_debug", return_value="shot.png"),
+            mock.patch.object(actions, "tap") as tap,
+        ):
+            result = actions.do_raise(
+                self.session,
+                50,
+                expected_cards=(("7c", "7s"), ("7d", "Ks", "8h")),
+            )
+        tap.assert_not_called()
+        self.assertEqual(self.delivery_flags("raise", result)[1], (True, False))
 
     def test_unconfirmed_raise_input_counts_as_delivered(self):
         self.assertEqual(

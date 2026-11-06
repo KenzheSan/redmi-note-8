@@ -478,8 +478,9 @@ def turn_step(session, args, templates):
         logger.safe_log(f"  {result}")
         if not board and result.startswith("raised"):
             session.hand.aggressor = True
-        # "raised via ..." or "raise input unconfirmed": the amount may have left the panel.
-        delivered = result.startswith("raise")
+        # Only these results follow the amount's own input; every other result, "raise state changed"
+        # included, stops before the amount is pressed.
+        delivered = result.startswith(("raised via", "raise input unconfirmed"))
         # Cancellation or an uncertain input requires a fresh decision, never the old fallback button.
     else:
         actions.tap(session, button, action=fallback)
