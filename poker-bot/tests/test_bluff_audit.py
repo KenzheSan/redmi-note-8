@@ -1,0 +1,242 @@
+"""Offline prefixes cannot borrow future checks, cards, identities or chip readings."""
+
+import gzip
+import json
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from pokerbot.poker import bluff_audit
+
+
+def prefix():
+    seats = {
+        "ME": {"stack": 1000, "bet": 0, "cards": True, "name": None},
+        "TL": {"stack": 1000, "bet": 0, "cards": True, "name": "Bob", "label": "bob"},
+    }
+    board = ["2s", "7s", "Jd"]
+    entries = [
+        {
+            "type": "hand_start",
+            "hole": ["As", "Qs"],
+            "players": deepcopy(seats),
+            "dealer": "ME",
+        },
+        {
+            "type": "snapshot",
+            "board": [],
+            "seats": deepcopy(seats),
+            "dealer": "ME",
+            "seat_order": ["TL", "ME"],
+            "actor": "ME",
+            "pot": 0,
+        },
+        {"type": "input_sent", "action": "check", "street": "preflop"},
+        {"type": "street", "board": board},
+        {
+            "type": "snapshot",
+            "board": board,
+            "seats": deepcopy(seats),
+            "dealer": "ME",
+            "seat_order": ["TL", "ME"],
+            "actor": "ME",
+            "pot": 300,
+            "pot_step": 1,
+        },
+        {
+            "type": "action",
+            "seat": "TL",
+            "action": "check",
+            "certainty": "observed",
+            "to": 0,
+        },
+        {"type": "decision", "board": board, "action": "check", "call": 0, "pot": 300},
+    ]
+    for index, entry in enumerate(entries, 1):
+        entry.update(
+            schema=1,
+            session_id="s",
+            hand_id="s:1",
+            seq=index,
+            frame=1 if index <= 3 else 2,
+            time=f"t{index}",
+        )
+        entry.setdefault("street", "preflop" if index <= 3 else "flop")
+    return entries
+
+
+class TestBluffAudit(unittest.TestCase):
+    def test_recorded_gutshot_and_multiway_draw_are_not_new_candidates(self):
+        with gzip.open(
+            Path(__file__).parent / "fixtures" / "bluff-audit-prefixes.json.gz", "rt"
+        ) as source:
+            rows = json.load(source)["rows"]
+        reports = bluff_audit.audit(rows)
+        self.assertEqual(len(reports), 9)
+        self.assertTrue(all(not row["candidate"] for row in reports))
+        gutshot = next(
+            row
+            for row in reports
+            if row["hand_id"].endswith(":29") and len(row["board"]) == 3
+        )
+        multiway = next(
+            row
+            for row in reports
+            if row["hand_id"].endswith(":38") and len(row["board"]) == 3
+        )
+        self.assertEqual(gutshot["outs"], 4)
+        self.assertEqual(multiway["outs"], 8)
+        self.assertEqual(len(multiway["opponents"]), 3)
+
+    def test_proven_heads_up_check_has_an_offline_candidate(self):
+        rows = prefix()
+        before = deepcopy(rows)
+        result = bluff_audit.audit(rows)
+        self.assertEqual(len(result), 1)
+        row = result[0]
+        self.assertTrue(row["candidate"], row["reasons"])
+        self.assertEqual((row["hand_id"], row["seq"]), ("s:1", 7))
+        self.assertEqual(
+            (row["amount"], row["opponents"], row["position"]), (100, ["TL"], "BTN")
+        )
+        self.assertFalse(row["ev_known"])
+        self.assertEqual(rows, before)
+
+    def test_future_data_cannot_repair_a_missing_check(self):
+        rows = prefix()
+        rows[5].update(action="contribution", certainty="unknown")
+        before = bluff_audit.audit(rows)
+        future = dict(rows[5], seq=8, action="check", certainty="observed")
+        later_cards = dict(rows[5], seq=9, type="shown_cards", cards=["Ah", "Ad"])
+        self.assertEqual(bluff_audit.audit(rows + [future, later_cards]), before)
+        self.assertFalse(before[0]["candidate"])
+
+    def test_unknown_current_roster_cannot_be_repaired_by_later_fold(self):
+        rows = prefix()
+        rows[1]["seats"]["BR"] = {
+            "stack": 1000,
+            "bet": 0,
+            "cards": True,
+            "label": "other",
+        }
+        rows[0]["players"] = deepcopy(rows[1]["seats"])
+        rows[1]["seat_order"] = rows[4]["seat_order"] = ["TL", "ME", "BR"]
+        result = bluff_audit.audit(rows)[0]
+        self.assertFalse(result["candidate"])
+
+    def test_a_gap_after_check_does_not_prove_the_opponent_still_checked(self):
+        rows = prefix()
+        rows.insert(
+            6, dict(rows[5], type="gap", reason="capture_error", certainty="unknown")
+        )
+        for seq, row in enumerate(rows, 1):
+            row["seq"] = seq
+        self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+    def test_duplicate_sequence_is_rejected(self):
+        rows = prefix()
+        rows[5]["seq"] = rows[4]["seq"]
+        self.assertIn("invalid_prefix", bluff_audit.audit(rows)[0]["reasons"])
+
+    def test_stale_snapshot_is_rejected(self):
+        rows = prefix()
+        rows[-1]["frame"] = 3
+        self.assertIn("stale_snapshot", bluff_audit.audit(rows)[0]["reasons"])
+
+    def test_an_unread_seated_player_is_not_inferred_to_have_folded(self):
+        rows = prefix()
+        rows[4]["seats"]["TL"]["cards"] = None
+        self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+    def test_foreign_session_in_a_hand_is_rejected(self):
+        rows = prefix()
+        rows[3]["session_id"] = "other-session"
+        self.assertIn("invalid_prefix", bluff_audit.audit(rows)[0]["reasons"])
+
+    def test_malformed_seat_record_is_a_refusal_not_a_crash(self):
+        rows = prefix()
+        rows[4]["seats"]["TL"] = None
+        self.assertIn("invalid_prefix", bluff_audit.audit(rows)[0]["reasons"])
+
+    def test_start_only_participant_is_not_lost_from_the_roster(self):
+        rows = prefix()
+        rows[0]["players"]["BR"] = {"cards": True, "stack": 1000, "bet": 0}
+        self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+    def test_missing_initial_snapshot_does_not_establish_a_new_baseline(self):
+        rows = prefix()
+        del rows[1]
+        self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+    def test_rounded_positive_stack_is_not_reported_as_all_in(self):
+        rows = prefix()
+        rows[4]["seats"]["TL"].update(stack=1000, stack_step=10, stack_exact=False)
+        result = bluff_audit.audit(rows)[0]
+        self.assertIsNone(result["effective_stack"])
+        self.assertFalse(result["possible_all_in"])
+        self.assertFalse(result["candidate"])
+
+    def test_missing_session_identity_is_not_confirmed_identity(self):
+        rows = prefix()
+        for row in rows:
+            del row["session_id"]
+        self.assertIn("invalid_prefix", bluff_audit.audit(rows)[0]["reasons"])
+
+    def test_wrong_check_street_or_future_frame_is_not_evidence(self):
+        for field, value in (("street", "turn"), ("frame", 999)):
+            with self.subTest(field=field):
+                rows = prefix()
+                rows[5][field] = value
+                self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+    def test_an_executed_hero_check_consumes_the_opponent_check(self):
+        rows = prefix()
+        rows += [
+            dict(rows[-1], seq=8, type="input_sent", action="check"),
+            dict(rows[4], seq=9, frame=3),
+            dict(rows[-1], seq=10, frame=3),
+        ]
+        reports = bluff_audit.audit(rows)
+        self.assertTrue(reports[0]["candidate"])
+        self.assertFalse(reports[1]["candidate"])
+
+    def test_bad_nested_values_are_refusals(self):
+        for field in ("order", "assumptions", "profile", "board"):
+            with self.subTest(field=field):
+                rows = prefix()
+                if field == "order":
+                    rows[4]["seat_order"] = [["TL"], "ME"]
+                elif field == "board":
+                    rows[-1]["board"] = 42
+                else:
+                    rows.insert(
+                        6,
+                        dict(
+                            rows[5],
+                            type="equity_context",
+                            assumptions=None
+                            if field == "assumptions"
+                            else {"TL": {"profile": []}},
+                        ),
+                    )
+                    for seq, row in enumerate(rows, 1):
+                        row["seq"] = seq
+                self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+    def test_known_maniac_note_cannot_be_overridden_by_old_reg_profile(self):
+        rows = prefix()
+        for row in (rows[0]["players"], rows[1]["seats"], rows[4]["seats"]):
+            row["TL"]["label"] = "jit"
+        rows.insert(
+            6,
+            dict(
+                rows[5], type="equity_context", assumptions={"TL": {"profile": "reg"}}
+            ),
+        )
+        for seq, row in enumerate(rows, 1):
+            row["seq"] = seq
+        self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+
+if __name__ == "__main__":
+    unittest.main()
