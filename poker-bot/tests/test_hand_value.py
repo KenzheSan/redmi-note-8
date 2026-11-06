@@ -136,9 +136,32 @@ class TestBuckets(unittest.TestCase):
         )
 
 
+class TestBoardPlayingHands(unittest.TestCase):
+    def test_equal_flushes_split_our_strength_in_half(self):
+        # A-high beats our Q-high flush, J-high loses to it.
+        result = hand_value.evaluate(
+            ["Qh", "2c"],
+            ["3h", "5h", "7h", "8h", "9h"],
+            {"TL": [(("Ah", "Tc"), 1.0), (("Jh", "3c"), 1.0)]},
+        )
+        self.assertAlmostEqual(result["hs"], 0.5)
+        self.assertEqual(result["bucket"], "vulnerable")
+
+    def test_kicker_hands_do_not_flatter_a_full_house(self):
+        # Only KKK88 continues among these three, and it beats our 888KK.
+        result = hand_value.evaluate(
+            ["8h", "Qc"],
+            ["Kh", "Kd", "8c", "8d", "2s"],
+            {"TL": [(("3c", "3d"), 1.0), (("2h", "Js"), 1.0), (("Kc", "4h"), 1.0)]},
+        )
+        self.assertAlmostEqual(result["seats"]["TL"]["continue"], 1 / 3)
+        self.assertEqual(result["hs"], 0)
+        self.assertEqual(result["bucket"], "bluff_catcher")
+
+
 class TestWhoContinues(unittest.TestCase):
     def shares(self, cards, board):
-        seat = hand_value.evaluate(["2s", "3s"], board, {"TL": [(cards, 1.0)]})
+        seat = hand_value.evaluate(["4s", "3s"], board, {"TL": [(cards, 1.0)]})
         return seat["seats"]["TL"]["continue"]
 
     def test_gutshot_does_not_pay(self):
@@ -156,6 +179,47 @@ class TestWhoContinues(unittest.TestCase):
     def test_hand_played_from_the_board_does_not_pay(self):
         board = ["Th", "Jh", "Qh", "Kh", "9h"]
         self.assertEqual(self.shares(("2c", "3d"), board), 0)
+
+    def test_river_flush_above_a_board_flush_pays(self):
+        board = ["3h", "5h", "7h", "8h", "9h"]
+        self.assertEqual(self.shares(("Ah", "Tc"), board), 1)
+
+    def test_flush_below_the_board_flush_does_not_pay(self):
+        board = ["3h", "5h", "7h", "8h", "9h"]
+        self.assertEqual(self.shares(("2h", "4c"), board), 0)
+
+    def test_river_straight_above_a_board_straight_pays(self):
+        board = ["5c", "6d", "7h", "8s", "9c"]
+        self.assertEqual(self.shares(("Td", "2h"), board), 1)
+
+    def test_river_boat_above_a_board_boat_pays(self):
+        board = ["Kh", "Kd", "Ks", "8c", "8d"]
+        self.assertEqual(self.shares(("Ac", "Ad"), board), 1)
+
+    def test_better_kicker_to_board_quads_does_not_pay(self):
+        board = ["Qc", "Qd", "Qh", "Qs", "5d"]
+        self.assertEqual(self.shares(("Ac", "4d"), board), 0)
+
+    def test_pocket_pair_below_board_two_pair_does_not_pay(self):
+        board = ["Kh", "Kd", "8c", "8d", "2s"]
+        self.assertEqual(self.shares(("3c", "3d"), board), 0)
+
+    def test_pair_with_the_board_outside_the_best_five_does_not_pay(self):
+        board = ["Kh", "Kd", "8c", "8d", "2s"]
+        self.assertEqual(self.shares(("2h", "Js"), board), 0)
+
+    def test_pair_below_two_pair_on_the_turn_does_not_pay(self):
+        self.assertEqual(self.shares(("3c", "3d"), ["Kh", "Kd", "8c", "8d"]), 0)
+
+    def test_pocket_pair_replacing_a_board_pair_pays(self):
+        board = ["Kh", "Kd", "8c", "8d", "2s"]
+        self.assertEqual(self.shares(("Qc", "Qd"), board), 1)
+
+    def test_low_pocket_pair_on_an_unpaired_board_pays(self):
+        self.assertEqual(self.shares(("3c", "3d"), ["Kh", "9d", "8c", "6d", "2c"]), 1)
+
+    def test_board_pair_does_not_make_an_unpaired_hand_pay(self):
+        self.assertEqual(self.shares(("Ac", "4d"), ["Kh", "Kd", "8c"]), 0)
 
     def test_flush_draw_needs_a_hole_card(self):
         self.assertEqual(self.shares(("Tc", "9c"), ["2c", "Qc", "6h"]), 1)

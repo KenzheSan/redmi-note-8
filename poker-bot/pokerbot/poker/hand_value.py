@@ -58,13 +58,22 @@ def _continues(cards, board):
     kicker to board trips as made: that would inflate the worse hands that pay us. Ignores bet size.
     """
     score = rank(list(cards) + board)
-    if len(board) == 5 and score == rank(board):
-        return False
-    if score[0] >= 2 and score[0] > strategy.board_category(board):
+    category = strategy.board_category(board)
+    if score[0] >= 2 and score[0] > category:
         return True
-    ranks = {c[0] for c in cards}
-    if len(ranks) == 1 or ranks & {c[0] for c in board}:
+    # A higher straight, flush or boat keeps the board's category; a better kicker does not count.
+    if (
+        len(board) == 5
+        and score[0] == category
+        and category in (4, 5, 6, 8)
+        and score > rank(board)
+    ):
         return True
+    # The tiebreak of one pair or two pair starts with its paired ranks.
+    if score[0] in (1, 2):
+        paired = score[1][: score[0]]
+        if any(hand_codes.RV[c[0]] in paired for c in cards):
+            return True
     return _strong_draw(cards, board)
 
 
