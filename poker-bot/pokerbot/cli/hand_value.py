@@ -81,5 +81,8 @@ def render(rows):
         ]
         lines.append(f"  {kind}: {', '.join(parts)}")
     lines.append(f"  отказов: {sum('refusal' in row for row in rows)}")
-    lines.append("Диагностика: решения бота эта оценка не меняет.")
+    lines.append(
+        "Диагностика: классы отчёта на решения не влияют; "
+        "в игре действует только правило turn-value-v1."
+    )
     return "\n".join(lines)

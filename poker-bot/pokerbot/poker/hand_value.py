@@ -3,7 +3,7 @@
 Hand strength and potentials follow Effective Hand Strength (Billings, Papp et al.):
 EHS = HS + (1 - HS) * PPot - HS * NPot, with one card to come, measured here against the
 weighted hands that continue in the range model. Independent opponents multiply.
-Never used to act: strategy decisions stay in strategy.py until agreed with the user.
+Diagnostic classes; turn_value_policy.py uses only HS for its agreed narrow rule.
 """
 
 from math import prod
@@ -12,7 +12,7 @@ from pokerbot.poker import hand_codes, strategy
 from pokerbot.poker.equity import rank
 
 VERSION = "relative-strength-v1"
-# Draft class boundaries, to be reviewed against the journal before any strategy use.
+# Draft class boundaries of the offline report; turn_value_policy owns its own threshold.
 NEAR_NUTS_MAX_BETTER = 0.03
 NEAR_NUTS_MAX_NPOT = 0.10
 ROBUST_MAX_NPOT = 0.20

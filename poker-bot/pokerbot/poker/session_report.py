@@ -288,6 +288,8 @@ def _ev_kind(model):
 
 def _decision_reason(event):
     why = event.get("why", "")
+    if why.startswith("turn-value-v1"):
+        return "чек на тёрне вместо ставки с ловцом блефов"
     if "equity" in why:
         return "сравнение ожидаемой выгоды колла по модели"
     if event.get("street") == "preflop":

@@ -6,6 +6,7 @@ from pokerbot.poker import (
     range_predictions,
     range_replay,
     strategy,
+    turn_value_policy,
 )
 
 MADE_KINDS = ("strong", "pair_top", "pair_mid")
@@ -56,7 +57,12 @@ def turn_plan(hole, board, ranges, pot, bb, aggressor, villain):
         action = strategy.postflop(
             hole, board + [card], 0, pot, aggressor, len(ranges), context
         )[0]
-        if value["bucket"] == "bluff_catcher" and action in ("raise", "allin"):
+        # A one-pair bet here would become a check in the game, so only other bets remain listed.
+        if (
+            value["bucket"] == "bluff_catcher"
+            and action in ("raise", "allin")
+            and not turn_value_policy.checks(hole, board + [card], value)
+        ):
             bets.append(card)
     return {"classes": classes, "bets_into_bluff_catcher": bets}
 

@@ -173,6 +173,26 @@ class TestTurnPlan(unittest.TestCase):
         self.assertEqual(set(plan["bets_into_bluff_catcher"]), {"Qd", "Qc", "Qs"})
 
 
+class TestPlanMatchesTheGame(unittest.TestCase):
+    def test_one_pair_bets_the_game_now_checks_are_not_listed(self):
+        # Three flat QQ ranges on T-2-6: a paired turn is a bluff catcher, and the game checks it.
+        hole, board = ["Qh", "Qc"], ["Td", "2s", "6h"]
+        known = hole + board
+        rest = [c for c in strategy.DECK if c not in known]
+        entries = [(pair, 1.0) for pair in combinations(rest, 2)]
+        plan = hand_value_audit.turn_plan(
+            hole,
+            board,
+            {"TL": entries, "TR": entries, "BL": entries},
+            pot=100000,
+            bb=5000,
+            aggressor=True,
+            villain=None,
+        )
+        self.assertIn("Th", plan["classes"]["bluff_catcher"])
+        self.assertNotIn("Th", plan["bets_into_bluff_catcher"])
+
+
 class TestCommand(unittest.TestCase):
     def run_command(self, *flags, rows=None):
         with tempfile.TemporaryDirectory() as folder:

@@ -13,6 +13,7 @@ from pokerbot.poker import (
     opponent_responses,
     players,
     strategy,
+    turn_value_policy,
 )
 
 
@@ -305,6 +306,7 @@ def turn_step(session, args, templates):
     bet_policy = None
     bet_evidence = None
     policy_max_amount = None
+    turn_policy = None
     if (
         not strategy.valid_cards(hole, board)
         or not strategy.valid_amount(bb, positive=True)
@@ -384,6 +386,35 @@ def turn_step(session, args, templates):
                 if action == "raise" and len(board) == 3 and session.hand.aggressor:
                     # Existing opponent statistics recognize flop c-bets by this marker.
                     why += " c-bet"
+        if (
+            history_hand is not None
+            and not getattr(session.history, "disabled", True)
+            and not (bet_policy and bet_policy["handled"])
+        ):
+            ledger = history_hand.pot_ledger
+            turn_policy = turn_value_policy.evaluate(
+                hole,
+                board,
+                call,
+                action,
+                session.hand.bet_delivered_board == tuple(board[:3]),
+                getattr(history_hand, "decision_ranges", None),
+                in_hand,
+                bool(
+                    ledger.all_in
+                    or getattr(
+                        getattr(ledger, "all_in_status", None), "seen_hint", False
+                    )
+                ),
+                history_hand.events,
+            )
+            if turn_policy is not None:
+                turn_policy.update(rule_action=action, rule_to=raise_to)
+                action, raise_to = "check", 0
+                why = (
+                    f"{turn_policy['version']} check hs{turn_policy['hs']:.1%} "
+                    f"was[{why}]"
+                )
     if (
         not args.dry_run
         and equity_result is not None
@@ -411,6 +442,8 @@ def turn_step(session, args, templates):
     )
     if bet_policy is not None:
         events.emit_history(session, "bet_policy", **bet_policy, evidence=bet_evidence)
+    if turn_policy is not None:
+        events.emit_history(session, "turn_value_policy", **turn_policy)
     button, final = actions.button_for(action, info)
     fallback = final
     events.emit_history(
