@@ -54,6 +54,7 @@ def rate(**changes):
         in_hand=SEATS,
         possible_all_in=False,
         events=[],
+        stacks={seat: 50000 for seat in SEATS},
     )
     args.update(changes)
     return turn_value_policy.evaluate(**args)
@@ -164,6 +165,41 @@ class TestEvidence(unittest.TestCase):
         self.assertIsNone(rate(possible_all_in=True))
 
 
+class TestUnprovenPayer(unittest.TestCase):
+    def test_unobserved_end_of_the_flop_for_an_opponent_changes_nothing(self):
+        # HandHistory lists the seats in "seats": their later answer to a raise was never seen.
+        for street in ("flop", "turn"):
+            gap = {
+                "type": "gap",
+                "reason": "street_end_unobserved",
+                "street": street,
+                "seats": ["TL"],
+            }
+            with self.subTest(street=street):
+                self.assertIsNone(rate(events=[gap]))
+
+    def test_unobserved_end_for_another_seat_keeps_the_rule(self):
+        gap = {
+            "type": "gap",
+            "reason": "street_end_unobserved",
+            "street": "flop",
+            "seats": ["BR"],
+        }
+        self.assertIsNotNone(rate(events=[gap]))
+
+    def test_ambiguous_actions_block_only_the_seats_they_name(self):
+        named = {"type": "gap", "reason": "ambiguous_actions", "street": "turn"}
+        self.assertIsNone(rate(events=[dict(named, seats=["TR"])]))
+        self.assertIsNotNone(rate(events=[dict(named, seats=["BR"])]))
+
+    def test_every_opponent_must_have_chips_left_to_pay(self):
+        for stack in (None, 0, "?", True):
+            stacks = {"TL": 50000, "TR": stack, "BL": 50000}
+            with self.subTest(stack=stack):
+                self.assertIsNone(rate(stacks=stacks))
+        self.assertIsNone(rate(stacks={"TL": 50000, "BL": 50000}))
+
+
 class TestThreshold(unittest.TestCase):
     def test_boundary_is_strictly_below_half(self):
         hole, board = HOLE, TURN
@@ -183,6 +219,7 @@ class TestRuntime(unittest.TestCase):
         fresh=True,
         handled=False,
         all_in=(),
+        stack=50000,
     ):
         hand = current_hand()
         hand.hole = list(HOLE)
@@ -194,6 +231,8 @@ class TestRuntime(unittest.TestCase):
             "obligations": [],
         }
         hand.pot_ledger.all_in = set(all_in)
+        for seat in SEATS:
+            hand.previous["seats"][seat] = {"cards": True, "stack": stack, "bet": 0}
         hand.decision_ranges = decision_ranges()
         rows = []
         journal = SimpleNamespace(
@@ -340,6 +379,10 @@ class TestRuntime(unittest.TestCase):
 
     def test_confirmed_all_in_keeps_the_bet(self):
         _, raise_bet, _, _ = self.run_turn(all_in=("TL",))
+        raise_bet.assert_called_once()
+
+    def test_unread_opponent_stack_keeps_the_bet(self):
+        _, raise_bet, _, _ = self.run_turn(stack=None)
         raise_bet.assert_called_once()
 
     def test_handled_bet_policy_is_not_overridden(self):

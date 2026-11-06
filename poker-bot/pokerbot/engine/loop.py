@@ -407,6 +407,12 @@ def turn_step(session, args, templates):
                     )
                 ),
                 history_hand.events,
+                {
+                    seat: record.get("stack")
+                    for seat, record in (history_hand.previous or {})
+                    .get("seats", {})
+                    .items()
+                },
             )
             if turn_policy is not None:
                 turn_policy.update(rule_action=action, rule_to=raise_to)

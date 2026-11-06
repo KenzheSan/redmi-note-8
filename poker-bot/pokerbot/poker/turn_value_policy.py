@@ -16,6 +16,7 @@ ACTION_UNKNOWN_GAPS = {
     "ambiguous_actions",
     "player_changed",
     "skipped_street",
+    "street_end_unobserved",
     "unknown_action",
 }
 
@@ -31,18 +32,29 @@ def checks(hole, board, value):
     )
 
 
+def _concerns(event, seats):
+    """A gap names one seat, several in "seats", or else it concerns the whole table."""
+    listed = event.get("seats") or ([event["seat"]] if event.get("seat") else None)
+    return listed is None or bool(set(listed) & set(seats))
+
+
 def _action_unknown(events, seats):
+    # A street's unseen end is recorded on the next one: "turn" here also closes the flop.
     return any(
         event.get("type") == "gap"
         and event.get("reason") in ACTION_UNKNOWN_GAPS
         and event.get("street") in ("flop", "turn")
-        and event.get("seat") in (None, *seats)
+        and _concerns(event, seats)
         for event in events
     )
 
 
-def _observed(ranges, hole, board, in_hand, events):
-    """The model is this decision's, of the seats still in, and each one's flop call was seen."""
+def _can_pay(stack):
+    return isinstance(stack, (int, float)) and not isinstance(stack, bool) and stack > 0
+
+
+def _observed(ranges, hole, board, in_hand, events, stacks):
+    """The model is this decision's, of the seats still in; each one called and has chips left."""
     if (
         ranges is None
         or ranges.get("hole") != list(hole)
@@ -55,6 +67,7 @@ def _observed(ranges, hole, board, in_hand, events):
         bool(seats)
         and seats == set(in_hand)
         and not _action_unknown(events, seats)
+        and all(_can_pay(stacks.get(seat)) for seat in seats)
         and all(
             not assumption.get("skipped")
             and any(
@@ -75,6 +88,7 @@ def evaluate(
     in_hand,
     possible_all_in,
     events,
+    stacks,
 ):
     """Return why this bet should become a check, or None to keep the decision."""
     if (
@@ -84,7 +98,7 @@ def evaluate(
         or not flop_bet_delivered
         or possible_all_in  # a seat all-in cannot pay a bet, yet it would count in HS
         or strategy.classify(hole, board) != "pair_top"
-        or not _observed(ranges, hole, board, in_hand, events)
+        or not _observed(ranges, hole, board, in_hand, events, stacks)
     ):
         return None
     value = hand_value.evaluate(
