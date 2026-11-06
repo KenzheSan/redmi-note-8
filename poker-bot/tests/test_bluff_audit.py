@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from pokerbot.poker import bluff_audit
+from pokerbot.poker import bluff_audit, history
 
 
 def prefix(pot=300, stack=1000):
@@ -139,6 +139,45 @@ class TestBluffAudit(unittest.TestCase):
         self.assertTrue(reports[1]["candidate"], reports[1]["reasons"])
         self.assertEqual(reports[1]["amount"], 300)
 
+    def test_recovered_pot_requires_a_new_raw_exact_reading_for_sizing(self):
+        rows = prefix(pot=3000, stack=10000)
+        hand = history.HandHistory("s:1", rows[0]["hole"])
+        hand.observe(rows[1])
+        hand.record("input_sent", "preflop", action="check")
+        hand.observe(rows[4])
+        rounded = dict(deepcopy(rows[4]), pot_step=10, pot_exact=False)
+        hand.observe(rounded)
+        saved = hand.events[-1]
+        self.assertEqual(saved["pot_step"], 1)
+        self.assertEqual(saved["amount_recovery"]["recoveries"][0]["field"], "pot")
+        self.assertEqual(saved["amount_recovery"]["recoveries"][0]["step"], 10)
+        for snapshot in (None, rows[4]):
+            if snapshot is not None:
+                hand.observe(snapshot)
+            hand.record(
+                "action", "check", seat="TL", action="check", certainty="observed", to=0
+            )
+            hand.record(
+                "decision", "decision", board=rows[4]["board"], action="check", call=0
+            )
+        before = deepcopy(hand.events)
+        recovered, exact = bluff_audit.audit(hand.events)
+        self.assertFalse(recovered["candidate"])
+        self.assertIn("pot_inexact", recovered["reasons"])
+        self.assertIsNone(recovered["amount"])
+        self.assertTrue(exact["candidate"], exact["reasons"])
+        self.assertEqual(exact["amount"], 1000)
+        self.assertEqual(hand.events, before)
+
+    def test_malformed_pot_recovery_provenance_is_a_refusal(self):
+        for recovery in (None, [], {"recoveries": None}, {"recoveries": [None]}):
+            with self.subTest(recovery=recovery):
+                rows = prefix()
+                rows[4]["amount_recovery"] = recovery
+                result = bluff_audit.audit(rows)[0]
+                self.assertFalse(result["candidate"])
+                self.assertIn("invalid_prefix", result["reasons"])
+
     def test_future_data_cannot_repair_a_missing_check(self):
         rows = prefix()
         rows[5].update(action="contribution", certainty="unknown")
@@ -179,6 +218,59 @@ class TestBluffAudit(unittest.TestCase):
         rows = prefix()
         for row in rows:
             row["seq"] += 1
+        result = bluff_audit.audit(rows)[0]
+        self.assertFalse(result["candidate"])
+        self.assertIn("invalid_prefix", result["reasons"])
+
+    def test_initial_zero_frame_observation_gaps_allow_a_later_proven_candidate(self):
+        rows = prefix()
+        hand = history.HandHistory("s:1", rows[0]["hole"])
+        hand.observe(dict(deepcopy(rows[1]), board=["??"]))
+        hand.record("gap", "capture", reason="capture_error", certainty="unknown")
+        self.assertEqual([row["frame"] for row in hand.events], [0, 0])
+        self.assertTrue(all(row["type"] == "gap" for row in hand.events))
+        hand.observe(rows[1])
+        hand.record("input_sent", "preflop", action="check")
+        hand.observe(rows[4])
+        hand.record(
+            "action", "check", seat="TL", action="check", certainty="observed", to=0
+        )
+        hand.record(
+            "decision", "decision", board=rows[4]["board"], action="check", call=0
+        )
+        result = bluff_audit.audit(hand.events)[0]
+        self.assertTrue(result["candidate"], result["reasons"])
+        self.assertEqual(result["amount"], 100)
+
+    def test_zero_frame_requires_a_valid_initial_observation_gap(self):
+        for changes in (
+            {"reason": "unrecognised_reason"},
+            {"certainty": "observed"},
+            {"type": "action"},
+            {"frame": -1},
+            {"frame": False},
+        ):
+            with self.subTest(changes=changes):
+                rows = prefix()
+                gap = dict(
+                    rows[0],
+                    type="gap",
+                    frame=0,
+                    reason="unread_board",
+                    certainty="unknown",
+                )
+                gap.update(changes)
+                rows.insert(0, gap)
+                for seq, row in enumerate(rows, 1):
+                    row["seq"] = seq
+                result = bluff_audit.audit(rows)[0]
+                self.assertFalse(result["candidate"])
+                self.assertIn("invalid_prefix", result["reasons"])
+
+    def test_hand_snapshots_and_decisions_still_require_positive_frames(self):
+        rows = prefix()
+        for row in rows:
+            row["frame"] = 0
         result = bluff_audit.audit(rows)[0]
         self.assertFalse(result["candidate"])
         self.assertIn("invalid_prefix", result["reasons"])

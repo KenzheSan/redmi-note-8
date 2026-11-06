@@ -32,7 +32,7 @@ def _nut_straight(hole, board):
     )
 
 
-def _opponent_straight_flush(hole, board, suit):
+def _opponent_straight_flush(hole, board, suit, above=0):
     values = {hand_codes.RV[card[0]] for card in board if card[1] == suit}
     unseen = {
         hand_codes.RV[rank]
@@ -45,7 +45,7 @@ def _opponent_straight_flush(hole, board, suit):
         unseen.add(1)
     for low in range(1, 11):
         missing = set(range(low, low + 5)) - values
-        if len(missing) <= 2 and missing <= unseen:
+        if low + 4 > above and len(missing) <= 2 and missing <= unseen:
             return True
     return False
 
@@ -71,8 +71,12 @@ def _clean_outs(hole, board):
             and highest_private == highest_off_board
             and not _opponent_straight_flush(hole, after, suit)
         )
+        straight_flush_high = _straight_high(suited)
+        nut_straight_flush = straight_flush_high > 0 and not _opponent_straight_flush(
+            hole, after, suit, above=straight_flush_high
+        )
         nut_straight = strategy.suits_on(after) < 3 and _nut_straight(hole, after)
-        if nut_flush or nut_straight:
+        if nut_flush or nut_straight or nut_straight_flush:
             clean += 1
     return clean
 

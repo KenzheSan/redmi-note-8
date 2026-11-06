@@ -24,6 +24,18 @@ def _exact(record, field):
     )
 
 
+def _valid_frame(event, start_seq):
+    frame = event.get("frame")
+    return type(frame) is int and (
+        frame > 0
+        or frame == 0
+        and event["seq"] < start_seq
+        and event.get("type") == "gap"
+        and event.get("reason") in {"unread_board", "capture_error"}
+        and event.get("certainty") == "unknown"
+    )
+
+
 def _position(prefix, snapshot):
     order, dealer = snapshot.get("seat_order"), snapshot.get("dealer")
     if (
@@ -150,6 +162,15 @@ def _context(prefix, decision):
             and not isinstance(event["actor"], str)
         ):
             return {}, ["invalid_prefix"]
+        if event.get("type") == "snapshot":
+            recovery = event.get("amount_recovery", {})
+            if not isinstance(recovery, dict):
+                return {}, ["invalid_prefix"]
+            recoveries = recovery.get("recoveries", [])
+            if not isinstance(recoveries, list) or any(
+                not isinstance(item, dict) for item in recoveries
+            ):
+                return {}, ["invalid_prefix"]
     if (
         type(snapshot.get("frame")) is not int
         or snapshot["frame"] != decision.get("frame")
@@ -240,12 +261,18 @@ def _context(prefix, decision):
         note = players.note_kind(seats[opponent].get("label"))
         if note in {"station", "maniac"} or villain is None:
             villain = note
+    pot_recovered = any(
+        item.get("seat") is None and item.get("field") == "pot"
+        for item in snapshot.get("amount_recovery", {}).get("recoveries", [])
+    )
     return {
         "hole": hole,
         "board": board,
         "call": call,
         "pot": snapshot.get("pot"),
-        "pot_step": 0 if money_conflicts else snapshot.get("pot_step", 0),
+        "pot_step": 0
+        if money_conflicts or pot_recovered
+        else snapshot.get("pot_step", 0),
         "opponents": opponents,
         "position": _position(prefix, snapshot),
         "last_to_act": after == [],
@@ -270,8 +297,12 @@ def audit(rows):
             and row["street"] in {"flop", "turn", "river"}
         ) or (isinstance(board, list) and len(board) in (3, 4, 5))
         if row.get("type") == "decision" and postflop:
-            sequence = [e.get("seq") for e in prefix + [row]]
-            frames = [e.get("frame") for e in prefix + [row]]
+            events = prefix + [row]
+            sequence = [e.get("seq") for e in events]
+            frames = [e.get("frame") for e in events]
+            start_seq = next(
+                (e.get("seq") for e in prefix if e.get("type") == "hand_start"), 0
+            )
             valid = (
                 isinstance(row.get("session_id"), str)
                 and bool(row["session_id"])
@@ -281,7 +312,7 @@ def audit(rows):
                     type(seq) is int and seq == expected
                     for expected, seq in enumerate(sequence, 1)
                 )
-                and all(type(frame) is int and frame > 0 for frame in frames)
+                and all(_valid_frame(e, start_seq) for e in events)
                 and all(a <= b for a, b in zip(frames, frames[1:]))
                 and all(e.get("session_id") == row.get("session_id") for e in prefix)
             )

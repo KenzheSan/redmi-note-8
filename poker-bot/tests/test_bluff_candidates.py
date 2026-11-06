@@ -179,6 +179,25 @@ class TestBluffCandidates(unittest.TestCase):
         self.assertEqual(result["outs"], 9)
         self.assertEqual(result["clean_outs"], 0)
 
+    def test_private_straight_flush_completions_are_clean_nut_outs(self):
+        for suit in "shdc":
+            with self.subTest(suit=suit):
+                result = self.evaluate(
+                    context(
+                        hole=["K" + suit, "Q" + suit],
+                        board=["2h" if suit == "d" else "2d", "J" + suit, "T" + suit],
+                    )
+                )
+                self.assertTrue(result["candidate"], result["reasons"])
+                self.assertEqual((result["outs"], result["clean_outs"]), (15, 8))
+
+    def test_a_lower_private_straight_flush_is_not_a_clean_nut_out(self):
+        result = self.reject(
+            "clean_outs_insufficient", hole=["3s", "4s"], board=["5s", "6s", "Kd"]
+        )
+        # 2s makes our nut straight flush; 7s loses to an opponent holding 8s9s.
+        self.assertEqual((result["outs"], result["clean_outs"]), (15, 4))
+
     def test_flush_completions_allowing_opponent_straight_flush_are_not_clean(self):
         result = self.reject("clean_outs_insufficient", board=["2s", "5s", "Jd"])
         self.assertEqual(result["outs"], 9)
