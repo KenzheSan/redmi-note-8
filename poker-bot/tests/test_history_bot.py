@@ -27,6 +27,64 @@ from tests.test_pots import snapshot
 
 
 class TestHistoryBot(unittest.TestCase):
+    def test_conflicting_board_never_sends_game_input(self):
+        hole = ["8h", "7h"]
+        raw = {"ME": seat(287000, 0), "TR": seat(288000, 0)}
+        for call in (0, 10000):
+            with self.subTest(call=call):
+                self.journal.observe(
+                    1, hole, frame(raw, board=["3d", "2d", "4d", "9c"], pot=17500)
+                )
+                info = dict(
+                    items=table_header(5000),
+                    bb=5000,
+                    pot=27450,
+                    call=call,
+                    buttons=[
+                        ("Fold", 140, 2150),
+                        ("Check" if call == 0 else "Call 10K", 500, 2140),
+                        ("Raise", 835, 2150),
+                    ],
+                )
+                with (
+                    mock.patch.object(actions, "tap") as tap,
+                    mock.patch.object(actions, "do_raise") as bet,
+                ):
+                    rows = self.run_pot_turn(
+                        hole, ["3d", "2d", "4d", "8c", "8d"], raw, info, dry_run=False
+                    )
+                tap.assert_not_called()
+                bet.assert_not_called()
+                self.assertFalse(any(r["type"] == "decision" for r in rows))
+                self.assertTrue(
+                    any(
+                        r["type"] == "decision_wait"
+                        and r.get("reason") == "cards_mismatch"
+                        for r in rows
+                    )
+                )
+
+    def test_compatible_board_recovers_after_conflicting_read(self):
+        hole = ["8h", "7h"]
+        raw = {"ME": seat(287000, 0), "TR": seat(288000, 0)}
+        self.journal.observe(
+            1, hole, frame(raw, board=["3d", "2d", "4d", "9c"], pot=17500)
+        )
+        info = dict(
+            items=table_header(5000),
+            bb=5000,
+            pot=17500,
+            call=0,
+            buttons=[("Fold", 140, 2150), ("Check", 500, 2140)],
+        )
+        with mock.patch.object(actions, "tap") as tap:
+            self.run_pot_turn(hole, ["3d", "2d", "4d", "8c"], raw, info, dry_run=False)
+            tap.assert_not_called()
+            self.run_pot_turn(
+                hole, ["3d", "2d", "4d", "9c", "8d"], raw, info, dry_run=False
+            )
+            tap.assert_called_once()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

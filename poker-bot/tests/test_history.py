@@ -49,6 +49,78 @@ def actions(events):
 
 
 class TestHandHistory(unittest.TestCase):
+    def test_alternating_hidden_stacks_cannot_extend_pot_ahead_wait(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {"ME": seat(10000, 0), "TR": seat(10000, 0)},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s.update(pot=2000, actor=None)
+        s["seats"]["ME"].update(stack=None, bet=8)
+        s["seats"]["TR"]["bet"] = 10
+        self.assertEqual(hand.observe(s), [])
+        s["seats"]["ME"]["stack"] = 10000
+        s["seats"]["TR"]["stack"] = None
+        self.assertTrue(hand.observe(s))
+        self.assertEqual(hand.frame, 2)
+
+    def test_hidden_stack_with_ahead_pot_skips_intermediate_own_bet(self):
+        for before_pot, after_pot, partial, settled in (
+            (43700, 76400, 8, 32600),
+            (15000, 26300, 2820, 11300),
+        ):
+            with self.subTest(partial=partial):
+                hand = history.HandHistory("s:1", ["Ac", "Js"])
+                s = frame(
+                    {"ME": seat(257000, 0), "TR": seat(300000, 0)},
+                    board=["7d", "Jd", "Ts"],
+                    pot=before_pot,
+                    pot_step=100,
+                )
+                hand.observe(s)
+                baseline = hand.frame
+                s.update(pot=after_pot, actor=None)
+                s["seats"]["ME"].update(stack=None, stack_step=0, bet=partial)
+                self.assertEqual(hand.observe(s), [])
+                self.assertEqual(hand.frame, baseline)
+                s.update(actor="TR")
+                s["seats"]["ME"].update(
+                    stack=((257000 - settled + 500) // 1000) * 1000,
+                    stack_step=1000,
+                    stack_exact=False,
+                    bet=settled,
+                    bet_step=100,
+                    bet_exact=False,
+                )
+                events = hand.observe(s)
+                self.assertNotIn(partial, [e.get("to") for e in actions(events)])
+                self.assertIn(settled, [e.get("to") for e in actions(events)])
+
+    def test_ahead_pot_filter_has_no_unbounded_wait_or_unknown_amount_proof(self):
+        for change in ({}, {"actor": "TR"}, {"pot": None}, {"other_bet": None}):
+            hand = history.HandHistory("s:1", ["Ac", "Js"])
+            s = frame(
+                {"ME": seat(257000, 0), "TR": seat(300000, 0)},
+                board=["7d", "Jd", "Ts"],
+                pot=43700,
+                pot_step=100,
+            )
+            hand.observe(s)
+            s.update(pot=76400, actor=None)
+            s["seats"]["ME"].update(stack=None, stack_step=0, bet=8)
+            if "other_bet" in change:
+                s["seats"]["TR"]["bet"] = change["other_bet"]
+            else:
+                s.update(change)
+            first = hand.observe(s)
+            if change:
+                self.assertTrue(first)
+            else:
+                self.assertEqual(first, [])
+                self.assertTrue(hand.observe(s))
+
     def setUp(self):
         self.hand = history.HandHistory("session:1", ["Qd", "Td"])
 

@@ -152,6 +152,34 @@ def turn_step(session, args, templates):
         return False
     if not hole:
         return False  # no cards of ours on screen: folding animation or between hands, not a decision
+    history_hand = (
+        session.history.hand
+        if session.history is not None
+        and getattr(session.history, "key", None) == session.hand.history_id
+        else None
+    )
+    accepted = history_hand.previous if history_hand is not None else None
+    if (
+        accepted is not None
+        and strategy.valid_cards(hole, board)
+        and (
+            history_hand.hole != hole
+            or board[: len(accepted["board"])] != accepted["board"]
+        )
+    ):
+        if session.start_wait_reason != "cards_mismatch":
+            events.emit_history(
+                session,
+                "decision_wait",
+                reason="cards_mismatch",
+                board=board,
+                accepted_board=accepted["board"],
+            )
+            logger.safe_log(
+                "cards conflict with accepted hand; waiting without game input"
+            )
+        session.start_wait_reason = "cards_mismatch"
+        return False
     fixed = tracking.hand_position(session, s, board, observation=s)
     if fixed is None:
         return False  # the button chip is still moving to this hand's dealer

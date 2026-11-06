@@ -96,6 +96,25 @@ def _bet_counting_up(before, after):
     )
 
 
+def _pot_ahead(before, after):
+    """A hidden stack cannot explain a pot already beyond all visible bet increases."""
+    if after.get("actor") is not None or before.get("board") != after.get("board"):
+        return set()
+    old_pot, new_pot = _chip_bounds(before, ("pot",)), _chip_bounds(after, ("pot",))
+    old, new = before.get("seats", {}), after.get("seats", {})
+    if old_pot is None or new_pot is None or old.keys() != new.keys():
+        return set()
+    maximum_increase, pending = 0, set()
+    for seat, rec in new.items():
+        previous, current = _bet_bounds(old[seat]), _bet_bounds(rec)
+        if previous is None or current is None or current[1] < previous[0]:
+            return set()
+        maximum_increase += max(0, current[1] - previous[0])
+        if current[0] > previous[1] and _chip_bounds(rec, ("stack",)) is None:
+            pending.add(seat)
+    return pending if new_pot[0] - old_pot[1] > maximum_increase else set()
+
+
 class HandHistory:
     """Derive only supported events from consecutive snapshots of one hand."""
 
@@ -115,6 +134,7 @@ class HandHistory:
         self.pot_ledger = pots.PotLedger()
         # Raw last accepted frame and the seats whose bet was counting up in the skipped one after it.
         self.previous_raw, self.counting = None, set()
+        self.pot_counting = False
         self.equity_cache = None
         self.decision_ranges = None
         self.range_request_key = None
@@ -312,16 +332,19 @@ class HandHistory:
         )
         self.previous = s
         self.previous_raw = deepcopy(snapshot)
+        self.pot_counting = False
         return self.events[start:]
 
     def _counting_up(self, snapshot):
         """Skip a frame whose bet is still counting up; the settled frame is compared with the one
-        before it. Twice in a row for a seat is read as it is, so a real replacement still shows."""
+        before it. Stack evidence skips once per seat; a pot ahead of visible bets skips once
+        globally until an accepted frame, so alternating hidden stacks cannot extend the wait."""
         old = self.previous_raw
         if old is None or len(snapshot.get("board") or []) != len(
             old.get("board") or []
         ):
             self.counting = set()
+            self.pot_counting = False
             return False
         before = old.get("seats") or {}
         seats = {
@@ -331,7 +354,9 @@ class HandHistory:
         }
         fresh = seats - self.counting
         self.counting = seats
-        return bool(fresh)
+        fresh_pot = bool(_pot_ahead(old, snapshot)) and not self.pot_counting
+        self.pot_counting = self.pot_counting or fresh_pot
+        return bool(fresh) or fresh_pot
 
     def _identity_changes(self, seats):
         """Detect monetary discontinuities independently of profile identification."""
