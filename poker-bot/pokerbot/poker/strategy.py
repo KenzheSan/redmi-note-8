@@ -553,6 +553,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     pair_affordable = affordable or (overpair and call <= before)
     if kind == "strong":
         if street != "river":
+            # One attempt per street: a repeat would escalate to All-in by itself or retry a failed
+            # panel until the turn timer folds (agreed with the user 2026-11-06).
+            if ctx.get("raised_this_street"):
+                return "call", why + " no repeat raise", 0
             return bet(why + " raise for value", 3 * to)
         # River: amateurs rarely bluff, so raise only with a set or better (two pair just calls), never vs a
         # nit, on a scary board or against a re-raise of our own river raise (agreed with the user). A full
@@ -582,11 +586,12 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
     # A station that raises our bet almost always has two pair or better: one pair gives up (agreed with the user).
-    # So does a strong regular (agreed with the user 2026-10-26).
+    # So does a strong regular (agreed with the user 2026-10-26). After a cancelled panel their bet is
+    # not a raise of ours, so only a delivered bet counts (agreed with the user 2026-11-06).
     if (
         kind in ("pair_top", "pair_scary")
         and villain in ("station", "reg")
-        and ctx.get("raised_this_street")
+        and ctx.get("bet_delivered_this_street")
     ):
         return "fold", f"{why} raised by {villain}", 0
     if kind == "pair_top" and opponents == 1 and affordable:

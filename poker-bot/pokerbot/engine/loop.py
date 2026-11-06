@@ -230,6 +230,8 @@ def turn_step(session, args, templates):
         "eff_low": session.hand.depth_low,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
+        "bet_delivered_this_street": bool(board)
+        and session.hand.bet_delivered_board == tuple(board),
         "prev_street_action": session.hand.street_actions.get(
             {4: 3, 5: 4}.get(len(board))
         ),
@@ -445,7 +447,9 @@ def turn_step(session, args, templates):
     session.hand.street_actions[len(board)] = action if aggressive else final
     if not board and final == "call":
         session.hand.aggressor = False  # we called someone's (re)raise: they are the last preflop aggressor now
+    delivered = False
     if args.dry_run:
+        delivered = aggressive
         if aggressive and not board:
             session.hand.aggressor = (
                 True  # so c-bet logic can be checked in dry-run too
@@ -453,6 +457,7 @@ def turn_step(session, args, templates):
     elif push_button:
         actions.tap(session, "right", action="allin")
         logger.safe_log("  pushed via the all-in button")
+        delivered = True
         if not board:
             session.hand.aggressor = True
     elif aggressive:
@@ -473,9 +478,13 @@ def turn_step(session, args, templates):
         logger.safe_log(f"  {result}")
         if not board and result.startswith("raised"):
             session.hand.aggressor = True
+        # "raised via ..." or "raise input unconfirmed": the amount may have left the panel.
+        delivered = result.startswith("raise")
         # Cancellation or an uncertain input requires a fresh decision, never the old fallback button.
     else:
         actions.tap(session, button, action=fallback)
+    if delivered and board:
+        session.hand.bet_delivered_board = tuple(board)
     if session.history is not None:
         session.action_ready_at = (
             time.monotonic() + 2.5

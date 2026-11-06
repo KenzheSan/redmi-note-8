@@ -83,6 +83,7 @@ def track_hand(session, hole, board=None, dealer=None, *, observation=None):
         session.hand.raise_aggressor_before = None
         session.hand.raise_panel_pending = False
         session.hand.raised_board = None
+        session.hand.bet_delivered_board = None
         session.hand.shown = {}
         session.pre_sig = None
         return True

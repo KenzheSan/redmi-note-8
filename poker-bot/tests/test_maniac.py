@@ -232,7 +232,12 @@ class TestPostflopVsReg(unittest.TestCase):
 
     def test_top_pair_folds_to_a_raise(self):
         board = ["Kd", "9c", "4s"]
-        ctx = {"villain": "reg", "bb": BB, "eff": 3000000, "raised_this_street": True}
+        ctx = {
+            "villain": "reg",
+            "bb": BB,
+            "eff": 3000000,
+            "bet_delivered_this_street": True,
+        }
         self.assertEqual(
             st.postflop(["Ks", "Qd"], board, 120000, 360000, False, 1, ctx)[0], "fold"
         )

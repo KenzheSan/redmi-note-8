@@ -215,9 +215,12 @@ class TestStatsInStrategy(unittest.TestCase):
     def test_one_pair_folds_when_a_station_raises_our_bet(self):
         hole, board = ["Ah", "7h"], ["2s", "9c", "Ad"]
         cases = (
-            ({"villain": "station", "raised_this_street": True}, "fold"),
+            ({"villain": "station", "bet_delivered_this_street": True}, "fold"),
             ({"villain": "station"}, "call"),  # a plain bet into us: unchanged
-            ({"raised_this_street": True}, "call"),  # unknown opponent: unchanged
+            (
+                {"bet_delivered_this_street": True},
+                "call",
+            ),  # unknown opponent: unchanged
         )
         for ctx, expected in cases:
             with self.subTest(ctx=ctx):

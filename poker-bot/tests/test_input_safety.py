@@ -278,6 +278,92 @@ class TestRuntimeInputSafety(unittest.TestCase):
                 marked.append(decide.call_args.args[9]["raised_this_street"])
         self.assertEqual(marked, [False, True, False, False])
 
+    def delivery_flags(self, action, result="raised via half=50", dry_run=False):
+        """Run one raise, a repeat frame and another street; return what strategy saw."""
+        info = {
+            "items": TABLE_HEADER,
+            "bb": 10,
+            "pot": 100,
+            "call": 20,
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Call", 500, 2140),
+                ("Raise", 835, 2150),
+            ],
+        }
+        flop = ["7d", "Ks", "8h"]
+        frames = [
+            (["7c", "7s"], flop),
+            (["7c", "7s"], flop),
+            (["7c", "7s"], flop + ["2c"]),
+        ]
+        with (
+            mock.patch.object(self.session, "history", None),
+            mock.patch.object(android, "grab", return_value=SimpleNamespace()),
+            mock.patch.object(table_vision, "our_turn", return_value=True),
+            mock.patch.object(table_vision, "panel_open", return_value=False),
+            mock.patch.object(
+                table_vision, "lone_all_in_button", return_value=action == "allin"
+            ),
+            mock.patch.object(
+                card_vision, "read_cards", side_effect=[(h, b, []) for h, b in frames]
+            ),
+            mock.patch.object(table_vision, "position", return_value=("BTN", 5, 5)),
+            mock.patch.object(observations, "read_frame_table", return_value=info),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, {}, ["TL"], 1000),
+            ),
+            mock.patch.object(tracking, "record_hand_start"),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(logger, "safe_log"),
+            mock.patch.object(
+                strategy, "decide", return_value=(action, "value", 50)
+            ) as decide,
+            mock.patch.object(actions, "do_raise", return_value=result),
+            mock.patch.object(actions, "tap"),
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            seen = []
+            for _ in frames:
+                loop.turn_step(
+                    self.session, SimpleNamespace(dry_run=dry_run, bb=None), []
+                )
+                ctx = decide.call_args.args[9]
+                seen.append(
+                    (ctx["raised_this_street"], ctx["bet_delivered_this_street"])
+                )
+        return seen
+
+    def test_delivered_raise_marks_the_street_until_the_next_one(self):
+        self.assertEqual(
+            self.delivery_flags("raise"),
+            [(False, False), (True, True), (False, False)],
+        )
+
+    def test_cancelled_panel_is_an_attempt_without_delivery(self):
+        for result in (
+            "panel no preset; cancelled",
+            "invalid raise target; cancelled",
+            "panel not confirmed; waiting without input",
+            "open panel input unconfirmed; waiting",
+        ):
+            with self.subTest(result=result):
+                self.assertEqual(self.delivery_flags("raise", result)[1], (True, False))
+
+    def test_unconfirmed_raise_input_counts_as_delivered(self):
+        self.assertEqual(
+            self.delivery_flags("raise", "raise input unconfirmed; waiting")[1],
+            (True, True),
+        )
+
+    def test_pushed_all_in_button_is_delivered(self):
+        self.assertEqual(self.delivery_flags("allin")[1], (True, True))
+
+    def test_dry_run_treats_the_wanted_raise_as_delivered(self):
+        self.assertEqual(self.delivery_flags("raise", dry_run=True)[1], (True, True))
+
     def test_partial_or_duplicate_board_does_not_reach_strategy(self):
         for board in (["7c"], ["7c", "8d"], ["As", "7c", "8d"], ["7c", "7c", "8d"]):
             for call, label, expected in ((0, "Check", "mid"), (10, "Call 10", "left")):
