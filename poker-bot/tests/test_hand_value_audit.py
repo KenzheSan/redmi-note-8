@@ -150,6 +150,34 @@ class TestTurnPlan(unittest.TestCase):
         self.assertEqual(sum(map(len, plan["classes"].values())), 47)
         self.assertEqual(row["raise_response"], "reraise")
 
+    def test_flop_all_in_keeps_card_ratings_but_no_further_betting(self):
+        history = journal(["Kh", "Kc"])
+        history[5]["action"] = "allin"
+        row = hand_value_audit.audit(history)[0]
+        plan = row["turn_plan"]
+        self.assertEqual(sum(map(len, plan["classes"].values())), 47)
+        self.assertFalse(plan["betting_applicable"])
+        self.assertEqual(plan["bets_into_bluff_catcher"], [])
+        self.assertIsNone(row["raise_response"])
+
+    def test_all_in_lists_no_bets_even_on_a_bluff_catcher_turn(self):
+        # fd797616b5e4:3 shape: a raise here lists Qd Qc Qs, an all-in leaves nothing to bet.
+        hole, board = ["6c", "5s"], ["6h", "Qh", "6s"]
+        rest = [c for c in strategy.DECK if c not in hole + board]
+        entries = [(pair, 1.0) for pair in combinations(rest, 2)]
+        plan = hand_value_audit.turn_plan(
+            hole,
+            board,
+            {"TL": entries, "TR": entries},
+            pot=44850,
+            bb=5000,
+            aggressor=True,
+            villain=None,
+            betting=False,
+        )
+        self.assertIn("Qd", plan["classes"]["bluff_catcher"])
+        self.assertEqual(plan["bets_into_bluff_catcher"], [])
+
     def test_flop_check_has_no_plan(self):
         history = journal(["Kh", "Kc"])
         history[5]["action"] = "check"
@@ -214,6 +242,14 @@ class TestCommand(unittest.TestCase):
         self.assertIn("strong: почти натс 1", text)
         self.assertIn("план на рейз: ререйз", text)
         self.assertIn("тёрн (только HS, без NPot):", text)
+
+    def test_all_in_report_marks_betting_as_not_applicable(self):
+        history = journal(["Kh", "Kc"])
+        history[5]["action"] = "allin"
+        text = self.run_command(rows=history)
+        self.assertIn("тёрн (только HS, без NPot):", text)
+        self.assertIn("план на рейз: неприменимо, уже олл-ин", text)
+        self.assertNotIn("ререйз", text)
 
     def test_refusal_is_visible_in_the_report(self):
         text = self.run_command(rows=journal(["Kh", "Kc"])[:-1])

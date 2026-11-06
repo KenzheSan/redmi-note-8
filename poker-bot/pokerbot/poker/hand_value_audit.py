@@ -47,13 +47,18 @@ def _villain(request):
     return profiles[0] if known else None
 
 
-def turn_plan(hole, board, ranges, pot, bb, aggressor, villain):
-    """Rate each turn after our flop bet, and list where today's rules bet a bluff catcher."""
+def turn_plan(hole, board, ranges, pot, bb, aggressor, villain, betting=True):
+    """Rate each turn after our flop bet, and list where today's rules bet a bluff catcher.
+
+    betting=False keeps the ratings only: after our All-in no further bet or raise is possible.
+    """
     classes = {}
     bets = []
     context = {"bb": bb, "villain": villain, "prev_street_action": "raise"}
     for card, value in hand_value.next_cards(hole, board, ranges).items():
         classes.setdefault(value["bucket"], []).append(card)
+        if not betting:
+            continue
         action = strategy.postflop(
             hole, board + [card], 0, pot, aggressor, len(ranges), context
         )[0]
@@ -64,7 +69,11 @@ def turn_plan(hole, board, ranges, pot, bb, aggressor, villain):
             and not turn_value_policy.checks(hole, board + [card], value)
         ):
             bets.append(card)
-    return {"classes": classes, "bets_into_bluff_catcher": bets}
+    return {
+        "classes": classes,
+        "bets_into_bluff_catcher": bets,
+        "betting_applicable": betting,
+    }
 
 
 def _audit_decision(decision, hole, hand_rows):
@@ -94,7 +103,10 @@ def _audit_decision(decision, hole, hand_rows):
     value = hand_value.evaluate(hole, board, model["ranges"])
     row.update(baseline_source=request.get("baseline_source"), value=value)
     if len(board) == 3 and row["action"] in ("raise", "allin"):
-        row["raise_response"] = hand_value.RAISE_RESPONSES.get(value["bucket"])
+        betting = row["action"] != "allin"
+        row["raise_response"] = (
+            hand_value.RAISE_RESPONSES.get(value["bucket"]) if betting else None
+        )
         row["turn_plan"] = turn_plan(
             hole,
             board,
@@ -103,6 +115,7 @@ def _audit_decision(decision, hole, hand_rows):
             bb=decision.get("bb"),
             aggressor=_preflop_aggressor(hand_rows),
             villain=_villain(request),
+            betting=betting,
         )
     return row
 

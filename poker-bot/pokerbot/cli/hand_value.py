@@ -56,7 +56,11 @@ def _plan(row):
     if plan["bets_into_bluff_catcher"]:
         cards = " ".join(plan["bets_into_bluff_catcher"])
         lines.append(f"    правила ставят с ловцом блефов на: {cards}")
-    response = RESPONSES.get(row["raise_response"], "неизвестно")
+    response = (
+        RESPONSES.get(row["raise_response"], "неизвестно")
+        if plan["betting_applicable"]
+        else "неприменимо, уже олл-ин"
+    )
     lines.append(f"    план на рейз: {response}")
     return lines
 
