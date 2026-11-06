@@ -8,6 +8,7 @@ from unittest import mock
 
 from pokerbot.engine import loop
 from pokerbot.engine.state import HandState, SessionState
+from pokerbot.poker import players
 from pokerbot.poker.history import HandHistory
 from tests.test_cbet_context import current_hand
 
@@ -30,11 +31,15 @@ class TestCbetRuntime(unittest.TestCase):
         blind_proof=False,
         unread_chip=False,
         button="ME",
+        aggressor=True,
+        board_cards=None,
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
         hand.hole = hole
         hand.previous["dealer"] = button
+        if board_cards is not None:
+            hand.previous["board"] = list(board_cards)
         hand.profile_ids = {}
         if repeat_cancel:
             snapshot = deepcopy(hand.previous)
@@ -80,7 +85,7 @@ class TestCbetRuntime(unittest.TestCase):
                 hole=tuple(hole),
                 history_id=1,
                 observed=True,
-                aggressor=True,
+                aggressor=aggressor,
                 dealer=button,
                 dealer_confirmed=True,
             ),
@@ -265,3 +270,53 @@ class TestCbetRuntime(unittest.TestCase):
         _, bet, _, _ = self.run_turn(["Ad", "Kh"], button="TR")
         self.assertEqual(bet.call_args.args[1], 2250)
         self.assertNotIn("max_amount", bet.call_args.kwargs)
+
+    def response_stats(self, rows, response):
+        decision = next(r for r in rows if r["type"] == "decision")
+        db = {}
+        players.observe_hand(
+            db,
+            [
+                dict(decision, seq=1, street="flop"),
+                {
+                    "type": "action",
+                    "seq": 2,
+                    "street": "flop",
+                    "seat": "TR",
+                    "action": response,
+                    "certainty": "observed",
+                },
+            ],
+            {"TR": "Bob"},
+        )
+        return db["bob"]
+
+    def test_new_cbet_responses_keep_existing_statistics(self):
+        for hole, board in (
+            (["Ah", "Qh"], ["Kd", "7h", "2c"]),
+            (["Ad", "Kh"], ["Kd", "7h", "2c"]),
+            (["Ah", "Qh"], ["Kd", "7h", "2h"]),
+        ):
+            rows, bet, _, _ = self.run_turn(hole, board_cards=board)
+            bet.assert_called_once()
+            for response in ("fold", "call", "raise"):
+                with self.subTest(hole=hole, board=board, response=response):
+                    stats = self.response_stats(rows, response)
+                    self.assertEqual(
+                        (stats["cbet_faced"], stats["cbet_folded"]),
+                        (1, int(response == "fold")),
+                    )
+
+    def test_non_aggressor_semibluff_is_not_counted_as_cbet(self):
+        rows, bet, _, _ = self.run_turn(
+            ["As", "Ks"], aggressor=False, board_cards=["2s", "7s", "Jd"]
+        )
+        bet.assert_called_once()
+        stats = self.response_stats(rows, "fold")
+        self.assertEqual((stats["cbet_faced"], stats["cbet_folded"]), (0, 0))
+
+    def test_refused_new_cbet_is_not_counted(self):
+        rows, bet, _, _ = self.run_turn(checked=False)
+        bet.assert_not_called()
+        stats = self.response_stats(rows, "fold")
+        self.assertEqual((stats["cbet_faced"], stats["cbet_folded"]), (0, 0))

@@ -351,6 +351,9 @@ def turn_step(session, args, templates):
                     bet_policy["max_amount"] if action == "raise" else None
                 )
                 why = f"{bet_policy['version']} {','.join(bet_policy['reasons'])}"
+                if action == "raise" and len(board) == 3 and session.hand.aggressor:
+                    # Existing opponent statistics recognize flop c-bets by this marker.
+                    why += " c-bet"
     if (
         not args.dry_run
         and equity_result is not None
