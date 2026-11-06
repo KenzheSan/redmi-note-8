@@ -9,27 +9,31 @@ from pathlib import Path
 from pokerbot.poker import bluff_audit
 
 
-def prefix():
+def prefix(pot=300, stack=1000):
     seats = {
-        "ME": {"stack": 1000, "bet": 0, "cards": True, "name": None},
-        "TL": {"stack": 1000, "bet": 0, "cards": True, "name": "Bob", "label": "bob"},
+        "ME": {"stack": stack, "bet": 0, "cards": True, "name": None},
+        "TL": {"stack": stack, "bet": 0, "cards": True, "name": "Bob", "label": "bob"},
     }
+    preflop = deepcopy(seats)
+    for record in preflop.values():
+        record["bet"] = pot // 2
     board = ["2s", "7s", "Jd"]
     entries = [
         {
             "type": "hand_start",
             "hole": ["As", "Qs"],
-            "players": deepcopy(seats),
+            "players": deepcopy(preflop),
             "dealer": "ME",
         },
         {
             "type": "snapshot",
             "board": [],
-            "seats": deepcopy(seats),
+            "seats": deepcopy(preflop),
             "dealer": "ME",
             "seat_order": ["TL", "ME"],
             "actor": "ME",
-            "pot": 0,
+            "pot": pot,
+            "pot_step": 1,
         },
         {"type": "input_sent", "action": "check", "street": "preflop"},
         {"type": "street", "board": board},
@@ -40,7 +44,7 @@ def prefix():
             "dealer": "ME",
             "seat_order": ["TL", "ME"],
             "actor": "ME",
-            "pot": 300,
+            "pot": pot,
             "pot_step": 1,
         },
         {
@@ -50,7 +54,7 @@ def prefix():
             "certainty": "observed",
             "to": 0,
         },
-        {"type": "decision", "board": board, "action": "check", "call": 0, "pot": 300},
+        {"type": "decision", "board": board, "action": "check", "call": 0, "pot": pot},
     ]
     for index, entry in enumerate(entries, 1):
         entry.update(
@@ -101,6 +105,39 @@ class TestBluffAudit(unittest.TestCase):
         )
         self.assertFalse(row["ev_known"])
         self.assertEqual(rows, before)
+
+    def test_conflicting_pot_cannot_turn_an_over_cap_bet_into_a_candidate(self):
+        rows = prefix(pot=900, stack=550)
+        original = bluff_audit.audit(rows)[0]
+        self.assertIn("amount_exceeds_cap", original["reasons"])
+        rows.insert(5, dict(deepcopy(rows[4]), frame=3, pot=300))
+        rows[-2]["frame"] = rows[-1]["frame"] = 3
+        rows[-1]["pot"] = 300
+        for seq, row in enumerate(rows, 1):
+            row["seq"] = seq
+        result = bluff_audit.audit(rows)[0]
+        self.assertFalse(result["candidate"])
+        self.assertIn("pot_mismatch", result["reasons"])
+        self.assertIsNone(result["amount"])
+
+    def test_corrected_pot_does_not_repair_an_earlier_conflicting_decision(self):
+        rows = prefix(pot=900)
+        rows.insert(5, dict(deepcopy(rows[4]), frame=3, pot=300))
+        rows[-2]["frame"] = rows[-1]["frame"] = 3
+        rows[-1]["pot"] = 300
+        for seq, row in enumerate(rows, 1):
+            row["seq"] = seq
+        rows += [
+            dict(rows[4], seq=9, frame=4),
+            dict(rows[-2], seq=10, frame=4),
+            dict(rows[-1], seq=11, frame=4, pot=900),
+        ]
+        reports = bluff_audit.audit(rows)
+        self.assertFalse(reports[0]["candidate"])
+        self.assertIn("pot_mismatch", reports[0]["reasons"])
+        self.assertIsNone(reports[0]["amount"])
+        self.assertTrue(reports[1]["candidate"], reports[1]["reasons"])
+        self.assertEqual(reports[1]["amount"], 300)
 
     def test_future_data_cannot_repair_a_missing_check(self):
         rows = prefix()
@@ -283,6 +320,74 @@ class TestBluffAudit(unittest.TestCase):
                     excluded = profile in {"station", "maniac"}
                     self.assertEqual(result["candidate"], not excluded)
                     self.assertEqual("excluded_villain" in result["reasons"], excluded)
+
+    def test_preflop_range_request_preserves_an_excluded_profile(self):
+        for profile in ("station", "maniac"):
+            with self.subTest(profile=profile):
+                rows = prefix()
+                rows.insert(
+                    3,
+                    dict(
+                        rows[2],
+                        type="range_request",
+                        through_seq=3,
+                        profiles={"TL": profile},
+                    ),
+                )
+                rows.insert(-1, dict(rows[-1], type="equity_context", assumptions={}))
+                for seq, row in enumerate(rows, 1):
+                    row["seq"] = seq
+                before = deepcopy(rows)
+                result = bluff_audit.audit(rows)[0]
+                self.assertEqual(rows, before)
+                self.assertFalse(result["candidate"])
+                self.assertEqual(result["villain"], profile)
+                self.assertIn("excluded_villain", result["reasons"])
+
+    def test_saved_profile_sources_are_applied_in_chronological_order(self):
+        cases = (
+            ("range_request", "station", "equity_context", "reg", "reg"),
+            ("equity_context", "reg", "range_request", "station", "station"),
+            ("equity_context", "station", "range_request", "reg", "reg"),
+            ("range_request", "reg", "equity_context", "maniac", "maniac"),
+            ("equity_context", "station", "range_request", "unknown", "station"),
+            ("range_request", "station", "equity_context", "unknown", "station"),
+        )
+        for first, previous, second, current, expected in cases:
+            with self.subTest(first=first, previous=previous, current=current):
+                rows = prefix()
+                for source, profile in ((first, previous), (second, current)):
+                    fields = (
+                        {"profiles": {"TL": profile}}
+                        if source == "range_request"
+                        else {"assumptions": {"TL": {"profile": profile}}}
+                    )
+                    rows.insert(-1, dict(rows[-1], type=source, **fields))
+                for seq, row in enumerate(rows, 1):
+                    row["seq"] = seq
+                result = bluff_audit.audit(rows)[0]
+                self.assertEqual(result["villain"], expected)
+                self.assertEqual(result["candidate"], expected == "reg")
+
+    def test_future_range_request_cannot_change_an_earlier_decision(self):
+        rows = prefix()
+        before = bluff_audit.audit(rows)
+        rows.append(
+            dict(rows[-1], seq=8, type="range_request", profiles={"TL": "station"})
+        )
+        self.assertTrue(before[0]["candidate"])
+        self.assertEqual(bluff_audit.audit(rows), before)
+
+    def test_malformed_range_request_profiles_are_refusals(self):
+        for profiles in (None, [], {"TL": []}, {"TL": {}}, {"TL": True}):
+            with self.subTest(profiles=profiles):
+                rows = prefix()
+                rows.insert(-1, dict(rows[-1], type="range_request", profiles=profiles))
+                for seq, row in enumerate(rows, 1):
+                    row["seq"] = seq
+                result = bluff_audit.audit(rows)[0]
+                self.assertFalse(result["candidate"])
+                self.assertIn("invalid_prefix", result["reasons"])
 
     def test_a_later_confirmed_profile_replaces_the_previous_profile(self):
         for previous, current in (("station", "reg"), ("reg", "maniac")):

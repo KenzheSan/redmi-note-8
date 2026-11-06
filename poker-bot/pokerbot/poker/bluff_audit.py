@@ -208,9 +208,20 @@ def _context(prefix, decision):
     call = decision.get("call")
     if call == 0 and any(_exact(seats.get(seat, {}), "bet") != 0 for seat in active):
         call = None
+    money_conflicts = set(hand.pot_ledger.context(call)["reasons"]) & {
+        "amount_conflict",
+        "bet_regressed",
+        "pot_mismatch",
+        "all_in_closure_invalidated",
+    }
     villain = None
     for event in prefix:
-        if event.get("type") == "equity_context":
+        if event.get("type") == "range_request":
+            profiles = event.get("profiles", {})
+            if not isinstance(profiles, dict):
+                return {}, ["invalid_prefix"]
+            current = profiles.get(opponent)
+        elif event.get("type") == "equity_context":
             assumptions = event.get("assumptions", {})
             if not isinstance(assumptions, dict):
                 return {}, ["invalid_prefix"]
@@ -218,25 +229,23 @@ def _context(prefix, decision):
             if not isinstance(profile, dict):
                 return {}, ["invalid_prefix"]
             current = profile.get("profile")
-            if current is not None:
-                if not isinstance(current, str):
-                    return {}, ["invalid_prefix"]
-                villain = current
+        else:
+            continue
+        if current is not None and not isinstance(current, str):
+            return {}, ["invalid_prefix"]
+        # Missing/unknown evidence cannot clear a previously confirmed profile.
+        if current in {"station", "maniac", "nit", "reg"}:
+            villain = current
     if opponent:
         note = players.note_kind(seats[opponent].get("label"))
-        if note in {"station", "maniac"} or villain not in {
-            "station",
-            "maniac",
-            "nit",
-            "reg",
-        }:
+        if note in {"station", "maniac"} or villain is None:
             villain = note
     return {
         "hole": hole,
         "board": board,
         "call": call,
         "pot": snapshot.get("pot"),
-        "pot_step": snapshot.get("pot_step", 0),
+        "pot_step": 0 if money_conflicts else snapshot.get("pot_step", 0),
         "opponents": opponents,
         "position": _position(prefix, snapshot),
         "last_to_act": after == [],
@@ -247,7 +256,7 @@ def _context(prefix, decision):
         "villain": villain,
         "action": decision.get("action"),
         "aggressor": _aggressor(prefix),
-    }, []
+    }, sorted(money_conflicts)
 
 
 def audit(rows):
