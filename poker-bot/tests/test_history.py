@@ -14,7 +14,7 @@ from pokerbot.adapters import journal as journal_adapter
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.cli import history as history_cli
-from pokerbot.poker import analysis, history, opponent_ranges
+from pokerbot.poker import analysis, history, opponent_ranges, opponent_responses
 
 
 def seat(stack=100000, bet=0, cards=True, name=None, badge=None):
@@ -49,6 +49,109 @@ def actions(events):
 
 
 class TestHandHistory(unittest.TestCase):
+    def test_deferred_identity_change_revokes_anchor_before_label_disappears(self):
+        hand = history.HandHistory("s:1", ["Qd", "Td"])
+        s = frame(
+            {"ME": seat(99000, 1000), "TR": seat(98000, 2000)}, pot=3000, at_start=True
+        )
+        s["seats"]["TR"]["label"] = "moon"
+        hand.observe(s)
+        s.update(pot=14000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=2500, label="zeta")
+        hand.observe(s)
+        self.assertIn("player_changed", hand.pot_ledger.permanent)
+        self.assertIn("TR", hand.identity_blocked)
+        self.assertNotIn("TR", hand.profile_ids)
+        s.update(pot=3500, actor="ME")
+        s["seats"]["TR"].update(
+            stack=98000, stack_step=1000, stack_exact=False, label=None
+        )
+        hand.observe(s)
+        self.assertFalse(hand.pot_ledger.context(1500)["known"])
+        self.assertFalse(hand.previous["seats"]["TR"]["stack_exact"])
+        self.assertEqual(hand.previous["seats"]["TR"]["stack"], 98000)
+
+    def test_collection_of_readable_deferred_bet_invalidates_old_price(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {n: seat(10000, 0) for n in ("ME", "TR", "TL")},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=500)
+        s["seats"]["TL"].update(stack=9000, bet=1000)
+        hand.observe(s)
+        s["seats"]["TR"].update(stack=9000, bet=1000)
+        s["seats"]["TL"]["bet"] = 0
+        events = hand.observe(s)
+        self.assertTrue(hand.price_unconfirmed)
+        self.assertFalse(
+            any(e["action"] in ("bet", "raise", "call") for e in actions(events))
+        )
+        model = opponent_ranges.build(
+            hand.hole, s["board"], ["TR", "TL"], analysis.decision_events(hand.events)
+        )
+        self.assertEqual(model["assumptions"]["TR"]["actions"], [])
+        self.assertIn(
+            "flop:deferred_action_unknown", model["assumptions"]["TL"]["skipped"]
+        )
+
+    def test_fold_during_deferred_raise_cannot_be_a_known_response(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {"ME": seat(99000, 1000), "TR": seat(98000, 2000), "TL": seat(100000, 0)},
+            pot=3000,
+            at_start=True,
+            seat_order=["TL", "ME", "TR"],
+            dealer="TL",
+        )
+        for name in ("TR", "TL"):
+            s["seats"][name]["label"] = name.lower()
+        hand.observe(s)
+        s.update(pot=4000, actor="TL")
+        s["seats"]["ME"].update(stack=98000, bet=2000)
+        hand.observe(s)
+        s.update(pot=6000, actor="TR")
+        s["seats"]["TL"].update(stack=98000, bet=2000)
+        hand.observe(s)
+        s.update(board=["7d", "Jd", "Ts"], actor="ME")
+        for rec in s["seats"].values():
+            rec["bet"] = 0
+        hand.observe(s)
+        s.update(actor=None)
+        hand.observe(s)  # An original exact frame after the street-closure recovery.
+        s.update(pot=18000, actor="TR")
+        s["seats"]["ME"].update(stack=86000, bet=12000)
+        events = hand.observe(s)
+        self.assertEqual(opponent_responses.size_band(actions(events)[0]), ">2/3")
+        s.update(actor=None)
+        hand.observe(s)
+        self.assertFalse(any(e["type"] == "gap" for e in hand.events))
+        self.assertFalse(hand.partial)
+        s.update(pot=42000)
+        s["seats"]["TR"].update(stack=74000, bet=14000)
+        s["seats"]["TL"].update(cards=False, badge="fold")
+        events = hand.observe(s)
+        self.assertIn("TL", hand.folded)
+        self.assertTrue(
+            any(
+                e["type"] == "gap"
+                and e.get("reason") == "deferred_action_order_unknown"
+                for e in events
+            )
+        )
+        s.update(actor="ME")
+        s["seats"]["TR"]["bet"] = 24000
+        s["seats"]["TL"]["badge"] = None
+        events = hand.observe(s)
+        raise_event = next(e for e in actions(events) if e.get("seat") == "TR")
+        self.assertEqual(opponent_responses.size_band(raise_event), "1/3..2/3")
+        hand.finish("new_hand", s["time"])
+        self.assertFalse(opponent_responses.complete(hand.events))
+        self.assertEqual(opponent_responses.collect(hand.events)["profiles"], {})
+
     def test_deferred_status_does_not_fold_replaced_player(self):
         hand = history.HandHistory("s:1", ["Ac", "Js"])
         s = frame(

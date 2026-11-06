@@ -174,7 +174,13 @@ class HandHistory:
         for seat in candidates:
             current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
             unread = unread or current is None
-            collected = collected or current == (0, 0)
+        if pending is not None:
+            for seat, rec in pending.get("seats", {}).items():
+                observed = _bet_bounds(rec)
+                current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
+                collected = collected or (
+                    observed is not None and observed[0] > 0 and current == (0, 0)
+                )
         if (
             pending is not None
             and len(board) in STREETS
@@ -230,11 +236,24 @@ class HandHistory:
         return self.events[start:]
 
     def _observe(self, snapshot):
-        if self._counting_up(snapshot):
+        deferred = self._counting_up(snapshot)
+        identity_changes = self._identity_changes(
+            snapshot.get("seats", {}), monetary=not deferred
+        )
+        for change in identity_changes.values():
+            if change["money_reason"]:
+                # Identity evidence must revoke anchors even on a deferred frame.
+                self.pot_ledger.invalidate(change["money_reason"])
+        if deferred:
+            replaced = (
+                self._identities(snapshot, identity_changes, changed_only=True)
+                if identity_changes
+                else set()
+            )
             previous_states = dict(self.pot_ledger.all_in_status.states)
             self.pot_ledger.observe_status(snapshot, observe_folds=False)
             self.pot_ledger.defer()
-            self._deferred_folds(snapshot)
+            self._deferred_folds(snapshot, replaced)
             changed = {
                 n: state
                 for n, state in self.pot_ledger.all_in_status.states.items()
@@ -254,11 +273,6 @@ class HandHistory:
             return []
         start = len(self.events)
         s = deepcopy(snapshot)
-        identity_changes = self._identity_changes(s.get("seats", {}))
-        for change in identity_changes.values():
-            if change["money_reason"]:
-                # Clear monetary anchors before recovery, preserving the evidence's meaning.
-                self.pot_ledger.invalidate(change["money_reason"])
         financial_known = self.pot_ledger.sizing_anchor_known
         returns_before = len(self.pot_ledger.returns)
         previous_all_in = self.pot_ledger.all_in
@@ -420,34 +434,43 @@ class HandHistory:
         self.pending_pot_seats = set()
         return self.events[start:]
 
-    def _deferred_folds(self, snapshot):
+    def _deferred_folds(self, snapshot, replaced):
         """A fold badge is independent of the deferred monetary fields."""
         if self.previous is None or snapshot.get("board") != self.previous["board"]:
             return
-        replaced = self._identity_changes(snapshot.get("seats", {}))
-        for seat, rec in snapshot.get("seats", {}).items():
+        folds = [
+            (seat, rec)
+            for seat, rec in snapshot.get("seats", {}).items()
             if (
                 seat not in replaced
                 and seat not in self.folded
                 and seat in self.previous["seats"]
                 and rec.get("cards") is False
                 and rec.get("badge") == "fold"
-            ):
-                self.record(
-                    "action",
-                    snapshot["time"],
-                    seat=seat,
-                    name=rec.get("name"),
-                    action="fold",
-                    amount=0,
-                    to=None,
-                    allin=False,
-                    certainty="observed",
-                    source="fold_badge",
-                )
-                self.folded.add(seat)
-                self.pot_ledger.folded.add(seat)
-                self.pot_ledger.all_in_status.begin({"seats": {seat: rec}})
+            )
+        ]
+        if folds:
+            self._gap(
+                snapshot["time"],
+                "deferred_action_order_unknown",
+                seats=[n for n, _ in folds],
+            )
+        for seat, rec in folds:
+            self.record(
+                "action",
+                snapshot["time"],
+                seat=seat,
+                name=rec.get("name"),
+                action="fold",
+                amount=0,
+                to=None,
+                allin=False,
+                certainty="observed",
+                source="fold_badge",
+            )
+            self.folded.add(seat)
+            self.pot_ledger.folded.add(seat)
+            self.pot_ledger.all_in_status.begin({"seats": {seat: rec}})
 
     def _counting_up(self, snapshot):
         """Skip a frame whose bet is still counting up; the settled frame is compared with the one
@@ -472,11 +495,19 @@ class HandHistory:
         fresh_pot = bool(pot_seats) and not self.pot_counting
         if fresh_pot:
             self.pending_pot_snapshot = deepcopy(snapshot)
-            self.pending_pot_seats = pot_seats
+            # Deferral withholds every changed monetary field, including readable bets.
+            self.pending_pot_seats = {
+                n
+                for n, rec in snapshot.get("seats", {}).items()
+                if n in before
+                and _bet_bounds(rec) is not None
+                and _bet_bounds(before[n]) is not None
+                and _bet_bounds(rec)[0] > _bet_bounds(before[n])[1]
+            }
         self.pot_counting = self.pot_counting or fresh_pot
         return bool(fresh) or fresh_pot
 
-    def _identity_changes(self, seats):
+    def _identity_changes(self, seats, *, monetary=True):
         """Detect monetary discontinuities independently of profile identification."""
         if self.previous is None:
             return {}
@@ -509,7 +540,8 @@ class HandHistory:
             ):
                 before, after = _name(self.names.get(seat)), _name(rec.get("name"))
                 if (
-                    before
+                    monetary
+                    and before
                     and after
                     and before != after
                     and _chips_jumped(old[seat], rec)
@@ -536,7 +568,7 @@ class HandHistory:
                 changes[seat] = {"reason": reason, "money_reason": money_reason}
         return changes
 
-    def _identities(self, s, changes):
+    def _identities(self, s, changes, *, changed_only=False):
         """Labels establish identity; nicknames are retained for display only."""
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
         self.ambiguous_labels.update(players.duplicate_labels(seats))
@@ -544,6 +576,8 @@ class HandHistory:
         replaced = set()
         for seat in old.keys() | seats.keys():
             if seat == "ME":
+                continue
+            if changed_only and seat not in changes:
                 continue
             before = self.identity_history.get(seat)
             after = current.get(seat)
