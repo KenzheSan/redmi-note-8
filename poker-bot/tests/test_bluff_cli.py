@@ -143,6 +143,34 @@ class TestBluffCli(unittest.TestCase):
             history_cli.main()
         return output.getvalue()
 
+    def test_non_string_action_does_not_abort_output_for_other_hands(self):
+        from tests.test_bluff_audit import prefix
+
+        for action in ([], {}, ["check"], {"kind": "check"}, 42, True, None):
+            with self.subTest(action=action):
+                rows = prefix()
+                rows[-1]["action"] = action
+                next_hand = prefix()
+                for row in next_hand:
+                    row["hand_id"] = "s:2"
+                rows += next_hand
+                with tempfile.TemporaryDirectory() as folder:
+                    path = os.path.join(folder, "history.jsonl")
+                    original = "\n".join(json.dumps(row) for row in rows) + "\n"
+                    with open(path, "w") as stream:
+                        stream.write(original)
+                    output = self.run_main(
+                        ["--file", path, "--bluff-audit", "--last", "2"]
+                    )
+                    with open(path) as stream:
+                        self.assertEqual(stream.read(), original)
+                self.assertIn("решений: 2; кандидатов: 1", output)
+                self.assertIn("Раздача s:1", output)
+                self.assertIn("записанное решение: неизвестно", output)
+                self.assertIn("записанное решение неизвестно [action_unknown]", output)
+                self.assertIn("Раздача s:2", output)
+                self.assertIn("записанное решение: чек", output)
+
     def test_incompatible_modes_are_rejected_before_loading(self):
         for extra in (
             ["--replay-ranges"],

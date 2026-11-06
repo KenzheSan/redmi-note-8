@@ -64,13 +64,17 @@ def _describe(row):
         len(board) if isinstance(board, list) else 0, "улица неизвестна"
     )
     status = "кандидат для проверки" if row.get("candidate") else "отказ"
-    action = {
-        "check": "чек",
-        "fold": "фолд",
-        "call": "колл",
-        "raise": "рейз",
-        "bet": "ставка",
-    }.get(row.get("action"), value("action"))
+    action = row.get("action")
+    if isinstance(action, str):
+        action = {
+            "check": "чек",
+            "fold": "фолд",
+            "call": "колл",
+            "raise": "рейз",
+            "bet": "ставка",
+        }.get(action, action)
+    else:
+        action = "неизвестно"
     lines = [
         f"Раздача {value('hand_id')} | seq={value('seq')} | {value('time')} | {street}: {status}",
         f"  Карты: {value('hole')}; доска: {value('board')}; записанное решение: {action}",
