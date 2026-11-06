@@ -6,10 +6,17 @@ import json
 import os
 import tempfile
 import unittest
+from itertools import combinations
 from unittest import mock
 
 from pokerbot.cli import history as history_cli
-from pokerbot.poker import analysis, hand_value_audit, opponent_ranges, range_replay
+from pokerbot.poker import (
+    analysis,
+    hand_value_audit,
+    opponent_ranges,
+    range_replay,
+    strategy,
+)
 
 BOARD = ["3c", "3h", "Kd"]
 
@@ -136,6 +143,36 @@ class TestAudit(unittest.TestCase):
         self.assertEqual(rows[0]["refusal"], "replay_refused")
 
 
+class TestTurnPlan(unittest.TestCase):
+    def test_our_flop_bet_gets_a_turn_plan_and_a_raise_response(self):
+        row = hand_value_audit.audit(journal(["Kh", "Kc"]))[0]
+        plan = row["turn_plan"]
+        self.assertEqual(sum(map(len, plan["classes"].values())), 47)
+        self.assertEqual(row["raise_response"], "reraise")
+
+    def test_flop_check_has_no_plan(self):
+        history = journal(["Kh", "Kc"])
+        history[5]["action"] = "check"
+        self.assertNotIn("turn_plan", hand_value_audit.audit(history)[0])
+
+    def test_rule_bets_into_a_bluff_catcher_are_listed(self):
+        # fd797616b5e4:3: 65 on 6-Q-6 turns a boat on a queen, but only queens and sixes pay.
+        hole, board = ["6c", "5s"], ["6h", "Qh", "6s"]
+        known = hole + board
+        rest = [c for c in strategy.DECK if c not in known]
+        entries = [(pair, 1.0) for pair in combinations(rest, 2)]
+        plan = hand_value_audit.turn_plan(
+            hole,
+            board,
+            {"TL": entries, "TR": entries},
+            pot=44850,
+            bb=5000,
+            aggressor=True,
+            villain=None,
+        )
+        self.assertEqual(set(plan["bets_into_bluff_catcher"]), {"Qd", "Qc", "Qs"})
+
+
 class TestCommand(unittest.TestCase):
     def run_command(self, *flags, rows=None):
         with tempfile.TemporaryDirectory() as folder:
@@ -155,6 +192,8 @@ class TestCommand(unittest.TestCase):
         self.assertIn("3c 3h Kd", text)
         self.assertIn("почти натс", text)
         self.assertIn("strong: почти натс 1", text)
+        self.assertIn("план на рейз: ререйз", text)
+        self.assertIn("тёрн (только HS, без NPot):", text)
 
     def test_refusal_is_visible_in_the_report(self):
         text = self.run_command(rows=journal(["Kh", "Kc"])[:-1])

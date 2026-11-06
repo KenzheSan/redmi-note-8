@@ -18,6 +18,15 @@ NEAR_NUTS_MAX_NPOT = 0.10
 ROBUST_MAX_NPOT = 0.20
 STRONG_MIN_HS = 0.75
 AHEAD_MIN_HS = 0.50
+# Same A/K line as strategy.one_card_hand: only these lone cards are close to the top flush.
+LONE_FLUSH_DRAW_MIN_RANK = hand_codes.RV["K"]
+# Draft answers to a raise of our bet, shown offline only until agreed with the user.
+RAISE_RESPONSES = {
+    "near_nuts": "reraise",
+    "robust": "call",
+    "vulnerable": "price",
+    "bluff_catcher": "fold",
+}
 AHEAD, TIED, BEHIND = 0, 1, 2
 
 
@@ -30,11 +39,15 @@ def _strong_draw(cards, board):
     if len(board) == 5:
         return False
     known = list(cards) + board
-    if any(
-        sum(c[1] == suit for c in known) == 4 and any(c[1] == suit for c in cards)
-        for suit in "hdcs"
-    ):
-        return True
+    for suit in "hdcs":
+        own = [hand_codes.RV[c[0]] for c in cards if c[1] == suit]
+        # On a three-suited board a lone low card of the suit rarely pays: it draws to a weak flush.
+        if (
+            own
+            and sum(c[1] == suit for c in known) == 4
+            and (len(own) == 2 or own[0] >= LONE_FLUSH_DRAW_MIN_RANK)
+        ):
+            return True
 
     def values(group):
         ranks = {hand_codes.RV[c[0]] for c in group}
@@ -97,7 +110,7 @@ def _potentials(hole, board, continuing, states):
     return (gained / behind if behind else 0.0, lost / ahead if ahead else 0.0)
 
 
-def _seat(hole, board, entries):
+def _seat(hole, board, entries, potentials=True):
     """Metrics against one opponent; shares are of the hands that continue."""
     entries = [(tuple(cards), weight) for cards, weight in entries if weight > 0]
     continuing = [entry for entry in entries if _continues(entry[0], board)]
@@ -112,7 +125,9 @@ def _seat(hole, board, entries):
         shares[state] += weight / total
     hs = shares[AHEAD] + shares[TIED] / 2
     ppot, npot = (
-        _potentials(hole, board, continuing, states) if len(board) < 5 else (None, None)
+        _potentials(hole, board, continuing, states)
+        if potentials and len(board) < 5
+        else (None, None)
     )
     return {
         "continue": total / sum(weight for _, weight in entries),
@@ -137,14 +152,21 @@ def _bucket(hs, better, npot):
     return "vulnerable" if hs >= AHEAD_MIN_HS else "bluff_catcher"
 
 
-def evaluate(hole, board, ranges):
-    """Rate our hand against every opponent's weighted range; ValueError on invalid input."""
+def evaluate(hole, board, ranges, potentials=True):
+    """Rate our hand against every opponent's weighted range; ValueError on invalid input.
+
+    potentials=False skips the next-card enumeration, about 20x cheaper: NPot stays None, so the
+    class treats the hand as stable and can only split on HS and the better share.
+    """
     if len(board) not in (3, 4, 5) or not strategy.valid_cards(hole, board):
         raise ValueError("invalid cards for hand value")
     if not ranges:
         raise ValueError("no opponents for hand value")
     hole, board = list(hole), list(board)
-    seats = {seat: _seat(hole, board, entries) for seat, entries in ranges.items()}
+    seats = {
+        seat: _seat(hole, board, entries, potentials)
+        for seat, entries in ranges.items()
+    }
     active = [seat for seat in seats.values() if seat["continue"]]
     potentials = [seat["npot"] for seat in active if seat["npot"] is not None]
     result = {
@@ -158,3 +180,19 @@ def evaluate(hole, board, ranges):
     }
     result["bucket"] = _bucket(result["hs"], result["better"], result["npot"])
     return result
+
+
+def next_cards(hole, board, ranges):
+    """Rate every unseen next card by HS alone, without combos that hold that card."""
+    if len(board) not in (3, 4):
+        raise ValueError("no next card for this board")
+    rated = {}
+    for card in strategy.DECK:
+        if card in hole or card in board:
+            continue
+        remaining = {
+            seat: [entry for entry in entries if card not in entry[0]]
+            for seat, entries in ranges.items()
+        }
+        rated[card] = evaluate(hole, list(board) + [card], remaining, potentials=False)
+    return rated

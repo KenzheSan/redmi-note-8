@@ -226,6 +226,55 @@ class TestWhoContinues(unittest.TestCase):
         self.assertEqual(self.shares(("Td", "9s"), ["2c", "Qc", "6c", "7c"]), 0)
 
 
+class TestFlushCompletingCard(unittest.TestCase):
+    board = ["7c", "8c", "2d", "3c"]
+
+    def seat(self, cards, board=None):
+        result = hand_value.evaluate(
+            ["Ts", "Td"], board or self.board, {"TL": [(cards, 1.0)]}
+        )
+        return result["seats"]["TL"]["continue"]
+
+    def test_low_lone_card_of_the_suit_does_not_pay_on_three_suited_board(self):
+        self.assertEqual(self.seat(("4c", "Ah")), 0)
+
+    def test_ace_or_king_of_the_suit_keeps_the_draw_on_three_suited_board(self):
+        self.assertEqual(self.seat(("Ac", "4h")), 1)
+        self.assertEqual(self.seat(("Kc", "4h")), 1)
+
+    def test_two_cards_of_the_suit_keep_the_draw_on_two_suited_board(self):
+        self.assertEqual(self.seat(("4c", "5c"), ["7c", "8c", "2d"]), 1)
+
+    def test_completing_card_is_worse_for_an_overpair_than_a_blank(self):
+        hole = ["Ts", "Td"]
+        club = ["7c", "8c", "2d", "3c"]
+        heart = ["7c", "8c", "2d", "3h"]
+        low = hand_value.evaluate(hole, club, {"TL": flat(hole, club)})["hs"]
+        high = hand_value.evaluate(hole, heart, {"TL": flat(hole, heart)})["hs"]
+        self.assertLess(low, high - 0.05)
+
+
+class TestNextCards(unittest.TestCase):
+    def test_every_unseen_card_is_rated_and_removed_from_the_range(self):
+        hole, board = ["As", "Ad"], ["Kh", "7c", "2d"]
+        # KcQc over A-A: the Kc on the turn would collide, so the combo cannot remain.
+        rated = hand_value.next_cards(hole, board, {"TL": [(("Kc", "Qc"), 1.0)]})
+        self.assertEqual(len(rated), 47)
+        self.assertEqual(rated["Kc"]["bucket"], "unknown")
+        self.assertEqual(rated["Ks"]["bucket"], "bluff_catcher")
+        # Next cards are rated by HS alone: the 11% river NPot does not lower this blank.
+        self.assertEqual(rated["3h"]["bucket"], "near_nuts")
+        self.assertIsNone(rated["3h"]["npot"])
+
+    def test_river_board_has_no_next_card(self):
+        with self.assertRaises(ValueError):
+            hand_value.next_cards(
+                ["As", "Ad"],
+                ["Kh", "7c", "2d", "3h", "9s"],
+                {"TL": [(("Kc", "Qc"), 1.0)]},
+            )
+
+
 class TestUnknownInputs(unittest.TestCase):
     def test_range_without_continuing_hands_stays_unknown(self):
         result = hand_value.evaluate(

@@ -15,6 +15,14 @@ REFUSALS = {
 }
 
 
+RESPONSES = {
+    "reraise": "ререйз",
+    "call": "колл",
+    "price": "колл только по цене",
+    "fold": "фолд",
+}
+
+
 def _share(value):
     return "—" if value is None else f"{value:.0%}"
 
@@ -37,10 +45,30 @@ def _line(row):
     )
 
 
+def _plan(row):
+    plan = row["turn_plan"]
+    parts = [
+        f"{BUCKETS[bucket]} {len(plan['classes'][bucket])}"
+        for bucket in BUCKETS
+        if bucket in plan["classes"]
+    ]
+    lines = [f"    тёрн (только HS, без NPot): {', '.join(parts)}"]
+    if plan["bets_into_bluff_catcher"]:
+        cards = " ".join(plan["bets_into_bluff_catcher"])
+        lines.append(f"    правила ставят с ловцом блефов на: {cards}")
+    response = RESPONSES.get(row["raise_response"], "неизвестно")
+    lines.append(f"    план на рейз: {response}")
+    return lines
+
+
 def render(rows):
     if not rows:
         return "Нет постфлоп-решений с готовой рукой"
-    lines = [_line(row) for row in rows]
+    lines = []
+    for row in rows:
+        lines.append(_line(row))
+        if "turn_plan" in row:
+            lines.extend(_plan(row))
     counts = Counter(
         (row["kind"], row["value"]["bucket"]) for row in rows if "value" in row
     )

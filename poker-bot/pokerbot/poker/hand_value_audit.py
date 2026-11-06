@@ -31,6 +31,36 @@ def _request_for(decision, hand_rows):
     return None
 
 
+def _preflop_aggressor(hand_rows):
+    actions = [
+        row.get("action")
+        for row in hand_rows
+        if row.get("type") == "decision" and not row.get("board")
+    ]
+    return bool(actions) and actions[-1] == "raise"
+
+
+def _villain(request):
+    profiles = list(request.get("profiles", {}).values())
+    known = len(profiles) == 1 and profiles[0] != "unknown"
+    return profiles[0] if known else None
+
+
+def turn_plan(hole, board, ranges, pot, bb, aggressor, villain):
+    """Rate each turn after our flop bet, and list where today's rules bet a bluff catcher."""
+    classes = {}
+    bets = []
+    context = {"bb": bb, "villain": villain, "prev_street_action": "raise"}
+    for card, value in hand_value.next_cards(hole, board, ranges).items():
+        classes.setdefault(value["bucket"], []).append(card)
+        action = strategy.postflop(
+            hole, board + [card], 0, pot, aggressor, len(ranges), context
+        )[0]
+        if value["bucket"] == "bluff_catcher" and action in ("raise", "allin"):
+            bets.append(card)
+    return {"classes": classes, "bets_into_bluff_catcher": bets}
+
+
 def _audit_decision(decision, hole, hand_rows):
     board = decision["board"]
     row = {
@@ -55,11 +85,20 @@ def _audit_decision(decision, hole, hand_rows):
         model = range_predictions.restore(frozen, opponent_ranges.VERSION)
     except ValueError as error:
         return dict(row, refusal="replay_refused", detail=str(error))
-    return dict(
-        row,
-        baseline_source=request.get("baseline_source"),
-        value=hand_value.evaluate(hole, board, model["ranges"]),
-    )
+    value = hand_value.evaluate(hole, board, model["ranges"])
+    row.update(baseline_source=request.get("baseline_source"), value=value)
+    if len(board) == 3 and row["action"] in ("raise", "allin"):
+        row["raise_response"] = hand_value.RAISE_RESPONSES.get(value["bucket"])
+        row["turn_plan"] = turn_plan(
+            hole,
+            board,
+            model["ranges"],
+            pot=(row["pot"] or 0) + 2 * (row["requested_to"] or 0),
+            bb=decision.get("bb"),
+            aggressor=_preflop_aggressor(hand_rows),
+            villain=_villain(request),
+        )
+    return row
 
 
 def audit(rows):
