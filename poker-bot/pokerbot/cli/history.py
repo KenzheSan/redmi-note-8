@@ -8,8 +8,8 @@ python3 history.py --dry-run       read the separate diagnostic journal
 import argparse
 
 from pokerbot.adapters import journal
-from pokerbot.cli import bluffs, ranges
-from pokerbot.poker import bluff_audit
+from pokerbot.cli import bluffs, hand_value, ranges
+from pokerbot.poker import bluff_audit, hand_value_audit
 
 
 def render(rows):
@@ -137,6 +137,11 @@ def main():
         help="объяснить кандидатов на полублеф офлайн без игровых действий",
     )
     parser.add_argument(
+        "--hand-value",
+        action="store_true",
+        help="оценить относительную силу готовых рук офлайн без игровых действий",
+    )
+    parser.add_argument(
         "--replay-ranges",
         action="store_true",
         help="воспроизвести диапазоны офлайн по сохранённым входам",
@@ -158,6 +163,12 @@ def main():
         parser.error(
             "--bluff-audit несовместим с --replay-ranges, --range-sizing и --reveal"
         )
+    if args.hand_value and (
+        args.bluff_audit or args.replay_ranges or args.range_sizing or args.reveal
+    ):
+        parser.error(
+            "--hand-value несовместим с --bluff-audit, --replay-ranges, --range-sizing и --reveal"
+        )
     if args.range_sizing and not args.replay_ranges:
         parser.error("--range-sizing требует --replay-ranges")
     rows = journal.load(
@@ -173,6 +184,9 @@ def main():
     try:
         if args.bluff_audit:
             print(bluffs.render(bluff_audit.audit(chosen)))
+            return
+        if args.hand_value:
+            print(hand_value.render(hand_value_audit.audit(chosen)))
             return
         if args.replay_ranges:
             chosen = (
