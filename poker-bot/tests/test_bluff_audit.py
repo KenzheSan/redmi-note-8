@@ -178,6 +178,149 @@ class TestBluffAudit(unittest.TestCase):
                 self.assertFalse(result["candidate"])
                 self.assertIn("invalid_prefix", result["reasons"])
 
+    def test_recovered_active_chips_cannot_prove_the_effective_stack(self):
+        for seat in ("ME", "TL"):
+            for field in ("stack", "bet"):
+                with self.subTest(seat=seat, field=field):
+                    rows = prefix(pot=3000, stack=10000)
+                    hand = history.HandHistory("s:1", rows[0]["hole"])
+                    hand.observe(rows[1])
+                    hand.record("input_sent", "preflop", action="check")
+                    hand.observe(rows[4])
+                    rounded = deepcopy(rows[4])
+                    rounded["seats"][seat].update(
+                        {field + "_step": 100, field + "_exact": False}
+                    )
+                    hand.observe(rounded)
+                    saved = hand.events[-1]
+                    self.assertEqual(saved["seats"][seat][field + "_step"], 1)
+                    self.assertIs(saved["seats"][seat][field + "_exact"], True)
+                    self.assertTrue(
+                        any(
+                            item["seat"] == seat and item["field"] == field
+                            for item in saved["amount_recovery"]["recoveries"]
+                        )
+                    )
+                    for snapshot in (None, rows[4]):
+                        if snapshot is not None:
+                            hand.observe(snapshot)
+                        hand.record(
+                            "action",
+                            "check",
+                            seat="TL",
+                            action="check",
+                            certainty="observed",
+                            to=0,
+                        )
+                        hand.record(
+                            "decision",
+                            "decision",
+                            board=rows[4]["board"],
+                            action="check",
+                            call=0,
+                        )
+                    recovered, exact = bluff_audit.audit(hand.events)
+                    self.assertFalse(recovered["candidate"])
+                    self.assertIn("effective_stack_unknown", recovered["reasons"])
+                    self.assertIsNone(recovered["effective_stack"])
+                    self.assertIsNone(recovered["max_amount"])
+                    self.assertTrue(exact["candidate"], exact["reasons"])
+                    self.assertEqual(exact["max_amount"], 3333)
+
+    def test_recovered_chips_of_a_folded_seat_do_not_invalidate_active_depth(self):
+        rows = prefix()
+        for event, field in (
+            (rows[0], "players"),
+            (rows[1], "seats"),
+            (rows[4], "seats"),
+        ):
+            event[field]["BR"] = {
+                "name": "Carol",
+                "stack": 1000,
+                "bet": 0,
+                "cards": False,
+                "badge": "fold",
+            }
+        rows[1]["seat_order"] = rows[4]["seat_order"] = ["TL", "ME", "BR"]
+        rows[4]["amount_recovery"] = {
+            "recoveries": [
+                {
+                    "seat": "BR",
+                    "field": "stack",
+                    "before": 1000,
+                    "step": 10,
+                    "value": 1000,
+                }
+            ],
+            "conflicts": [],
+        }
+        result = bluff_audit.audit(rows)[0]
+        self.assertTrue(result["candidate"], result["reasons"])
+        self.assertEqual(result["effective_stack"], 1000)
+
+    def test_malformed_pot_step_does_not_abort_the_next_hand(self):
+        for index in (1, 4):
+            for step in (None, "1", [], {}, True, 1.0, -1):
+                with self.subTest(index=index, step=step):
+                    rows = prefix()
+                    rows[index]["pot_step"] = step
+                    next_hand = prefix()
+                    for row in next_hand:
+                        row["hand_id"] = "s:2"
+                    rows += next_hand
+                    before = deepcopy(rows)
+                    invalid, valid = bluff_audit.audit(rows)
+                    self.assertFalse(invalid["candidate"])
+                    self.assertIn("invalid_prefix", invalid["reasons"])
+                    self.assertTrue(valid["candidate"], valid["reasons"])
+                    self.assertEqual(rows, before)
+
+    def test_invalid_monetary_scalars_are_rejected_before_snapshot_replay(self):
+        cases = (
+            (None, "pot", "300"),
+            (None, "pot", True),
+            (None, "pot", 300.0),
+            (None, "pot", []),
+            (None, "pot", -1),
+            (None, "pot_exact", "true"),
+            (None, "bb", "10"),
+            (None, "bb", True),
+            ("TL", "stack", "1000"),
+            ("ME", "stack", True),
+            ("TL", "stack", -1),
+            ("ME", "bet", "0"),
+            ("TL", "bet", []),
+            ("ME", "bet", -1),
+            ("TL", "stack_step", None),
+            ("ME", "stack_step", "1"),
+            ("TL", "bet_step", None),
+            ("ME", "bet_step", True),
+            ("TL", "stack_exact", None),
+            ("ME", "stack_exact", 1),
+            ("TL", "bet_exact", "true"),
+        )
+        for index in (1, 4):
+            for seat, field, value in cases:
+                with self.subTest(index=index, seat=seat, field=field, value=value):
+                    rows = prefix()
+                    record = rows[index] if seat is None else rows[index]["seats"][seat]
+                    record[field] = value
+                    if index == 1 and seat is not None:
+                        rows[0]["players"] = deepcopy(rows[1]["seats"])
+                    result = bluff_audit.audit(rows)[0]
+                    self.assertFalse(result["candidate"])
+                    self.assertIn("invalid_prefix", result["reasons"])
+
+    def test_nullable_amounts_remain_unknown_instead_of_invalid(self):
+        for field in ("pot", "stack", "bet"):
+            with self.subTest(field=field):
+                rows = prefix()
+                record = rows[4] if field == "pot" else rows[4]["seats"]["TL"]
+                record[field] = None
+                result = bluff_audit.audit(rows)[0]
+                self.assertFalse(result["candidate"])
+                self.assertNotIn("invalid_prefix", result["reasons"])
+
     def test_future_data_cannot_repair_a_missing_check(self):
         rows = prefix()
         rows[5].update(action="contribution", certainty="unknown")

@@ -12,7 +12,13 @@ from pokerbot.poker import (
 )
 
 
-def _exact(record, field):
+def _recovered(recoveries, field, seat=None):
+    return any(
+        item.get("seat") == seat and item.get("field") == field for item in recoveries
+    )
+
+
+def _exact(record, field, recoveries=(), seat=None):
     value = record.get(field)
     return (
         value
@@ -20,8 +26,21 @@ def _exact(record, field):
         and value >= 0
         and record.get(field + "_step", 1) == 1
         and record.get(field + "_exact", True) is True
+        and not _recovered(recoveries, field, seat)
         else None
     )
+
+
+def _valid_money(record, fields):
+    for field in fields:
+        value = record.get(field)
+        if value is not None and not strategy.valid_amount(value):
+            return False
+        if not strategy.valid_amount(record.get(field + "_step", 1)):
+            return False
+        if type(record.get(field + "_exact", True)) is not bool:
+            return False
+    return True
 
 
 def _valid_frame(event, start_seq):
@@ -144,6 +163,10 @@ def _context(prefix, decision):
             for seat, record in seats.items()
         ):
             return {}, ["invalid_prefix"]
+        if not _valid_money(event, ("pot", "bb")) or any(
+            not _valid_money(record, ("stack", "bet")) for record in seats.values()
+        ):
+            return {}, ["invalid_prefix"]
         if any(
             any(
                 record.get(field) is not None and not isinstance(record[field], str)
@@ -196,6 +219,7 @@ def _context(prefix, decision):
             hand.record("gap", event.get("time", ""), reason=event["reason"])
     opponents = analysis.showdown_opponents(hand)
     seats = snapshot.get("seats", {})
+    recoveries = snapshot.get("amount_recovery", {}).get("recoveries", [])
     opponent = opponents[0] if opponents and len(opponents) == 1 else None
     active = {"ME", *(opponents or [])}
     after = opponent_responses.after_hero(
@@ -204,7 +228,8 @@ def _context(prefix, decision):
     totals = []
     for seat in active:
         record = seats.get(seat, {})
-        stack, bet = _exact(record, "stack"), _exact(record, "bet")
+        stack = _exact(record, "stack", recoveries, seat)
+        bet = _exact(record, "bet", recoveries, seat)
         if stack is None or bet is None:
             totals = []
             break
@@ -212,7 +237,7 @@ def _context(prefix, decision):
     effective = min(totals) if len(totals) == 2 else None
     all_in_evidence = any(
         seats.get(seat, {}).get("badge") == "allin"
-        or _exact(seats.get(seat, {}), "stack") == 0
+        or _exact(seats.get(seat, {}), "stack", recoveries, seat) == 0
         or seat in hand.pot_ledger.all_in
         for seat in active
     )
@@ -227,7 +252,9 @@ def _context(prefix, decision):
         True if all_in_evidence else False if opponents and positive_stacks else None
     )
     call = decision.get("call")
-    if call == 0 and any(_exact(seats.get(seat, {}), "bet") != 0 for seat in active):
+    if call == 0 and any(
+        _exact(seats.get(seat, {}), "bet", recoveries, seat) != 0 for seat in active
+    ):
         call = None
     money_conflicts = set(hand.pot_ledger.context(call)["reasons"]) & {
         "amount_conflict",
@@ -261,10 +288,7 @@ def _context(prefix, decision):
         note = players.note_kind(seats[opponent].get("label"))
         if note in {"station", "maniac"} or villain is None:
             villain = note
-    pot_recovered = any(
-        item.get("seat") is None and item.get("field") == "pot"
-        for item in snapshot.get("amount_recovery", {}).get("recoveries", [])
-    )
+    pot_recovered = _recovered(recoveries, "pot")
     return {
         "hole": hole,
         "board": board,
