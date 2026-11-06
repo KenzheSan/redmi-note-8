@@ -303,6 +303,9 @@ def turn_step(session, args, templates):
             ctx,
         )
         if board and call == 0:
+            policy_dealer = tracking.blind_button(session)
+            if policy_dealer is None and session.hand.dealer_confirmed:
+                policy_dealer = session.hand.dealer
             history_available = (
                 session.history is not None
                 and not getattr(session.history, "disabled", True)
@@ -315,6 +318,7 @@ def turn_step(session, args, templates):
                 board,
                 call,
                 observed_at=getattr(s, "__dict__", {}).get("_history_time"),
+                dealer=policy_dealer,
                 aggressor=session.hand.aggressor,
                 villain=ctx["villain"],
                 attempted=ctx["raised_this_street"],
@@ -325,13 +329,15 @@ def turn_step(session, args, templates):
                 # Current geometry can forbid legacy fallback, never grant a bet
                 # without the accepted history frame and its independent proofs.
                 order = [n for n, _, _ in seats]
+                after_hero = opponent_responses.after_hero(
+                    order, policy_dealer, {"ME", *in_hand}, "ME"
+                )
                 scope = dict(
                     bet_evidence,
                     opponents=list(in_hand),
-                    last_to_act=opponent_responses.after_hero(
-                        order, session.hand.dealer, {"ME", *in_hand}, "ME"
-                    )
-                    == [],
+                    # Unknown position may only select a refusal, never permit
+                    # fallback to an unrestricted bet in a potential new window.
+                    last_to_act=after_hero is None or after_hero == [],
                     participation_known=False,
                     scope_only=True,
                 )

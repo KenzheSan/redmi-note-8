@@ -47,12 +47,20 @@ def build(hand, **kwargs):
         ["Kd", "7h", "2c"],
         0,
         observed_at="now",
+        dealer=kwargs.pop("dealer", hand.previous.get("dealer")),
         aggressor=True,
         **kwargs,
     )
 
 
 class TestCbetContext(unittest.TestCase):
+    def test_position_uses_explicit_proof_instead_of_raw_chip(self):
+        hand = current_hand()
+        hand.previous["dealer"] = None
+        self.assertTrue(build(hand, dealer="ME")["last_to_act"])
+        hand.previous["dealer"] = "ME"
+        self.assertFalse(build(hand, dealer=None)["last_to_act"])
+
     def test_unlabelled_continuous_opponent_is_allowed(self):
         result = build(current_hand())
         self.assertEqual(result["opponents"], ["TR"])

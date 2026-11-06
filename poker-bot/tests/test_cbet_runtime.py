@@ -26,10 +26,15 @@ class TestCbetRuntime(unittest.TestCase):
         identity_gap=False,
         disabled=False,
         repeat_cancel=False,
+        missing_dealer=False,
+        blind_proof=False,
+        unread_chip=False,
+        button="ME",
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
         hand.hole = hole
+        hand.previous["dealer"] = button
         hand.profile_ids = {}
         if repeat_cancel:
             snapshot = deepcopy(hand.previous)
@@ -76,9 +81,24 @@ class TestCbetRuntime(unittest.TestCase):
                 history_id=1,
                 observed=True,
                 aggressor=True,
-                dealer="ME",
+                dealer=button,
+                dealer_confirmed=True,
             ),
         )
+        if unread_chip:
+            hand.previous["dealer"] = None
+        if missing_dealer:
+            session.hand.dealer = None
+            session.hand.dealer_confirmed = False
+            hand.previous["dealer"] = None
+            if blind_proof:
+                posted = deepcopy(hand.previous)
+                posted.update(type="snapshot", board=[], bb=10)
+                posted["seats"]["ME"]["bet"] = 5
+                posted["seats"]["TR"]["bet"] = 10
+                hand.events.insert(1, posted)
+            else:
+                session.hand.position = ("BTN", 2, 2)
         board = hand.previous["board"]
         if attempted:
             session.hand.raised_board = tuple(board)
@@ -118,7 +138,10 @@ class TestCbetRuntime(unittest.TestCase):
             patch(loop.table, "screen_kind", return_value="table")
             patch(loop.tracking, "track_hand")
             patch(loop, "pre_step")
-            patch(loop.tracking, "hand_position", return_value=("BTN", 2, 2))
+            if missing_dealer:
+                position = patch(loop.table, "position", return_value=("BTN", 2, 2))
+            else:
+                patch(loop.tracking, "hand_position", return_value=("BTN", 2, 2))
             patch(
                 loop.tracking,
                 "table_context",
@@ -151,6 +174,8 @@ class TestCbetRuntime(unittest.TestCase):
                     loop.turn_step(session, SimpleNamespace(dry_run=False, bb=10), [])
                 )
                 self.assertEqual(hand.previous["time"], accepted_at)
+            if missing_dealer and blind_proof:
+                self.assertEqual(position.call_args.kwargs["dealer"], "ME")
         return rows, raise_bet, tap, session
 
     def test_value_and_bluff_reach_executor_with_identical_target_and_cap(self):
@@ -210,3 +235,33 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(bet.call_count, 1)
         self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
         self.assertEqual(tap.call_args.kwargs["action"], "check")
+
+    def test_blinds_prove_button_when_chip_is_unread(self):
+        _, bet, tap, _ = self.run_turn(
+            ["Ad", "Kh"], missing_dealer=True, blind_proof=True
+        )
+        self.assertEqual(bet.call_args.args[1], 1000)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        tap.assert_not_called()
+
+    def test_blind_proof_also_blocks_legacy_on_stale_frame(self):
+        _, bet, tap, _ = self.run_turn(
+            ["Ad", "Kh"], missing_dealer=True, blind_proof=True, stale=True
+        )
+        bet.assert_not_called()
+        self.assertEqual(tap.call_args.kwargs["action"], "check")
+
+    def test_fixed_position_without_dealer_proof_cannot_restore_legacy_bet(self):
+        _, bet, tap, _ = self.run_turn(["Ad", "Kh"], missing_dealer=True)
+        bet.assert_not_called()
+        self.assertEqual(tap.call_args.kwargs["action"], "check")
+
+    def test_confirmed_hand_button_survives_unread_current_chip(self):
+        _, bet, _, _ = self.run_turn(["Ad", "Kh"], unread_chip=True)
+        self.assertEqual(bet.call_args.args[1], 1000)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+
+    def test_proven_out_of_position_preserves_legacy_value(self):
+        _, bet, _, _ = self.run_turn(["Ad", "Kh"], button="TR")
+        self.assertEqual(bet.call_args.args[1], 2250)
+        self.assertNotIn("max_amount", bet.call_args.kwargs)

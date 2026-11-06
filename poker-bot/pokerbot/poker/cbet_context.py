@@ -58,16 +58,18 @@ def build(
     call,
     *,
     observed_at,
+    dealer=None,
     aggressor=False,
     villain=None,
     attempted=False,
     call_known=True,
 ):
-    """Bind position, check and source intervals to the accepted decision frame."""
+    """Use an explicitly proven dealer and bind other evidence to the accepted frame."""
     result = {
         "hole": list(hole),
         "board": list(board),
         "aggressor": aggressor,
+        "dealer": dealer,
         "villain": villain,
         "attempted": attempted,
         "call": call,
@@ -105,8 +107,7 @@ def build(
     order = snapshot.get("seat_order")
     if isinstance(order, list) and all(isinstance(n, str) for n in order):
         result["last_to_act"] = (
-            opponent_responses.after_hero(order, snapshot.get("dealer"), active, "ME")
-            == []
+            opponent_responses.after_hero(order, dealer, active, "ME") == []
         )
     result["opponent_checked"] = _checked(hand.events, snapshot, opponents[0])
     if result["opponent_checked"]:
