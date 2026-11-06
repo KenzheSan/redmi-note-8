@@ -138,6 +138,28 @@ class TestBluffAudit(unittest.TestCase):
         rows[5]["seq"] = rows[4]["seq"]
         self.assertIn("invalid_prefix", bluff_audit.audit(rows)[0]["reasons"])
 
+    def test_sequence_must_start_at_one(self):
+        rows = prefix()
+        for row in rows:
+            row["seq"] += 1
+        result = bluff_audit.audit(rows)[0]
+        self.assertFalse(result["candidate"])
+        self.assertIn("invalid_prefix", result["reasons"])
+
+    def test_missing_hero_input_cannot_reuse_the_opponent_check(self):
+        rows = prefix()
+        rows += [
+            dict(rows[-1], seq=8, type="input_sent", action="check"),
+            dict(rows[4], seq=9, frame=3),
+            dict(rows[-1], seq=10, frame=3),
+        ]
+        del rows[7]  # A damaged JSONL input record was skipped during loading.
+        reports = bluff_audit.audit(rows)
+        self.assertTrue(reports[0]["candidate"])
+        self.assertFalse(reports[1]["candidate"])
+        self.assertIn("invalid_prefix", reports[1]["reasons"])
+        self.assertIsNone(reports[1]["amount"])
+
     def test_stale_snapshot_is_rejected(self):
         rows = prefix()
         rows[-1]["frame"] = 3
@@ -236,6 +258,72 @@ class TestBluffAudit(unittest.TestCase):
         for seq, row in enumerate(rows, 1):
             row["seq"] = seq
         self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+
+    def test_empty_assumptions_preserve_the_last_confirmed_profile(self):
+        for profile in ("station", "maniac", "nit", "reg"):
+            for assumptions in ({}, {"TL": {}}, {"TL": {"profile": None}}):
+                with self.subTest(profile=profile, assumptions=assumptions):
+                    rows = prefix()
+                    rows.insert(
+                        5,
+                        dict(
+                            rows[4],
+                            type="equity_context",
+                            assumptions={"TL": {"profile": profile}},
+                        ),
+                    )
+                    rows.insert(
+                        -1,
+                        dict(rows[4], type="equity_context", assumptions=assumptions),
+                    )
+                    for seq, row in enumerate(rows, 1):
+                        row["seq"] = seq
+                    result = bluff_audit.audit(rows)[0]
+                    self.assertEqual(result["villain"], profile)
+                    excluded = profile in {"station", "maniac"}
+                    self.assertEqual(result["candidate"], not excluded)
+                    self.assertEqual("excluded_villain" in result["reasons"], excluded)
+
+    def test_a_later_confirmed_profile_replaces_the_previous_profile(self):
+        for previous, current in (("station", "reg"), ("reg", "maniac")):
+            with self.subTest(previous=previous, current=current):
+                rows = prefix()
+                for profile in (previous, current):
+                    rows.insert(
+                        -1,
+                        dict(
+                            rows[4],
+                            type="equity_context",
+                            assumptions={"TL": {"profile": profile}},
+                        ),
+                    )
+                for seq, row in enumerate(rows, 1):
+                    row["seq"] = seq
+                result = bluff_audit.audit(rows)[0]
+                self.assertEqual(result["villain"], current)
+                self.assertEqual(result["candidate"], current == "reg")
+
+    def test_changed_identity_is_rejected_after_empty_assumptions(self):
+        rows = prefix()
+        rows.insert(
+            5,
+            dict(
+                rows[4],
+                type="equity_context",
+                assumptions={"TL": {"profile": "reg"}},
+            ),
+        )
+        changed = deepcopy(rows[4])
+        changed["frame"] = 3
+        changed["seats"]["TL"].update(name="Alice", label="alice")
+        rows.insert(6, changed)
+        rows[-2]["frame"] = rows[-1]["frame"] = 3
+        rows.insert(-1, dict(changed, type="equity_context", assumptions={}))
+        for seq, row in enumerate(rows, 1):
+            row["seq"] = seq
+        result = bluff_audit.audit(rows)[0]
+        self.assertFalse(result["candidate"])
+        self.assertIn("identity_unknown", result["reasons"])
 
 
 if __name__ == "__main__":

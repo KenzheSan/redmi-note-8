@@ -217,9 +217,11 @@ def _context(prefix, decision):
             profile = assumptions.get(opponent, {})
             if not isinstance(profile, dict):
                 return {}, ["invalid_prefix"]
-            villain = profile.get("profile")
-            if villain is not None and not isinstance(villain, str):
-                return {}, ["invalid_prefix"]
+            current = profile.get("profile")
+            if current is not None:
+                if not isinstance(current, str):
+                    return {}, ["invalid_prefix"]
+                villain = current
     if opponent:
         note = players.note_kind(seats[opponent].get("label"))
         if note in {"station", "maniac"} or villain not in {
@@ -266,8 +268,10 @@ def audit(rows):
                 and bool(row["session_id"])
                 and isinstance(row.get("hand_id"), str)
                 and bool(row["hand_id"])
-                and all(type(seq) is int and seq > 0 for seq in sequence)
-                and all(a < b for a, b in zip(sequence, sequence[1:]))
+                and all(
+                    type(seq) is int and seq == expected
+                    for expected, seq in enumerate(sequence, 1)
+                )
                 and all(type(frame) is int and frame > 0 for frame in frames)
                 and all(a <= b for a, b in zip(frames, frames[1:]))
                 and all(e.get("session_id") == row.get("session_id") for e in prefix)
