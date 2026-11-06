@@ -361,10 +361,12 @@ def outs(hole, board):
     return n
 
 
-def draw_outs(hole, board, n_outs):
-    """Straight/flush outs plus 2 per hole card above the board: pairing it often wins, not always."""
+def draw_outs(hole, board, n_outs, opponents=1):
+    """Discounted overcard outs only heads-up without a three-suited board."""
     if not n_outs:
         return 0
+    if opponents != 1 or suits_on(board) >= 3:
+        return n_outs
     top = max(hand_codes.RV[c[0]] for c in board)
     over = [c for c in hole if hand_codes.RV[c[0]] > top]
     paired = hole[0][0] == hole[1][0]
@@ -598,14 +600,23 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "fold", why + (" vs nit" if villain == "nit" else " too big"), 0
     if kind == "pair_scary" and call <= before / 2 and pair_affordable:
         return "call", why, 0
-    # Middle pair continues once against a c-bet-sized bet: up to half the pot, plus PAIR_MID_ROUNDING for
-    # rounded K/M pots, heads-up or three-way, before the river (agreed with the user).
+    # Do not pay a second barrel with an unimproved middle pair against an unknown player
+    # after calling the flop (QQ, session fd797616b5e4:151; agreed 2026-11-06).
+    second_middle_barrel = (
+        kind == "pair_mid"
+        and street == "turn"
+        and villain is None
+        and ctx.get("prev_street_action") == "call"
+    )
+    # A first middle-pair call may pay up to half the pot plus K/M rounding, heads-up or three-way.
+    # A sufficient independent draw is evaluated below even after a previous middle-pair call.
     if (
         kind == "pair_mid"
         and street != "river"
         and opponents <= 2
         and call <= before * PAIR_MID_MAX_POT_SHARE
         and affordable
+        and not second_middle_barrel
     ):
         return "call", why, 0
     if (
@@ -636,10 +647,14 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     # Rule of 2 one card at a time; calling all-in on the flop sees both turn and river.
     all_in_call = eff is not None and call >= eff
     cards_to_come = 2 if all_in_call and street == "flop" else 1
-    draw_total = draw_outs(hole, board, n_outs)
+    draw_total = draw_outs(hole, board, n_outs, opponents)
     if draw_total and price <= draw_equity(draw_total, cards_to_come) and affordable:
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
-    return "fold", why, 0
+    return (
+        "fold",
+        why + (" second barrel after flop call" if second_middle_barrel else ""),
+        0,
+    )
 
 
 def range_equity(result, hole, board):

@@ -127,12 +127,21 @@ def do_raise(
     raise_to: int,
     allin: bool = False,
     *,
+    max_amount: Optional[int] = None,
     expected_cards: Optional[Tuple[Tuple[str, ...], Tuple[str, ...]]] = None,
     templates: Sequence[dict] = (),
 ) -> str:
-    """Select a known preset within the approved target; never confirm an unread selected amount."""
+    """Select a proven size; an optional hard cap includes all amount uncertainty."""
     if (
         not strategy.valid_amount(raise_to, positive=True)
+        or (
+            max_amount is not None
+            and (
+                not strategy.valid_amount(max_amount, positive=True)
+                or allin
+                or raise_to > max_amount
+            )
+        )
         or expected_cards is None
         or not strategy.valid_cards(*expected_cards)
     ):
@@ -187,6 +196,8 @@ def do_raise(
     limit = int(
         raise_to * (1 + ALLIN_DISPLAY_ERROR) if allin else raise_to * PRESET_OVERSHOOT
     )
+    if max_amount is not None:
+        limit = min(limit, max_amount)
     # A shorter opponent's "Max" caps the panel like All-in: neither is a regular size. An unread
     # top amount leaves that cap unknown, so no regular size is proven below it.
     tops = [presets[k] for k in ("allin", "max") if k in presets]
@@ -218,7 +229,13 @@ def do_raise(
         for v in sizes.values()
     )
     top_max = presets.get("max")
-    if not allin and not top_unread and top_max is not None and raise_to >= top_max[0]:
+    if (
+        max_amount is None
+        and not allin
+        and not top_unread
+        and top_max is not None
+        and raise_to >= top_max[0]
+    ):
         # A bet of at least the shorter villain's whole stack: "Max" puts exactly that in
         # (agreed 2026-10-26). Our own All-in button stays out of regular raises.
         return press_preset(session, "max", top_max, raise_to)
@@ -226,6 +243,9 @@ def do_raise(
         # We are deeper: the All-in button would risk our whole stack for a shorter villain.
         return cover_raise(session, opened, raise_to, presets, shove)
     plan = None if allin or near else slider_plan(raise_to, presets, shove)
+    if plan is not None and max_amount is not None and plan[1] > max_amount:
+        # Releasing the slider sends the bet: even its error bound must fit the cap.
+        plan = None
     if plan is not None:
         return slide_raise(session, raise_to, *plan)
     if not allin and not near:

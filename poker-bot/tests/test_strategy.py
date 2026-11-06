@@ -1090,10 +1090,16 @@ class TestLiveHands20261022(unittest.TestCase):
             st.decide(["Ks", "Tc"], [], 50, None, 50, "CO", 5)[0], "raise"
         )  # unknown pot: no proven limper, so the CO first-in range (KTo+) applies
 
-    def test_flush_draw_with_two_overcards_calls_a_fifth_of_the_pot(self):
-        # 14:19:25 KQs on 4s Tc 2s: call 406 into "Pot: 1.62K" (1615); 9 + 4 outs = 26% > 20%.
+    def test_flush_draw_overcard_bonus_depends_on_opponent_count(self):
+        # 14:19:25 KQs on 4s Tc 2s: the agreed 2026-11-06 correction removes the bonus multiway.
         action, why, _ = st.decide(
             ["Ks", "Qs"], ["4s", "Tc", "2s"], 406, 1615, 50, "CO", 5, True, 3
+        )
+        self.assertEqual(action, "fold")
+        self.assertNotIn("draw13", why)
+        # The same price still calls heads-up: 9 + 4 discounted outs = 26% > 20%.
+        action, why, _ = st.decide(
+            ["Ks", "Qs"], ["4s", "Tc", "2s"], 406, 1615, 50, "CO", 5, True, 1
         )
         self.assertEqual(action, "call")
         self.assertIn("draw13", why)

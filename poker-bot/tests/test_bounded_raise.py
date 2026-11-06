@@ -1,0 +1,147 @@
+"""A bounded raise never sends more than its separately approved hard cap."""
+
+import unittest
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.adapters import android
+from pokerbot.adapters.vision import cards, image, table
+from pokerbot.engine import actions
+from pokerbot.engine.state import HandState, SessionState
+from tests.test_raise_safety import labelled
+
+
+class TestBoundedRaise(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState(hand=HandState(hole=("As", "Ad"), history_id=101))
+        self.expected = (("As", "Ad"), ())
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+
+        def patch(obj, name, **kwargs):
+            return self.stack.enter_context(mock.patch.object(obj, name, **kwargs))
+
+        self.grab = patch(android, "grab", return_value=SimpleNamespace())
+        self.open = patch(actions, "tap", return_value=SimpleNamespace(returncode=0))
+        self.tap = patch(actions, "tap_at", return_value=SimpleNamespace(returncode=0))
+        self.swipe = patch(
+            actions, "swipe_at", return_value=SimpleNamespace(returncode=0)
+        )
+        self.read_cards = patch(
+            cards, "read_cards", return_value=(["As", "Ad"], [], [])
+        )
+        self.turn = patch(table, "our_turn", return_value=True)
+        self.read_panel = patch(table, "read_panel")
+        patch(image, "png_from")
+        patch(actions.time, "sleep")
+        patch(actions.storage, "keep_debug", return_value="debug/bounded.png")
+        patch(cards, "hole_unchanged", return_value=False)
+        patch(actions.observations, "read_frame_table", return_value={})
+
+    def raise_with(self, presets, target, cap, **kwargs):
+        self.read_panel.return_value = labelled(**presets)
+        return actions.do_raise(
+            self.session, target, max_amount=cap, expected_cards=self.expected, **kwargs
+        )
+
+    def test_invalid_cap_or_conflicting_command_is_rejected_before_capture(self):
+        cases = [(100, cap, False) for cap in (True, False, 0, -1, 100.0, "100")]
+        cases += [(101, 100, False), (100, 100, True)]
+        for target, cap, allin in cases:
+            with self.subTest(target=target, cap=cap, allin=allin):
+                result = self.raise_with({}, target, cap, allin=allin)
+                self.assertIn("cancelled", result)
+        self.grab.assert_not_called()
+        self.open.assert_not_called()
+        self.tap.assert_not_called()
+        self.swipe.assert_not_called()
+
+    def test_preset_overshoot_cannot_bypass_cap(self):
+        presets = {"half": (80, 712, 1551), "pot": (120, 715, 1371)}
+        self.assertEqual(self.raise_with(presets, 100, 100), "raised via half=80")
+        self.assertEqual(self.tap.call_args.kwargs["max_actual_to"], 80)
+
+    def test_preset_cap_counts_rounded_label_upper_bound_inclusively(self):
+        for upper, want in ((100, "pot=95"), (101, "half=80")):
+            with self.subTest(upper=upper):
+                presets = {
+                    "half": (80, 712, 1551),
+                    "pot": table.PanelPreset(95, 715, 1371, upper),
+                }
+                self.assertEqual(
+                    self.raise_with(presets, 100, 100), f"raised via {want}"
+                )
+
+    def test_cap_never_uses_top_shortcut_even_at_or_above_top(self):
+        for key in ("max", "allin"):
+            for target in (100, 110):
+                with self.subTest(key=key, target=target):
+                    presets = {"half": (80, 712, 1551), key: (100, 712, 1190)}
+                    self.assertEqual(
+                        self.raise_with(presets, target, 110), "raised via half=80"
+                    )
+                    self.assertEqual(self.tap.call_args.kwargs["preset"], "half")
+
+    def test_no_preset_below_cap_cancels(self):
+        result = self.raise_with(
+            {"half": (110, 712, 1551), "pot": (120, 715, 1371)}, 100, 100
+        )
+        self.assertEqual(result, "panel no safe preset; cancelled")
+        self.assertEqual(self.tap.call_args.args[3], "cancel_raise")
+        self.swipe.assert_not_called()
+
+    def slider_presets(self):
+        return {
+            "min": table.PanelPreset(10000, 712, 1910, 10099),
+            "slider": table.PanelPreset(10000, 949, 1187, 10099),
+            "pot": (30000, 715, 1371),
+            "allin": table.PanelPreset(204000, 712, 1190, 204999),
+        }
+
+    def test_slider_cap_includes_rounded_endpoints_pixel_error_and_drift(self):
+        presets = self.slider_presets()
+        _, upper = actions.slider_plan(20000, presets, presets["allin"])
+        self.assertGreater(upper, 20000)
+        self.assertEqual(
+            self.raise_with(presets, 20000, upper), "raised via slider=20000"
+        )
+        self.assertEqual(self.swipe.call_args.kwargs["max_actual_to"], upper)
+        self.swipe.reset_mock()
+        self.assertEqual(
+            self.raise_with(presets, 20000, upper - 1), "raised via min=10000"
+        )
+        self.swipe.assert_not_called()
+
+    def test_slider_at_target_cap_chooses_safe_preset(self):
+        self.assertEqual(
+            self.raise_with(self.slider_presets(), 20000, 20000), "raised via min=10000"
+        )
+        self.swipe.assert_not_called()
+
+    def test_none_keeps_legacy_preset_overshoot_and_max_shortcut(self):
+        self.assertEqual(
+            self.raise_with(
+                {"half": (80, 712, 1551), "pot": (120, 715, 1371)}, 100, None
+            ),
+            "raised via pot=120",
+        )
+        self.assertEqual(
+            self.raise_with(
+                {"half": (80, 712, 1551), "max": (100, 712, 1190)}, 100, None
+            ),
+            "raised via max=100",
+        )
+
+    def test_cap_preserves_fresh_cards_and_confirmed_panel_checks(self):
+        self.read_cards.return_value = (["Ks", "Kd"], [], [])
+        self.assertIn(
+            "state changed", self.raise_with({"half": (80, 712, 1551)}, 100, 100)
+        )
+        self.open.assert_not_called()
+        self.read_cards.return_value = (["As", "Ad"], [], [])
+        self.assertIn(
+            "panel not confirmed", self.raise_with({"half": (80, 712, 1551)}, 100, 100)
+        )
+        self.tap.assert_not_called()
+        self.swipe.assert_not_called()

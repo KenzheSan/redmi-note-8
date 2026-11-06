@@ -1,0 +1,212 @@
+"""Selective betting is connected to the loop and capped executor."""
+
+import unittest
+from contextlib import ExitStack
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.engine import loop
+from pokerbot.engine.state import HandState, SessionState
+from pokerbot.poker.history import HandHistory
+from tests.test_cbet_context import current_hand
+
+
+class TestCbetRuntime(unittest.TestCase):
+    def run_turn(
+        self,
+        hole=None,
+        *,
+        dry_run=False,
+        attempted=False,
+        checked=True,
+        conflict=False,
+        facing_bet=False,
+        stale=False,
+        identity_gap=False,
+        disabled=False,
+        repeat_cancel=False,
+    ):
+        hole = hole or ["Ah", "Qh"]
+        hand = current_hand()
+        hand.hole = hole
+        hand.profile_ids = {}
+        if repeat_cancel:
+            snapshot = deepcopy(hand.previous)
+            snapshot.update(time="pre", board=[], actor="ME", bb=10)
+            for record in snapshot["seats"].values():
+                record["bet"] = 1500
+            hand = HandHistory("test:1", hole)
+            hand.observe(snapshot)
+            snapshot.update(time="before", board=["Kd", "7h", "2c"], actor="TR")
+            for record in snapshot["seats"].values():
+                record["bet"] = 0
+            hand.observe(snapshot)
+        if identity_gap:
+            hand.events.insert(
+                1, {"type": "gap", "reason": "player_changed", "seat": "TR"}
+            )
+        if not checked:
+            hand.events.pop()
+        if repeat_cancel:
+            pass
+        elif conflict:
+            hand.pot_ledger.context = lambda call: {
+                "reasons": ["pot_mismatch"],
+                "required": False,
+                "obligations": [],
+            }
+        else:
+            hand.pot_ledger.context = lambda call: {
+                "reasons": [],
+                "required": False,
+                "obligations": [],
+            }
+        rows = []
+        journal = SimpleNamespace(
+            hand=hand,
+            key=1,
+            disabled=disabled,
+            event=lambda kind, now, **fields: rows.append(dict(type=kind, **fields)),
+        )
+        session = SessionState(
+            history=journal,
+            hand=HandState(
+                hole=tuple(hole),
+                history_id=1,
+                observed=True,
+                aggressor=True,
+                dealer="ME",
+            ),
+        )
+        board = hand.previous["board"]
+        if attempted:
+            session.hand.raised_board = tuple(board)
+        info = {
+            "items": [],
+            "bb": 10,
+            "pot": 3000,
+            "call": 100 if facing_bet else 0,
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Call 100" if facing_bet else "Check", 500, 2140),
+                ("Raise", 835, 2150),
+            ],
+        }
+        screen = SimpleNamespace()
+
+        def observe(*args, **kwargs):
+            if repeat_cancel:
+                snapshot.update(time=screen._history_time, actor="ME")
+                snapshot["seats"]["TR"]["badge"] = "check_call"
+                hand.observe(snapshot)
+            elif not stale:
+                hand.previous["time"] = screen._history_time
+
+        with ExitStack() as stack:
+
+            def patch(obj, name, **kwargs):
+                return stack.enter_context(mock.patch.object(obj, name, **kwargs))
+
+            patch(loop.android, "grab", return_value=screen)
+            patch(loop.cards, "read_cards", return_value=(hole, board, []))
+            patch(loop.observations, "read_frame_table", return_value=info)
+            patch(loop.observations, "decision_table", return_value=info)
+            patch(loop.observations, "observe_history", side_effect=observe)
+            patch(loop.observations, "observe_shown")
+            patch(loop.actions, "handle_open_panel", return_value=False)
+            patch(loop.table, "screen_kind", return_value="table")
+            patch(loop.tracking, "track_hand")
+            patch(loop, "pre_step")
+            patch(loop.tracking, "hand_position", return_value=("BTN", 2, 2))
+            patch(
+                loop.tracking,
+                "table_context",
+                return_value=(
+                    [("ME", 0, 0), ("TR", 0, 0)],
+                    hand.previous["seats"],
+                    ["TR"],
+                    10000,
+                ),
+            )
+            patch(loop.tracking, "villain_kind", return_value=None)
+            patch(loop.tracking, "villain_pusher", return_value=False)
+            patch(loop.hand_analysis, "context", return_value=None)
+            patch(loop.range_diagnostics, "prepare", return_value=None)
+            patch(loop.range_diagnostics, "record")
+            patch(loop.logger, "log")
+            patch(loop.logger, "safe_log")
+            if facing_bet:
+                patch(loop.strategy, "decide", return_value=("call", "legacy", 0))
+            raise_bet = patch(loop.actions, "do_raise", return_value="cancelled")
+            tap = patch(loop.actions, "tap")
+            self.assertTrue(
+                loop.turn_step(session, SimpleNamespace(dry_run=dry_run, bb=10), [])
+            )
+            if repeat_cancel:
+                accepted_at = hand.previous["time"]
+                session.action_ready_at = 0
+                patch(loop.events, "timestamp", return_value="later")
+                self.assertTrue(
+                    loop.turn_step(session, SimpleNamespace(dry_run=False, bb=10), [])
+                )
+                self.assertEqual(hand.previous["time"], accepted_at)
+        return rows, raise_bet, tap, session
+
+    def test_value_and_bluff_reach_executor_with_identical_target_and_cap(self):
+        for hole, line in ((["Ah", "Qh"], "cbet_bluff"), (["Ad", "Kh"], "cbet_value")):
+            rows, bet, tap, session = self.run_turn(hole)
+            bet.assert_called_once_with(
+                session,
+                1000,
+                allin=False,
+                expected_cards=(tuple(hole), ("Kd", "7h", "2c")),
+                templates=[],
+                max_amount=3333,
+            )
+            tap.assert_not_called()
+            policy = next(r for r in rows if r["type"] == "bet_policy")
+            self.assertEqual(policy["line"], line)
+            self.assertEqual(session.hand.raised_board, ("Kd", "7h", "2c"))
+
+    def test_missing_check_conflict_and_repeated_attempt_never_open_panel(self):
+        for kwargs in ({"checked": False}, {"conflict": True}, {"attempted": True}):
+            rows, bet, tap, _ = self.run_turn(**kwargs)
+            bet.assert_not_called()
+            self.assertEqual(tap.call_args.kwargs["action"], "check")
+            self.assertEqual(
+                next(r for r in rows if r["type"] == "decision")["action"], "check"
+            )
+
+    def test_dry_run_logs_proposal_without_any_input(self):
+        rows, bet, tap, _ = self.run_turn(dry_run=True)
+        bet.assert_not_called()
+        tap.assert_not_called()
+        self.assertEqual(
+            next(r for r in rows if r["type"] == "bet_policy")["action"], "raise"
+        )
+
+    def test_facing_bet_preserves_existing_call_rule(self):
+        rows, bet, tap, _ = self.run_turn(facing_bet=True)
+        bet.assert_not_called()
+        self.assertEqual(tap.call_args.kwargs["action"], "call")
+        self.assertFalse(any(r["type"] == "bet_policy" for r in rows))
+
+    def test_lost_evidence_never_falls_back_to_legacy_aggression(self):
+        for kwargs in (
+            {"stale": True},
+            {"identity_gap": True},
+            {"disabled": True},
+            {"stale": True, "attempted": True},
+        ):
+            for hole in (["Ah", "Qh"], ["Ad", "Kh"]):
+                with self.subTest(kwargs=kwargs, hole=hole):
+                    _, bet, tap, _ = self.run_turn(hole, **kwargs)
+                    bet.assert_not_called()
+                    self.assertEqual(tap.call_args.kwargs["action"], "check")
+
+    def test_real_duplicate_frame_after_cancel_does_not_retry(self):
+        _, bet, tap, _ = self.run_turn(repeat_cancel=True)
+        self.assertEqual(bet.call_count, 1)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        self.assertEqual(tap.call_args.kwargs["action"], "check")

@@ -7,7 +7,13 @@ from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, table
 from pokerbot.engine import actions, events, observations, range_diagnostics, tracking
 from pokerbot.poker import analysis as hand_analysis
-from pokerbot.poker import players, strategy
+from pokerbot.poker import (
+    cbet_context,
+    cbet_policy,
+    opponent_responses,
+    players,
+    strategy,
+)
 
 
 def collect_step(templates):
@@ -266,6 +272,9 @@ def turn_step(session, args, templates):
     )
     preflop_pot_unknown = not board and info["pot"] is None
     pot_unread = not strategy.valid_amount(info["pot"]) and not preflop_pot_unknown
+    bet_policy = None
+    bet_evidence = None
+    policy_max_amount = None
     if (
         not strategy.valid_cards(hole, board)
         or not strategy.valid_amount(bb, positive=True)
@@ -293,6 +302,49 @@ def turn_step(session, args, templates):
             opp,
             ctx,
         )
+        if board and call == 0:
+            history_available = (
+                session.history is not None
+                and not getattr(session.history, "disabled", True)
+                and session.history.hand is not None
+                and session.history.key == session.hand.history_id
+            )
+            bet_evidence = cbet_context.build(
+                session.history.hand if history_available else None,
+                hole,
+                board,
+                call,
+                observed_at=getattr(s, "__dict__", {}).get("_history_time"),
+                aggressor=session.hand.aggressor,
+                villain=ctx["villain"],
+                attempted=ctx["raised_this_street"],
+                call_known=info.get("call_known", True),
+            )
+            bet_policy = cbet_policy.evaluate(bet_evidence)
+            if not bet_policy["handled"]:
+                # Current geometry can forbid legacy fallback, never grant a bet
+                # without the accepted history frame and its independent proofs.
+                order = [n for n, _, _ in seats]
+                scope = dict(
+                    bet_evidence,
+                    opponents=list(in_hand),
+                    last_to_act=opponent_responses.after_hero(
+                        order, session.hand.dealer, {"ME", *in_hand}, "ME"
+                    )
+                    == [],
+                    participation_known=False,
+                    scope_only=True,
+                )
+                refusal = cbet_policy.evaluate(scope)
+                if refusal["handled"]:
+                    bet_evidence, bet_policy = scope, refusal
+            if bet_policy["handled"]:
+                action = bet_policy["action"]
+                raise_to = bet_policy["amount"] if action == "raise" else 0
+                policy_max_amount = (
+                    bet_policy["max_amount"] if action == "raise" else None
+                )
+                why = f"{bet_policy['version']} {','.join(bet_policy['reasons'])}"
     if (
         not args.dry_run
         and equity_result is not None
@@ -318,6 +370,8 @@ def turn_step(session, args, templates):
     range_request = range_diagnostics.prepare(
         session, hole, board, profiles, [n for n, _, _ in seats]
     )
+    if bet_policy is not None:
+        events.emit_history(session, "bet_policy", **bet_policy, evidence=bet_evidence)
     button, final = actions.button_for(action, info)
     fallback = final
     events.emit_history(
@@ -373,6 +427,11 @@ def turn_step(session, args, templates):
             allin=action == "allin",
             expected_cards=(tuple(hole), tuple(board)),
             templates=templates,
+            **(
+                {"max_amount": policy_max_amount}
+                if policy_max_amount is not None
+                else {}
+            ),
         )
         logger.safe_log(f"  {result}")
         if not board and result.startswith("raised"):
