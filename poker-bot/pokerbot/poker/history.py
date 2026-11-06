@@ -135,6 +135,8 @@ class HandHistory:
         # Raw last accepted frame and the seats whose bet was counting up in the skipped one after it.
         self.previous_raw, self.counting = None, set()
         self.pot_counting = False
+        self.pending_pot_snapshot = None
+        self.pending_pot_seats = set()
         self.equity_cache = None
         self.decision_ranges = None
         self.range_request_key = None
@@ -162,6 +164,70 @@ class HandHistory:
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
     def observe(self, snapshot):
+        start = len(self.events)
+        pending = self.pending_pot_snapshot
+        board = snapshot.get("board", [])
+        candidates = set(self.pending_pot_seats)
+        collected = False
+        unread = False
+        for seat in candidates:
+            current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
+            unread = unread or current is None
+            collected = collected or current == (0, 0)
+        if (
+            pending is not None
+            and len(board) in STREETS
+            and (len(board) > len(pending["board"]) or collected)
+            and len(board) >= len(pending["board"])
+            and board[: len(pending["board"])] == pending["board"]
+            and all(
+                isinstance(c, str)
+                and len(c) == 2
+                and c[0] in "23456789TJQKA"
+                and c[1] in "hdcs"
+                for c in board
+            )
+            and len(set(board)) == len(board)
+        ):
+            self.pending_pot_snapshot = None
+            self.pending_pot_seats = set()
+            # A collected bet proves neither its final amount nor a missed call.
+            # Another collected wager may also hide whether this was a bet or
+            # a call. Preserve an unknown contribution and the raw evidence.
+            self.record(
+                "observation_restored",
+                snapshot["time"],
+                reason="street_transition"
+                if len(board) > len(pending["board"])
+                else "bet_collected",
+                snapshot=deepcopy(pending),
+            )
+            for seat in sorted(candidates):
+                self._gap(snapshot["time"], "deferred_amount_unconfirmed", seat=seat)
+                self.record(
+                    "action",
+                    snapshot["time"],
+                    seat=seat,
+                    name=pending["seats"][seat].get("name"),
+                    action="contribution",
+                    amount=None,
+                    to=None,
+                    observed_to=pending["seats"][seat].get("bet"),
+                    allin=None,
+                    certainty="unknown",
+                    source="deferred_bet_observation",
+                    sizing={"known": False, "reasons": ["deferred_amount_unconfirmed"]},
+                )
+            pending = None
+        self._observe(snapshot)
+        if pending is not None and unread:
+            # An unread amount is not collection or a settled replacement.
+            self.pending_pot_snapshot = pending
+            self.pending_pot_seats = candidates
+            self.pot_counting = True
+        return self.events[start:]
+
+    def _observe(self, snapshot):
         if self._counting_up(snapshot):
             return []
         start = len(self.events)
@@ -333,6 +399,8 @@ class HandHistory:
         self.previous = s
         self.previous_raw = deepcopy(snapshot)
         self.pot_counting = False
+        self.pending_pot_snapshot = None
+        self.pending_pot_seats = set()
         return self.events[start:]
 
     def _counting_up(self, snapshot):
@@ -354,7 +422,11 @@ class HandHistory:
         }
         fresh = seats - self.counting
         self.counting = seats
-        fresh_pot = bool(_pot_ahead(old, snapshot)) and not self.pot_counting
+        pot_seats = _pot_ahead(old, snapshot)
+        fresh_pot = bool(pot_seats) and not self.pot_counting
+        if fresh_pot:
+            self.pending_pot_snapshot = deepcopy(snapshot)
+            self.pending_pot_seats = pot_seats
         self.pot_counting = self.pot_counting or fresh_pot
         return bool(fresh) or fresh_pot
 
@@ -681,10 +753,17 @@ class HandHistory:
                 )
 
     def finish(self, reason, time):
+        if self.pending_pot_snapshot is not None:
+            self.partial = True
         return self.record(
             "hand_end",
             time,
             reason=reason,
             finished=reason == "new_hand",
             partial=self.partial or reason != "new_hand",
+            **(
+                {"deferred_snapshot": deepcopy(self.pending_pot_snapshot)}
+                if self.pending_pot_snapshot is not None
+                else {}
+            ),
         )

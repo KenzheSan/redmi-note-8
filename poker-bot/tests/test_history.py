@@ -14,7 +14,7 @@ from pokerbot.adapters import journal as journal_adapter
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.cli import history as history_cli
-from pokerbot.poker import history
+from pokerbot.poker import history, opponent_ranges
 
 
 def seat(stack=100000, bet=0, cards=True, name=None, badge=None):
@@ -49,6 +49,155 @@ def actions(events):
 
 
 class TestHandHistory(unittest.TestCase):
+    def test_deferred_type_does_not_use_stale_previous_price(self):
+        for observed in (1500, 500):
+            with self.subTest(observed=observed):
+                hand = history.HandHistory("s:1", ["Ac", "Js"])
+                s = frame(
+                    {"ME": seat(10000, 1000), "TR": seat(10000, 0)},
+                    board=["7d", "Jd", "Ts"],
+                    pot=2000,
+                )
+                hand.observe(s)
+                s.update(pot=5000, actor=None)
+                s["seats"]["TR"].update(stack=None, bet=observed)
+                self.assertEqual(hand.observe(s), [])
+                s.update(board=["7d", "Jd", "Ts", "2c"])
+                for rec in s["seats"].values():
+                    rec["bet"] = 0
+                events = hand.observe(s)
+                event = next(e for e in actions(events) if e.get("seat") == "TR")
+                self.assertEqual(event["action"], "contribution")
+                self.assertEqual(event["certainty"], "unknown")
+                self.assertIsNone(event["to"])
+                self.assertIsNone(event["amount"])
+
+    def test_transition_does_not_confirm_intermediate_bet_size(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {"ME": seat(257000, 0), "TR": seat(300000, 0)},
+            board=["7d", "Jd", "Ts"],
+            pot=43700,
+            pot_step=100,
+        )
+        hand.observe(s)
+        s.update(pot=76400, actor=None)
+        s["seats"]["ME"].update(stack=None, stack_step=0, bet=8)
+        hand.observe(s)
+        s.update(board=["7d", "Jd", "Ts", "2c"], actor="ME")
+        s["seats"]["ME"].update(stack=225000, bet=0)
+        events = hand.observe(s)
+        bets = [e for e in actions(events) if e.get("seat") == "ME"]
+        self.assertEqual(len(bets), 1)
+        self.assertEqual(bets[0]["action"], "contribution")
+        self.assertEqual(bets[0]["observed_to"], 8)
+        self.assertIsNone(bets[0]["to"])
+        self.assertIsNone(bets[0]["amount"])
+        self.assertFalse(bets[0]["sizing"]["known"])
+        self.assertTrue(
+            any(e.get("reason") == "deferred_amount_unconfirmed" for e in events)
+        )
+
+    def test_deferred_closing_bet_survives_next_street(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        flop = ["7d", "Jd", "Ts"]
+        s = frame(
+            {"ME": seat(10000, 0), "TR": seat(10000, 0)},
+            board=flop,
+            pot=1000,
+            time="t1",
+        )
+        hand.observe(s)
+        s.update(pot=3000, actor=None, time="t2")
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        self.assertEqual(hand.observe(s), [])
+        # A later diagnostic must not make restoration move journal time backwards.
+        hand.record("pot_context", "t3")
+        s.update(board=flop + ["2c"], actor="ME", time="t4")
+        s["seats"]["TR"].update(stack=9000, bet=0)
+        events = hand.observe(s)
+        bets = [e for e in actions(events) if e.get("seat") == "TR"]
+        self.assertEqual(
+            [(e["street"], e["action"], e["to"], e["observed_to"]) for e in bets],
+            [("flop", "contribution", None, 1000)],
+        )
+        self.assertIsNone(bets[0]["amount"])
+        self.assertFalse(bets[0]["sizing"]["known"])
+        turn = next(e for e in events if e["type"] == "street")
+        self.assertLess(bets[0]["seq"], turn["seq"])
+        self.assertEqual(
+            [e["time"] for e in hand.events], sorted(e["time"] for e in hand.events)
+        )
+        ranges = opponent_ranges.build(hand.hole, s["board"], ["TR"], hand.events)
+        self.assertIn(
+            "flop:deferred_action_unknown",
+            ranges["assumptions"]["TR"]["skipped"],
+        )
+        self.assertEqual(ranges["assumptions"]["TR"]["actions"], [])
+
+    def test_unread_bet_does_not_flush_deferred_capture(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {"ME": seat(10000, 0), "TR": seat(10000, 0)},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        hand.observe(s)
+        s["seats"]["TR"]["bet"] = None
+        events = hand.observe(s)
+        self.assertFalse(any(e["type"] == "observation_restored" for e in events))
+        self.assertEqual(hand.pending_pot_snapshot["seats"]["TR"]["bet"], 1000)
+        s.update(board=["7d", "Jd", "Ts", "2c"])
+        s["seats"]["TR"]["bet"] = 0
+        events = hand.observe(s)
+        self.assertTrue(any(e.get("observed_to") == 1000 for e in actions(events)))
+
+    def test_deferred_bet_survives_collection_before_next_street(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {"ME": seat(10000, 0), "TR": seat(10000, 0)},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        hand.observe(s)
+        s["seats"]["TR"].update(stack=9000, bet=0)
+        events = hand.observe(s)
+        self.assertTrue(
+            any(
+                e.get("seat") == "TR" and e.get("observed_to") == 1000
+                for e in actions(events)
+            )
+        )
+
+    def test_deferred_closing_bet_is_kept_across_unread_board(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {"ME": seat(10000, 0), "TR": seat(10000, 0)},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        hand.observe(s)
+        s.update(board=["7d", "Jd", "Ts", "?c"])
+        hand.observe(s)
+        s.update(board=["7d", "Jd", "Ts", "2c"])
+        s["seats"]["TR"].update(stack=9000, bet=0)
+        events = hand.observe(s)
+        self.assertTrue(
+            any(
+                e.get("seat") == "TR" and e.get("observed_to") == 1000
+                for e in actions(events)
+            )
+        )
+
     def test_alternating_hidden_stacks_cannot_extend_pot_ahead_wait(self):
         hand = history.HandHistory("s:1", ["Ac", "Js"])
         s = frame(
@@ -651,6 +800,24 @@ class TestSequencedActions(unittest.TestCase):
 
 
 class TestJournal(unittest.TestCase):
+    def test_stop_keeps_unresolved_deferred_source(self):
+        journal = journal_adapter.Journal(self.path, session_id="s")
+        s = frame(
+            {"ME": seat(10000, 0), "TR": seat(10000, 0)},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+            time="t1",
+        )
+        journal.observe(1, ["Ac", "Js"], s)
+        s.update(pot=3000, actor=None, time="t2")
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        journal.observe(1, ["Ac", "Js"], s)
+        journal.close("stop", "t3")
+        end = journal_adapter.load(self.path)[-1]
+        self.assertTrue(end["partial"])
+        self.assertEqual(end["deferred_snapshot"]["seats"]["TR"]["bet"], 1000)
+        self.assertEqual(end["deferred_snapshot"]["time"], "t2")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

@@ -88,6 +88,14 @@ def build(hole, board, seats, events, profiles=None, positions=None, table_size=
         profile = profiles.get(seat) if profiles.get(seat) in TAIL else "unknown"
         weights = [1.0] * len(combos)
         applied, skipped = [], []
+        for event in events:
+            if (
+                event.get("seat") == seat
+                and event.get("source") == "deferred_bet_observation"
+            ):
+                reason = str(event.get("street")) + ":deferred_action_unknown"
+                if reason not in skipped:
+                    skipped.append(reason)
         for street in STREETS.values():
             observed = [
                 e for e in actions if e["seat"] == seat and e["street"] == street
