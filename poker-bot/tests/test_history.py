@@ -14,7 +14,7 @@ from pokerbot.adapters import journal as journal_adapter
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.cli import history as history_cli
-from pokerbot.poker import history, opponent_ranges
+from pokerbot.poker import analysis, history, opponent_ranges
 
 
 def seat(stack=100000, bet=0, cards=True, name=None, badge=None):
@@ -49,6 +49,39 @@ def actions(events):
 
 
 class TestHandHistory(unittest.TestCase):
+    def test_fold_survives_deferred_money_then_missing_badge(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {"ME": seat(10000, 0), "TR": seat(10000, 0), "TL": seat(10000, 0)},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        s["seats"]["TL"].update(cards=False, badge="fold")
+        events = hand.observe(s)
+        self.assertIn("TL", hand.folded)
+        self.assertIn("TL", hand.pot_ledger.folded)
+        self.assertEqual(
+            [(e["seat"], e["action"]) for e in actions(events)], [("TL", "fold")]
+        )
+        s.update(board=["7d", "Jd", "Ts", "2c"])
+        s["seats"]["TR"].update(stack=9000, bet=0)
+        s["seats"]["TL"]["badge"] = None
+        hand.observe(s)
+        self.assertEqual(analysis.showdown_opponents(hand), ["TR"])
+        self.assertEqual(
+            len(
+                [
+                    e
+                    for e in actions(hand.events)
+                    if e.get("seat") == "TL" and e["action"] == "fold"
+                ]
+            ),
+            1,
+        )
+
     def test_deferred_type_does_not_use_stale_previous_price(self):
         for observed in (1500, 500):
             with self.subTest(observed=observed):
@@ -134,6 +167,14 @@ class TestHandHistory(unittest.TestCase):
             ranges["assumptions"]["TR"]["skipped"],
         )
         self.assertEqual(ranges["assumptions"]["TR"]["actions"], [])
+        projected = opponent_ranges.build(
+            hand.hole, s["board"], ["TR"], analysis.decision_events(hand.events)
+        )
+        self.assertEqual(projected["assumptions"], ranges["assumptions"])
+        live_context = analysis.context(hand, hand.hole, s["board"], 0)
+        self.assertIn(
+            "flop:deferred_action_unknown", live_context["assumptions"]["TR"]["skipped"]
+        )
 
     def test_unread_bet_does_not_flush_deferred_capture(self):
         hand = history.HandHistory("s:1", ["Ac", "Js"])

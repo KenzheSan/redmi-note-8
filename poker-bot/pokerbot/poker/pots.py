@@ -204,6 +204,12 @@ class PotLedger:
                 return True
         return False
 
+    def defer(self):
+        """Keep accepted accounting, but revoke current-frame monetary permission."""
+        self.resolved = None
+        self.amount_recovery = {"recoveries": [], "conflicts": []}
+        self.errors.add("money_frame_deferred")
+
     def observe(self, snapshot):
         """Publish only accepted recovery values; all-in evidence remains the raw frame."""
         self.resolved = deepcopy(snapshot)

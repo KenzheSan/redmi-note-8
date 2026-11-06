@@ -32,6 +32,23 @@ def rounded(value, seat_name, field, displayed, step):
 
 
 class TestAmountAccounting(unittest.TestCase):
+    def test_deferred_frame_revokes_money_until_a_settled_observation(self):
+        hand = history.HandHistory("s:1", ["Qd", "Td"])
+        s = opening()
+        hand.observe(s)
+        self.assertTrue(hand.pot_ledger.context(1000)["known"])
+        s.update(pot=14000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=2500)
+        hand.observe(s)
+        self.assertIsNone(hand.pot_ledger.resolved)
+        self.assertIn("money_frame_deferred", hand.pot_ledger.context(1500)["reasons"])
+        self.assertFalse(hand.pot_ledger.context(1500)["known"])
+        s.update(pot=3500, actor="ME")
+        s["seats"]["TR"].update(stack=97500, bet=2500)
+        hand.observe(s)
+        self.assertTrue(hand.pot_ledger.context(1500)["known"])
+        self.assertEqual(hand.pot_ledger.resolved["seats"]["TR"]["stack"], 97500)
+
     def test_exact_accepted_stack_delta_recovers_rounded_qdtd_raise(self):
         ledger = pots.PotLedger()
         ledger.observe(opening())

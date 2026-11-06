@@ -229,6 +229,8 @@ class HandHistory:
 
     def _observe(self, snapshot):
         if self._counting_up(snapshot):
+            self.pot_ledger.defer()
+            self._deferred_folds(snapshot)
             return []
         start = len(self.events)
         s = deepcopy(snapshot)
@@ -402,6 +404,35 @@ class HandHistory:
         self.pending_pot_snapshot = None
         self.pending_pot_seats = set()
         return self.events[start:]
+
+    def _deferred_folds(self, snapshot):
+        """A fold badge is independent of the deferred monetary fields."""
+        if self.previous is None or snapshot.get("board") != self.previous["board"]:
+            return
+        replaced = self._identity_changes(snapshot.get("seats", {}))
+        for seat, rec in snapshot.get("seats", {}).items():
+            if (
+                seat not in replaced
+                and seat not in self.folded
+                and self.previous["seats"].get(seat, {}).get("cards") is True
+                and rec.get("cards") is False
+                and rec.get("badge") == "fold"
+            ):
+                self.record(
+                    "action",
+                    snapshot["time"],
+                    seat=seat,
+                    name=rec.get("name"),
+                    action="fold",
+                    amount=0,
+                    to=None,
+                    allin=False,
+                    certainty="observed",
+                    source="fold_badge",
+                )
+                self.folded.add(seat)
+                self.pot_ledger.folded.add(seat)
+                self.pot_ledger.all_in_status.begin({"seats": {seat: rec}})
 
     def _counting_up(self, snapshot):
         """Skip a frame whose bet is still counting up; the settled frame is compared with the one

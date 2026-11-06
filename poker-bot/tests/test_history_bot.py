@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest import mock
 
@@ -27,6 +28,40 @@ from tests.test_pots import snapshot
 
 
 class TestHistoryBot(unittest.TestCase):
+    def test_deferred_money_never_publishes_previous_frame_amounts(self):
+        self.journal.observe(1, ["Qd", "Td"], opening())
+        self.assertTrue(self.journal.hand.pot_ledger.context(1000)["known"])
+        raw = deepcopy(opening()["seats"])
+        raw["TR"].update(bet=2500, stack=None)
+        info = dict(items=[], bb=2000, pot=14000, call=2500)
+        screen = SimpleNamespace(_history_time="later")
+        with (
+            mock.patch.object(
+                table_vision, "table_layout", return_value=layout.SEATS_5
+            ),
+            mock.patch.object(table_vision, "read_history_seats", return_value=raw),
+            mock.patch.object(table_vision, "acting_seat", return_value=None),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BR"),
+            mock.patch.object(table_vision, "read_seats", return_value=deepcopy(raw)),
+            mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+        ):
+            observations.observe_history(
+                self.session,
+                screen,
+                SimpleNamespace(bb=2000, dry_run=True),
+                ["Qd", "Td"],
+                [],
+                info=info,
+                force=True,
+            )
+            self.assertIsNone(observations.current_amounts(self.session, screen))
+            self.assertFalse(self.journal.hand.pot_ledger.context(1500)["known"])
+            _, seats, _, _ = tracking.table_context(self.session, screen, [])
+            self.assertEqual(seats["TR"]["bet"], 2500)
+            self.assertIsNone(seats["TR"]["stack"])
+            view = observations.decision_table(self.session, screen, info)
+            self.assertEqual(view["pot"], 14000)
+
     def test_conflicting_board_never_sends_game_input(self):
         hole = ["8h", "7h"]
         raw = {"ME": seat(287000, 0), "TR": seat(288000, 0)}

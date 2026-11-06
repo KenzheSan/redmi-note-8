@@ -91,7 +91,8 @@ def build(hole, board, seats, events, profiles=None, positions=None, table_size=
         for event in events:
             if (
                 event.get("seat") == seat
-                and event.get("source") == "deferred_bet_observation"
+                and event.get("type") == "gap"
+                and event.get("reason") == "deferred_amount_unconfirmed"
             ):
                 reason = str(event.get("street")) + ":deferred_action_unknown"
                 if reason not in skipped:

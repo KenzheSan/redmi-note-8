@@ -173,6 +173,7 @@ def current_amounts(session, s):
     if (
         not isinstance(captured, dict)
         or not {"hand", "history_id", "snapshot"} <= captured.keys()
+        or not isinstance(captured["snapshot"], dict)
         or session.history is None
         or session.history.hand is not captured["hand"]
         or session.history.key != session.hand.history_id
