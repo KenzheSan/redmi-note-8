@@ -137,6 +137,7 @@ class HandHistory:
         self.pot_counting = False
         self.pending_pot_snapshot = None
         self.pending_pot_seats = set()
+        self.price_unconfirmed = False
         self.equity_cache = None
         self.decision_ranges = None
         self.range_request_key = None
@@ -191,6 +192,7 @@ class HandHistory:
         ):
             self.pending_pot_snapshot = None
             self.pending_pot_seats = set()
+            self.price_unconfirmed = True
             # A collected bet proves neither its final amount nor a missed call.
             # Another collected wager may also hide whether this was a bet or
             # a call. Preserve an unknown contribution and the raw evidence.
@@ -229,8 +231,26 @@ class HandHistory:
 
     def _observe(self, snapshot):
         if self._counting_up(snapshot):
+            previous_states = dict(self.pot_ledger.all_in_status.states)
+            self.pot_ledger.observe_status(snapshot, observe_folds=False)
             self.pot_ledger.defer()
             self._deferred_folds(snapshot)
+            changed = {
+                n: state
+                for n, state in self.pot_ledger.all_in_status.states.items()
+                if previous_states.get(n) != state
+            }
+            if changed:
+                self.record(
+                    "all_in_status",
+                    snapshot["time"],
+                    states=changed,
+                    reasons={
+                        n: self.pot_ledger.all_in_status.reasons[n] for n in changed
+                    },
+                    confirmed=sorted(self.pot_ledger.all_in),
+                    source="raw_deferred_frame",
+                )
             return []
         start = len(self.events)
         s = deepcopy(snapshot)
@@ -314,6 +334,7 @@ class HandHistory:
             self.profile_ids = players.identities(seats, self.ambiguous_labels)
             self.identity_history = dict(self.profile_ids)
         if new_street:
+            self.price_unconfirmed = False
             if not first:
                 price = max((v for v in self.bets.values() if v is not None), default=0)
                 closing_all_in = previous_all_in & self.pot_ledger.all_in
@@ -414,7 +435,7 @@ class HandHistory:
             if (
                 seat not in replaced
                 and seat not in self.folded
-                and self.previous["seats"].get(seat, {}).get("cards") is True
+                and seat in self.previous["seats"]
                 and rec.get("cards") is False
                 and rec.get("badge") == "fold"
             ):
@@ -597,6 +618,8 @@ class HandHistory:
         """{seat: action} for several bets in one frame, or {}. The seat to act now shows who acted
         last; the others acted before it around the table. Each bet is read against the price the
         earlier ones left (2026-10-26: 69 voluntary frames, ~128 opponent actions were unknown)."""
+        if self.price_unconfirmed:
+            return {}
         order = s.get("seat_order") or self.previous.get("seat_order") or []
         actor = s.get("actor")
         seats = [n for n, _, _ in changed]
@@ -632,7 +655,8 @@ class HandHistory:
         changed = []
         price = max((v for v in self.bets.values() if v is not None), default=0)
         known_price = (
-            all(v is not None for v in self.bets.values())
+            not self.price_unconfirmed
+            and all(v is not None for v in self.bets.values())
             and not self.uncertain
             and all(rec.get("bet_exact", True) for rec in old.values())
         )
@@ -690,6 +714,7 @@ class HandHistory:
                     action = "call"
             elif (
                 len(changed) == 1
+                and not self.price_unconfirmed
                 and previous_bet is not None
                 and not replaced
                 and not (self.street == "preflop" and bb and price < bb and bet <= bb)

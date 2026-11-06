@@ -49,6 +49,115 @@ def actions(events):
 
 
 class TestHandHistory(unittest.TestCase):
+    def test_deferred_status_does_not_fold_replaced_player(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {n: seat(10000, 0) for n in ("ME", "TR", "TL")},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        s["seats"]["TL"]["label"] = "moon"
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        s["seats"]["TL"].update(label="zeta", cards=False, badge="fold")
+        hand.observe(s)
+        self.assertNotIn("TL", hand.folded)
+        self.assertNotIn("TL", hand.pot_ledger.folded)
+        self.assertNotEqual(hand.pot_ledger.all_in_status.states["TL"], "folded")
+
+    def test_deferred_positive_stack_revokes_confirmed_allin(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {
+                "ME": seat(99000, 1000),
+                "TR": seat(98000, 2000),
+                "TL": seat(0, 2000, badge="allin"),
+            },
+            pot=5000,
+        )
+        hand.observe(s)
+        self.assertIn("TL", hand.pot_ledger.all_in)
+        s.update(pot=14000, actor=None)
+        s["seats"]["TR"].update(bet=2500, stack=None)
+        s["seats"]["TL"]["stack"] = 1000
+        hand.observe(s)
+        self.assertNotIn("TL", hand.pot_ledger.all_in)
+        s.update(pot=5500, actor="ME")
+        s["seats"]["TR"]["stack"] = 97500
+        s["seats"]["TL"]["stack"] = None
+        hand.observe(s)
+        self.assertNotIn("TL", hand.pot_ledger.all_in)
+        self.assertEqual(
+            hand.pot_ledger.context(1500)["all_in_states"]["TL"], "pending"
+        )
+
+    def test_partial_collection_cannot_create_aggression_from_old_zero_price(self):
+        for step in (1, 100):
+            with self.subTest(step=step):
+                hand = history.HandHistory("s:1", ["Ac", "Js"])
+                s = frame(
+                    {n: seat(10000, 0) for n in ("ME", "TR", "TL")},
+                    board=["7d", "Jd", "Ts"],
+                    pot=1000,
+                )
+                hand.observe(s)
+                s.update(pot=3000, actor=None)
+                s["seats"]["TR"].update(stack=None, bet=500)
+                s["seats"]["TL"].update(stack=None, bet=500)
+                self.assertEqual(hand.observe(s), [])
+                s["seats"]["TR"].update(stack=9000, bet=0)
+                s["seats"]["TL"].update(
+                    stack=9000, bet=1000, bet_step=step, bet_exact=step == 1
+                )
+                hand.observe(s)
+                model = opponent_ranges.build(
+                    hand.hole, s["board"], ["TL"], analysis.decision_events(hand.events)
+                )
+                self.assertEqual(model["assumptions"]["TL"]["actions"], [])
+                self.assertFalse(
+                    any(
+                        e["action"] in ("bet", "raise", "call")
+                        for e in actions(hand.events)
+                    )
+                )
+                # A new accepted street establishes a fresh zero price.
+                s.update(board=["7d", "Jd", "Ts", "2c"])
+                for rec in s["seats"].values():
+                    rec.update(bet=0, bet_step=1, bet_exact=True)
+                hand.observe(s)
+                s.update(pot=4000, actor="ME")
+                s["seats"]["TR"].update(stack=8000, bet=1000)
+                events = hand.observe(s)
+                self.assertTrue(
+                    any(
+                        e["action"] == "bet" and e.get("seat") == "TR"
+                        for e in actions(events)
+                    )
+                )
+
+    def test_deferred_fold_badge_after_cards_disappeared_is_preserved(self):
+        hand = history.HandHistory("s:1", ["Ac", "Js"])
+        s = frame(
+            {n: seat(10000, 0) for n in ("ME", "TR", "TL")},
+            board=["7d", "Jd", "Ts"],
+            pot=1000,
+        )
+        hand.observe(s)
+        s["seats"]["TL"]["cards"] = False
+        hand.observe(s)
+        s.update(pot=3000, actor=None)
+        s["seats"]["TR"].update(stack=None, bet=1000)
+        s["seats"]["TL"]["badge"] = "fold"
+        hand.observe(s)
+        self.assertIn("TL", hand.folded)
+        self.assertIn("TL", hand.pot_ledger.folded)
+        s.update(board=["7d", "Jd", "Ts", "2c"])
+        s["seats"]["TR"].update(stack=9000, bet=0)
+        s["seats"]["TL"]["badge"] = None
+        hand.observe(s)
+        self.assertEqual(analysis.showdown_opponents(hand), ["TR"])
+
     def test_fold_survives_deferred_money_then_missing_badge(self):
         hand = history.HandHistory("s:1", ["Ac", "Js"])
         s = frame(

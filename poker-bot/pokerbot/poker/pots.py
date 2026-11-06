@@ -217,11 +217,19 @@ class PotLedger:
         self._observe(snapshot)
         return deepcopy(self.resolved)
 
-    def _observe(self, snapshot):
-        s = deepcopy(snapshot)
-        board, seats = s.get("board", []), s.get("seats", {})
-        self.errors = set()
-        self.all_in_status.begin(s)
+    def observe_status(self, snapshot, *, observe_folds=True):
+        """Read raw status counterevidence without accepting monetary values."""
+        status = snapshot
+        if not observe_folds:
+            # A deferred frame gates explicit folds by participant identity separately.
+            status = dict(
+                snapshot,
+                seats={
+                    n: dict(rec, badge=None) if rec.get("badge") == "fold" else rec
+                    for n, rec in snapshot.get("seats", {}).items()
+                },
+            )
+        self.all_in_status.begin(status)
         if self.all_in_closures - self.all_in:
             # A later fold cannot establish that the earlier short payment was complete.
             self.permanent.add("all_in_closure_invalidated")
@@ -229,8 +237,16 @@ class PotLedger:
             n for n, state in self.all_in_status.states.items() if state == "folded"
         )
         self.required = (
-            self.required or self.all_in_status.seen_hint or bool(s.get("side_pots"))
+            self.required
+            or self.all_in_status.seen_hint
+            or bool(snapshot.get("side_pots"))
         )
+
+    def _observe(self, snapshot):
+        s = deepcopy(snapshot)
+        board, seats = s.get("board", []), s.get("seats", {})
+        self.errors = set()
+        self.observe_status(s)
         valid = (
             len(board) in (0, 3, 4, 5)
             and len(set(board)) == len(board)
