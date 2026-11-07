@@ -2,7 +2,7 @@
 
 from math import isfinite
 
-from pokerbot.poker import range_predictions, range_replay
+from pokerbot.poker import opponent_ranges, range_predictions, range_replay
 
 
 def describe_request(request):
@@ -62,7 +62,10 @@ def describe(prediction):
             if prediction.get("baseline_source") == "equity_analysis"
             else "сравнительная модель"
         )
-        lines.append(f"      Прежняя: {source}; новая модель рассчитана офлайн")
+        lines.append(
+            f"      Рабочая при записи: {prediction.get('baseline_version', opponent_ranges.VERSION)} "
+            f"({source}); сравнение рассчитано офлайн"
+        )
     for model, data in prediction.get("models", {}).items():
         for seat, assumption in data.get("assumptions", {}).items():
             line = (

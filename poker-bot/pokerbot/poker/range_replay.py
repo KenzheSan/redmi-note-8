@@ -136,7 +136,7 @@ def _model_summary(model):
     }
 
 
-def _check_summary(summary, context):
+def _check_summary(summary, context, version=opponent_ranges.VERSION):
     if not isinstance(summary, dict) or set(summary) != set(context["opponents"]):
         raise ValueError("invalid replay baseline summary seats")
     cards = 52 - len(context["hole"]) - len(context["board"])
@@ -149,7 +149,10 @@ def _check_summary(summary, context):
             or details["combos"] != cards * (cards - 1) // 2
             or details["profile"] not in opponent_ranges.TAIL
             or any(
-                type(details[key]) is not int or not 0 <= details[key] <= 4
+                type(details[key]) is not int
+                or not 0
+                <= details[key]
+                <= (context["through_seq"] if version == range_lines.VERSION else 4)
                 for key in ("actions", "skipped")
             )
             or isinstance(details["tail"], bool)
@@ -158,13 +161,20 @@ def _check_summary(summary, context):
             raise ValueError("invalid replay baseline summary")
 
 
+def _baseline_version(baseline):
+    versions = {a.get("model") for a in baseline["assumptions"].values()}
+    if versions not in ({opponent_ranges.VERSION}, {range_lines.VERSION}):
+        raise ValueError("unsupported or mixed baseline model version")
+    return next(iter(versions))
+
+
 def _fingerprint(context, baseline):
     return range_predictions.fingerprint(
         context["hand_id"],
         context["through_seq"],
         context["hole"],
         context["board"],
-        {opponent_ranges.VERSION: baseline},
+        {_baseline_version(baseline): baseline},
     )
 
 
@@ -174,15 +184,16 @@ def make_request(context, baseline=None):
         request = _context(context)
         if (request["baseline_source"] == "equity_analysis") != (baseline is not None):
             raise ValueError("baseline source does not match supplied model")
-        fingerprint, summary = None, None
+        fingerprint, summary, version = None, None, opponent_ranges.VERSION
         if baseline is not None:
             _check_model_seats(baseline, request["opponents"])
+            version = _baseline_version(baseline)
             fingerprint = _fingerprint(request, baseline)
             summary = _model_summary(baseline)
-            _check_summary(summary, request)
+            _check_summary(summary, request, version)
         request.update(
             request_schema=2,
-            baseline_version=opponent_ranges.VERSION,
+            baseline_version=version,
             candidate_version=range_lines.VERSION,
             baseline_fingerprint=fingerprint,
             baseline_summary=summary,
@@ -216,7 +227,9 @@ def _request(event):
         raise ValueError("replay request checksum mismatch")
     context = _context({key: event[key] for key in CONTEXT_FIELDS})
     if (
-        event["baseline_version"] != opponent_ranges.VERSION
+        event["baseline_version"] not in (opponent_ranges.VERSION, range_lines.VERSION)
+        or event["request_schema"] == 1
+        and event["baseline_version"] != opponent_ranges.VERSION
         or event["candidate_version"] != range_lines.VERSION
     ):
         raise ValueError("replay model version mismatch")
@@ -235,7 +248,11 @@ def _request(event):
 def _check_compact_baseline(event, context):
     fingerprint, summary = event["baseline_fingerprint"], event["baseline_summary"]
     if context["baseline_source"] == "reference":
-        if fingerprint is not None or summary is not None:
+        if (
+            fingerprint is not None
+            or summary is not None
+            or event["baseline_version"] != opponent_ranges.VERSION
+        ):
             raise ValueError("replay baseline source mismatch")
         return
     if (
@@ -244,7 +261,7 @@ def _check_compact_baseline(event, context):
         or any(character not in "0123456789abcdef" for character in fingerprint)
     ):
         raise ValueError("invalid replay baseline fingerprint")
-    _check_summary(summary, context)
+    _check_summary(summary, context, event["baseline_version"])
 
 
 def _check_legacy_baseline(event, context):
@@ -368,6 +385,7 @@ def replay(request_event, rows, *, include_sizing=False):
             "positions": context["positions"],
             "table_size": context["table_size"],
         }
+        candidate = None
         if (
             request_event["request_schema"] == 1
             and context["baseline_source"] == "equity_analysis"
@@ -379,6 +397,10 @@ def replay(request_event, rows, *, include_sizing=False):
             baseline = opponent_ranges.build(
                 *inputs, analysis.decision_events(prefix), **options
             )
+            soft = baseline
+            if request_event["baseline_version"] == range_lines.VERSION:
+                candidate = range_lines.build(*inputs, prefix, **options)
+                baseline = candidate
             if context["baseline_source"] == "equity_analysis":
                 if (
                     _fingerprint(context, baseline)
@@ -387,8 +409,11 @@ def replay(request_event, rows, *, include_sizing=False):
                     raise ValueError("replay baseline fingerprint mismatch")
                 if _model_summary(baseline) != request_event["baseline_summary"]:
                     raise ValueError("replay baseline summary mismatch")
-        candidate = range_lines.build(*inputs, prefix, **options)
-        models = {opponent_ranges.VERSION: baseline, range_lines.VERSION: candidate}
+        if candidate is None:
+            candidate = range_lines.build(*inputs, prefix, **options)
+        if request_event["baseline_version"] == opponent_ranges.VERSION:
+            soft = baseline
+        models = {opponent_ranges.VERSION: soft, range_lines.VERSION: candidate}
         if include_sizing:
             models[range_lines.SIZED_VERSION] = range_lines.build(
                 *inputs, prefix, **options, version=range_lines.SIZED_VERSION
@@ -408,6 +433,7 @@ def replay(request_event, rows, *, include_sizing=False):
             type="range_replay",
             source_request_id=request_event["request_id"],
             baseline_source=context["baseline_source"],
+            baseline_version=request_event["baseline_version"],
             analysis_known=context["analysis_known"],
             analysis_required=context["analysis_required"],
         )

@@ -36,14 +36,37 @@ class TestCbetRuntime(unittest.TestCase):
         effective_stack=10000,
         depth_low=None,
         pot=3000,
+        varied_lines=False,
+        opponents=None,
+        villain=None,
+        villain_detail=None,
+        hand_events=None,
+        hand_complete=False,
+        hand_id="test:1",
+        previous_action=None,
+        baseline_decision=None,
+        current_action=None,
+        repeat_frame=False,
+        analysis_result=None,
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
         hand.hole = hole
+        hand.hand_id = hand_id
+        hand.partial = not hand_complete
+        hand.previous["pot"] = pot
+        if opponents is not None:
+            hand.previous["seats"] = {
+                n: {"cards": True, "stack": effective_stack, "bet": 0}
+                for n in ["ME", *opponents]
+            }
+            hand.events[0]["players"] = hand.previous["seats"]
         hand.previous["dealer"] = button
         if board_cards is not None:
             hand.previous["board"] = list(board_cards)
         hand.profile_ids = {}
+        if hand_events is not None:
+            hand.events = deepcopy(hand_events)
         if repeat_cancel:
             snapshot = deepcopy(hand.previous)
             snapshot.update(time="pre", board=[], actor="ME", bb=10)
@@ -111,6 +134,10 @@ class TestCbetRuntime(unittest.TestCase):
         board = hand.previous["board"]
         if attempted:
             session.hand.raised_board = tuple(board)
+        if previous_action is not None:
+            session.hand.street_actions[3] = previous_action
+        if current_action is not None:
+            session.hand.street_actions[len(board)] = current_action
         info = {
             "items": [],
             "bb": 10,
@@ -123,8 +150,13 @@ class TestCbetRuntime(unittest.TestCase):
             ],
         }
         screen = SimpleNamespace()
+        observed_frames = 0
 
         def observe(*args, **kwargs):
+            nonlocal observed_frames
+            observed_frames += 1
+            if repeat_frame and observed_frames > 1:
+                return
             if repeat_cancel:
                 snapshot.update(time=screen._history_time, actor="ME")
                 snapshot["seats"]["TR"]["badge"] = "check_call"
@@ -137,8 +169,8 @@ class TestCbetRuntime(unittest.TestCase):
             def patch(obj, name, **kwargs):
                 return stack.enter_context(mock.patch.object(obj, name, **kwargs))
 
-            patch(loop.android, "grab", return_value=screen)
-            patch(loop.cards, "read_cards", return_value=(hole, board, []))
+            grab = patch(loop.android, "grab", return_value=screen)
+            read_cards = patch(loop.cards, "read_cards", return_value=(hole, board, []))
             patch(loop.observations, "read_frame_table", return_value=info)
             patch(loop.observations, "decision_table", return_value=info)
             patch(loop.observations, "observe_history", side_effect=observe)
@@ -155,36 +187,60 @@ class TestCbetRuntime(unittest.TestCase):
                 loop.tracking,
                 "table_context",
                 return_value=(
-                    [("ME", 0, 0), ("TR", 0, 0)],
+                    [(n, 0, 0) for n in hand.previous["seats"]],
                     hand.previous["seats"],
-                    ["TR"],
+                    ["TR"] if opponents is None else opponents,
                     effective_stack,
                 ),
             )
-            patch(loop.tracking, "villain_kind", return_value=None)
+            patch(loop.tracking, "villain_kind", return_value=villain)
+            if villain_detail is not None:
+                patch(loop.tracking, "villain_diagnostics", return_value=villain_detail)
             patch(loop.tracking, "villain_pusher", return_value=False)
-            patch(loop.hand_analysis, "context", return_value=None)
+            analysis = patch(
+                loop.hand_analysis, "context", return_value=analysis_result
+            )
             patch(loop.range_diagnostics, "prepare", return_value=None)
             patch(loop.range_diagnostics, "record")
             patch(loop.logger, "log")
             patch(loop.logger, "safe_log")
-            if facing_bet:
+            if baseline_decision is not None:
+                patch(loop.strategy, "decide", return_value=baseline_decision)
+            elif facing_bet:
                 patch(loop.strategy, "decide", return_value=("call", "legacy", 0))
             raise_bet = patch(loop.actions, "do_raise", return_value="cancelled")
             tap = patch(loop.actions, "tap")
             self.assertTrue(
-                loop.turn_step(session, SimpleNamespace(dry_run=dry_run, bb=10), [])
+                loop.turn_step(
+                    session,
+                    SimpleNamespace(dry_run=dry_run, bb=10, varied_lines=varied_lines),
+                    [],
+                )
             )
-            if repeat_cancel:
+            if repeat_cancel or repeat_frame:
                 accepted_at = hand.previous["time"]
                 session.action_ready_at = 0
                 patch(loop.events, "timestamp", return_value="later")
                 self.assertTrue(
-                    loop.turn_step(session, SimpleNamespace(dry_run=False, bb=10), [])
+                    loop.turn_step(
+                        session,
+                        SimpleNamespace(
+                            dry_run=False if repeat_cancel else dry_run,
+                            bb=10,
+                            varied_lines=varied_lines,
+                        ),
+                        [],
+                    )
                 )
                 self.assertEqual(hand.previous["time"], accepted_at)
             if missing_dealer and blind_proof:
                 self.assertEqual(position.call_args.kwargs["dealer"], "ME")
+            self.assertEqual(grab.call_count, 2 if repeat_cancel or repeat_frame else 1)
+            self.assertEqual(read_cards.call_count, grab.call_count)
+            self.assertEqual(analysis.call_count, grab.call_count)
+            self.assertEqual(
+                analysis.call_args.kwargs.get("observed_at"), screen._history_time
+            )
         return rows, raise_bet, tap, session
 
     def test_value_and_bluff_reach_executor_with_their_target_and_one_cap(self):

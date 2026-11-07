@@ -15,6 +15,8 @@ from pokerbot.poker import (
     players,
     strategy,
     turn_value_policy,
+    varied_context,
+    varied_lines,
 )
 
 
@@ -287,10 +289,16 @@ def turn_step(session, args, templates):
             profiles,
             [n for n, _, _ in seats],
             displayed=observations.read_frame_table(s),
+            observed_at=getattr(s, "__dict__", {}).get("_history_time"),
         )
         if equity_result is not None:
             ctx["equity"] = equity_result
             events.emit_history(session, "equity_context", **equity_result)
+            if equity_result.get("range_version"):
+                reasons = (equity_result.get("range_selection") or {}).get(
+                    "reasons", []
+                )
+                money_note += f" model={equity_result['range_version']} model_reason={','.join(reasons)}"
             if equity_result["known"] and equity_result.get("scope") == "bounded_call":
                 money_note += (
                     f" equity={equity_result['equity']:.1%} price<={equity_result['pot_odds']:.1%}"
@@ -322,6 +330,7 @@ def turn_step(session, args, templates):
     bet_evidence = None
     policy_max_amount = None
     turn_policy = None
+    varied_policy = None
     if (
         not strategy.valid_cards(hole, board)
         or not strategy.valid_amount(bb, positive=True)
@@ -439,6 +448,42 @@ def turn_step(session, args, templates):
                     f"{turn_policy['version']} check hs{turn_policy['hs']:.1%} "
                     f"was[{why}]"
                 )
+        if board and call == 0 and getattr(args, "varied_lines", False):
+            varied_evidence = varied_context.extend(
+                bet_evidence,
+                session.history.hand if history_available else None,
+                identity_confirmed=bool(villain_info.get("profile_id"))
+                and villain_info["reason"] == "classified",
+            )
+            if varied_evidence.get("opponents") != list(in_hand):
+                varied_evidence["participation_known"] = False
+            varied_evidence.update(
+                opponents=list(in_hand),
+                free_action_known=not call_unread,
+                pot_low=info["pot"],
+                eff=eff,
+                eff_low=session.hand.depth_low,
+                prev_street_action=ctx["prev_street_action"],
+                checked_this_street=session.hand.street_actions.get(len(board))
+                == "check",
+                blocked=bool(
+                    bet_policy
+                    and bet_policy["handled"]
+                    and action == "check"
+                    or turn_policy is not None
+                ),
+            )
+            varied_policy = varied_lines.evaluate(
+                varied_evidence,
+                dict(action=action, amount=raise_to, max_amount=policy_max_amount),
+            )
+            if varied_policy["handled"]:
+                action, raise_to = varied_policy["action"], varied_policy["amount"]
+                policy_max_amount = varied_policy["max_amount"]
+                why = (
+                    f"{varied_policy['version']} {varied_policy['line']} "
+                    f"{','.join(varied_policy['reasons'])} was[{why}]"
+                )
     if (
         not args.dry_run
         and equity_result is not None
@@ -468,6 +513,10 @@ def turn_step(session, args, templates):
         events.emit_history(session, "bet_policy", **bet_policy, evidence=bet_evidence)
     if turn_policy is not None:
         events.emit_history(session, "turn_value_policy", **turn_policy)
+    if varied_policy is not None:
+        events.emit_history(
+            session, "varied_policy", **varied_policy, evidence=varied_evidence
+        )
     button, final = actions.button_for(action, info)
     fallback = final
     events.emit_history(
@@ -487,6 +536,10 @@ def turn_step(session, args, templates):
         villain_info=villain_info,
         money_known=bool((ctx.get("pots") or {}).get("known")),
         money_reasons=list((ctx.get("pots") or {}).get("reasons", [])),
+        range_model=(equity_result or {}).get("range_version"),
+        range_model_reasons=list(
+            ((equity_result or {}).get("range_selection") or {}).get("reasons", [])
+        ),
     )
     # No Raise/Bet button (facing an all-in, or a lone All-in that would shove at once): go straight
     # to the fallback check/call. Only an agreed push presses a lone All-in, since that is the push.

@@ -11,6 +11,8 @@ from pokerbot.poker import (
     history_events,
     opponent_ranges,
     pots,
+    range_lines,
+    range_policy,
     strategy,
 )
 
@@ -154,7 +156,16 @@ def _positions(hand, seat_order):
     return dict(zip(order, labels))
 
 
-def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=None):
+def context(
+    hand,
+    hole,
+    board,
+    call,
+    profiles=None,
+    seat_order=(),
+    displayed=None,
+    observed_at=None,
+):
     """Analyze the current decision, caching only an identical state of this hand."""
     hand.decision_ranges = None
     if not board:
@@ -173,6 +184,8 @@ def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=Non
         "money_known": bool(money["known"]),
         "money_reasons": list(money["reasons"]),
         "scope": "pot",
+        "range_version": None,
+        "range_selection": None,
     }
     if (
         len(hole) != 2
@@ -203,6 +216,11 @@ def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=Non
     positions = _positions(hand, seat_order)
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
     table_size = start.get("table_size") or (9 if len(seat_order) == 9 else 5)
+    selection = range_policy.evaluate(
+        hand, hole, board, opponents, positions, observed_at
+    )
+    version = selection["selected_version"]
+    result.update(range_version=version, range_selection=selection)
     semantic_state = {
         "hole": hole,
         "board": board,
@@ -212,7 +230,7 @@ def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=Non
         "profiles": profiles or {},
         "positions": positions,
         "table_size": table_size,
-        "version": opponent_ranges.VERSION,
+        "version": version,
         "seed_version": SEED_VERSION,
     }
     if showdown:
@@ -224,9 +242,20 @@ def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=Non
     cached = getattr(hand, "equity_cache", None)
     if cached is not None and cached[0] == state:
         hand.decision_ranges = cached[2]
-        return deepcopy(cached[1])
-    model = opponent_ranges.build(
-        hole, board, opponents, events, profiles, positions, table_size=table_size
+        result = deepcopy(cached[1])
+        result.update(range_version=version, range_selection=selection)
+        return result
+    builder = (
+        range_lines.build if version == range_lines.VERSION else opponent_ranges.build
+    )
+    model = builder(
+        hole,
+        board,
+        opponents,
+        hand.events if version == range_lines.VERSION else events,
+        profiles,
+        positions,
+        table_size=table_size,
     )
     seed = int.from_bytes(hashlib.sha256(state.encode()).digest()[:8], "big")
     estimated = equity.estimate(
@@ -262,6 +291,7 @@ def context(hand, hole, board, call, profiles=None, seat_order=(), displayed=Non
         call_bounds.apply(result, bounded_money, call)
     # The model is read-only after construction; diagnostics can retain this same object.
     hand.decision_ranges = {
+        "version": version,
         "hole": list(hole),
         "board": list(board),
         "opponents": opponents,

@@ -28,6 +28,7 @@ class Settings:
     dry_run: bool = False
     collect: bool = False
     bb: Optional[int] = None
+    varied_lines: bool = True
 
 
 def positive_int(value: str) -> int:
@@ -45,5 +46,8 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--collect", action="store_true")
+    parser.add_argument(
+        "--varied-lines", action=argparse.BooleanOptionalAction, default=True
+    )
     parser.add_argument("--bb", type=positive_int, default=None)
     return Settings(**vars(parser.parse_args()))

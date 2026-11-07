@@ -253,6 +253,18 @@ class TestIOSafety(unittest.TestCase):
         self.assert_originals_restored()
         self.journal.close.assert_called_once_with("stop", mock.ANY)
         self.assertIsNone(self.session.history)
+
+    def test_start_log_and_loop_agree_on_enabled_lines(self):
+        for argv, enabled in (
+            (["bot.py"], True),
+            (["bot.py", "--no-varied-lines"], False),
+        ):
+            with mock.patch.object(sys, "argv", argv):
+                self.assertEqual(bot_main.main(), 0)
+            self.log.assert_any_call(
+                f"start PLAY varied-lines={'on' if enabled else 'off'}"
+            )
+            self.assertIs(self.turn.call_args.args[1].varied_lines, enabled)
         self.assert_bounded()
 
     def test_startup_log_failure_after_mutation_restores_originals(self):

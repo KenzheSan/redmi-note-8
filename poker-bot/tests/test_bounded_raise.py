@@ -9,6 +9,7 @@ from pokerbot.adapters import android
 from pokerbot.adapters.vision import cards, image, table
 from pokerbot.engine import actions
 from pokerbot.engine.state import HandState, SessionState
+from pokerbot.poker import varied_lines
 from tests.test_raise_safety import labelled
 
 
@@ -145,3 +146,40 @@ class TestBoundedRaise(unittest.TestCase):
         )
         self.tap.assert_not_called()
         self.swipe.assert_not_called()
+
+    def test_varied_ak_limit_rejects_160k_max_and_105k_half_pot(self):
+        hole, board = ["Ac", "Kd"], ["6h", "Ah", "2d"]
+        self.expected = (tuple(hole), tuple(board))
+        self.read_cards.return_value = (hole, board, [])
+        policy = varied_lines.evaluate(
+            dict(
+                hole=hole,
+                board=board,
+                call=0,
+                call_known=True,
+                blocked=False,
+                pot_low=209500,
+                eff=159500,
+                eff_low=159500,
+                opponents=["TR", "BR"],
+                attempted=False,
+            ),
+            dict(action="allin", amount=159500, max_amount=None),
+        )
+        self.assertEqual(policy["max_amount"], 53166)
+        presets = {
+            "half": (105000, 712, 1551),
+            "pot": (210000, 715, 1371),
+            "max": (160000, 712, 1190),
+        }
+        result = self.raise_with(presets, policy["amount"], policy["max_amount"])
+        self.assertEqual(result, "panel no safe preset; cancelled")
+        self.assertEqual(self.tap.call_args.args[3], "cancel_raise")
+        self.swipe.assert_not_called()
+        self.tap.reset_mock()
+        presets["half"] = table.PanelPreset(50000, 712, 1551, 50499)
+        self.assertEqual(
+            self.raise_with(presets, policy["amount"], policy["max_amount"]),
+            "raised via half=50000",
+        )
+        self.assertEqual(self.tap.call_args.kwargs["max_actual_to"], 50499)

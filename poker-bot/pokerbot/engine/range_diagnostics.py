@@ -1,7 +1,7 @@
 """Bookmark decision inputs before input, then save them for explicit offline replay."""
 
 from pokerbot.engine import events
-from pokerbot.poker import analysis, players, range_replay, strategy
+from pokerbot.poker import analysis, opponent_ranges, players, range_replay, strategy
 
 
 def _hand(session):
@@ -90,6 +90,7 @@ def prepare(session, hole, board, profiles, seat_order):
         context["baseline_source"],
         context["analysis_known"],
         context["analysis_required"],
+        source.get("version", opponent_ranges.VERSION),
         evidence_seq,
     )
     if key == hand.range_request_key:

@@ -39,6 +39,11 @@ def main() -> int:
         android.setting("system", "user_rotation", "0")
         logger.log(
             f"start {'collect' if args.collect else 'dry-run' if args.dry_run else 'PLAY'}"
+            + (
+                f" varied-lines={'on' if args.varied_lines else 'off'}"
+                if not args.collect
+                else ""
+            )
         )
         if not args.collect:
             session.history = journal.Journal(

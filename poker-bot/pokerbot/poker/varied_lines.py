@@ -1,0 +1,245 @@
+"""Optional conservative postflop lines, with no I/O or random mutable state."""
+
+import hashlib
+import json
+
+from pokerbot.poker import hand_codes, strategy
+
+VERSION = "varied-lines-v1"
+CHECK_FREQUENCY = 0.2
+
+
+def _lower(bounds):
+    if (
+        isinstance(bounds, list)
+        and len(bounds) == 2
+        and all(strategy.valid_amount(n, positive=True) for n in bounds)
+        and bounds[0] <= bounds[1]
+    ):
+        return bounds[0]
+    return None
+
+
+def _check(result, reason):
+    result.update(action="check", amount=0, max_amount=None)
+    result["reasons"].append(reason)
+
+
+def _proof_reasons(context):
+    reasons = []
+    if context.get("call_known") is not True:
+        reasons.append("free_bets_unproven")
+    for field in ("history_complete", "participation_known"):
+        if context.get(field) is not True:
+            reasons.append(field + "_unproven")
+    if context.get("possible_all_in") is not False:
+        reasons.append("possible_all_in")
+    if context.get("attempted") is not False:
+        reasons.append("already_attempted")
+    if context.get("money_conflicts") != []:
+        reasons.append("money_conflict")
+    return reasons
+
+
+def _pot_control(context, result):
+    result.update(handled=True, line="pot_control")
+    hole, board = context["hole"], context["board"]
+    opponents = context.get("opponents")
+    if context.get("attempted") is not False:
+        _check(result, "already_attempted")
+        return
+    if (
+        len(board) == 4
+        and isinstance(opponents, list)
+        and len(opponents) > 1
+        and strategy.weak_top_pair(hole, board)
+    ):
+        _check(result, "weak_top_pair_multiway_turn")
+        return
+    depths = [
+        n
+        for n in (context.get("eff"), context.get("eff_low"))
+        if strategy.valid_amount(n, positive=True)
+    ]
+    if not depths:
+        _check(result, "effective_lower_unknown")
+        return
+    pot = context.get("pot_low")
+    if not strategy.valid_amount(pot, positive=True):
+        _check(result, "pot_lower_unknown")
+        return
+    cap = min(depths) // 3
+    previous_cap = result["max_amount"]
+    if strategy.valid_amount(previous_cap):
+        cap = min(cap, previous_cap)
+    amount = result["amount"]
+    if not strategy.valid_amount(amount, positive=True):
+        _check(result, "amount_unknown")
+        return
+    # Presets/slider may round up: leave room while binding the executor itself.
+    amount = min(amount, pot // 2, cap * 95 // 100)
+    if amount <= 0:
+        _check(result, "amount_zero")
+        return
+    result.update(action="raise", amount=amount, max_amount=cap)
+    result["reasons"].append("one_pair_bounded")
+
+
+def _delayed(context, result):
+    result.update(handled=True, line="delayed_value")
+    reasons = _proof_reasons(context)
+    for field in ("flop_checked", "opponent_checked", "last_to_act"):
+        if context.get(field) is not True:
+            reasons.append(field + "_unproven")
+    pot, effective = (
+        _lower(context.get("pot_bounds")),
+        _lower(context.get("effective_bounds")),
+    )
+    if pot is None or effective is None:
+        reasons.append("money_bounds_unknown")
+    if reasons:
+        result["reasons"].extend(reasons)
+        _check(result, "delayed_value_refused")
+        return
+    amount, cap = pot // 3, effective // 3
+    if strategy.valid_amount(result["max_amount"]):
+        cap = min(cap, result["max_amount"])
+    if amount <= 0 or amount > cap:
+        _check(result, "amount_exceeds_cap")
+        return
+    result.update(action="raise", amount=min(amount, cap * 95 // 100), max_amount=cap)
+    result["reasons"].append("checked_flop_turn_value")
+
+
+def _mix(context, result, window):
+    seed = json.dumps(
+        [
+            VERSION,
+            context["hand_id"],
+            sorted(context["hole"]),
+            context["board"],
+            window,
+        ],
+        separators=(",", ":"),
+    )
+    sample = int(hashlib.sha256(seed.encode()).hexdigest()[:8], 16) / 2**32
+    result.update(
+        handled=True,
+        line=window,
+        mix=dict(window=window, check_frequency=CHECK_FREQUENCY, sample=sample),
+    )
+    if sample < CHECK_FREQUENCY:
+        _check(result, "mixed_check")
+    else:
+        result["reasons"].append("mixed_keep_bet")
+
+
+def _mixed_window(context, result, category, kind):
+    if (
+        result["action"] != "raise"
+        or result["baseline"]["action"] != "raise"
+        or not isinstance(context.get("hand_id"), str)
+        or not context["hand_id"]
+        or _proof_reasons(context)
+    ):
+        return
+    hole, board = context["hole"], context["board"]
+    dry = strategy.suits_on(board) < 2 and not strategy.straighty(board, 3)
+    if not dry:
+        return
+    if (
+        category >= 3
+        and category > strategy.board_category(board)
+        and context.get("hero_first") is True
+        and context.get("villain") == "maniac"
+        and context.get("identity_confirmed") is True
+    ):
+        effective = _lower(context.get("effective_bounds"))
+        amount = result["amount"]
+        if effective is None or not strategy.valid_amount(amount, positive=True):
+            return
+        # Keep the unchanged target below the existing automatic-shove threshold,
+        # and bind rounding as well when the 80% branch retains the value bet.
+        cap = effective // 2
+        if strategy.valid_amount(result["max_amount"]):
+            cap = min(cap, result["max_amount"])
+        if amount > cap:
+            return
+        result["max_amount"] = cap
+        _mix(context, result, "check_trap")
+    elif (
+        len(board) == 3
+        and kind == "pair_top"
+        and not strategy.paired(board)
+        and max(hand_codes.RV[c[0]] for c in board)
+        in [hand_codes.RV[c[0]] for c in hole]
+        and not strategy.weak_top_pair(hole, board)
+        and context.get("last_to_act") is True
+        and context.get("opponent_checked") is True
+    ):
+        _mix(context, result, "top_pair_mix")
+
+
+def evaluate(context, baseline):
+    """Return an explicit override or preserve the existing decision."""
+    result = dict(
+        version=VERSION,
+        handled=False,
+        baseline=dict(baseline),
+        action=baseline["action"],
+        amount=baseline["amount"],
+        max_amount=baseline.get("max_amount"),
+        line=None,
+        reasons=[],
+        mix=None,
+    )
+    hole, board = context.get("hole"), context.get("board")
+    if (
+        not isinstance(hole, list)
+        or not isinstance(board, list)
+        or not strategy.valid_cards(hole, board)
+        or len(board) not in (3, 4)
+        or context.get("free_action_known", context.get("call_known")) is not True
+        or type(context.get("call")) is not int
+        or context["call"] != 0
+        or context.get("blocked") is not False
+        or baseline["action"] not in ("check", "raise", "allin")
+    ):
+        result["reasons"].append("outside_window_or_prior_refusal")
+        return result
+    if context.get("checked_this_street") is True:
+        result.update(handled=True, line="check_guard")
+        _check(result, "already_checked")
+        return result
+    if context.get("attempted") is True and baseline["action"] in ("raise", "allin"):
+        result.update(handled=True, line="attempt_guard")
+        _check(result, "already_attempted")
+        return result
+    category = strategy.best(hole + board)[0]
+    kind = strategy.classify(hole, board)
+    opponents = context.get("opponents")
+    heads_up = (
+        isinstance(opponents, list)
+        and len(opponents) == 1
+        and isinstance(opponents[0], str)
+    )
+    delayed = (
+        len(board) == 4
+        and context.get("aggressor") is True
+        and context.get("prev_street_action") == "check"
+        and kind in ("pair_top", "pair_mid")
+        and category < 3
+        and not strategy.scary(board)
+        and heads_up
+    )
+    if delayed:
+        _delayed(context, result)
+    elif (
+        kind == "pair_top" and category < 3 and baseline["action"] in ("raise", "allin")
+    ):
+        _pot_control(context, result)
+    if heads_up:
+        _mixed_window(context, result, category, kind)
+    if not result["handled"]:
+        result["reasons"].append("outside_varied_windows")
+    return result

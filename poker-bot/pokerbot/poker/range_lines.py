@@ -1,4 +1,4 @@
-"""Diagnostic soft ranges from ordered observations of the current hand only."""
+"""Soft ranges from ordered current-hand observations; sized v3 stays diagnostic."""
 
 from collections import Counter
 from copy import deepcopy
@@ -232,6 +232,7 @@ def build(
         if event.get("type") == "gap" and event.get("reason") in IDENTITY_GAPS
     ]
     result = {"ranges": {}, "assumptions": {}}
+    support_cache = {}
     for seat in seats:
         profile = profiles.get(seat) if profiles.get(seat) in TAIL else "unknown"
         tail = TAIL[profile]
@@ -246,9 +247,12 @@ def build(
             if reason:
                 skipped.append(_metadata(event, reason=reason))
                 continue
-            supported, label = _supported(
-                combos, event, label, boards, positions.get(seat), table_size
-            )
+            support_key = (event["street"], event["action"], label, positions.get(seat))
+            if support_key not in support_cache:
+                support_cache[support_key] = _supported(
+                    combos, event, label, boards, positions.get(seat), table_size
+                )
+            supported, label = support_cache[support_key]
             if label is None:
                 skipped.append(_metadata(event, reason="board_unknown"))
                 continue
