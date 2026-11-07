@@ -119,6 +119,68 @@ class TestHandPositionTrustsTheBlinds(unittest.TestCase):
         session = self.session([{"type": "hand_start", "players": {"ME": seat()}}])
         self.assertIsNone(tracking.blind_button(session))
 
+    def test_first_chip_read_after_fold_keeps_the_blind_proven_hand(self):
+        # The chip first becomes readable after our fold, matching the button proven by LIVE.
+        for elapsed in (1, 2 * tracking.DEALER_INITIAL_SECONDS):
+            with self.subTest(elapsed=elapsed):
+                session = self.session(
+                    [
+                        {
+                            "type": "hand_start",
+                            "players": {s: seat() for s in ("TL", "TR", "BR", "ME")},
+                        },
+                        LIVE,
+                    ]
+                )
+                hand = session.hand
+                hand.hole = ("3s", "3h")
+                hand.dealer = None
+                hand.dealer_confirmed = False
+                hand.seen_at = 100
+                hand.start = 75000
+                hand.start_history_id = 9
+                journal_hand = session.history.hand
+                with (
+                    mock.patch.object(table, "table_layout", return_value=[]),
+                    mock.patch.object(table, "dealer_seat", return_value=None) as chip,
+                    mock.patch.object(table, "position", return_value=("BB", 4, 5)),
+                    mock.patch.object(
+                        tracking.time, "monotonic", return_value=100 + elapsed
+                    ),
+                ):
+                    self.assertEqual(
+                        tracking.hand_position(session, SimpleNamespace(), []),
+                        ("BB", 4, 5),
+                    )
+                    self.assertIsNone(hand.dealer)
+                    hand.observed = True
+                    hand.street_actions[0] = "fold"
+                    chip.return_value = "TR"
+                    for _ in range(2):
+                        frame = SimpleNamespace()
+                        self.assertFalse(
+                            tracking.track_hand(
+                                session,
+                                list(hand.hole),
+                                board=[],
+                                dealer="TR",
+                                observation=frame,
+                            )
+                        )
+                        self.assertEqual(
+                            tracking.hand_position(session, frame, []), ("BB", 4, 5)
+                        )
+                self.assertEqual(hand.history_id, 9)
+                self.assertIs(session.history.hand, journal_hand)
+                self.assertEqual(hand.position, ("BB", 4, 5))
+                self.assertTrue(hand.observed)
+                self.assertEqual(hand.street_actions, {0: "fold"})
+                self.assertEqual(hand.start, 75000)
+                self.assertEqual(hand.start_history_id, 9)
+                self.assertFalse(hand.start_pending)
+                self.assertEqual(hand.dealer, "TR")
+                self.assertTrue(hand.dealer_confirmed)
+
 
 class TestTablePositionDealerOverride(unittest.TestCase):
     def test_given_dealer_replaces_the_chip(self):

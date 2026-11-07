@@ -159,13 +159,15 @@ def _observe_dealer(session, dealer, observation, occupied=None):
     preflop_action = hand.street_actions.get(0)
     # After our fold, matching cards and a confirmed new button can belong to the next deal, even
     # inside the initial settling window. A vacant old dealer seat must not override our fold.
-    if (
-        not hand.board_seen
-        and preflop_action != "fold"
-        and (
-            hand.dealer is None
-            or candidate["initial"]
-            or (occupied is not None and hand.dealer not in occupied())
+    # Establishing an unread button is not a change from a known dealer, even after our fold.
+    if not hand.board_seen and (
+        hand.dealer is None
+        or (
+            preflop_action != "fold"
+            and (
+                candidate["initial"]
+                or (occupied is not None and hand.dealer not in occupied())
+            )
         )
     ):
         if hand.dealer is not None and (hand.position is not None or hand.observed):
