@@ -97,11 +97,16 @@ def _audit_decision(decision, hole, hand_rows):
         return dict(row, refusal="no_request")
     try:
         frozen = range_replay.replay(request, hand_rows)
-        model = range_predictions.restore(frozen, opponent_ranges.VERSION)
+        version = frozen.get("baseline_version", opponent_ranges.VERSION)
+        model = range_predictions.restore(frozen, version)
     except ValueError as error:
         return dict(row, refusal="replay_refused", detail=str(error))
     value = hand_value.evaluate(hole, board, model["ranges"])
-    row.update(baseline_source=request.get("baseline_source"), value=value)
+    row.update(
+        baseline_source=request.get("baseline_source"),
+        baseline_version=version,
+        value=value,
+    )
     if len(board) == 3 and row["action"] in ("raise", "allin"):
         betting = row["action"] != "allin"
         row["raise_response"] = (

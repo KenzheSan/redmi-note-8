@@ -14,14 +14,17 @@ from pokerbot.poker import (
     analysis,
     hand_value_audit,
     opponent_ranges,
+    range_lines,
+    range_predictions,
     range_replay,
     strategy,
 )
+from tests.test_range_replay import signed
 
 BOARD = ["3c", "3h", "Kd"]
 
 
-def journal(hole, board=None):
+def journal(hole, board=None, *, sequential=False, reraised=False):
     """A hand with one recorded flop decision followed by its range request."""
     board = BOARD if board is None else board
     rows = [
@@ -47,6 +50,29 @@ def journal(hole, board=None):
             "amount": 12000,
         },
     ]
+    if reraised:
+        rows.extend(
+            [
+                dict(
+                    type="action",
+                    street="flop",
+                    seat="ME",
+                    action="raise",
+                    to=36000,
+                    amount=36000,
+                    certainty="inferred",
+                ),
+                dict(
+                    type="action",
+                    street="flop",
+                    seat="TR",
+                    action="raise",
+                    to=90000,
+                    amount=78000,
+                    certainty="inferred",
+                ),
+            ]
+        )
     for seq, row in enumerate(rows, 1):
         row.update(hand_id="s:1", seq=seq, frame=seq)
         row.setdefault("street", "preflop")
@@ -63,11 +89,12 @@ def journal(hole, board=None):
         "analysis_known": True,
         "analysis_required": False,
     }
-    baseline = opponent_ranges.build(
+    builder = range_lines.build if sequential else opponent_ranges.build
+    baseline = builder(
         hole,
         board,
         ["TR"],
-        analysis.decision_events(rows),
+        rows if sequential else analysis.decision_events(rows),
         {"TR": "unknown"},
         {"TR": "BTN"},
         table_size=5,
@@ -141,6 +168,96 @@ class TestAudit(unittest.TestCase):
         del history[2]
         rows = hand_value_audit.audit(history)
         self.assertEqual(rows[0]["refusal"], "replay_refused")
+
+
+class TestActualBaseline(unittest.TestCase):
+    hole = ["Ad", "Qc"]
+    board = ["Ah", "7d", "2c"]
+
+    def recorded(self, *, sequential=True):
+        rows = journal(self.hole, self.board, sequential=sequential, reraised=True)
+        rows[-2]["action"] = "call"
+        return rows
+
+    def actual_model(self, rows):
+        replay = range_replay.replay(rows[-1], rows)
+        return range_predictions.restore(replay, rows[-1]["baseline_version"])
+
+    @staticmethod
+    def drift(builder):
+        def changed(*args, **kwargs):
+            model = builder(*args, **kwargs)
+            for seat, entries in model["ranges"].items():
+                model["ranges"][seat] = [(cards, 1.0) for cards, _ in entries]
+            return model
+
+        return changed
+
+    def test_v2_audit_uses_the_verified_actual_model(self):
+        rows = self.recorded()
+        expected = self.actual_model(rows)
+        with mock.patch.object(
+            hand_value_audit.hand_value,
+            "evaluate",
+            wraps=hand_value_audit.hand_value.evaluate,
+        ) as evaluate:
+            row = hand_value_audit.audit(rows)[0]
+        self.assertEqual(evaluate.call_args.args[2], expected["ranges"])
+        self.assertAlmostEqual(row["value"]["hs"], 0.7253858435337951)
+        self.assertEqual(row["baseline_version"], range_lines.VERSION)
+
+    def test_turn_plan_uses_the_same_verified_v2_ranges(self):
+        rows = self.recorded()
+        rows[-2]["action"] = "raise"
+        expected = self.actual_model(rows)
+        with mock.patch.object(hand_value_audit, "turn_plan", return_value={}) as plan:
+            hand_value_audit.audit(rows)
+        self.assertEqual(plan.call_args.args[2], expected["ranges"])
+
+    def test_unrelated_soft_drift_cannot_change_v2_audit(self):
+        rows = self.recorded()
+        with mock.patch.object(
+            opponent_ranges, "build", side_effect=self.drift(opponent_ranges.build)
+        ):
+            row = hand_value_audit.audit(rows)[0]
+        self.assertNotIn("refusal", row)
+        self.assertAlmostEqual(row["value"]["hs"], 0.7253858435337951)
+
+    def test_actual_baseline_drift_is_refused_for_both_versions(self):
+        for sequential, module in ((False, opponent_ranges), (True, range_lines)):
+            rows = self.recorded(sequential=sequential)
+            with mock.patch.object(
+                module, "build", side_effect=self.drift(module.build)
+            ):
+                row = hand_value_audit.audit(rows)[0]
+            self.assertEqual(row["refusal"], "replay_refused")
+            self.assertIn("fingerprint", row["detail"])
+            self.assertNotIn("value", row)
+
+    def test_old_soft_audit_keeps_its_existing_model(self):
+        rows = self.recorded(sequential=False)
+        row = hand_value_audit.audit(rows)[0]
+        self.assertAlmostEqual(row["value"]["hs"], 0.7547528517110261)
+        self.assertEqual(row["baseline_version"], opponent_ranges.VERSION)
+
+    def test_legacy_schema_one_keeps_the_frozen_soft_model(self):
+        rows = self.recorded(sequential=False)
+        model = self.actual_model(rows)
+        request = rows[-1]
+        request["request_schema"] = 1
+        request["baseline_model"] = range_predictions.freeze(
+            request["hand_id"],
+            request["through_seq"],
+            self.hole,
+            self.board,
+            {opponent_ranges.VERSION: model},
+        )
+        request.pop("baseline_fingerprint")
+        request.pop("baseline_summary")
+        signed(request)
+        row = hand_value_audit.audit(rows)[0]
+        self.assertEqual(row["baseline_version"], opponent_ranges.VERSION)
+        self.assertAlmostEqual(row["value"]["hs"], 0.7547528517110261)
 
 
 class TestTurnPlan(unittest.TestCase):
@@ -250,6 +367,13 @@ class TestCommand(unittest.TestCase):
         self.assertIn("тёрн (только HS, без NPot):", text)
         self.assertIn("план на рейз: неприменимо, уже олл-ин", text)
         self.assertNotIn("ререйз", text)
+
+    def test_report_hs_comes_from_the_selected_sequential_baseline(self):
+        rows = journal(["Ad", "Qc"], ["Ah", "7d", "2c"], sequential=True, reraised=True)
+        rows[-2]["action"] = "call"
+        text = self.run_command(rows=rows)
+        self.assertIn("HS 73%", text)
+        self.assertNotIn("HS 75%", text)
 
     def test_refusal_is_visible_in_the_report(self):
         text = self.run_command(rows=journal(["Kh", "Kc"])[:-1])
