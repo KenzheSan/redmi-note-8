@@ -102,7 +102,7 @@ DEALER_CONFIRM_SECONDS = 5.0
 # Stop the session once our chips fall below this share of what we sat down with (agreed with the user:
 # "2 buy-ins" of ~25bb each on these tables, i.e. half of the starting stack).
 STOP_LOSS_SHARE = 0.5
-# Without chips of our own in the pot a hand cannot move our balance by more than this: 10:50 a table
+# A hand we left before the flop for at most a blind cannot move our balance by more than this: 10:50 a table
 # re-entry took 1170000 to 709000 and hands.csv recorded it as a -93bb loss on a folded 9s6h.
 BALANCE_BREAK_BB = 2
 
@@ -631,31 +631,58 @@ def _result_attribution(session, low, high):
     }
 
 
-def _balance_break(session, delta, bb):
-    """True when the finished hand cannot explain the change, so chips moved outside the game.
+def _chips_stayed_out(events, bb):
+    """Positive proof from the journal that we paid nothing past a blind and left before the flop.
 
-    Only a journal of that very hand can prove it. A paid call, bet or raise explains any change,
-    including one pressed by hand; a check-only hand can still win a pot but not lose past its blind.
-    """
+    Missing events prove nothing here, since a frame can be skipped: every frame must show our bet,
+    none may hold our cards on a board, and any command other than a fold could have moved chips."""
+    observed = False
+    for event in events:
+        kind = event.get("type")
+        if kind == "input_sent" and event.get("action") != "fold":
+            return False
+        if kind == "gap" and event.get("reason") == "capture_error":
+            return False
+        if kind == "action" and event.get("seat") == "ME":
+            if event.get("action") != "fold" and (event.get("amount") or 0) > bb:
+                return False
+        seats = (
+            event.get("players")
+            if kind == "hand_start"
+            else event.get("seats")
+            if kind == "snapshot"
+            else None
+        )
+        if seats is None:
+            continue
+        me = seats.get("ME")
+        if not me or not strategy.valid_amount(me.get("bet")) or me["bet"] > bb:
+            return False
+        if kind == "snapshot" and event.get("board") and me.get("cards"):
+            return False
+        observed = True
+    return observed
+
+
+def _balance_break(session, now_bounds, bb):
+    """True only when the hand cannot explain the change, so chips moved outside the game.
+
+    The whole interval of displayed totals must lie past the limit: 1.18M + 5000 to 1.17M + 2500
+    reads as -12500 and can still be a 5000 loss. Anything unproven stays an ordinary change."""
     hand = session.finished_history
     expected_id = (
         f"{getattr(session.history, 'session_id', '')}:{session.hand.start_history_id}"
     )
-    if hand is None or hand.hand_id != expected_id:
+    start_bounds = session.hand.start_bounds
+    if hand is None or hand.hand_id != expected_id or start_bounds is None:
         return False
-    if abs(delta) <= BALANCE_BREAK_BB * bb:
+    limit = BALANCE_BREAK_BB * bb
+    if not (
+        now_bounds[1] - start_bounds[0] < -limit
+        or now_bounds[0] - start_bounds[1] > limit
+    ):
         return False
-    checked = False
-    for event in hand.events:
-        kind = event.get("type")
-        if kind == "input_sent":
-            if event.get("action") in ("call", "raise", "allin", "open_raise_panel"):
-                return False
-            checked = checked or event.get("action") == "check"
-        elif kind == "action" and event.get("seat") == "ME":
-            if event.get("action") != "fold" and (event.get("amount") or 0) > bb:
-                return False
-    return delta < 0 or not checked
+    return _chips_stayed_out(hand.events, bb)
 
 
 def _commit_start(session, now, bb, pos, persist, bounds):
@@ -664,7 +691,7 @@ def _commit_start(session, now, bb, pos, persist, bounds):
         persist
         and session.hand.start is not None
         and prev_bb == bb
-        and _balance_break(session, now - session.hand.start, bb)
+        and _balance_break(session, bounds, bb)
     )
     if broken:
         events.emit_history(

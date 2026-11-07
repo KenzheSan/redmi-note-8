@@ -555,6 +555,56 @@ class TestHeroMillionStack(unittest.TestCase):
                 self.assertEqual([it["t"] for it in items], ["1.17M"])
                 self.assertEqual(table_vision.parse_amount(items[0]["t"]), 1170000)
 
+    def test_crop_without_million_units_is_refused(self):
+        # '117' for 1.17M would become an exact stack, pass the balance check and trip the stop-loss.
+        for crop in ("117", "117K", "1.17", ".17M"):
+            with self.subTest(crop=crop):
+                items = [self._token("17M")]
+                result, _ = self._repair(items, [self._token(crop)])
+                self.assertIsNone(result)
+                self.assertEqual([it["t"] for it in items], ["17M"])
+
+    def test_refused_crop_cannot_confirm_a_false_stop_loss(self):
+        session = SessionState(
+            start_chips=1170000,
+            start_chips_bounds=(1165000, 1179999),
+            start_chips_bb=5000,
+        )
+        crop = [self._token("117")]
+        for _ in range(2):
+            items = [self._token("17M")]
+            shot = SimpleNamespace(w=1080, h=2340)
+            with (
+                mock.patch.object(
+                    table_vision, "table_layout", return_value=self.seats
+                ),
+                mock.patch.object(android, "ocr", return_value=crop),
+                mock.patch.object(screen_image, "png_from", return_value="frame.png"),
+                mock.patch.object(
+                    table_vision, "read_table", return_value={"items": items}
+                ),
+            ):
+                observations.read_frame_table(shot)
+                # The seat comes from the frame's own tokens, as table.read_seats reads it.
+                step = table_vision.amount_step(items[0]["t"])
+                seat = {
+                    "ME": {
+                        "stack": table_vision.parse_amount(items[0]["t"]),
+                        "bet": 0,
+                        "stack_step": step,
+                        "bet_step": 1,
+                        "stack_exact": step == 1,
+                        "bet_exact": True,
+                    }
+                }
+                info = observations.balance_info(shot, seat)
+            self.assertFalse(info["_balance_verified"])
+            self.assertFalse(
+                tracking.check_stop_loss(
+                    session, info, bb=5000, pos="BB", observation=shot
+                )
+            )
+
     def test_k_label_and_other_seats_cost_no_ocr(self):
         far = dict(self._token("1.17M"), x=10)
         for items in ([self._token("808K")], [far]):
@@ -613,7 +663,7 @@ class TestBalanceBreak(unittest.TestCase):
             hand=HandState(
                 hole=("Th", "5h"),
                 start=1170000,
-                start_bounds=(1165000, 1175000),
+                start_bounds=(1165000, 1179999),
                 start_history_id=1,
                 bb=5000,
                 pos="BB",
@@ -627,53 +677,89 @@ class TestBalanceBreak(unittest.TestCase):
             hand_id="s:1", events=list(events), profile_ids={}, pot_ledger=None
         )
 
-    def _commit(self, now):
-        tracking._commit_start(
-            self.session, now, 5000, "BTN", True, (now - 500, now + 500)
-        )
+    def _commit(self, now, bounds=None):
+        with mock.patch.object(tracking.events, "emit_history") as emit:
+            tracking._commit_start(
+                self.session, now, 5000, "BTN", True, bounds or (now - 500, now + 500)
+            )
+        return emit
+
+    @staticmethod
+    def _frame(bet=5000, cards=True, board=()):
+        return {
+            "type": "snapshot",
+            "board": list(board),
+            "seats": {"ME": {"stack": 1170000, "bet": bet, "cards": cards}},
+        }
 
     def test_reentry_after_folding_is_not_a_hand_result(self):
         # 10:50 5e530006e298:1: the user re-entered the table with 709000 after folding 9s6h.
         self._finish(
-            {"type": "action", "seat": "ME", "action": "contribution", "amount": 5000},
+            self._frame(0),
+            self._frame(5000),
             {"type": "action", "seat": "ME", "action": "fold", "amount": 0},
+            self._frame(0, cards=False),
         )
-        with mock.patch.object(tracking.events, "emit_history") as emit:
-            self._commit(709000)
+        emit = self._commit(709000)
         self.assertEqual(storage.load_hands(), [])
         self.assertEqual(emit.call_args[0][1], "balance_break")
         self.assertEqual(self.session.hand.start, 709000)
 
-    def test_paid_pot_explains_any_change(self):
-        self._finish({"type": "input_sent", "action": "call"})
-        with mock.patch.object(tracking.events, "emit_history"):
-            self._commit(709000)
+    def test_rounded_blind_change_is_a_normal_result(self):
+        # 1.18M + 5000 to 1.17M + 2500 reads as -12500 but can be the 5000 we lost.
+        self.session.hand.start = 1185000
+        self.session.hand.start_bounds = (1180000, 1194999)
+        self._finish(self._frame(5000), self._frame(0, cards=False))
+        self._commit(1172500, (1167500, 1182499))
         self.assertEqual(len(storage.load_hands()), 1)
 
-    def test_pressed_by_hand_call_explains_the_change(self):
+    def test_chips_in_front_when_we_joined_are_a_real_loss(self):
+        # Joined mid-preflop with 20000 in front, no action event, then folded.
+        self.session.hand.start_bounds = (1170000, 1170000)
         self._finish(
-            {"type": "action", "seat": "ME", "action": "call", "amount": 180000}
+            {"type": "hand_start", "players": {"ME": {"stack": 1150000, "bet": 20000}}},
+            self._frame(20000),
+            {"type": "action", "seat": "ME", "action": "fold", "amount": 0},
         )
-        with mock.patch.object(tracking.events, "emit_history"):
-            self._commit(709000)
+        self._commit(1150000, (1150000, 1150000))
         self.assertEqual(len(storage.load_hands()), 1)
 
-    def test_check_down_can_win_more_than_the_blinds(self):
-        self._finish({"type": "input_sent", "action": "check"})
-        with mock.patch.object(tracking.events, "emit_history"):
-            self._commit(1190000)
-        self.assertEqual(len(storage.load_hands()), 1)
-
-    def test_blind_sized_loss_is_a_normal_result(self):
-        self._finish({"type": "action", "seat": "ME", "action": "fold", "amount": 0})
-        with mock.patch.object(tracking.events, "emit_history"):
-            self._commit(1165000)
-        self.assertEqual(len(storage.load_hands()), 1)
+    def test_unproven_hands_stay_ordinary_changes(self):
+        for name, events in (
+            ("paid input", [{"type": "input_sent", "action": "call"}]),
+            ("checked", [self._frame(0), {"type": "input_sent", "action": "check"}]),
+            (
+                "pressed by hand",
+                [
+                    self._frame(0),
+                    {
+                        "type": "action",
+                        "seat": "ME",
+                        "action": "call",
+                        "amount": 180000,
+                    },
+                ],
+            ),
+            ("cards on a board", [self._frame(0), self._frame(0, board=["2c"])]),
+            ("unread bet", [self._frame(None)]),
+            (
+                "capture gap",
+                [self._frame(0), {"type": "gap", "reason": "capture_error"}],
+            ),
+            ("no frames", []),
+        ):
+            with self.subTest(name=name):
+                os.path.exists(storage.HANDS) and os.remove(storage.HANDS)
+                self.session.hand.start = 1170000
+                self.session.hand.start_bounds = (1165000, 1179999)
+                self.session.hand.start_history_id = 1
+                self._finish(*events)
+                self._commit(709000)
+                self.assertEqual(len(storage.load_hands()), 1)
 
     def test_without_the_journal_the_old_behaviour_stays(self):
         self.session.finished_history = None
-        with mock.patch.object(tracking.events, "emit_history"):
-            self._commit(709000)
+        self._commit(709000)
         self.assertEqual(len(storage.load_hands()), 1)
 
 

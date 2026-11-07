@@ -13,6 +13,7 @@ from pokerbot.settings import BADGE_TEMPLATES
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 # An M label as OCR leaves it over the turn ring: leading digits lost or read as a letter.
+MILLION = 1000000
 DAMAGED_MILLIONS = re.compile(r"[Il|\d.,]+[Mm]")
 # RST Poker prints K/M amounts with three significant digits and strips trailing zeros: "2K" is 2.00K,
 # "5.5K" is 5.50K, next to "1.62K", "12.8K" and "118K" (screens of 2026-10-21/22, agreed with the user).
@@ -658,10 +659,22 @@ def repair_hero_stack(items, png, s):
     if not label:
         return None
     line = _hero_crop_line(png, s)
-    if not line:
+    if not _same_units(line):
         return None
     items[:] = [it for it in items if it not in label] + line
     return line
+
+
+def _same_units(line):
+    """The crop must prove a million-sized amount: '117' for 1.17M lost its suffix, and as an exact
+    number it would pass the balance check and trip the stop-loss. A refused crop leaves the frame
+    unverified, which keeps the amount unknown."""
+    reading = balance_reading(line)
+    return (
+        reading is not None
+        and reading[0] >= MILLION
+        and all(it["t"].strip()[-1] in "Mm" for it in line)
+    )
 
 
 def read_balance_stack(png, s):
