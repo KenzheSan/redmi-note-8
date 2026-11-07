@@ -404,12 +404,12 @@ class TestTexture(unittest.TestCase):
         # Real hands ecbf3f69eeaf:7 and :14 (BTN, heads-up, Q-high dry flop): middle pair keeps 1/3,
         # air bets 3/4 since 2026-11-07.
         for hole, board, eff, kind, size in (
-            (["9s", "8d"], ["9c", "Qd", "3s"], 66700, "pair_mid", 4666),
-            (["Kh", "4h"], ["5h", "2d", "Qd"], 93900, "weak", 10500),
+            (["9s", "8d"], ["9c", "Qd", "3s"], 66700, "pair_mid flop dry vs1", 4666),
+            (["Kh", "4h"], ["5h", "2d", "Qd"], 93900, "weak flop dry vs1 bluff", 10500),
         ):
             self.assertEqual(
                 st.decide(hole, board, 0, 14000, 2000, "BTN", 5, True, 1, {"eff": eff}),
-                ("raise", f"{kind} flop dry vs1 c-bet", size),
+                ("raise", f"{kind} c-bet", size),
             )
         # Low dry boards hit loose callers: air checks, middle pair (A5 on 8-5-2, since 2026-10-26)
         # bets 1/3 and a draw bets 3/4 (since 2026-11-07).
@@ -426,7 +426,7 @@ class TestTexture(unittest.TestCase):
         # 13950): a paired flop favours the raiser at any height (agreed 2026-10-26).
         self.assertEqual(
             st.postflop(["Kh", "Th"], ["2d", "7d", "2c"], 0, 13950, True, 1),
-            ("raise", "weak flop dry vs1 c-bet", 10462),
+            ("raise", "weak flop dry vs1 bluff c-bet", 10462),
         )
         self.assertEqual(
             st.postflop(["Ks", "Jc"], ["4s", "3s", "3h"], 0, 90, True, 1)[0], "raise"
@@ -455,7 +455,7 @@ class TestTexture(unittest.TestCase):
         # Real hand 09:57 AhKd SB 3-bet, heads-up on 9h-9c-3s: c-bet 3/4 instead of checking.
         self.assertEqual(
             st.postflop(["Ah", "Kd"], ["9h", "9c", "3s"], 0, 11950, True, 1),
-            ("raise", "weak flop dry vs1 c-bet", 8962),
+            ("raise", "weak flop dry vs1 bluff c-bet", 8962),
         )
         self.assertEqual(
             st.postflop(["As", "Kd"], ["8c", "4h", "2s"], 0, 90, True, 1)[:3:2],
@@ -1195,12 +1195,30 @@ class TestAggression20261107(unittest.TestCase):
                     "check",
                 )
 
+    def test_a_cancelled_panel_does_not_retry_the_bluff(self):
+        # The executor's stack limit can cancel the panel; a retry would burn the turn timer.
+        self.assertEqual(
+            st.postflop(
+                ["Ah", "Kd"],
+                ["9h", "9c", "3s"],
+                0,
+                11950,
+                True,
+                1,
+                {"raised_this_street": True},
+            )[0],
+            "check",
+        )
+
     def test_big_bluff_never_goes_all_in(self):
         # A short stack caps the bluff at half of it instead of shoving.
         action, _, size = st.postflop(
             ["Ah", "Kd"], ["9h", "9c", "3s"], 0, 11950, True, 1, {"eff": 10000}
         )
         self.assertEqual((action, size), ("raise", 5000))
+        self.assertEqual(st.bluff_limit(10000, None), 5000)
+        self.assertEqual(st.bluff_limit(None, 8000), 4000)
+        self.assertIsNone(st.bluff_limit(None, None))
 
 
 class TestAuditFixes20261107(unittest.TestCase):

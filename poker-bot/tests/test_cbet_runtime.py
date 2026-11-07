@@ -8,7 +8,7 @@ from unittest import mock
 
 from pokerbot.engine import loop
 from pokerbot.engine.state import HandState, SessionState
-from pokerbot.poker import players
+from pokerbot.poker import players, strategy
 from pokerbot.poker.history import HandHistory
 from tests.test_cbet_context import current_hand
 
@@ -201,6 +201,16 @@ class TestCbetRuntime(unittest.TestCase):
             policy = next(r for r in rows if r["type"] == "bet_policy")
             self.assertEqual(policy["line"], line)
             self.assertEqual(session.hand.raised_board, ("Kd", "7h", "2c"))
+
+    def test_bluff_stack_limit_reaches_the_executor(self):
+        # AK on 9-9-3: a paired flop is outside the policy window, so the strategy's own bluff runs.
+        # Its requested size alone would let a preset round past half the stack.
+        board = ["9h", "9c", "3s"]
+        with mock.patch.object(strategy, "bluff_limit", return_value=500) as limit:
+            rows, bet, _, session = self.run_turn(["Ah", "Kd"], board_cards=board)
+        limit.assert_called()
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 500)
+        self.assertLessEqual(bet.call_args.args[1], 500)
 
     def test_missing_check_conflict_and_repeated_attempt_never_open_panel(self):
         for kwargs in ({"checked": False}, {"conflict": True}, {"attempted": True}):

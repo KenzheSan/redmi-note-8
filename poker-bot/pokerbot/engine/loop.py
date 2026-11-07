@@ -398,6 +398,9 @@ def turn_step(session, args, templates):
                 if action == "raise" and len(board) == 3 and session.hand.aggressor:
                     # Existing opponent statistics recognize flop c-bets by this marker.
                     why += " c-bet"
+        if action == "raise" and strategy.BLUFF_CBET in why:
+            # A preset may round up by half: the bluff's stack limit must bind the executor as well.
+            policy_max_amount = strategy.bluff_limit(eff, session.hand.depth_low)
         if (
             history_hand is not None
             and not getattr(session.history, "disabled", True)

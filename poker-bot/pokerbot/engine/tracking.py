@@ -671,7 +671,7 @@ def _chips_stayed_out(events, bb):
         ),
         None,
     )
-    if fold_at is None:
+    if fold_at is None or events[fold_at].get("street") != "preflop":
         return False
     fold_frame = events[fold_at].get("frame")
     # Journal order, since a deferred frame can share its number with an earlier gap. Only our bet
@@ -704,7 +704,8 @@ def _chips_stayed_out(events, bb):
             return False
         if bet is not None and (not strategy.valid_amount(bet) or bet > bb):
             return False
-        if event.get("board") and me.get("cards"):
+        # A board before the fold means the betting went on while we may still have been in.
+        if event.get("board") and (before_fold or me.get("cards")):
             return False
     return True
 

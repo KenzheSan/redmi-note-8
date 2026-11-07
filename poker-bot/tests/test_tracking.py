@@ -720,6 +720,7 @@ class TestBalanceBreak(unittest.TestCase):
             "type": "action",
             "frame": frame,
             "seat": "ME",
+            "street": "preflop",
             "action": "fold",
             "amount": 0,
             "certainty": "observed",
@@ -866,6 +867,32 @@ class TestBalanceBreak(unittest.TestCase):
                 self._finish(self._frame(0), event, self._fold())
                 self._commit(709000)
                 self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_board_before_the_fold_is_no_proof_even_without_our_cards(self):
+        # The flop's first frame already lost our cards and the fold badge came one frame later.
+        flop = ["2c", "3d", "4h"]
+        for street in ("flop", "preflop"):
+            with self.subTest(street=street):
+                if os.path.exists(storage.HANDS):
+                    os.remove(storage.HANDS)
+                self.session.hand.start = 1170000
+                self.session.hand.start_bounds = (1165000, 1179999)
+                self.session.hand.start_history_id = 1
+                self._finish(
+                    self._frame(5000),
+                    self._frame(0, cards=False, board=flop, frame=2),
+                    dict(self._fold(frame=3), street=street),
+                )
+                self._commit(709000)
+                self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_board_after_a_preflop_fold_keeps_the_proof(self):
+        self._finish(
+            self._frame(5000),
+            self._fold(frame=2),
+            self._frame(0, cards=False, board=["2c", "3d", "4h"], frame=3),
+        )
+        self.assertEqual(self._commit(709000).call_args[0][1], "balance_break")
 
     def test_no_observed_fold_is_no_proof(self):
         self._finish(self._frame(0), self._frame(5000, frame=2))

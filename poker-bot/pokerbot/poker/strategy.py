@@ -43,6 +43,9 @@ PAIR_TOP_MAX_POT_SHARE = 1.05
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
 # Bluffs and semi-bluffs bet this share of the pot: see the c-bet branch of postflop and cbet_policy.
 BLUFF_POT_SHARE = 0.75
+# Marks the decision for the executor, whose rounding must respect bluff_limit too. Opponent statistics
+# recognize flop c-bets by the "c-bet" part.
+BLUFF_CBET = " bluff c-bet"
 # A call this cheap needs almost no equity: 11:07 AcKh folded 12600 into 504500 (2.4%) on 2h-4h-Qd for lack
 # of a draw (agreed with the user 2026-11-07).
 CHEAP_CALL_PRICE = 0.05
@@ -382,6 +385,12 @@ def draw_outs(hole, board, n_outs, opponents=1):
     return n_outs + (0 if paired else 2 * len(over))
 
 
+def bluff_limit(eff, eff_low):
+    """A bluff risks at most half the known stack, a remembered lower bound counting as known."""
+    known = eff if eff else eff_low
+    return known // 2 if known else None
+
+
 def has_cheap_call_hand(hole, board):
     """A pair of any kind, or before the river a card above the whole board that can still pair."""
     ranks = [c[0] for c in hole]
@@ -582,10 +591,14 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 # 4 of 20 folds to at most half pot, 11 of 17 above it), so a hand with nothing to
                 # show down bets 3/4, at most half the stack and never All-in (agreed 2026-11-07).
                 if kind in ("weak", "draw"):
+                    # The executor's stack limit can cancel the panel: a bluff does not try twice.
+                    if ctx.get("raised_this_street"):
+                        return "check", why + " bluff after attempt", 0
                     size = int(pot * BLUFF_POT_SHARE)
-                    if cap_eff:
-                        size = min(size, cap_eff // 2)
-                    return "raise", why + " c-bet", size
+                    limit = bluff_limit(eff, ctx.get("eff_low"))
+                    if limit:
+                        size = min(size, limit)
+                    return "raise", why + BLUFF_CBET, size
                 return "raise", why + " c-bet", int(pot / 3)
             # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
             if tex == "dry" and kind == "pair_mid":
