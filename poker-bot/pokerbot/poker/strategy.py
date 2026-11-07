@@ -669,6 +669,17 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "call", why, 0
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
+    # 18:54 KdTh on Ks-2h-Jd-8c paid a turn raise with only a weak top pair. The broad range model's
+    # showdown equity is not a reason to stack off here (agreed with the user 2026-11-07).
+    # A proven profitable closing call already took priority in decide().
+    if (
+        street == "turn"
+        and kind in ("pair_top", "pair_scary")
+        and villain is None
+        and ctx.get("bet_delivered_this_street")
+        and weak_top_pair(hole, board)
+    ):
+        return "fold", why + " weak kicker raised on turn", 0
     # A station that raises our bet almost always has two pair or better: one pair gives up (agreed with the user).
     # So does a strong regular (agreed with the user 2026-10-26). After a cancelled panel their bet is
     # not a raise of ours, so only a delivered bet counts (agreed with the user 2026-11-06).

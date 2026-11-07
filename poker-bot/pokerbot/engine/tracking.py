@@ -870,6 +870,35 @@ def villain_kind(session, board, info, in_hand):
     )
 
 
+def villain_diagnostics(session, board, info, in_hand, kind):
+    """Explain the existing profile decision using current-frame evidence, without I/O."""
+    seat = villain_seat(board, info, in_hand)
+    detail = {"seat": seat, "profile_id": None, "reason": "ambiguous_opponent"}
+    if seat is None:
+        return detail
+    if not players.label_key(info.get(seat, {}).get("label")):
+        detail["reason"] = "label_unread"
+        return detail
+    identity = current_identity(session, info, seat)
+    if identity is None:
+        detail["reason"] = "identity_unconfirmed"
+        return detail
+    profile = session.players.get(identity, {})
+    known, unknown = (
+        players.sample_count(profile, "vpip"),
+        players.unknown_count(profile, "vpip"),
+    )
+    detail.update(profile_id=identity, known_hands=known, unknown_hands=unknown)
+    detail["reason"] = (
+        "classified"
+        if kind is not None
+        else "too_few_known_hands"
+        if known < players.MIN_HANDS
+        else "unclassified_statistics"
+    )
+    return detail
+
+
 def villain_pusher(session, board, info, in_hand):
     """True when that uniquely labelled opponent has enough proven shove observations."""
     seat = villain_seat(board, info, in_hand)

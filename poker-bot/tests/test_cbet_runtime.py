@@ -242,6 +242,16 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(bet.call_args.kwargs["max_amount"], 10000)
         tap.assert_not_called()
 
+    def test_decision_journals_depth_and_profile_refusal_without_more_reads(self):
+        rows, _, _, _ = self.run_turn(depth_low=8000)
+        decision = next(r for r in rows if r["type"] == "decision")
+        self.assertEqual(decision.get("eff"), 10000)
+        self.assertEqual(decision.get("eff_low"), 8000)
+        self.assertIsNone(decision["villain"])
+        self.assertEqual(decision["villain_info"]["reason"], "label_unread")
+        self.assertFalse(decision["money_known"])
+        self.assertEqual(decision["money_reasons"], [])
+
     def test_missing_check_conflict_and_repeated_attempt_never_open_panel(self):
         for kwargs in ({"checked": False}, {"conflict": True}, {"attempted": True}):
             rows, bet, tap, _ = self.run_turn(**kwargs)

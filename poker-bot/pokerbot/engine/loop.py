@@ -250,6 +250,9 @@ def turn_step(session, args, templates):
         "flop_bet_delivered": bool(board)
         and session.hand.bet_delivered_board == tuple(board[:3]),
     }
+    villain_info = tracking.villain_diagnostics(
+        session, board, seat_info, in_hand, ctx["villain"]
+    )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
     ctx["shown_call"] = info["call"]
     money_note = f" shown_call={info['call']}" if call != info["call"] else ""
@@ -478,6 +481,12 @@ def turn_step(session, args, templates):
         bb=bb,
         board=board,
         fallback=fallback,
+        eff=eff,
+        eff_low=session.hand.depth_low,
+        villain=ctx["villain"],
+        villain_info=villain_info,
+        money_known=bool((ctx.get("pots") or {}).get("known")),
+        money_reasons=list((ctx.get("pots") or {}).get("reasons", [])),
     )
     # No Raise/Bet button (facing an all-in, or a lone All-in that would shove at once): go straight
     # to the fallback check/call. Only an agreed push presses a lone All-in, since that is the push.
@@ -492,7 +501,7 @@ def turn_step(session, args, templates):
         final = target
     wanted = f" wanted {target}" if aggressive and args.dry_run else ""
     logger.log(
-        f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={session.hand.aggressor} eff={eff} vs={ctx['villain']} pot={info['pot']} call={call} bb={bb}{money_note} -> {final} ({why}){wanted}"
+        f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={session.hand.aggressor} eff={eff} eff_low={session.hand.depth_low} vs={ctx['villain']} vs_reason={villain_info['reason']} pot={info['pot']} call={call} bb={bb}{money_note} -> {final} ({why}){wanted}"
         + (" [dry-run]" if args.dry_run else "")
     )
     if aggressive and board:
