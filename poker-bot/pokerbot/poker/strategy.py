@@ -596,9 +596,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                         return "check", why + " bluff after attempt", 0
                     size = int(pot * BLUFF_POT_SHARE)
                     limit = bluff_limit(eff, ctx.get("eff_low"))
-                    if limit:
-                        size = min(size, limit)
-                    return "raise", why + BLUFF_CBET, size
+                    if not limit:
+                        return "check", why + " bluff stack limit unknown", 0
+                    return "raise", why + BLUFF_CBET, min(size, limit)
                 return "raise", why + " c-bet", int(pot / 3)
             # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
             if tex == "dry" and kind == "pair_mid":

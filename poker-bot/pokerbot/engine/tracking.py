@@ -119,8 +119,8 @@ def occupied_reader(s):
 
 def _observe_dealer(session, dealer, observation, occupied=None):
     """Return a dealer-only hand boundary after two agreeing frames, retaining only one candidate.
-    A chip that moved because the dealer left the table is the same hand: 23:46:00 3s3h and 10:27:41 3s3d
-    were each split in two, which lost the start of the 157000 pot from hands.csv."""
+    While we are still playing, a chip may move because the dealer left: 23:46:00 3s3h and 10:27:41
+    3s3d were each split in two, which lost the start of the 157000 pot from hands.csv."""
     hand = session.hand
     if dealer is None:
         return False
@@ -156,10 +156,17 @@ def _observe_dealer(session, dealer, observation, occupied=None):
         return False
     if not agrees:
         return False
-    if not hand.board_seen and (
-        hand.dealer is None
-        or candidate["initial"]
-        or (occupied is not None and hand.dealer not in occupied())
+    preflop_action = hand.street_actions.get(0)
+    # After our fold, matching cards and a confirmed new button can belong to the next deal, even
+    # inside the initial settling window. A vacant old dealer seat must not override our fold.
+    if (
+        not hand.board_seen
+        and preflop_action != "fold"
+        and (
+            hand.dealer is None
+            or candidate["initial"]
+            or (occupied is not None and hand.dealer not in occupied())
+        )
     ):
         if hand.dealer is not None and (hand.position is not None or hand.observed):
             hand.dealer_uncertain = "dealer_changed_after_position"

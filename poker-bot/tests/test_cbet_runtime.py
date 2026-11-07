@@ -33,6 +33,9 @@ class TestCbetRuntime(unittest.TestCase):
         button="ME",
         aggressor=True,
         board_cards=None,
+        effective_stack=10000,
+        depth_low=None,
+        pot=3000,
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
@@ -88,6 +91,7 @@ class TestCbetRuntime(unittest.TestCase):
                 aggressor=aggressor,
                 dealer=button,
                 dealer_confirmed=True,
+                depth_low=depth_low,
             ),
         )
         if unread_chip:
@@ -110,7 +114,7 @@ class TestCbetRuntime(unittest.TestCase):
         info = {
             "items": [],
             "bb": 10,
-            "pot": 3000,
+            "pot": pot,
             "call": 100 if facing_bet else 0,
             "buttons": [
                 ("Fold", 140, 2150),
@@ -154,7 +158,7 @@ class TestCbetRuntime(unittest.TestCase):
                     [("ME", 0, 0), ("TR", 0, 0)],
                     hand.previous["seats"],
                     ["TR"],
-                    10000,
+                    effective_stack,
                 ),
             )
             patch(loop.tracking, "villain_kind", return_value=None)
@@ -211,6 +215,32 @@ class TestCbetRuntime(unittest.TestCase):
         limit.assert_called()
         self.assertEqual(bet.call_args.kwargs["max_amount"], 500)
         self.assertLessEqual(bet.call_args.args[1], 500)
+
+    def test_unknown_bluff_stack_checks_without_opening_the_panel(self):
+        rows, bet, tap, _ = self.run_turn(
+            ["Ah", "Kd"],
+            board_cards=["9h", "9c", "3s"],
+            effective_stack=None,
+            pot=30000,
+        )
+        bet.assert_not_called()
+        self.assertEqual(tap.call_args.kwargs["action"], "check")
+        self.assertEqual(
+            next(r for r in rows if r["type"] == "decision")["action"], "check"
+        )
+
+    def test_remembered_bluff_stack_still_caps_the_executor(self):
+        _, bet, tap, _ = self.run_turn(
+            ["Ah", "Kd"],
+            board_cards=["9h", "9c", "3s"],
+            effective_stack=None,
+            depth_low=20000,
+            pot=30000,
+        )
+        bet.assert_called_once()
+        self.assertEqual(bet.call_args.args[1], 10000)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 10000)
+        tap.assert_not_called()
 
     def test_missing_check_conflict_and_repeated_attempt_never_open_panel(self):
         for kwargs in ({"checked": False}, {"conflict": True}, {"attempted": True}):

@@ -171,9 +171,16 @@ class TestClassify(unittest.TestCase):
 class TestPostflop(unittest.TestCase):
     def test_cbet_heads_up_only_as_aggressor(self):
         board = ["Qs", "4h", "4d"]
-        self.assertEqual(st.postflop(["Ks", "Jc"], board, 0, 90, True, 1)[0], "raise")
-        self.assertEqual(st.postflop(["Ks", "Jc"], board, 0, 90, True, 3)[0], "check")
-        self.assertEqual(st.postflop(["Ks", "Jc"], board, 0, 90, False, 1)[0], "check")
+        ctx = {"eff": 1000}
+        self.assertEqual(
+            st.postflop(["Ks", "Jc"], board, 0, 90, True, 1, ctx)[0], "raise"
+        )
+        self.assertEqual(
+            st.postflop(["Ks", "Jc"], board, 0, 90, True, 3, ctx)[0], "check"
+        )
+        self.assertEqual(
+            st.postflop(["Ks", "Jc"], board, 0, 90, False, 1, ctx)[0], "check"
+        )
 
     def test_value_bets(self):
         action, _, size = st.postflop(
@@ -224,7 +231,9 @@ class TestPostflop(unittest.TestCase):
         self.assertTrue(st.pre_check_fold(["Kc", "3h"], ["Qd", "Ac", "As"], "BB", 5))
         # Would c-bet, so must not pre-select Check/Fold.
         self.assertFalse(
-            st.pre_check_fold(["Ks", "Jc"], ["Qs", "4h", "4d"], "BTN", 5, True, 1)
+            st.pre_check_fold(
+                ["Ks", "Jc"], ["Qs", "4h", "4d"], "BTN", 5, True, 1, {"eff": 1000}
+            )
         )
         # Low dry board: no air c-bet, so Check/Fold may be pre-selected.
         self.assertTrue(
@@ -392,7 +401,9 @@ class TestTexture(unittest.TestCase):
         self.assertEqual(st.texture(["Jd", "Tc", "9s"]), "wet")  # straight-ish
 
     def test_cbet_sizes(self):
-        _, _, size = st.postflop(["Ah", "Qd"], ["Ks", "7d", "2c"], 0, 90, True, 1)
+        _, _, size = st.postflop(
+            ["Ah", "Qd"], ["Ks", "7d", "2c"], 0, 90, True, 1, {"eff": 1000}
+        )
         self.assertEqual(size, 67)  # dry air: 3/4 pot (agreed 2026-11-07)
         self.assertEqual(
             st.postflop(["As", "Qd"], ["9h", "8h", "6c"], 0, 90, True, 1)[0], "check"
@@ -418,24 +429,31 @@ class TestTexture(unittest.TestCase):
         )
         action, _, size = st.postflop(["As", "5d"], ["8c", "5h", "2s"], 0, 90, True, 1)
         self.assertEqual((action, size), ("raise", 30))
-        action, _, size = st.postflop(["7s", "6d"], ["8c", "5h", "2s"], 0, 90, True, 1)
+        action, _, size = st.postflop(
+            ["7s", "6d"], ["8c", "5h", "2s"], 0, 90, True, 1, {"eff": 1000}
+        )
         self.assertEqual((action, size), ("raise", 67))
 
     def test_air_cbets_paired_low_boards(self):
         # Real hand 15:55 KhTh CO opened 6000 and checked 2d-7d-2c heads-up on flop and turn (pot
         # 13950): a paired flop favours the raiser at any height (agreed 2026-10-26).
         self.assertEqual(
-            st.postflop(["Kh", "Th"], ["2d", "7d", "2c"], 0, 13950, True, 1),
+            st.postflop(
+                ["Kh", "Th"], ["2d", "7d", "2c"], 0, 13950, True, 1, {"eff": 30000}
+            ),
             ("raise", "weak flop dry vs1 bluff c-bet", 10462),
         )
         self.assertEqual(
-            st.postflop(["Ks", "Jc"], ["4s", "3s", "3h"], 0, 90, True, 1)[0], "raise"
+            st.postflop(
+                ["Ks", "Jc"], ["4s", "3s", "3h"], 0, 90, True, 1, {"eff": 1000}
+            )[0],
+            "raise",
         )
         # Not against a station, not multiway, not as the caller.
         for aggressor, opponents, ctx in (
-            (True, 1, {"villain": "station"}),
-            (True, 2, None),
-            (False, 1, None),
+            (True, 1, {"villain": "station", "eff": 30000}),
+            (True, 2, {"eff": 30000}),
+            (False, 1, {"eff": 30000}),
         ):
             with self.subTest(aggressor=aggressor, opponents=opponents, ctx=ctx):
                 self.assertEqual(
@@ -454,11 +472,15 @@ class TestTexture(unittest.TestCase):
     def test_ace_with_two_overcards_cbets_low_dry_boards(self):
         # Real hand 09:57 AhKd SB 3-bet, heads-up on 9h-9c-3s: c-bet 3/4 instead of checking.
         self.assertEqual(
-            st.postflop(["Ah", "Kd"], ["9h", "9c", "3s"], 0, 11950, True, 1),
+            st.postflop(
+                ["Ah", "Kd"], ["9h", "9c", "3s"], 0, 11950, True, 1, {"eff": 30000}
+            ),
             ("raise", "weak flop dry vs1 bluff c-bet", 8962),
         )
         self.assertEqual(
-            st.postflop(["As", "Kd"], ["8c", "4h", "2s"], 0, 90, True, 1)[:3:2],
+            st.postflop(
+                ["As", "Kd"], ["8c", "4h", "2s"], 0, 90, True, 1, {"eff": 1000}
+            )[::2],
             ("raise", 67),
         )
         # Not an ace, an ace without two overcards, a wet board or a station: still check.
@@ -473,7 +495,9 @@ class TestTexture(unittest.TestCase):
                     st.postflop(hole, board, 0, 90, True, 1, ctx)[0], "check"
                 )
         self.assertFalse(
-            st.pre_check_fold(["Ah", "Kd"], ["9h", "9c", "3s"], "SB", 5, True, 1)
+            st.pre_check_fold(
+                ["Ah", "Kd"], ["9h", "9c", "3s"], "SB", 5, True, 1, {"eff": 30000}
+            )
         )
 
     def test_top_pair_calls_a_pot_sized_bet_with_rounding(self):
@@ -1219,6 +1243,27 @@ class TestAggression20261107(unittest.TestCase):
         self.assertEqual(st.bluff_limit(10000, None), 5000)
         self.assertEqual(st.bluff_limit(None, 8000), 4000)
         self.assertIsNone(st.bluff_limit(None, None))
+
+    def test_big_bluff_checks_without_a_positive_stack_limit(self):
+        # AK on 9-9-3 must not request 22500 when an unread opponent may have only 20000.
+        for ctx in ({}, {"eff": None, "eff_low": None}, {"eff": 1}):
+            with self.subTest(ctx=ctx):
+                action, _, size = st.postflop(
+                    ["Ah", "Kd"], ["9h", "9c", "3s"], 0, 30000, True, 1, ctx
+                )
+                self.assertEqual((action, size), ("check", 0))
+
+    def test_big_bluff_uses_a_remembered_stack_lower_bound(self):
+        action, _, size = st.postflop(
+            ["Ah", "Kd"],
+            ["9h", "9c", "3s"],
+            0,
+            30000,
+            True,
+            1,
+            {"eff": None, "eff_low": 20000},
+        )
+        self.assertEqual((action, size), ("raise", 10000))
 
 
 class TestAuditFixes20261107(unittest.TestCase):

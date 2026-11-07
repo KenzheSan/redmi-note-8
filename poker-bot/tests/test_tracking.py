@@ -643,7 +643,12 @@ class TestHeroMillionStack(unittest.TestCase):
 class TestDealerLeftMidHand(unittest.TestCase):
     def setUp(self):
         self.session = SessionState(
-            hand=HandState(hole=("3s", "3h"), aggressor=True, dealer="BR")
+            hand=HandState(
+                hole=("3s", "3h"),
+                aggressor=True,
+                dealer="BR",
+                street_actions={0: "raise"},
+            )
         )
         self.session.hand.seen_at = (
             time.monotonic() - 2 * tracking.DEALER_INITIAL_SECONDS
@@ -670,6 +675,44 @@ class TestDealerLeftMidHand(unittest.TestCase):
     def test_new_dealer_with_the_old_one_still_seated_is_a_new_hand(self):
         self.assertEqual(self._two_frames(["TL", "TR", "BR", "ME"]), [False, True])
         self.assertFalse(self.session.hand.aggressor)
+
+    def test_waiting_for_our_first_action_keeps_the_departing_dealer_guard(self):
+        self.session.hand.street_actions = {}
+        self.session.hand.aggressor = False
+        self.session.hand.history_id = 7
+        self.assertEqual(self._two_frames(["TL", "TR", "ME", "BL"]), [False, False])
+        self.assertEqual(self.session.hand.history_id, 7)
+        self.assertEqual(self.session.hand.dealer, "ME")
+        self.assertFalse(self.session.hand.aggressor)
+
+    def test_identical_cards_after_fold_are_new_even_when_the_old_dealer_left(self):
+        # No cardless gap was captured after our preflop fold; the next deal repeats 3s3h.
+        for elapsed in (1, 2 * tracking.DEALER_INITIAL_SECONDS):
+            with self.subTest(elapsed=elapsed):
+                hand = HandState(
+                    hole=("3s", "3h"),
+                    aggressor=True,
+                    dealer="BR",
+                    seen_at=100,
+                    history_id=7,
+                    observed=True,
+                    position=("CO", 5, 5),
+                    street_actions={0: "fold"},
+                )
+                self.session.hand = hand
+                with mock.patch.object(
+                    tracking.time, "monotonic", return_value=100 + elapsed
+                ):
+                    self.assertEqual(
+                        self._two_frames(["TL", "TR", "ME", "BL"]), [False, True]
+                    )
+                self.assertEqual(hand.history_id, 8)
+                self.assertFalse(hand.observed)
+                self.assertFalse(hand.aggressor)
+                self.assertIsNone(hand.position)
+                self.assertTrue(hand.start_pending)
+                self.assertEqual(hand.street_actions, {})
+                self.assertEqual(hand.dealer, "ME")
 
 
 class TestBalanceBreak(unittest.TestCase):
