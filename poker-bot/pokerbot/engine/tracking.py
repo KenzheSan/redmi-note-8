@@ -16,7 +16,9 @@ from pokerbot.poker import (
 )
 
 
-def track_hand(session, hole, board=None, dealer=None, *, observation=None):
+def track_hand(
+    session, hole, board=None, dealer=None, *, observation=None, occupied=None
+):
     """Track cards immediately and confirm dealer-only boundaries on distinct frames.
     Partial/unknown cards and a single missing frame never wipe the preflop aggressor flag.
     Pass the same frame object to every tracking/position call for that observation."""
@@ -39,7 +41,7 @@ def track_hand(session, hole, board=None, dealer=None, *, observation=None):
         session.hand.board_seen = True
     dealer_changed = False
     if not new_cards and not session.hand.between_hands and board == []:
-        dealer_changed = _observe_dealer(session, dealer, token)
+        dealer_changed = _observe_dealer(session, dealer, token, occupied)
     if new_cards or session.hand.between_hands or dealer_changed:
         confirmed_dealer = session.hand.dealer_candidate if dealer_changed else None
         commit_start(session)
@@ -100,14 +102,24 @@ DEALER_CONFIRM_SECONDS = 5.0
 # Stop the session once our chips fall below this share of what we sat down with (agreed with the user:
 # "2 buy-ins" of ~25bb each on these tables, i.e. half of the starting stack).
 STOP_LOSS_SHARE = 0.5
+# Without chips of our own in the pot a hand cannot move our balance by more than this: 10:50 a table
+# re-entry took 1170000 to 709000 and hands.csv recorded it as a -93bb loss on a folded 9s6h.
+BALANCE_BREAK_BB = 2
 
 
 class StopLoss(Exception):
     """The session lost its allowed share of the starting chips; stop before the next decision."""
 
 
-def _observe_dealer(session, dealer, observation):
-    """Return a dealer-only hand boundary after two agreeing frames, retaining only one candidate."""
+def occupied_reader(s):
+    """Seats with a player on this frame, read only if a dealer-only boundary needs them."""
+    return lambda: table.occupied(s, table.table_layout(s))
+
+
+def _observe_dealer(session, dealer, observation, occupied=None):
+    """Return a dealer-only hand boundary after two agreeing frames, retaining only one candidate.
+    A chip that moved because the dealer left the table is the same hand: 23:46:00 3s3h and 10:27:41 3s3d
+    were each split in two, which lost the start of the 157000 pot from hands.csv."""
     hand = session.hand
     if dealer is None:
         return False
@@ -143,7 +155,11 @@ def _observe_dealer(session, dealer, observation):
         return False
     if not agrees:
         return False
-    if not hand.board_seen and (hand.dealer is None or candidate["initial"]):
+    if not hand.board_seen and (
+        hand.dealer is None
+        or candidate["initial"]
+        or (occupied is not None and hand.dealer not in occupied())
+    ):
         if hand.dealer is not None and (hand.position is not None or hand.observed):
             hand.dealer_uncertain = "dealer_changed_after_position"
         hand.dealer = dealer
@@ -199,7 +215,7 @@ def hand_position(session, s, board, *, observation=None):
         )
     dealer = table.dealer_seat(s, table.table_layout(s))
     token = s if observation is None else observation
-    if _observe_dealer(session, dealer, token):
+    if _observe_dealer(session, dealer, token, occupied_reader(s)):
         return None  # track_hand must apply a confirmed boundary before a decision.
     # Posted blinds prove the button even while the chip is misread or still moving (01:49:41).
     button = blind_button(session)
@@ -263,6 +279,10 @@ def _observe_chips(session, info, bb, pos, observation):
     if info.get("_balance_verified") is False:
         # A failed independent view is not the ordinary permissive unread-stack case.
         session.stop_loss_pending = True
+        # An unread stack contradicts nothing: 10:48:51-10:48:59 alternated 1.17M with unread frames,
+        # and clearing the earlier read kept two agreeing frames from ever being seen.
+        if _shown_chips(info.get("ME", {}))[0] is None:
+            return None
         session.chips_candidate = None
         session.hand.start_candidate = None
         return None
@@ -611,10 +631,56 @@ def _result_attribution(session, low, high):
     }
 
 
+def _balance_break(session, delta, bb):
+    """True when the finished hand cannot explain the change, so chips moved outside the game.
+
+    Only a journal of that very hand can prove it. A paid call, bet or raise explains any change,
+    including one pressed by hand; a check-only hand can still win a pot but not lose past its blind.
+    """
+    hand = session.finished_history
+    expected_id = (
+        f"{getattr(session.history, 'session_id', '')}:{session.hand.start_history_id}"
+    )
+    if hand is None or hand.hand_id != expected_id:
+        return False
+    if abs(delta) <= BALANCE_BREAK_BB * bb:
+        return False
+    checked = False
+    for event in hand.events:
+        kind = event.get("type")
+        if kind == "input_sent":
+            if event.get("action") in ("call", "raise", "allin", "open_raise_panel"):
+                return False
+            checked = checked or event.get("action") == "check"
+        elif kind == "action" and event.get("seat") == "ME":
+            if event.get("action") != "fold" and (event.get("amount") or 0) > bb:
+                return False
+    return delta < 0 or not checked
+
+
 def _commit_start(session, now, bb, pos, persist, bounds):
     prev_bb = session.hand.bb
+    broken = (
+        persist
+        and session.hand.start is not None
+        and prev_bb == bb
+        and _balance_break(session, now - session.hand.start, bb)
+    )
+    if broken:
+        events.emit_history(
+            session,
+            "balance_break",
+            result_hand_id=(
+                f"{getattr(session.history, 'session_id', '')}"
+                f":{session.hand.start_history_id}"
+            ),
+            stack_start=session.hand.start,
+            stack_end=now,
+            delta=now - session.hand.start,
+            bb=bb,
+        )
     # A different blind level may include a new table or buy-in, not a result of the old hand.
-    if persist and session.hand.start is not None and prev_bb == bb:
+    if persist and session.hand.start is not None and prev_bb == bb and not broken:
         delta = now - session.hand.start
         row = {
             "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),

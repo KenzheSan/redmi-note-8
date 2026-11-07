@@ -12,6 +12,8 @@ from pokerbot.adapters.vision.cache import VisionCache
 from pokerbot.settings import BADGE_TEMPLATES
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
+# An M label as OCR leaves it over the turn ring: leading digits lost or read as a letter.
+DAMAGED_MILLIONS = re.compile(r"[Il|\d.,]+[Mm]")
 # RST Poker prints K/M amounts with three significant digits and strips trailing zeros: "2K" is 2.00K,
 # "5.5K" is 5.50K, next to "1.62K", "12.8K" and "118K" (screens of 2026-10-21/22, agreed with the user).
 DISPLAY_SIG_DIGITS = 3
@@ -621,13 +623,16 @@ def _matching_amount_step(value, items):
     return max(step for _, step in observations)
 
 
-def read_balance_stack(png, s):
-    """Read only the hero's displayed stack for balance verification, never for decisions."""
+def _hero_center(s):
     _, dx, dy = next(seat for seat in table_layout(s) if seat[0] == "ME")
-    cx, cy = dx * layout.K, dy * layout.K
+    return dx * layout.K, dy * layout.K
+
+
+def _hero_crop_line(png, s):
+    cx, cy = _hero_center(s)
     x, y, width, height = layout.BALANCE_STACK_CROP
     items = android.ocr(png, (int(cx) + x, int(cy) + y, width, height))
-    line = _stack_line(
+    return _stack_line(
         [
             it
             for it in items
@@ -636,6 +641,36 @@ def read_balance_stack(png, s):
             and _in_box(it, cx, cy, layout.STACK_BOX)
         ]
     )
+
+
+def repair_hero_stack(items, png, s):
+    """Replace a hero stack the full-screen OCR may have damaged with the upscaled crop's reading.
+
+    A million-sized label is wide enough to reach the green turn ring: rendered over it, full-screen
+    OCR gave '.17M' and 'I.17M' for 1.17M while the crop read all 42 renders correctly, and a live
+    session logged 17M, 7M and 119M. K labels stay clear of the ring, so other frames cost no OCR.
+    Returns the crop tokens, or None when nothing was replaced."""
+    millions = [it for it in items if DAMAGED_MILLIONS.fullmatch(it["t"].strip())]
+    if not millions:
+        return None
+    cx, cy = _hero_center(s)
+    label = [it for it in millions if _in_box(it, cx, cy, layout.STACK_BOX)]
+    if not label:
+        return None
+    line = _hero_crop_line(png, s)
+    if not line:
+        return None
+    items[:] = [it for it in items if it not in label] + line
+    return line
+
+
+def read_balance_stack(png, s):
+    """Read only the hero's displayed stack for balance verification, never for decisions."""
+    return balance_reading(_hero_crop_line(png, s))
+
+
+def balance_reading(line):
+    """(value, step) of the crop's stack tokens, or None when they do not prove one amount."""
     value = parse_amount(line[0]["t"]) if line else None
     step = _matching_amount_step(value, line)
     return (value, step) if step else None

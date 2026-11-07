@@ -102,8 +102,9 @@ BB_DEFEND_CHEAP_PRICE = 0.20
 
 
 def iso_size(bb, limpers):
-    """Isolation raise size over limpers."""
-    return bb * (3 + limpers)
+    """Open at 3bb; over limpers one more big blind, plus one per limper: limpers here call anything,
+    so a bigger raise builds the pot and thins the field (agreed with the user 2026-11-07)."""
+    return bb * (3 + limpers + (1 if limpers else 0))
 
 
 # Short stack (effective <= SHORT_BB big blinds): push/fold. Pushes and re-shoves are All-in.

@@ -37,19 +37,22 @@ class TestCbetPolicy(unittest.TestCase):
 
         return evaluate(value)
 
-    def test_value_and_backdoor_bluff_share_one_small_size(self):
-        for hole, line in (
-            (["Ad", "Kh"], "cbet_value"),
-            (["Kc", "Ks"], "cbet_value"),
-            (["7c", "As"], "cbet_value"),
-            (["Ah", "Qh"], "cbet_bluff"),
+    def test_value_bets_small_and_backdoor_bluff_bets_big(self):
+        # This pool calls small bets and folds to big ones (agreed 2026-11-07).
+        for hole, line, amount in (
+            (["Ad", "Kh"], "cbet_value", 100),
+            (["Kc", "Ks"], "cbet_value", 100),
+            (["7c", "As"], "cbet_value", 100),
+            (["Ah", "Qh"], "cbet_bluff", 225),
         ):
             with self.subTest(hole=hole):
                 result = self.evaluate(context(hole=hole))
                 self.assertEqual(result["version"], "selective-cbet-v1")
                 self.assertTrue(result["handled"])
                 self.assertEqual(result["action"], "raise")
-                self.assertEqual((result["amount"], result["max_amount"]), (100, 333))
+                self.assertEqual(
+                    (result["amount"], result["max_amount"]), (amount, 333)
+                )
                 self.assertEqual(result["line"], line)
 
     def test_air_without_both_private_backdoor_and_overcard_checks(self):
@@ -65,10 +68,10 @@ class TestCbetPolicy(unittest.TestCase):
         self.assertEqual(result["action"], "raise")
         self.assertEqual(result["line"], "cbet_bluff")
 
-    def test_draw_in_cbet_window_shares_size(self):
+    def test_draw_in_cbet_window_bets_big(self):
         result = self.evaluate(context(hole=["Ah", "Qh"], board=["Kd", "7h", "2h"]))
         self.assertEqual(result["action"], "raise")
-        self.assertEqual(result["amount"], 100)
+        self.assertEqual(result["amount"], 225)
         self.assertEqual(result["outs"], 9)
 
     def test_outside_cbet_window_preserves_legacy_decision(self):
@@ -132,11 +135,14 @@ class TestCbetPolicy(unittest.TestCase):
     def test_target_exceeding_cap_is_not_shrunk_or_shoved(self):
         result = self.evaluate(context(pot_bounds=[1200, 1299]))
         self.assertEqual(result["action"], "check")
-        self.assertEqual((result["amount"], result["max_amount"]), (400, 333))
+        self.assertEqual((result["amount"], result["max_amount"]), (900, 333))
         self.assertIn("amount_exceeds_cap", result["reasons"])
-        self.assertEqual(self.evaluate(context(pot_bounds=[2, 2]))["action"], "check")
+        self.assertEqual(self.evaluate(context(pot_bounds=[1, 1]))["action"], "check")
         self.assertEqual(
-            self.evaluate(context(pot_bounds=[999, 999]))["action"], "raise"
+            self.evaluate(context(pot_bounds=[445, 445]))["action"], "raise"
+        )
+        self.assertEqual(
+            self.evaluate(context(pot_bounds=[446, 446]))["action"], "check"
         )
 
     def test_non_aggressor_nut_flush_and_combo_draw_probe(self):
@@ -149,7 +155,7 @@ class TestCbetPolicy(unittest.TestCase):
                 self.assertEqual(result["action"], "raise")
                 self.assertEqual(result["line"], "semi_bluff")
                 self.assertEqual(result["clean_outs"], clean)
-                self.assertEqual((result["amount"], result["max_amount"]), (100, 333))
+                self.assertEqual((result["amount"], result["max_amount"]), (225, 333))
 
     def test_probe_refuses_unclean_and_dangerous_draws(self):
         for hole, board in (

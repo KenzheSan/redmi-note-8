@@ -16,6 +16,10 @@ def _bounds(value):
     return None
 
 
+# Lines with no made hand to show down bet big: this pool folds to big bets and calls small ones.
+BLUFF_LINES = ("cbet_bluff", "semi_bluff")
+
+
 def _proof_reasons(context, result):
     reasons = result["reasons"]
     if context.get("call_known") is not True or not strategy.valid_amount(
@@ -44,7 +48,11 @@ def _proof_reasons(context, result):
     if pot is None:
         reasons.append("pot_bounds_unknown")
     else:
-        result["amount"] = pot[0] // 3
+        result["amount"] = (
+            int(pot[0] * strategy.BLUFF_POT_SHARE)
+            if result["line"] in BLUFF_LINES
+            else pot[0] // 3
+        )
         if result["amount"] <= 0:
             reasons.append("amount_zero")
     if effective is None:
@@ -174,7 +182,6 @@ def evaluate(context):
         result["reasons"].append("outside_window")
         return result
     result["handled"] = True
-    _proof_reasons(context, result)
     if cbet:
         result["outs"] = strategy.outs(hole, board)
         result["line"] = _cbet_line(hole, board, kind)
@@ -182,6 +189,7 @@ def evaluate(context):
             result["reasons"].append("hand_ineligible")
     else:
         _probe(context, result, villain)
+    _proof_reasons(context, result)
     result["reasons"] = list(dict.fromkeys(result["reasons"]))
     if not result["reasons"]:
         result["action"] = "raise"

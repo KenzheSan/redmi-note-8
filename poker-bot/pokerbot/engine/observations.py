@@ -14,8 +14,12 @@ def read_frame_table(s):
     cached = getattr(s, "__dict__", {}).get("_bot_table")
     if isinstance(cached, dict):
         return cached
-    info = table.read_table(image.png_from(s))
+    png = image.png_from(s)
+    info = table.read_table(png)
+    crop = table.repair_hero_stack(info["items"], png, s)
     try:
+        if crop:  # the balance check reads this same crop; one OCR per frame is enough
+            s._bot_balance_stack = table.balance_reading(crop)
         s._bot_table = info
     except (AttributeError, TypeError):
         pass

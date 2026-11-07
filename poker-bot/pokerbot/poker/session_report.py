@@ -507,6 +507,16 @@ def render(
         lines.append(
             f"Противоречивых непривязанных изменений: {display_conflicts}; суммы исключены."
         )
+    breaks = [
+        event
+        for event in live
+        if event.get("type") == "balance_break"
+        and str(event.get("result_hand_id", "")).split(":", 1)[0] in chosen_ids
+    ]
+    if breaks:
+        lines.append(
+            f"Перезаходы и докупки (стек изменился вне раздачи): {len(breaks)}; в результат не включены."
+        )
     missing = set(hands) - set(results)
     if missing:
         lines.append(

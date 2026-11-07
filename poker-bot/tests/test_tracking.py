@@ -527,5 +527,216 @@ class TestHandBoundaries(unittest.TestCase):
         self.assertTrue(track.called)
 
 
+class TestHeroMillionStack(unittest.TestCase):
+    """10:48 session a0a0ee5f6f74: the turn ring damaged our 1.17M label in full-screen OCR."""
+
+    def setUp(self):
+        self.screen = SimpleNamespace(w=1080, h=2340)
+        self.seats = [("ME", 500, 1600)]
+        self.center = 500 * layout.K, 1600 * layout.K
+
+    def _token(self, text):
+        cx, cy = self.center
+        return {"t": text, "c": 1.0, "x": int(cx), "y": int(cy) - 100, "w": 60, "h": 30}
+
+    def _repair(self, items, crop):
+        with (
+            mock.patch.object(table_vision, "table_layout", return_value=self.seats),
+            mock.patch.object(android, "ocr", return_value=crop) as ocr,
+        ):
+            return table_vision.repair_hero_stack(items, "frame.png", self.screen), ocr
+
+    def test_damaged_labels_take_the_crop_reading(self):
+        for damaged in ("17M", "7M", "119M", ".17M", "I.17M"):
+            with self.subTest(damaged=damaged):
+                items = [self._token(damaged)]
+                crop = [self._token("1.17M")]
+                self._repair(items, crop)
+                self.assertEqual([it["t"] for it in items], ["1.17M"])
+                self.assertEqual(table_vision.parse_amount(items[0]["t"]), 1170000)
+
+    def test_k_label_and_other_seats_cost_no_ocr(self):
+        far = dict(self._token("1.17M"), x=10)
+        for items in ([self._token("808K")], [far]):
+            with self.subTest(items=items):
+                result, ocr = self._repair(list(items), [])
+                self.assertIsNone(result)
+                ocr.assert_not_called() if items[0]["t"] == "808K" else None
+
+    def test_unread_crop_keeps_the_frame_as_it_was(self):
+        items = [self._token("17M")]
+        self._repair(items, [])
+        self.assertEqual([it["t"] for it in items], ["17M"])
+
+
+class TestDealerLeftMidHand(unittest.TestCase):
+    def setUp(self):
+        self.session = SessionState(
+            hand=HandState(hole=("3s", "3h"), aggressor=True, dealer="BR")
+        )
+        self.session.hand.seen_at = (
+            time.monotonic() - 2 * tracking.DEALER_INITIAL_SECONDS
+        )
+
+    def _two_frames(self, occupied):
+        return [
+            tracking.track_hand(
+                self.session,
+                ["3s", "3h"],
+                board=[],
+                dealer="ME",
+                occupied=lambda: occupied,
+            )
+            for _ in range(2)
+        ]
+
+    def test_chip_moved_by_a_leaving_dealer_is_the_same_hand(self):
+        # 23:46:00 c44e2847f1f9:8: BR left, the chip moved to us and 3s3h became a second hand.
+        self.assertEqual(self._two_frames(["TL", "TR", "ME", "BL"]), [False, False])
+        self.assertTrue(self.session.hand.aggressor)
+        self.assertEqual(self.session.hand.dealer, "ME")
+
+    def test_new_dealer_with_the_old_one_still_seated_is_a_new_hand(self):
+        self.assertEqual(self._two_frames(["TL", "TR", "BR", "ME"]), [False, True])
+        self.assertFalse(self.session.hand.aggressor)
+
+
+class TestBalanceBreak(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.patch = mock.patch.object(
+            storage, "HANDS", os.path.join(self.tmp, "hands.csv")
+        )
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.session = SessionState(
+            hand=HandState(
+                hole=("Th", "5h"),
+                start=1170000,
+                start_bounds=(1165000, 1175000),
+                start_history_id=1,
+                bb=5000,
+                pos="BB",
+                prev_hole=("9s", "6h"),
+            )
+        )
+        self.session.history = SimpleNamespace(session_id="s")
+
+    def _finish(self, *events):
+        self.session.finished_history = SimpleNamespace(
+            hand_id="s:1", events=list(events), profile_ids={}, pot_ledger=None
+        )
+
+    def _commit(self, now):
+        tracking._commit_start(
+            self.session, now, 5000, "BTN", True, (now - 500, now + 500)
+        )
+
+    def test_reentry_after_folding_is_not_a_hand_result(self):
+        # 10:50 5e530006e298:1: the user re-entered the table with 709000 after folding 9s6h.
+        self._finish(
+            {"type": "action", "seat": "ME", "action": "contribution", "amount": 5000},
+            {"type": "action", "seat": "ME", "action": "fold", "amount": 0},
+        )
+        with mock.patch.object(tracking.events, "emit_history") as emit:
+            self._commit(709000)
+        self.assertEqual(storage.load_hands(), [])
+        self.assertEqual(emit.call_args[0][1], "balance_break")
+        self.assertEqual(self.session.hand.start, 709000)
+
+    def test_paid_pot_explains_any_change(self):
+        self._finish({"type": "input_sent", "action": "call"})
+        with mock.patch.object(tracking.events, "emit_history"):
+            self._commit(709000)
+        self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_pressed_by_hand_call_explains_the_change(self):
+        self._finish(
+            {"type": "action", "seat": "ME", "action": "call", "amount": 180000}
+        )
+        with mock.patch.object(tracking.events, "emit_history"):
+            self._commit(709000)
+        self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_check_down_can_win_more_than_the_blinds(self):
+        self._finish({"type": "input_sent", "action": "check"})
+        with mock.patch.object(tracking.events, "emit_history"):
+            self._commit(1190000)
+        self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_blind_sized_loss_is_a_normal_result(self):
+        self._finish({"type": "action", "seat": "ME", "action": "fold", "amount": 0})
+        with mock.patch.object(tracking.events, "emit_history"):
+            self._commit(1165000)
+        self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_without_the_journal_the_old_behaviour_stays(self):
+        self.session.finished_history = None
+        with mock.patch.object(tracking.events, "emit_history"):
+            self._commit(709000)
+        self.assertEqual(len(storage.load_hands()), 1)
+
+
+class TestStopLossUnreadFrames(unittest.TestCase):
+    def test_unread_frames_do_not_keep_the_balance_unconfirmed(self):
+        # 10:48:51-10:48:59: 1.17M alternated with unread frames and input stayed blocked.
+        session = SessionState(
+            start_chips=300000,
+            start_chips_bounds=(299000, 301000),
+            start_chips_bb=5000,
+            stop_loss_pending=True,
+        )
+        read = {
+            "ME": {
+                "stack": 1170000,
+                "bet": 0,
+                "stack_step": 10000,
+                "bet_step": 1,
+                "stack_exact": False,
+                "bet_exact": True,
+            },
+            "_balance_verified": True,
+        }
+        unread = {"ME": {"stack": None, "bet": 0}, "_balance_verified": False}
+
+        def check(info, frame):
+            return tracking.check_stop_loss(
+                session, info, bb=5000, pos="BB", observation=frame
+            )
+
+        self.assertFalse(check(read, object()))
+        self.assertFalse(check(unread, object()))
+        self.assertTrue(check(read, object()))
+
+    def test_a_contradicting_view_still_clears_the_read(self):
+        session = SessionState(
+            start_chips=300000,
+            start_chips_bounds=(299000, 301000),
+            start_chips_bb=5000,
+            stop_loss_pending=True,
+        )
+        read = {
+            "ME": {
+                "stack": 1170000,
+                "bet": 0,
+                "stack_step": 10000,
+                "bet_step": 1,
+                "stack_exact": False,
+                "bet_exact": True,
+            },
+            "_balance_verified": True,
+        }
+        wrong = dict(read, _balance_verified=False)
+
+        def check(info, frame):
+            return tracking.check_stop_loss(
+                session, info, bb=5000, pos="BB", observation=frame
+            )
+
+        self.assertFalse(check(read, object()))
+        self.assertFalse(check(wrong, object()))
+        self.assertFalse(check(read, object()))
+
+
 if __name__ == "__main__":
     unittest.main()

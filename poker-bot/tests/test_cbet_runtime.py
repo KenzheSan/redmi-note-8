@@ -183,12 +183,15 @@ class TestCbetRuntime(unittest.TestCase):
                 self.assertEqual(position.call_args.kwargs["dealer"], "ME")
         return rows, raise_bet, tap, session
 
-    def test_value_and_bluff_reach_executor_with_identical_target_and_cap(self):
-        for hole, line in ((["Ah", "Qh"], "cbet_bluff"), (["Ad", "Kh"], "cbet_value")):
+    def test_value_and_bluff_reach_executor_with_their_target_and_one_cap(self):
+        for hole, line, target in (
+            (["Ah", "Qh"], "cbet_bluff", 2250),
+            (["Ad", "Kh"], "cbet_value", 1000),
+        ):
             rows, bet, tap, session = self.run_turn(hole)
             bet.assert_called_once_with(
                 session,
-                1000,
+                target,
                 allin=False,
                 expected_cards=(tuple(hole), ("Kd", "7h", "2c")),
                 templates=[],

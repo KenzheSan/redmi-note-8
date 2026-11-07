@@ -136,7 +136,14 @@ def turn_step(session, args, templates):
         if len(hole) == 2 and not board
         else None
     )
-    tracking.track_hand(session, hole, board, dealer, observation=s)
+    tracking.track_hand(
+        session,
+        hole,
+        board,
+        dealer,
+        observation=s,
+        occupied=tracking.occupied_reader(s),
+    )
     observations.observe_history(
         session,
         s,

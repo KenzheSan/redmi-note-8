@@ -41,6 +41,14 @@ PAIR_TOP_MAX_POT_SHARE = 1.05
 # Air c-bets only on dry boards topped by this rank or higher: they favour the preflop raiser, while low
 # boards hit loose callers (agreed with the user).
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
+# Bluffs and semi-bluffs bet this share of the pot: see the c-bet branch of postflop and cbet_policy.
+BLUFF_POT_SHARE = 0.75
+# A call this cheap needs almost no equity: 11:07 AcKh folded 12600 into 504500 (2.4%) on 2h-4h-Qd for lack
+# of a draw (agreed with the user 2026-11-07).
+CHEAP_CALL_PRICE = 0.05
+# Our blind reads as its lower bound (2.50K -> 2495), which adds 5 chips to the price: 11:17 KhQh folded in
+# the SB at 20005 against the 4bb limit. One percent of a big blind absorbs that rounding (agreed 2026-11-07).
+FACING_ROUND_BB = 0.01
 # A turn draw this strong (flush plus straight draw) keeps betting after our flop c-bet.
 COMBO_DRAW_OUTS = 12
 # Top pair or an overpair heads-up calls past the one-pair pot limit when its equity against the range
@@ -122,7 +130,7 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         return "raise", tag + " 3bet", 3 * (facing + bb)
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
-    if facing > 4 * bb:
+    if facing > (4 + FACING_ROUND_BB) * bb:
         return "fold", tag, 0
     if pos == "BB" and code in ranges.BB_DEFEND:
         return "call", tag, 0
@@ -166,7 +174,7 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
         return "raise", tag + " 3bet", three_bet
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
-    if facing > 4 * bb:
+    if facing > (4 + FACING_ROUND_BB) * bb:
         if (
             aggressor
             and in_position
@@ -188,13 +196,14 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
         return "raise", tag + " 3bet", three_bet
     # A station calls 3-bets with worse, so more hands 3-bet for value against it (agreed 2026-10-26).
     # A maniac opens so wide that the same hands are ahead of his range (agreed with the user 2026-10-26).
+    # An unknown player on these tables does too: 11:06 Ks2s paid a 3-bet to 157000 (agreed 2026-11-07).
     villain = ctx.get("villain")
     if (
         not aggressor
-        and villain in ("station", "maniac")
+        and villain in ("station", "maniac", None)
         and code in ranges.THREE_BET_VS_STATION
     ):
-        return "raise", f"{tag} 3bet vs {villain}", three_bet
+        return "raise", f"{tag} 3bet vs {villain or 'unknown'}", three_bet
     if pos == "BB":
         # Callers already in make the price good enough for the wide chart: 10:27 Qh8h folded 10000
         # into 44950 (agreed with the user 2026-10-26). An unread pot (0) never widens it.
@@ -373,6 +382,16 @@ def draw_outs(hole, board, n_outs, opponents=1):
     return n_outs + (0 if paired else 2 * len(over))
 
 
+def has_cheap_call_hand(hole, board):
+    """A pair of any kind, or before the river a card above the whole board that can still pair."""
+    ranks = [c[0] for c in hole]
+    on_board = [c[0] for c in board]
+    if ranks[0] == ranks[1] or any(r in on_board for r in ranks):
+        return True
+    top = max(hand_codes.RV[r] for r in on_board)
+    return len(board) < 5 and any(hand_codes.RV[r] > top for r in ranks)
+
+
 def draw_equity(outs_total, cards_to_come):
     """Rule of 2 and 4; with two cards to come anything above 8 outs counts one point less each."""
     if cards_to_come == 2:
@@ -522,6 +541,22 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         # (agreed with the user 2026-10-26). A regular calls the river only with better (2026-10-26).
         if kind == "pair_top" and opponents <= 2 and villain != "reg":
             return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
+        # A paired river alone does not make top pair worse heads-up: 10:51 Ac9d checked A-7-7 at 84%
+        # against the range model (agreed with the user 2026-11-07). A flush or straight board still checks.
+        if (
+            kind == "pair_scary"
+            and street == "river"
+            and opponents == 1
+            and villain not in ("nit", "reg")
+            and suits_on(board) < 3
+            and not straighty(board, 4)
+            and not (
+                not aggressor
+                and ctx.get("villain_raised_preflop")
+                and weak_top_pair(hole, board)
+            )
+        ):
+            return bet(why + " thin value", one_pair_size(int(pot / 2)))
         # A station pays a small river bet with ace-high and missed draws: thin value heads-up with
         # middle pair (scary boards already made it weak; agreed 2026-10-26).
         if (
@@ -543,6 +578,14 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             overcards = hand_codes.RV["A"] in hole_ranks and min(hole_ranks) > board_top
             # A maniac raises a c-bet without a hand: no air c-bets into him (agreed 2026-10-26).
             if tex == "dry" and not loose and (high or has_something or overcards):
+                # This pool calls small bets and folds to big ones (pots we were out of, heads-up:
+                # 4 of 20 folds to at most half pot, 11 of 17 above it), so a hand with nothing to
+                # show down bets 3/4, at most half the stack and never All-in (agreed 2026-11-07).
+                if kind in ("weak", "draw"):
+                    size = int(pot * BLUFF_POT_SHARE)
+                    if cap_eff:
+                        size = min(size, cap_eff // 2)
+                    return "raise", why + " c-bet", size
                 return "raise", why + " c-bet", int(pot / 3)
             # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
             if tex == "dry" and kind == "pair_mid":
@@ -683,6 +726,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     draw_total = draw_outs(hole, board, n_outs, opponents)
     if draw_total and price <= draw_equity(draw_total, cards_to_come) and affordable:
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
+    if price <= CHEAP_CALL_PRICE and affordable and has_cheap_call_hand(hole, board):
+        return "call", why + f" cheap price{price:.1%}", 0
     return (
         "fold",
         why + (" second barrel after flop call" if second_middle_barrel else ""),

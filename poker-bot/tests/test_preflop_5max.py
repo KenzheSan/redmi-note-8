@@ -55,7 +55,7 @@ class TestOpens(unittest.TestCase):
 
     def test_isolation_is_one_step_tighter(self):
         # One limper (pot 25): BTN isolates with the CO range, CO and SB with the MP range.
-        self.assertEqual(act(["Ah", "9d"], 10, "BTN", 25), ("raise", "A9o BTN", 40))
+        self.assertEqual(act(["Ah", "9d"], 10, "BTN", 25), ("raise", "A9o BTN", 50))
         self.assertEqual(act(["Kh", "8h"], 10, "BTN", 25)[0], "fold")
         self.assertEqual(act(["Qd", "Tc"], 10, "CO", 25)[0], "fold")
         self.assertEqual(act(["6c", "6d"], 10, "CO", 25)[0], "raise")
@@ -73,9 +73,11 @@ class TestVsRaise(unittest.TestCase):
         self.assertEqual(act(["Ah", "Kd"], 25, "SB", 45), ("raise", "AKo SB 3bet", 120))
         self.assertEqual(act(["Jh", "Jd"], 20, "BB", 45), ("raise", "JJ BB 3bet", 120))
         self.assertEqual(act(["Ah", "Qh"], 30, "BTN", 45)[0], "raise")
-        # JJ / AQs 3-bet only from BTN and the blinds; CO calls them.
-        self.assertEqual(act(["Jh", "Jd"], 30, "CO", 45)[0], "call")
-        self.assertEqual(act(["Ah", "Qh"], 30, "CO", 45)[0], "call")
+        # Against an unknown raiser CO 3-bets them for value too (agreed 2026-11-07); a regular gets a call.
+        self.assertEqual(act(["Jh", "Jd"], 30, "CO", 45)[0], "raise")
+        self.assertEqual(act(["Ah", "Qh"], 30, "CO", 45)[0], "raise")
+        reg = st.preflop(["Jh", "Jd"], 30, 10, "CO", 5, 45, {"villain": "reg"})
+        self.assertEqual(reg[0], "call")
 
     def test_calls_in_position(self):
         for hole, expected in (
@@ -88,8 +90,12 @@ class TestVsRaise(unittest.TestCase):
                 self.assertEqual(act(hole, 30, "BTN", 45)[0], expected)
 
     def test_small_blind_calls_tight(self):
-        self.assertEqual(act(["Th", "Td"], 25, "SB", 45)[0], "call")
-        self.assertEqual(act(["Ah", "Jh"], 25, "SB", 45)[0], "call")
+        # TT and AJs 3-bet an unknown raiser since 2026-11-07, and still call a regular.
+        for hole in (["Th", "Td"], ["Ah", "Jh"]):
+            self.assertEqual(act(hole, 25, "SB", 45)[0], "raise")
+            self.assertEqual(
+                st.preflop(hole, 25, 10, "SB", 5, 45, {"villain": "reg"})[0], "call"
+            )
         self.assertEqual(act(["Kh", "Jh"], 25, "SB", 45)[0], "fold")
         self.assertEqual(act(["5h", "5d"], 25, "SB", 45)[0], "fold")
 
