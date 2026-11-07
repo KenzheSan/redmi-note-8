@@ -638,6 +638,9 @@ def _gap_may_hide_our_chips(event):
         return False
     if event.get("reason") == "ambiguous_actions":
         return False
+    seats = event.get("seats")
+    if isinstance(seats, list):
+        return "ME" in seats
     return event.get("seat") in (None, "ME")
 
 
@@ -657,10 +660,10 @@ def _chips_stayed_out(events, bb):
 
     Every hand here is partial, so gaps count only before our fold: once folded we cannot pay, and the
     re-entry itself happens after it. Up to the fold no observation may be able to hide our chips."""
-    fold_frame = next(
+    fold_at = next(
         (
-            event.get("frame", 0)
-            for event in events
+            index
+            for index, event in enumerate(events)
             if event.get("type") == "action"
             and event.get("seat") == "ME"
             and event.get("action") == "fold"
@@ -668,14 +671,25 @@ def _chips_stayed_out(events, bb):
         ),
         None,
     )
-    if fold_frame is None:
+    if fold_at is None:
         return False
-    for event in events:
+    fold_frame = events[fold_at].get("frame")
+    # Journal order, since a deferred frame can share its number with an earlier gap. Only our bet
+    # leaving the table on the fold's own frame is the fold itself rather than a lost observation.
+    for index, event in enumerate(events):
         kind = event.get("type")
-        before_fold = event.get("frame", 0) < fold_frame
+        before_fold = index < fold_at
         if kind == "input_sent" and event.get("action") != "fold":
             return False
-        if before_fold and _gap_may_hide_our_chips(event):
+        if (
+            before_fold
+            and _gap_may_hide_our_chips(event)
+            and not (
+                event.get("reason") == "bet_decreased"
+                and event.get("seat") == "ME"
+                and event.get("frame") == fold_frame
+            )
+        ):
             return False
         if kind == "action" and event.get("seat") == "ME":
             amount = event.get("amount")

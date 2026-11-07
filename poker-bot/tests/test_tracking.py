@@ -739,21 +739,56 @@ class TestBalanceBreak(unittest.TestCase):
         self.assertEqual(self.session.hand.start, 709000)
 
     def test_gaps_that_cannot_hide_our_chips_keep_the_proof(self):
-        for gap in (
+        before = (
             {"type": "gap", "frame": 2, "reason": "ambiguous_actions"},
             {"type": "gap", "frame": 2, "reason": "unknown_action", "seat": "TL"},
+            {
+                "type": "gap",
+                "frame": 2,
+                "reason": "deferred_action_order_unknown",
+                "seats": ["TL"],
+            },
+            # The fold's own frame: our bet leaves the table just before the fold is recorded.
+            {"type": "gap", "frame": 5, "reason": "bet_decreased", "seat": "ME"},
+        )
+        after = (
             {"type": "gap", "frame": 6, "reason": "unread_board"},
             {"type": "gap", "frame": 6, "reason": "street_end_unobserved"},
-            {"type": "gap", "frame": 5, "reason": "bet_decreased", "seat": "ME"},
+        )
+        for events in [(gap, self._fold()) for gap in before] + [
+            (self._fold(), gap) for gap in after
+        ]:
+            with self.subTest(events=events):
+                self.session.hand.start = 1170000
+                self.session.hand.start_bounds = (1165000, 1179999)
+                self.session.hand.start_history_id = 1
+                self._finish(self._frame(5000), *events)
+                emit = self._commit(709000)
+                self.assertEqual(emit.call_args[0][1], "balance_break")
+        self.assertEqual(storage.load_hands(), [])
+
+    def test_gap_on_the_folds_own_frame_still_blocks_the_proof(self):
+        # A deferred fold keeps the frame number of a capture error that really came first.
+        for gap in (
+            {"type": "gap", "frame": 5, "reason": "capture_error"},
+            {"type": "gap", "frame": 5, "reason": "unread_bet", "seat": "ME"},
+            {
+                "type": "gap",
+                "frame": 5,
+                "reason": "deferred_action_order_unknown",
+                "seats": ["ME"],
+            },
+            {"type": "gap", "frame": 2, "reason": "bet_decreased", "seat": "ME"},
         ):
             with self.subTest(gap=gap):
+                if os.path.exists(storage.HANDS):
+                    os.remove(storage.HANDS)
                 self.session.hand.start = 1170000
                 self.session.hand.start_bounds = (1165000, 1179999)
                 self.session.hand.start_history_id = 1
                 self._finish(self._frame(5000), gap, self._fold())
-                emit = self._commit(709000)
-                self.assertEqual(emit.call_args[0][1], "balance_break")
-        self.assertEqual(storage.load_hands(), [])
+                self._commit(709000)
+                self.assertEqual(len(storage.load_hands()), 1)
 
     def test_rounded_blind_change_is_a_normal_result(self):
         # 1.18M + 5000 to 1.17M + 2500 reads as -12500 but can be the 5000 we lost.
