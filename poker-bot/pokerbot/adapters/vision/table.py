@@ -650,7 +650,8 @@ def repair_hero_stack(items, png, s):
     A million-sized label is wide enough to reach the green turn ring: rendered over it, full-screen
     OCR gave '.17M' and 'I.17M' for 1.17M while the crop read all 42 renders correctly, and a live
     session logged 17M, 7M and 119M. K labels stay clear of the ring, so other frames cost no OCR.
-    Returns the crop tokens, or None when nothing was replaced."""
+    Returns the crop tokens, [] when the crop was read and refused, None when it was never read: the
+    caller keeps a refusal too, so one frame never runs this OCR twice."""
     millions = [it for it in items if DAMAGED_MILLIONS.fullmatch(it["t"].strip())]
     if not millions:
         return None
@@ -660,7 +661,7 @@ def repair_hero_stack(items, png, s):
         return None
     line = _hero_crop_line(png, s)
     if not _same_units(line):
-        return None
+        return []
     items[:] = [it for it in items if it not in label] + line
     return line
 

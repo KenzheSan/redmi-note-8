@@ -9,6 +9,7 @@ from pokerbot.engine import events, observations
 from pokerbot.poker import (
     amounts,
     forced_bets,
+    history_events,
     opponent_responses,
     opponent_samples,
     players,
@@ -631,37 +632,67 @@ def _result_attribution(session, low, high):
     }
 
 
-def _chips_stayed_out(events, bb):
-    """Positive proof from the journal that we paid nothing past a blind and left before the flop.
+def _gap_may_hide_our_chips(event):
+    """Another seat's gap says nothing about us, and an ambiguous action name still reads every bet."""
+    if not history_events.is_observation_gap(event):
+        return False
+    if event.get("reason") == "ambiguous_actions":
+        return False
+    return event.get("seat") in (None, "ME")
 
-    Missing events prove nothing here, since a frame can be skipped: every frame must show our bet,
-    none may hold our cards on a board, and any command other than a fold could have moved chips."""
-    observed = False
+
+def _journal_seats(event):
+    """Our seat as one journal event saw it, including a frame held back or restored later."""
+    kind = event.get("type")
+    if kind == "hand_start":
+        return event.get("players")
+    if kind == "snapshot":
+        return event.get("seats")
+    held = event.get("deferred_snapshot") or event.get("snapshot")
+    return held.get("seats") if isinstance(held, dict) else None
+
+
+def _chips_stayed_out(events, bb):
+    """Positive proof from the journal that we folded before the flop for at most a blind.
+
+    Every hand here is partial, so gaps count only before our fold: once folded we cannot pay, and the
+    re-entry itself happens after it. Up to the fold no observation may be able to hide our chips."""
+    fold_frame = next(
+        (
+            event.get("frame", 0)
+            for event in events
+            if event.get("type") == "action"
+            and event.get("seat") == "ME"
+            and event.get("action") == "fold"
+            and event.get("certainty") in ("observed", "inferred")
+        ),
+        None,
+    )
+    if fold_frame is None:
+        return False
     for event in events:
         kind = event.get("type")
+        before_fold = event.get("frame", 0) < fold_frame
         if kind == "input_sent" and event.get("action") != "fold":
             return False
-        if kind == "gap" and event.get("reason") == "capture_error":
+        if before_fold and _gap_may_hide_our_chips(event):
             return False
         if kind == "action" and event.get("seat") == "ME":
-            if event.get("action") != "fold" and (event.get("amount") or 0) > bb:
+            amount = event.get("amount")
+            if event.get("action") != "fold" and (amount is None or amount > bb):
                 return False
-        seats = (
-            event.get("players")
-            if kind == "hand_start"
-            else event.get("seats")
-            if kind == "snapshot"
-            else None
-        )
+        seats = _journal_seats(event)
         if seats is None:
             continue
-        me = seats.get("ME")
-        if not me or not strategy.valid_amount(me.get("bet")) or me["bet"] > bb:
+        me = seats.get("ME") or {}
+        bet = me.get("bet")
+        if before_fold and not strategy.valid_amount(bet):
             return False
-        if kind == "snapshot" and event.get("board") and me.get("cards"):
+        if bet is not None and (not strategy.valid_amount(bet) or bet > bb):
             return False
-        observed = True
-    return observed
+        if event.get("board") and me.get("cards"):
+            return False
+    return True
 
 
 def _balance_break(session, now_bounds, bb):

@@ -561,7 +561,7 @@ class TestHeroMillionStack(unittest.TestCase):
             with self.subTest(crop=crop):
                 items = [self._token("17M")]
                 result, _ = self._repair(items, [self._token(crop)])
-                self.assertIsNone(result)
+                self.assertEqual(result, [])
                 self.assertEqual([it["t"] for it in items], ["17M"])
 
     def test_refused_crop_cannot_confirm_a_false_stop_loss(self):
@@ -612,6 +612,27 @@ class TestHeroMillionStack(unittest.TestCase):
                 result, ocr = self._repair(list(items), [])
                 self.assertIsNone(result)
                 ocr.assert_not_called() if items[0]["t"] == "808K" else None
+
+    def test_refused_or_empty_crop_is_read_once_per_frame(self):
+        for crop in ([self._token("117")], []):
+            with self.subTest(crop=crop):
+                shot = SimpleNamespace(w=1080, h=2340)
+                items = [self._token("17M")]
+                seat = {"ME": {"stack": 17000000, "bet": 0, "stack_step": 100000}}
+                with (
+                    mock.patch.object(
+                        table_vision, "table_layout", return_value=self.seats
+                    ),
+                    mock.patch.object(android, "ocr", return_value=crop) as ocr,
+                    mock.patch.object(screen_image, "png_from", return_value="f.png"),
+                    mock.patch.object(
+                        table_vision, "read_table", return_value={"items": items}
+                    ),
+                ):
+                    observations.read_frame_table(shot)
+                    info = observations.balance_info(shot, seat)
+                self.assertEqual(ocr.call_count, 1)
+                self.assertFalse(info["_balance_verified"])
 
     def test_unread_crop_keeps_the_frame_as_it_was(self):
         items = [self._token("17M")]
@@ -685,31 +706,60 @@ class TestBalanceBreak(unittest.TestCase):
         return emit
 
     @staticmethod
-    def _frame(bet=5000, cards=True, board=()):
+    def _frame(bet=5000, cards=True, board=(), frame=1):
         return {
             "type": "snapshot",
+            "frame": frame,
             "board": list(board),
             "seats": {"ME": {"stack": 1170000, "bet": bet, "cards": cards}},
+        }
+
+    @staticmethod
+    def _fold(frame=5):
+        return {
+            "type": "action",
+            "frame": frame,
+            "seat": "ME",
+            "action": "fold",
+            "amount": 0,
+            "certainty": "observed",
         }
 
     def test_reentry_after_folding_is_not_a_hand_result(self):
         # 10:50 5e530006e298:1: the user re-entered the table with 709000 after folding 9s6h.
         self._finish(
             self._frame(0),
-            self._frame(5000),
-            {"type": "action", "seat": "ME", "action": "fold", "amount": 0},
-            self._frame(0, cards=False),
+            self._frame(5000, frame=2),
+            self._fold(),
+            self._frame(0, cards=False, frame=6),
         )
         emit = self._commit(709000)
         self.assertEqual(storage.load_hands(), [])
         self.assertEqual(emit.call_args[0][1], "balance_break")
         self.assertEqual(self.session.hand.start, 709000)
 
+    def test_gaps_that_cannot_hide_our_chips_keep_the_proof(self):
+        for gap in (
+            {"type": "gap", "frame": 2, "reason": "ambiguous_actions"},
+            {"type": "gap", "frame": 2, "reason": "unknown_action", "seat": "TL"},
+            {"type": "gap", "frame": 6, "reason": "unread_board"},
+            {"type": "gap", "frame": 6, "reason": "street_end_unobserved"},
+            {"type": "gap", "frame": 5, "reason": "bet_decreased", "seat": "ME"},
+        ):
+            with self.subTest(gap=gap):
+                self.session.hand.start = 1170000
+                self.session.hand.start_bounds = (1165000, 1179999)
+                self.session.hand.start_history_id = 1
+                self._finish(self._frame(5000), gap, self._fold())
+                emit = self._commit(709000)
+                self.assertEqual(emit.call_args[0][1], "balance_break")
+        self.assertEqual(storage.load_hands(), [])
+
     def test_rounded_blind_change_is_a_normal_result(self):
         # 1.18M + 5000 to 1.17M + 2500 reads as -12500 but can be the 5000 we lost.
         self.session.hand.start = 1185000
         self.session.hand.start_bounds = (1180000, 1194999)
-        self._finish(self._frame(5000), self._frame(0, cards=False))
+        self._finish(self._frame(5000), self._fold())
         self._commit(1172500, (1167500, 1182499))
         self.assertEqual(len(storage.load_hands()), 1)
 
@@ -717,45 +767,75 @@ class TestBalanceBreak(unittest.TestCase):
         # Joined mid-preflop with 20000 in front, no action event, then folded.
         self.session.hand.start_bounds = (1170000, 1170000)
         self._finish(
-            {"type": "hand_start", "players": {"ME": {"stack": 1150000, "bet": 20000}}},
+            {
+                "type": "hand_start",
+                "frame": 1,
+                "players": {"ME": {"stack": 1150000, "bet": 20000}},
+            },
             self._frame(20000),
-            {"type": "action", "seat": "ME", "action": "fold", "amount": 0},
+            self._fold(),
         )
         self._commit(1150000, (1150000, 1150000))
         self.assertEqual(len(storage.load_hands()), 1)
 
     def test_unproven_hands_stay_ordinary_changes(self):
-        for name, events in (
-            ("paid input", [{"type": "input_sent", "action": "call"}]),
-            ("checked", [self._frame(0), {"type": "input_sent", "action": "check"}]),
-            (
-                "pressed by hand",
-                [
-                    self._frame(0),
-                    {
-                        "type": "action",
-                        "seat": "ME",
-                        "action": "call",
-                        "amount": 180000,
-                    },
-                ],
-            ),
-            ("cards on a board", [self._frame(0), self._frame(0, board=["2c"])]),
-            ("unread bet", [self._frame(None)]),
-            (
-                "capture gap",
-                [self._frame(0), {"type": "gap", "reason": "capture_error"}],
-            ),
-            ("no frames", []),
+        def gap(reason, **fields):
+            return {"type": "gap", "frame": 2, "reason": reason, **fields}
+
+        unknown_contribution = {
+            "type": "action",
+            "frame": 2,
+            "seat": "ME",
+            "action": "contribution",
+            "amount": None,
+        }
+        by_hand = {
+            "type": "action",
+            "frame": 2,
+            "seat": "ME",
+            "action": "call",
+            "amount": 180000,
+        }
+        held = {
+            "type": "hand_end",
+            "frame": 9,
+            "partial": True,
+            "deferred_snapshot": {"seats": {"ME": {"stack": 970000, "bet": 200000}}},
+        }
+        restored = {
+            "type": "observation_restored",
+            "frame": 3,
+            "snapshot": {"seats": {"ME": {"stack": 970000, "bet": 200000}}},
+        }
+        for name, event in (
+            ("paid input", {"type": "input_sent", "frame": 2, "action": "call"}),
+            ("checked", {"type": "input_sent", "frame": 2, "action": "check"}),
+            ("pressed by hand", by_hand),
+            ("unknown contribution", unknown_contribution),
+            ("cards on a board", self._frame(0, board=["2c"], frame=2)),
+            ("unread bet", self._frame(None, frame=2)),
+            ("capture gap", gap("capture_error")),
+            ("unread board", gap("unread_board")),
+            ("skipped street", gap("skipped_street")),
+            ("our unread bet gap", gap("unread_bet", seat="ME")),
+            ("our deferred amount", gap("deferred_amount_unconfirmed", seat="ME")),
+            ("held-back frame", held),
+            ("restored frame", restored),
         ):
             with self.subTest(name=name):
-                os.path.exists(storage.HANDS) and os.remove(storage.HANDS)
+                if os.path.exists(storage.HANDS):
+                    os.remove(storage.HANDS)
                 self.session.hand.start = 1170000
                 self.session.hand.start_bounds = (1165000, 1179999)
                 self.session.hand.start_history_id = 1
-                self._finish(*events)
+                self._finish(self._frame(0), event, self._fold())
                 self._commit(709000)
                 self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_no_observed_fold_is_no_proof(self):
+        self._finish(self._frame(0), self._frame(5000, frame=2))
+        self._commit(709000)
+        self.assertEqual(len(storage.load_hands()), 1)
 
     def test_without_the_journal_the_old_behaviour_stays(self):
         self.session.finished_history = None
