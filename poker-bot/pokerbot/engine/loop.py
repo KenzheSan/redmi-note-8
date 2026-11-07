@@ -10,6 +10,7 @@ from pokerbot.poker import analysis as hand_analysis
 from pokerbot.poker import (
     cbet_context,
     cbet_policy,
+    flop_float,
     history_events,
     opponent_responses,
     players,
@@ -92,7 +93,8 @@ def turn_step(session, args, templates):
         session.history is not None and time.monotonic() < session.action_ready_at
     )
     hole, board, unknown = cards.read_cards(s, templates)
-    info = observations.read_frame_table(s)
+    displayed = observations.read_frame_table(s)
+    info = displayed
     screen = table.screen_kind(info)
     if screen != "table":
         if session.screen_kind != screen:
@@ -288,7 +290,7 @@ def turn_step(session, args, templates):
             call,
             profiles,
             [n for n, _, _ in seats],
-            displayed=observations.read_frame_table(s),
+            displayed=displayed,
             observed_at=getattr(s, "__dict__", {}).get("_history_time"),
         )
         if equity_result is not None:
@@ -331,6 +333,7 @@ def turn_step(session, args, templates):
     policy_max_amount = None
     turn_policy = None
     varied_policy = None
+    float_policy = None
     if (
         not strategy.valid_cards(hole, board)
         or not strategy.valid_amount(bb, positive=True)
@@ -346,6 +349,34 @@ def turn_step(session, args, templates):
             f"UNSURE hole={hole} board={board} bb={bb} call={call} pot={info['pot']} -> safe {action}; shot {storage.keep_debug('unsure')}"
         )
     else:
+        policy_dealer = tracking.blind_button(session)
+        if policy_dealer is None and session.hand.dealer_confirmed:
+            policy_dealer = session.hand.dealer
+        history_available = (
+            session.history is not None
+            and not getattr(session.history, "disabled", True)
+            and history_hand is not None
+        )
+        if board:
+            float_policy = flop_float.evaluate(
+                history_hand if history_available else None,
+                hole,
+                board,
+                call,
+                info["pot"],
+                bb,
+                observed_at=getattr(s, "__dict__", {}).get("_history_time"),
+                dealer=policy_dealer,
+                opponents=list(in_hand),
+                aggressor=session.hand.aggressor,
+                villain=ctx["villain"],
+                displayed=displayed,
+                call_known=not call_unread,
+                prior=session.hand.flop_float,
+                attempted=session.hand.street_actions.get(3) is not None
+                or ctx["raised_this_street"],
+            )
+            ctx["flop_float"] = float_policy
         action, why, raise_to = strategy.decide(
             hole,
             board,
@@ -358,16 +389,8 @@ def turn_step(session, args, templates):
             opp,
             ctx,
         )
-        if board and call == 0:
-            policy_dealer = tracking.blind_button(session)
-            if policy_dealer is None and session.hand.dealer_confirmed:
-                policy_dealer = session.hand.dealer
-            history_available = (
-                session.history is not None
-                and not getattr(session.history, "disabled", True)
-                and session.history.hand is not None
-                and session.history.key == session.hand.history_id
-            )
+        float_guard = bool(float_policy and float_policy["action"] == "check")
+        if board and call == 0 and not float_guard:
             bet_evidence = cbet_context.build(
                 session.history.hand if history_available else None,
                 hole,
@@ -417,6 +440,7 @@ def turn_step(session, args, templates):
             history_hand is not None
             and not getattr(session.history, "disabled", True)
             and not (bet_policy and bet_policy["handled"])
+            and not float_guard
         ):
             ledger = history_hand.pot_ledger
             turn_policy = turn_value_policy.evaluate(
@@ -448,7 +472,12 @@ def turn_step(session, args, templates):
                     f"{turn_policy['version']} check hs{turn_policy['hs']:.1%} "
                     f"was[{why}]"
                 )
-        if board and call == 0 and getattr(args, "varied_lines", False):
+        if (
+            board
+            and call == 0
+            and not float_guard
+            and getattr(args, "varied_lines", False)
+        ):
             varied_evidence = varied_context.extend(
                 bet_evidence,
                 session.history.hand if history_available else None,
@@ -517,6 +546,11 @@ def turn_step(session, args, templates):
         events.emit_history(
             session, "varied_policy", **varied_policy, evidence=varied_evidence
         )
+    float_applied = bool(float_policy and why.startswith(float_policy["version"]))
+    if float_policy is not None:
+        events.emit_history(
+            session, "flop_float_policy", **float_policy, applied=float_applied
+        )
     button, final = actions.button_for(action, info)
     fallback = final
     events.emit_history(
@@ -561,6 +595,12 @@ def turn_step(session, args, templates):
         # Marked on the attempt, even if cancelled: facing a re-raise afterwards we only call, never re-raise.
         session.hand.raised_board = tuple(board)
     session.hand.street_actions[len(board)] = action if aggressive else final
+    if float_applied and float_policy["line"] == "entry" and final == "call":
+        # Consume the opportunity on attempt, including a rejected/uncertain input and dry-run.
+        session.hand.flop_float = {
+            key: float_policy[key]
+            for key in ("hole", "board", "opponent", "pattern", "call")
+        }
     if not board and final == "call":
         session.hand.aggressor = False  # we called someone's (re)raise: they are the last preflop aggressor now
     delivered = False

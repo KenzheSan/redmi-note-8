@@ -808,6 +808,18 @@ def decide(
             0,
         )
     ctx = dict(ctx or {})
+    proposal = ctx.get("flop_float") or {}
+    # Bind to the observed frame before eligible-pot normalization changes its price.
+    bound = all(
+        proposal.get(key) == value
+        for key, value in (
+            ("hole", hole),
+            ("board", board),
+            ("call", call),
+            ("pot", pot),
+            ("bb", bb),
+        )
+    )
     money = ctx.get("pots")
     # Rounded K/M stacks rarely prove side pots. An unknown split falls back to the displayed price and
     # pot under the normal hand rules instead of folding everything, AA included (agreed with the user).
@@ -850,9 +862,28 @@ def decide(
         )
         ctx["opponents"] = opponents  # an upper bound on callers for squeeze sizing
         return preflop(hole, call, bb, pos, size, pot or 0, ctx)
-    return postflop(
+    if (
+        bound
+        and proposal.get("line") == "guard"
+        and proposal.get("action") in ("check", "fold")
+    ):
+        return proposal["action"], f"{proposal['version']} {proposal['reason']}", 0
+    baseline = postflop(
         hole, board, call, pot or 0, aggressor, opponents, dict(ctx or {}, bb=bb)
     )
+    if (
+        bound
+        and proposal.get("line") == "entry"
+        and proposal.get("action") == "call"
+        and baseline[0] == "fold"
+        and len(board) == 3
+        and opponents == 1
+        and aggressor
+        and 0 < call <= 2 * bb
+        and 4 * call <= pot
+    ):
+        return "call", f"{proposal['version']} {proposal['pattern']}", 0
+    return baseline
 
 
 def playable_preflop(hole, pos, size, eff=None, bb=None):

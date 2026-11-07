@@ -43,6 +43,8 @@ class HandState:
     raise_panel_pending: bool = False
     # Our last decided action per street (keyed by board length): a checked flop allows a delayed c-bet.
     street_actions: dict = field(default_factory=dict)
+    # A bounded backdoor call was attempted; no second payment without improvement.
+    flop_float: Optional[dict] = None
     # Board of the last postflop street we tried to raise.
     raised_board: Optional[Tuple[str, ...]] = None
     # Board of the last postflop street where our bet or raise left the panel.
