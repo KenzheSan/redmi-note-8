@@ -88,7 +88,68 @@ def hand_with_intermediate_label(label, deferred):
     return hand, intermediate
 
 
+def hand_with_joining_label(label, deferred, clear_label=True):
+    """A new TR seat appears while TL's bet is still counting up."""
+    hand = history.HandHistory("s:joined", ["Ac", "Js"])
+    snapshot = frame(
+        {"ME": seat(10000, 0), "TL": dict(seat(10000, 0), label="moon")},
+        board=["7d", "Jd", "Ts"],
+        pot=1000,
+        actor="TL",
+    )
+    hand.observe(snapshot)
+    snapshot = deepcopy(snapshot)
+    snapshot.update(pot=1500, actor=None)
+    snapshot["seats"]["TL"].update(stack=9000 if deferred else 9500, bet=500)
+    snapshot["seats"]["TR"] = dict(seat(10000, 0), label=label)
+    intermediate = hand.observe(snapshot)
+    snapshot = deepcopy(snapshot)
+    snapshot.update(pot=2000, actor="TL")
+    snapshot["seats"]["TL"].update(stack=9000, bet=1000)
+    if clear_label:
+        snapshot["seats"]["TR"]["label"] = None
+    hand.observe(snapshot)
+    snapshot = deepcopy(snapshot)
+    for name in ("TL", "TR"):
+        snapshot["seats"][name].update(cards=False, badge="fold")
+    hand.observe(snapshot)
+    hand.finish("new_hand", "later")
+    return hand, intermediate
+
+
 class TestCollectObservedActions(unittest.TestCase):
+    def test_duplicate_label_from_seat_joined_stays_ambiguous_without_snapshot(self):
+        for deferred in (False, True):
+            with self.subTest(deferred=deferred):
+                hand, intermediate = hand_with_joining_label("moon", deferred)
+                self.assertEqual(
+                    any(e["type"] == "snapshot" for e in intermediate), not deferred
+                )
+                self.assertTrue(
+                    any(
+                        e["type"] == "gap"
+                        and e.get("reason") == "seat_joined"
+                        and e.get("label") == "moon"
+                        for e in intermediate
+                    )
+                )
+                self.assertIn("moon", hand.ambiguous_labels)
+                self.assertNotIn("TL", hand.profile_ids)
+                self.assertNotIn("label:moon", opponent_actions.collect(hand.events))
+
+    def test_unique_joined_label_does_not_exclude_the_existing_player(self):
+        hand, intermediate = hand_with_joining_label("nova", deferred=True)
+        self.assertFalse(any(e["type"] == "snapshot" for e in intermediate))
+        self.assertNotIn("moon", hand.ambiguous_labels)
+        row = opponent_actions.collect(hand.events)["label:moon"]["streets"]["flop"]
+        self.assertEqual(row["fold"], 1)
+
+    def test_unique_joined_player_can_accumulate_its_own_later_observations(self):
+        hand, _ = hand_with_joining_label("nova", deferred=True, clear_label=False)
+        self.assertNotIn("TR", hand.identity_blocked)
+        row = opponent_actions.collect(hand.events)["label:nova"]["streets"]["flop"]
+        self.assertEqual(row["fold"], 1)
+
     def test_duplicate_label_on_deferred_frame_stays_ambiguous_after_it_disappears(
         self,
     ):

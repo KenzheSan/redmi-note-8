@@ -103,11 +103,11 @@ def collect(events, hero="ME"):
         if not starts[0]["seq"] <= event["seq"] <= ends[0]["seq"]:
             continue
         kind = event.get("type")
-        if kind == "player_changed" or (
-            kind == "gap" and event.get("reason") == "player_changed"
-        ):
+        identity_event = event.get("reason") if kind == "gap" else kind
+        if identity_event in ("player_changed", "seat_joined"):
             seat = event.get("seat")
-            blocked.add(seat)
+            if identity_event == "player_changed":
+                blocked.add(seat)
             # A deferred frame can prove a shared label without emitting a snapshot.
             label = players.label_key(event.get("label"))
             if label:
