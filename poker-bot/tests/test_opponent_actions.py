@@ -57,7 +57,69 @@ def fragment(action="bet", **fields):
     ]
 
 
+def hand_with_intermediate_label(label, deferred):
+    """A changed TR label can collide with TL without producing a snapshot."""
+    hand = history.HandHistory("s:duplicate", ["Ac", "Js"])
+    snapshot = frame(
+        {
+            "ME": seat(10000, 0),
+            "TL": dict(seat(10000, 0), label="moon"),
+            "TR": dict(seat(10000, 0), label="zeta"),
+        },
+        board=["7d", "Jd", "Ts"],
+        pot=1000,
+        actor="TR",
+    )
+    hand.observe(snapshot)
+    snapshot = deepcopy(snapshot)
+    snapshot.update(pot=3000 if deferred else 1500, actor=None)
+    snapshot["seats"]["TR"].update(
+        stack=None if deferred else 9500, bet=500, label=label
+    )
+    intermediate = hand.observe(snapshot)
+    snapshot = deepcopy(snapshot)
+    snapshot.update(pot=1500, actor="TL")
+    snapshot["seats"]["TR"].update(stack=9500, label="zeta")
+    hand.observe(snapshot)
+    snapshot = deepcopy(snapshot)
+    snapshot["seats"]["TL"].update(cards=False, badge="fold")
+    hand.observe(snapshot)
+    hand.finish("new_hand", "later")
+    return hand, intermediate
+
+
 class TestCollectObservedActions(unittest.TestCase):
+    def test_duplicate_label_on_deferred_frame_stays_ambiguous_after_it_disappears(
+        self,
+    ):
+        for deferred in (False, True):
+            for label in ("moon", "  MOON  "):
+                with self.subTest(deferred=deferred, label=label):
+                    hand, intermediate = hand_with_intermediate_label(label, deferred)
+                    self.assertEqual(
+                        any(e["type"] == "snapshot" for e in intermediate), not deferred
+                    )
+                    self.assertIn("moon", hand.ambiguous_labels)
+                    self.assertNotIn("TL", hand.profile_ids)
+                    self.assertTrue(
+                        any(
+                            e["type"] == "gap"
+                            and e.get("reason") == "player_changed"
+                            and players.label_key(e.get("label")) == "moon"
+                            for e in intermediate
+                        )
+                    )
+                    self.assertNotIn(
+                        "label:moon", opponent_actions.collect(hand.events)
+                    )
+
+    def test_unique_changed_label_on_deferred_frame_keeps_other_player_identified(self):
+        hand, intermediate = hand_with_intermediate_label("nova", deferred=True)
+        self.assertFalse(any(e["type"] == "snapshot" for e in intermediate))
+        self.assertNotIn("moon", hand.ambiguous_labels)
+        row = opponent_actions.collect(hand.events)["label:moon"]["streets"]["flop"]
+        self.assertEqual(row["fold"], 1)
+
     def test_deferred_player_change_gap_blocks_later_actions_even_if_old_label_returns(
         self,
     ):

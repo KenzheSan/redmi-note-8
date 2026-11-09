@@ -106,7 +106,16 @@ def collect(events, hero="ME"):
         if kind == "player_changed" or (
             kind == "gap" and event.get("reason") == "player_changed"
         ):
-            blocked.add(event.get("seat"))
+            seat = event.get("seat")
+            blocked.add(seat)
+            # A deferred frame can prove a shared label without emitting a snapshot.
+            label = players.label_key(event.get("label"))
+            if label:
+                if any(
+                    other != seat and value == label for other, value in labels.items()
+                ):
+                    shared.add(label)
+                labels[seat] = label
         if kind in ("hand_start", "snapshot"):
             seats = event.get("players", event.get("seats", {}))
             shared.update(players.duplicate_labels(seats))
