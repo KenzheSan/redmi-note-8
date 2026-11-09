@@ -38,12 +38,21 @@ class TestPlayerNotes(unittest.TestCase):
             "pot": 2000,
             "seats": {
                 "ME": {"cards": False, "badge": "fold"},
-                "BR": {"cards": True, "name": "zyre03", "label": None, "stack": 2000},
+                "BR": {
+                    "cards": True,
+                    "name": "zyre03",
+                    "label": None,
+                    "stack": 2000,
+                    "stack_step": 1,
+                    "stack_exact": True,
+                },
                 "TL": {
                     "cards": True,
                     "name": "other",
                     "label": "regular",
                     "stack": 2000,
+                    "stack_step": 1,
+                    "stack_exact": True,
                 },
             },
         }
@@ -303,6 +312,47 @@ class TestPlayerNotes(unittest.TestCase):
                 self.assertFalse(self.start(notes))
                 tap.assert_not_called()
 
+    def test_conflicting_or_unproven_stack_cannot_supply_the_second_actor(self):
+        notes = note_module(self)
+        tap, text, reserve, _ = self.io(notes)
+        other = self.hand.previous["seats"]["TL"]
+        for reading in (
+            # Conflicting OCR tokens 0 / 2000 retain the positive value but revoke its precision.
+            {"stack": 2000, "stack_step": 0, "stack_exact": False},
+            {"stack": 2000},
+            {"stack": 2000, "stack_step": None, "stack_exact": False},
+            {"stack": 2001, "stack_step": 10, "stack_exact": False},
+            {"stack": 0, "stack_step": 10, "stack_exact": False},
+        ):
+            with self.subTest(reading=reading):
+                self.session.player_notes.clear()
+                tap.reset_mock()
+                other.pop("stack_step", None)
+                other.pop("stack_exact", None)
+                other.update(reading)
+                self.assertFalse(self.start(notes))
+                tap.assert_not_called()
+        text.assert_not_called()
+        reserve.assert_not_called()
+
+    def test_exact_and_rounded_positive_stacks_still_supply_the_second_actor(self):
+        notes = note_module(self)
+        tap, text, reserve, _ = self.io(notes)
+        for label in ("2000", "2K", "1.17M"):
+            with self.subTest(label=label):
+                self.session.player_notes.clear()
+                tap.reset_mock()
+                step = notes.table.amount_step(label)
+                self.hand.previous["seats"]["TL"].update(
+                    stack=notes.table.parse_amount(label),
+                    stack_step=step,
+                    stack_exact=step == 1,
+                )
+                self.assertTrue(self.start(notes))
+                tap.assert_called_once()
+        text.assert_not_called()
+        reserve.assert_not_called()
+
     def test_confirmed_folds_and_all_in_are_not_counted_as_actionable_opponents(self):
         notes = note_module(self)
         tap, _, _, _ = self.io(notes)
@@ -341,6 +391,8 @@ class TestPlayerNotes(unittest.TestCase):
             "name": "third",
             "label": None,
             "stack": 2000,
+            "stack_step": 1,
+            "stack_exact": True,
         }
         self.assertTrue(self.start(notes))
         self.assertEqual(self.session.player_notes["attempt"]["seat"], "TR")
@@ -380,7 +432,14 @@ class TestPlayerNotes(unittest.TestCase):
         seats["ME"].update(name="Luna", label=None)
         seats["TL"]["label"] = None
         for seat in ("TR", "BL"):
-            seats[seat] = {"cards": True, "name": seat, "label": None, "stack": 2000}
+            seats[seat] = {
+                "cards": True,
+                "name": seat,
+                "label": None,
+                "stack": 2000,
+                "stack_step": 1,
+                "stack_exact": True,
+            }
         self.assertTrue(self.start(notes))
         self.assertEqual(
             set(self.session.player_notes["pending"]), {"TL", "TR", "BR", "BL"}
@@ -772,6 +831,8 @@ class TestPlayerNotes(unittest.TestCase):
             "name": "other",
             "label": "bot099",
             "stack": 2000,
+            "stack_step": 1,
+            "stack_exact": True,
         }
         self.start(notes)
         view.return_value = {

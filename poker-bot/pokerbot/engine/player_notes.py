@@ -7,7 +7,7 @@ from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
 from pokerbot.adapters.vision import player_notes as note_vision
 from pokerbot.engine import actions, events
-from pokerbot.poker import players, strategy
+from pokerbot.poker import amounts, players, strategy
 from pokerbot.settings import IO_TIMEOUT
 
 BUDGET_SECONDS = 6.0
@@ -39,6 +39,12 @@ def _pending(session, snapshot):
         else:
             pending.setdefault(seat, name)
     return pending
+
+
+def _positive_stack(rec):
+    """Only a valid display interval can prove chips remain behind."""
+    interval = amounts.bounds(rec.get("stack"), rec.get("stack_step"))
+    return interval is not None and interval[0] > 0
 
 
 def _candidate(session, s, board, info):
@@ -74,7 +80,7 @@ def _candidate(session, s, board, info):
         seat != "ME"
         and rec.get("cards") is True
         and rec.get("badge") not in ("allin", "fold")
-        and (rec.get("stack") or 0) > 0
+        and _positive_stack(rec)
         and seat not in excluded
         for seat, rec in snapshot.get("seats", {}).items()
     )

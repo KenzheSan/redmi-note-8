@@ -219,13 +219,16 @@ def turn_step(session, args, templates):
             persist=not args.dry_run,
             observation=s,
         )
-    if not board and not session.hand.observed and not args.dry_run:
+    if not args.dry_run and (
+        (not board and not session.hand.observed) or session.balance_pending
+    ):
         if not tracking.check_balance(
             session,
             observations.balance_info(s, seat_info),
             bb=bb,
             pos=pos,
             observation=s,
+            board=board,
         ):
             reason = "balance_confirmation"
             if session.start_wait_reason != reason:
@@ -233,8 +236,6 @@ def turn_step(session, args, templates):
                 events.emit_history(session, "decision_wait", reason=reason)
                 logger.safe_log(f"waiting: {reason}; no game input")
             return False
-    if session.balance_pending and not args.dry_run:
-        return False
     session.start_wait_reason = None
     opp = len(in_hand)
     if not board and not session.hand.observed:

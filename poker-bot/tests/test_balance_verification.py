@@ -3,6 +3,7 @@
 import gzip
 import json
 import unittest
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,8 @@ from unittest import mock
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import image, layout, table
 from pokerbot.engine import actions, loop, observations, tracking
-from pokerbot.engine.state import SessionState
+from pokerbot.engine.state import HandState, SessionState
+from pokerbot.settings import Settings
 
 
 class TestBalanceVerification(unittest.TestCase):
@@ -246,6 +248,153 @@ class TestBalanceVerification(unittest.TestCase):
                 self.assertTrue(session.balance_pending)
                 log.assert_any_call("waiting: balance_confirmation; no game input")
                 self.assertEqual(original, before)
+
+
+class TestPostflopBalanceRecovery(unittest.TestCase):
+    """Kc Jd at 13:28: a preflop OCR conflict must not freeze every later street."""
+
+    def setUp(self):
+        self.hole = ["Kc", "Jd"]
+        self.flop = ["Ks", "6s", "Qd"]
+        self.session = SessionState(
+            balance_bb=5000,
+            balance_pending=True,
+            hand=HandState(
+                hole=tuple(self.hole),
+                history_id=14,
+                observed=True,
+                aggressor=True,
+                dealer="BR",
+                dealer_confirmed=True,
+                position=("SB", 2, 5),
+                street_actions={0: "raise"},
+            ),
+        )
+        self.args = Settings(auto_notes=False, varied_lines=False)
+        self.seats = {
+            "ME": {
+                "stack": None,
+                "shown_stack": 974000,
+                "stack_step": 1000,
+                "stack_exact": False,
+                "bet": 0,
+                "shown_bet": 0,
+                "bet_step": 1,
+                "bet_exact": True,
+            },
+            "BL": {"stack": 39600, "bet": 10000, "label": "roman"},
+        }
+        self.info = {
+            "items": [],
+            "bb": 5000,
+            "pot": 40000,
+            "call": 0,
+            "buttons": [("Fold", 140, 2150), ("Check", 500, 2150), ("Bet", 835, 2150)],
+        }
+
+    @contextmanager
+    def io(self, frames, boards=None, crops=None):
+        boards = boards or [self.flop] * len(frames)
+        with (
+            mock.patch.object(android, "grab", side_effect=frames) as grab,
+            mock.patch.object(
+                loop.cards,
+                "read_cards",
+                side_effect=[(self.hole, board, []) for board in boards],
+            ),
+            mock.patch.object(observations, "read_frame_table", return_value=self.info),
+            mock.patch.object(observations, "observe_history"),
+            mock.patch.object(observations, "observe_shown"),
+            mock.patch.object(
+                observations, "decision_table", side_effect=lambda _, __, info: info
+            ),
+            mock.patch.object(loop, "pre_step"),
+            mock.patch.object(tracking, "track_hand", return_value=False),
+            mock.patch.object(tracking, "hand_position", return_value=("SB", 2, 5)),
+            mock.patch.object(
+                tracking,
+                "table_context",
+                return_value=(layout.SEATS_5, self.seats, ["BL"], 64545),
+            ),
+            mock.patch.object(table, "screen_kind", return_value="table"),
+            mock.patch.object(table, "button_state", return_value="active"),
+            mock.patch.object(
+                table,
+                "read_balance_stack",
+                return_value=(974000, 1000),
+                side_effect=crops,
+            ) as crop,
+            mock.patch.object(image, "png_from", return_value="same-frame.png") as png,
+            mock.patch.object(actions, "handle_open_panel", return_value=False),
+            mock.patch.object(
+                loop.strategy, "decide", return_value=("check", "recovered", 0)
+            ) as decide,
+            mock.patch.object(actions, "tap") as tap,
+            mock.patch.object(loop.logger, "safe_log") as log,
+            mock.patch.object(loop.logger, "log"),
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            yield SimpleNamespace(
+                grab=grab, crop=crop, png=png, decide=decide, tap=tap, log=log
+            )
+
+    def step(self):
+        return loop.turn_step(self.session, self.args, [])
+
+    def test_pending_flop_balance_recovers_and_reaches_a_game_decision(self):
+        with self.io([SimpleNamespace(), SimpleNamespace()]) as calls:
+            self.assertFalse(self.step())
+            calls.decide.assert_not_called()
+            calls.tap.assert_not_called()
+            calls.log.assert_any_call("waiting: balance_confirmation; no game input")
+            self.assertTrue(self.step())
+            self.assertFalse(self.session.balance_pending)
+            calls.decide.assert_called_once()
+            calls.tap.assert_called_once_with(self.session, "mid", action="check")
+            self.assertEqual(calls.grab.call_count, 2)
+            self.assertEqual(calls.crop.call_count, 2)
+
+    def test_reusing_one_frame_does_not_clear_pending_or_repeat_its_crop(self):
+        frame = SimpleNamespace()
+        with self.io([frame, frame, SimpleNamespace()]) as calls:
+            self.assertFalse(self.step())
+            self.assertFalse(self.step())
+            self.assertTrue(self.session.balance_pending)
+            self.assertEqual(calls.crop.call_count, 1)
+            calls.decide.assert_not_called()
+            self.assertTrue(self.step())
+            self.assertEqual(calls.crop.call_count, 2)
+
+    def test_different_streets_cannot_confirm_each_others_balance(self):
+        turn = self.flop + ["7s"]
+        with self.io(
+            [SimpleNamespace() for _ in range(3)], boards=[self.flop, turn, turn]
+        ) as calls:
+            self.assertFalse(self.step())
+            self.assertFalse(self.step())
+            calls.decide.assert_not_called()
+            self.assertTrue(self.step())
+            calls.decide.assert_called_once()
+
+    def test_failed_crop_still_blocks_until_two_later_good_frames(self):
+        with self.io(
+            [SimpleNamespace() for _ in range(3)],
+            crops=[(973000, 1000), (974000, 1000), (974000, 1000)],
+        ) as calls:
+            self.assertFalse(self.step())
+            self.assertFalse(self.step())
+            calls.decide.assert_not_called()
+            calls.tap.assert_not_called()
+            self.assertTrue(self.step())
+            self.assertFalse(self.session.balance_pending)
+
+    def test_ordinary_postflop_without_pending_adds_no_balance_ocr(self):
+        self.session.balance_pending = False
+        with self.io([SimpleNamespace()]) as calls:
+            self.assertTrue(self.step())
+            calls.crop.assert_not_called()
+            calls.png.assert_not_called()
+            calls.decide.assert_called_once()
 
 
 if __name__ == "__main__":

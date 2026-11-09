@@ -670,7 +670,8 @@ class TestDealerLeftMidHand(unittest.TestCase):
         self.assertTrue(self.session.hand.aggressor)
         self.assertEqual(self.session.hand.dealer, "ME")
 
-    def test_new_dealer_with_the_old_one_still_seated_is_a_new_hand(self):
+    def test_new_dealer_after_observed_postflop_is_a_new_hand(self):
+        self.session.hand.board_seen = True
         self.assertEqual(self._two_frames(["TL", "TR", "BR", "ME"]), [False, True])
         self.assertFalse(self.session.hand.aggressor)
 

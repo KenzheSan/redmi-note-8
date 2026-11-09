@@ -153,6 +153,7 @@ def _observe_dealer(session, dealer, observation, occupied=None):
     preflop_action = hand.street_actions.get(0)
     # After our fold, matching cards and a confirmed new button can belong to the next deal, even
     # inside the initial settling window. A vacant old dealer seat must not override our fold.
+    # After a live preflop action, the button alone cannot end this hand (Kc Jd, 13:28).
     # Establishing an unread button is not a change from a known dealer, even after our fold.
     if not hand.board_seen and (
         hand.dealer is None
@@ -160,6 +161,7 @@ def _observe_dealer(session, dealer, observation, occupied=None):
             preflop_action != "fold"
             and (
                 candidate["initial"]
+                or preflop_action in ("check", "call", "raise", "allin")
                 or (occupied is not None and hand.dealer not in occupied())
             )
         )
@@ -276,8 +278,8 @@ def _chip_read(info):
     return sum(values), (low, high)
 
 
-def _observe_chips(session, info, bb, pos, observation):
-    """Confirm compatible intervals from separate frames in one hand, blind level and position.
+def _observe_chips(session, info, bb, pos, observation, *, board=()):
+    """Confirm compatible intervals from separate frames in one hand, street, blind level and position.
     Pass the frame itself as observation; repeated calls with that object cannot confirm a read.
     Without a frame token, only distinct info objects count as separate observations."""
     if info.get("_balance_verified") is False:
@@ -296,7 +298,7 @@ def _observe_chips(session, info, bb, pos, observation):
         return None
     shown, interval = read
     token = info if observation is None else observation
-    scope = session.hand.history_id, bb, pos
+    scope = session.hand.history_id, bb, pos, tuple(board)
     previous = session.chips_candidate
     if previous is not None and previous["observation"] is token:
         if previous["scope"] == scope and previous["read_bounds"] == interval:
@@ -326,14 +328,14 @@ def _observe_chips(session, info, bb, pos, observation):
     return candidate
 
 
-def check_balance(session, info, *, bb=None, pos=None, observation=None):
-    """Verify preflop chip readings without comparing them to a session loss limit.
+def check_balance(session, info, *, bb=None, pos=None, observation=None, board=()):
+    """Verify current-street chip readings without comparing them to a session loss limit.
     Startup, a changed blind level and recovery from conflicting OCR need separate agreeing frames.
     Ordinary verified balances may rise or fall by any amount without suspending play."""
     needs_verification = session.balance_bb != bb
     if not strategy.valid_amount(bb, positive=True):
         return False  # An unread header cannot establish a new verification scope.
-    candidate = _observe_chips(session, info, bb, pos, observation)
+    candidate = _observe_chips(session, info, bb, pos, observation, board=board)
     if candidate is None:
         if needs_verification:
             session.balance_pending = True
