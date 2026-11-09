@@ -781,6 +781,84 @@ class TestBalanceBreak(unittest.TestCase):
         self.assertEqual(emit.call_args[0][1], "balance_break")
         self.assertEqual(self.session.hand.start, 709000)
 
+    def test_note_inputs_after_observed_fold_do_not_create_a_false_csv_loss(self):
+        # Re-entry 1.17M -> 709K stays outside the hand after any known note UI input.
+        for action in (
+            "note_open",
+            "note_add",
+            "note_text",
+            "note_yellow",
+            "note_fill",
+            "note_save",
+            "note_cancel",
+            "note_close",
+        ):
+            with self.subTest(action=action):
+                if os.path.exists(storage.HANDS):
+                    os.remove(storage.HANDS)
+                self.session.hand.start = 1170000
+                self.session.hand.start_bounds = (1165000, 1179999)
+                self.session.hand.start_history_id = 1
+                self._finish(
+                    self._frame(5000),
+                    self._fold(frame=2),
+                    {"type": "gap", "frame": 3, "reason": "player_note_ui"},
+                    {"type": "input_sent", "frame": 3, "action": action},
+                    self._frame(0, cards=False, frame=4),
+                )
+                emit = self._commit(709000)
+                self.assertEqual(storage.load_hands(), [])
+                self.assertEqual(emit.call_args[0][1], "balance_break")
+                self.assertEqual(self.session.hand.start, 709000)
+
+    def test_game_or_unknown_inputs_after_fold_still_block_balance_break_proof(self):
+        for action in (
+            "call",
+            "raise",
+            "allin",
+            "check",
+            "open_raise_panel",
+            "unknown",
+            "note_call",
+        ):
+            with self.subTest(action=action):
+                if os.path.exists(storage.HANDS):
+                    os.remove(storage.HANDS)
+                self.session.hand.start = 1170000
+                self.session.hand.start_bounds = (1165000, 1179999)
+                self.session.hand.start_history_id = 1
+                self._finish(
+                    self._frame(5000),
+                    self._fold(frame=2),
+                    {"type": "input_sent", "frame": 3, "action": action},
+                    self._frame(0, cards=False, frame=4),
+                )
+                self._commit(709000)
+                rows = storage.load_hands()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(float(rows[0]["delta_bb"]), -92.2)
+
+    def test_note_input_before_observed_fold_does_not_prove_no_payments(self):
+        self._finish(
+            self._frame(5000),
+            {"type": "input_sent", "frame": 2, "action": "note_open"},
+            self._fold(frame=3),
+        )
+        self._commit(709000)
+        self.assertEqual(len(storage.load_hands()), 1)
+
+    def test_note_inputs_do_not_remove_an_ordinary_blind_loss_from_csv(self):
+        self._finish(
+            self._frame(5000),
+            self._fold(frame=2),
+            {"type": "input_sent", "frame": 3, "action": "note_open"},
+            {"type": "input_sent", "frame": 4, "action": "note_close"},
+        )
+        self._commit(1165000, (1165000, 1165000))
+        rows = storage.load_hands()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(float(rows[0]["delta_bb"]), -1.0)
+
     def test_gaps_that_cannot_hide_our_chips_keep_the_proof(self):
         before = (
             {"type": "gap", "frame": 2, "reason": "ambiguous_actions"},
@@ -895,6 +973,7 @@ class TestBalanceBreak(unittest.TestCase):
             ("capture gap", gap("capture_error")),
             ("unread board", gap("unread_board")),
             ("skipped street", gap("skipped_street")),
+            ("note UI before fold", gap("player_note_ui")),
             ("our unread bet gap", gap("unread_bet", seat="ME")),
             ("our deferred amount", gap("deferred_amount_unconfirmed", seat="ME")),
             ("held-back frame", held),

@@ -665,7 +665,19 @@ def _chips_stayed_out(events, bb):
         kind = event.get("type")
         before_fold = index < fold_at
         if kind == "input_sent" and event.get("action") != "fold":
-            return False
+            # Known note UI commands after the observed fold cannot pay into the pot.
+            # Keep unknown inputs conservative, including any new note-like action.
+            if before_fold or event.get("action") not in (
+                "note_open",
+                "note_add",
+                "note_text",
+                "note_yellow",
+                "note_fill",
+                "note_save",
+                "note_cancel",
+                "note_close",
+            ):
+                return False
         if (
             before_fold
             and _gap_may_hide_our_chips(event)
