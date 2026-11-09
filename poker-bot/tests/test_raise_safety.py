@@ -739,6 +739,32 @@ class TestSlider(unittest.TestCase):
         swipe.assert_not_called()
         self.assertEqual(result, "raised via allin=67100")
 
+    def test_live_113k_push_matches_rounded_effective_stack(self):
+        # Live KK river, 2026-11-09: effective 112500 from a 113K stack.
+        # The 113K preset itself is within 1%; adding its display interval again
+        # wrongly rejected the push and cancelled the panel.
+        for key in ("max", "allin"):
+            with self.subTest(key=key):
+                panel = self.deep_panel()
+                panel.pop("allin")
+                panel[key] = table_vision.PanelPreset(113000, 712, 1190, 113999)
+                result, tap, swipe = self.cover(panel, target=112500)
+                self.assertEqual(result, f"raised via {key}=113000")
+                self.assertEqual(tap.call_args.args[1:4], (712, 1190, "allin"))
+                self.assertEqual(tap.call_args.kwargs["max_actual_to"], 113999)
+                swipe.assert_not_called()
+
+    def test_push_does_not_accept_a_coarse_or_mismatched_top_label(self):
+        for amount, upper in ((113000, 114999), (114000, 114999)):
+            with self.subTest(amount=amount, upper=upper):
+                panel = self.deep_panel()
+                panel.pop("allin")
+                panel["max"] = table_vision.PanelPreset(amount, 712, 1190, upper)
+                result, tap, swipe = self.cover(panel, target=112500)
+                self.assertEqual(result, "panel no safe preset; cancelled")
+                self.assertEqual(tap.call_args.args[3], "cancel_raise")
+                swipe.assert_not_called()
+
     def test_a_bet_at_least_max_presses_max(self):
         # Live 02:17:28: 82125 into a villain with 12.5K behind went out as +2BB (10K).
         panel = self.panel(

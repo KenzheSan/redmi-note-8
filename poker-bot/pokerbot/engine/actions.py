@@ -241,7 +241,16 @@ def do_raise(
         )
         and strategy.valid_amount(v[0], positive=True)
         and strategy.valid_amount(getattr(v, "max_amount", v[0]), positive=True)
-        and getattr(v, "max_amount", v[0]) <= limit
+        # A push compares two rounded labels within the agreed 1% tolerance.
+        # Its preset must itself have <=1% display uncertainty; adding that
+        # uncertainty to the already lowered effective stack rejects 113K/112.5K.
+        # Regular raises still include every chip of uncertainty in their cap.
+        and (
+            v[0] <= limit
+            and getattr(v, "max_amount", v[0]) <= v[0] * (1 + ALLIN_DISPLAY_ERROR)
+            if allin
+            else getattr(v, "max_amount", v[0]) <= limit
+        )
         # Rounding up must never reach our whole stack: that preset is an All-in in disguise.
         and (
             allin

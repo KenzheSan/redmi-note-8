@@ -173,6 +173,43 @@ class TestBalanceVerification(unittest.TestCase):
                 self.assertFalse(verified["_balance_verified"])
         read.assert_called_once()
 
+    def test_live_million_turn_uses_the_label_crop_without_the_timer(self):
+        # 2026-11-09 14:47:47/49, 98o: the wide crop read ':18M' on both
+        # turn-ring frames; the measured label-only crop read '1.18M' on both.
+        full = {"t": "1.18M", "x": 509, "y": 1652, "w": 98, "h": 30, "c": 1}
+        good = dict(full, x=513, w=96, h=31)
+        bad = dict(full, t=":18M", x=525, w=81, h=31)
+
+        def crop_ocr(_, region):
+            if region == (450, 1620, 200, 90):
+                return [bad]
+            self.assertEqual(region, (495, 1643, 130, 42))
+            return [good]
+
+        for index in range(2):
+            frame = SimpleNamespace()
+            with (
+                mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
+                mock.patch.object(image, "png_from", return_value="turn.png"),
+                mock.patch.object(
+                    table, "read_table", return_value={"items": [dict(full)]}
+                ),
+                mock.patch.object(android, "ocr", side_effect=crop_ocr) as ocr,
+            ):
+                info = observations.read_frame_table(frame)
+                seats = table.read_seats(
+                    info["items"], [layout.SEATS_5[3]], precision=True
+                )
+                seats["ME"].update(bet=0, bet_step=1, bet_exact=True)
+                verified = observations.balance_info(frame, seats)
+                self.assertTrue(verified["_balance_verified"])
+                allowed = tracking.check_balance(
+                    self.session, verified, bb=5000, pos="MP", observation=frame
+                )
+                self.assertEqual(allowed, index == 1)
+                ocr.assert_called_once_with("turn.png", (495, 1643, 130, 42))
+        self.assertFalse(self.session.balance_pending)
+
     def test_turn_pre_step_and_balance_guard_share_one_crop_and_block_input(self):
         # pre_step, hand-start retry and balance verification inspect the same turn frame.
         for already_pending in (False, True):

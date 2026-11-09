@@ -629,9 +629,9 @@ def _hero_center(s):
     return dx * layout.K, dy * layout.K
 
 
-def _hero_crop_line(png, s):
+def _hero_crop_line(png, s, region=layout.BALANCE_STACK_CROP):
     cx, cy = _hero_center(s)
-    x, y, width, height = layout.BALANCE_STACK_CROP
+    x, y, width, height = region
     items = android.ocr(png, (int(cx) + x, int(cy) + y, width, height))
     return _stack_line(
         [
@@ -648,8 +648,9 @@ def repair_hero_stack(items, png, s):
     """Replace a hero stack the full-screen OCR may have damaged with the upscaled crop's reading.
 
     A million-sized label is wide enough to reach the green turn ring: rendered over it, full-screen
-    OCR gave '.17M' and 'I.17M' for 1.17M while the crop read all 42 renders correctly, and a live
-    session logged 17M, 7M and 119M. K labels stay clear of the ring, so other frames cost no OCR.
+    OCR gave '.17M' and 'I.17M' for 1.17M, and a live session logged 17M, 7M and 119M.
+    The label-only crop also avoids the surrounding timer: the wide balance crop read ':18M'
+    on two live 1.18M turn frames. K labels stay clear of the ring, so other frames cost no OCR.
     Returns the crop tokens, [] when the crop was read and refused, None when it was never read: the
     caller keeps a refusal too, so one frame never runs this OCR twice."""
     millions = [it for it in items if DAMAGED_MILLIONS.fullmatch(it["t"].strip())]
@@ -659,7 +660,7 @@ def repair_hero_stack(items, png, s):
     label = [it for it in millions if _in_box(it, cx, cy, layout.STACK_BOX)]
     if not label:
         return None
-    line = _hero_crop_line(png, s)
+    line = _hero_crop_line(png, s, layout.HERO_MILLION_STACK_CROP)
     if not _same_units(line):
         return []
     items[:] = [it for it in items if it not in label] + line

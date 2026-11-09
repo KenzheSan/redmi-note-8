@@ -106,6 +106,9 @@ PANEL_PROBE = [
 STACK_BOX = (-60, 80, -118, -60)  # dx_min, dx_max, dy_min, dy_max
 # Original px from the floored hero avatar centre; (450, 1620, 200, 90) on 1080x2340.
 BALANCE_STACK_CROP = (-89, -123, 200, 90)
+# Label only: the surrounding green turn timer makes the wide OCR read ':18M'.
+# Measured on the 1080x2340 frames from 2026-11-09 14:47:47/49 (1.18M).
+HERO_MILLION_STACK_CROP = (-44, -100, 130, 42)
 
 BET_BOX_TOP = (-90, 90, 180, 290)
 
