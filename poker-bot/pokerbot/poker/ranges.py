@@ -76,13 +76,6 @@ BB_DEFEND_MAX_RAISE_BB = 2.5  # up to this raise the BB defends with BB_DEFEND
 BB_DEFEND_MAX_PRICE = (
     0.25  # ...and at any raise up to 4bb when the call is this share of the final pot
 )
-SET_MINE = expand("66-22")
-SET_MINE_DEPTH = (
-    15  # a small pair calls only with this many calls behind in the known stack
-)
-SET_MINE_BLIND_MAX_RAISE_BB = (
-    3  # ...or, with an unknown stack, against a raise this small
-)
 VS_3BET_CALL = expand("JJ-TT, AQs")  # after our open, in position (CO / BTN)
 VS_3BET_CALL_MAX_BB = 10
 # Against a maniac's 3-bet of our open, from any seat: 17:47 TdTc in the SB folded to a 12.6bb 3-bet from a

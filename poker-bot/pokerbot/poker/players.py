@@ -297,6 +297,29 @@ def pusher(db, name):
     return seen >= PUSHER_MIN_HANDS and p.get("pushes", 0) / seen >= PUSHER_RATE
 
 
+def postflop_counts(record):
+    """Observed action counts, not rates or proof of passive play or bluffing."""
+    streets = record.get("observed_actions", {}).get("streets", {})
+    return {
+        key: sum(streets.get(street, {}).get(key, 0) for street in POSTFLOP)
+        for key in ("fold", "check", "call", "bet", "raise", "unknown", "rounded")
+    }
+
+
+def action_summary(record):
+    """Keep entry width separate from incomplete, selectively observed postflop actions."""
+    counts = postflop_counts(record)
+    if not any(counts.values()):
+        return "После флопа: наблюдений пока нет; частота блефа неизвестна."
+    return (
+        "После флопа (видимые действия): "
+        f"ставки/рейзы={counts['bet'] + counts['raise']}; коллы={counts['call']}; "
+        f"чеки={counts['check']}; фолды={counts['fold']}; "
+        f"неразобранные={counts['unknown']}; округлённые={counts['rounded']}; "
+        "частота блефа неизвестна."
+    )
+
+
 def summary(db):
     rows = sorted(db.items(), key=lambda kv: -kv[1].get("hands", 0))
     out = []
@@ -321,4 +344,5 @@ def summary(db):
         out.append(
             f"{name:12} hands={h:4}  {vpip}  seen={seen:4}  {push}  {fold}  aggr={aggr}/calls={calls}  {tag}"
         )
+        out.append("  " + action_summary(p))
     return "\n".join(out)

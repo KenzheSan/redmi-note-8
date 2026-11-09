@@ -24,7 +24,7 @@ class TestOpens(unittest.TestCase):
 
     def test_each_position_opens_its_own_range(self):
         for pos, hole, expected in (
-            ("MP", ["6c", "6d"], "raise"),
+            ("MP", ["6c", "6d"], "fold"),  # 22--66 excluded by the user on 2026-11-09
             ("MP", ["Ah", "5h"], "raise"),
             ("MP", ["Kd", "Jc"], "raise"),
             ("MP", ["Ad", "Tc"], "raise"),  # 17:57 ATo MP folded unopened
@@ -51,18 +51,19 @@ class TestOpens(unittest.TestCase):
                 self.assertEqual(act(hole, 10, pos, 15)[0], expected)
 
     def test_open_size_is_unchanged(self):
-        self.assertEqual(act(["6c", "6d"], 10, "MP", 15), ("raise", "66 MP", 30))
+        self.assertEqual(act(["7c", "7d"], 10, "MP", 15), ("raise", "77 MP", 30))
 
     def test_isolation_is_one_step_tighter(self):
         # One limper (pot 25): BTN isolates with the CO range, CO and SB with the MP range.
         self.assertEqual(act(["Ah", "9d"], 10, "BTN", 25), ("raise", "A9o BTN", 50))
         self.assertEqual(act(["Kh", "8h"], 10, "BTN", 25)[0], "fold")
         self.assertEqual(act(["Qd", "Tc"], 10, "CO", 25)[0], "fold")
-        self.assertEqual(act(["6c", "6d"], 10, "CO", 25)[0], "raise")
+        self.assertEqual(act(["7c", "7d"], 10, "CO", 25)[0], "raise")
         self.assertEqual(act(["Ad", "8c"], 5, "SB", 25)[0], "fold")
 
     def test_big_blind_raises_limpers_with_the_mp_range(self):
-        self.assertEqual(act(["6c", "6d"], 0, "BB", 30)[0], "raise")
+        self.assertEqual(act(["7c", "7d"], 0, "BB", 30)[0], "raise")
+        self.assertEqual(act(["6c", "6d"], 0, "BB", 30)[0], "check")
         self.assertEqual(act(["Kh", "9h"], 0, "BB", 30)[0], "check")
 
 
@@ -106,12 +107,12 @@ class TestVsRaise(unittest.TestCase):
         self.assertEqual(act(["Kh", "Th"], 20, "BB", 45)[0], "call")
         self.assertEqual(act(["9h", "8h"], 20, "BB", 45)[0], "call")
 
-    def test_small_pairs_need_implied_odds(self):
-        # A 4bb raise: 55 needs a known stack of 15x the call; without it only raises up to 3bb.
+    def test_small_pairs_are_excluded_even_with_implied_odds(self):
+        # The user's 22--66 exclusion takes priority over the former set-mining rule.
         self.assertEqual(act(["5h", "5d"], 40, "BTN", 55)[0], "fold")
-        self.assertEqual(act(["5h", "5d"], 40, "BTN", 55, eff=600)[0], "call")
+        self.assertEqual(act(["5h", "5d"], 40, "BTN", 55, eff=600)[0], "fold")
         self.assertEqual(act(["5h", "5d"], 40, "BTN", 55, eff=599)[0], "fold")
-        self.assertEqual(act(["5h", "5d"], 30, "BTN", 45)[0], "call")
+        self.assertEqual(act(["5h", "5d"], 30, "BTN", 45)[0], "fold")
 
     def test_big_raises_still_fold_except_premiums(self):
         self.assertEqual(act(["Jh", "Jd"], 60, "BTN", 75)[0], "fold")

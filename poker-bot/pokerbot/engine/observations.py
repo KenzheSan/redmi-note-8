@@ -5,7 +5,13 @@ import time
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import cards, image, table
 from pokerbot.engine import events
-from pokerbot.poker import amounts, opponent_responses, players, strategy
+from pokerbot.poker import (
+    amounts,
+    opponent_actions,
+    opponent_responses,
+    players,
+    strategy,
+)
 from pokerbot.settings import HISTORY_INTERVAL
 
 
@@ -109,6 +115,11 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         session.finished_history = finished
         if opponent_responses.complete(finished.events):
             players.observe_hand(session.players, finished.events, finished.profile_ids)
+        for identity, sample in opponent_actions.collect(finished.events).items():
+            record = players._record(session.players, identity)
+            record["observed_actions"] = opponent_actions.merge(
+                record.get("observed_actions", {}), sample
+            )
         samples = opponent_responses.collect(finished.events)["profiles"]
         for identity, sample in samples.items():
             record = players._record(session.players, identity)

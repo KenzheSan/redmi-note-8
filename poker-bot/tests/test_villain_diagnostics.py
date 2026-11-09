@@ -60,6 +60,16 @@ class TestVillainDiagnostics(unittest.TestCase):
         self.assertEqual(self.explain()["reason"], "too_few_known_hands")
         self.assertEqual(self.explain(kind="station")["reason"], "classified")
 
+    def test_postflop_observations_are_separate_from_entry_statistics(self):
+        self.session.players["label:comor"]["observed_actions"] = {
+            "hands": 2,
+            "streets": {"turn": {"bet": 2, "call": 1, "unknown": 3}},
+        }
+        detail = self.explain()
+        self.assertEqual(detail["known_hands"], 14)
+        self.assertEqual(detail["postflop_observed"]["bet"], 2)
+        self.assertEqual(detail["postflop_observed"]["unknown"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

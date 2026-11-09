@@ -28,6 +28,8 @@ def valid_amount(value: object, positive: bool = False) -> bool:
 # Ranges agreed with the user. OPEN_RAISE is our open/isolation range in every position (tight play);
 # open_range() keeps the wider position charts as the model of how opponents open.
 OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
+# The user's preflop exclusion takes priority over every entry chart, including short pushes (2026-11-09).
+EXCLUDED_SMALL_PAIRS = hand_codes.expand("66-22")
 # How opponents call a raise or limp behind (opponent range model only): we play OPEN_RAISE alone, no
 # overlimps or wider isolation, until the bot is proven at the tables (agreed with the user).
 LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
@@ -88,6 +90,8 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
     iso_to = ranges.iso_size(bb, limpers)
     tag = f"{code} {pos or '?'}"
+    if code in EXCLUDED_SMALL_PAIRS:
+        return ("check" if call == 0 else "fold"), tag + " excluded small pair", 0
     eff = ctx.get("eff")
     facing = ctx.get(
         "street_call", call
@@ -223,15 +227,6 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
         calls = ranges.CALL_IP_5MAX if in_position else ranges.CALL_OOP_5MAX
     if code not in calls:
         return "fold", tag, 0
-    if code in ranges.SET_MINE:
-        eff = ctx.get("eff")
-        deep = (
-            eff >= ranges.SET_MINE_DEPTH * facing
-            if eff
-            else raise_size <= ranges.SET_MINE_BLIND_MAX_RAISE_BB * bb
-        )
-        if not deep:
-            return "fold", tag + " no set odds", 0
     return "call", tag, 0
 
 
@@ -700,12 +695,12 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "fold", why + (" vs nit" if villain == "nit" else " too big"), 0
     if kind == "pair_scary" and call <= before / 2 and pair_affordable:
         return "call", why, 0
-    # Do not pay a second barrel with an unimproved middle pair against an unknown player
-    # after calling the flop (QQ, session fd797616b5e4:151; agreed 2026-11-06).
+    # A high VPIP does not prove weak turn bets: apply the unknown-player protection to stations too
+    # (Ad7d, 4beb8d2eef5a:6; agreed 2026-11-09). A known maniac keeps the existing calls.
     second_middle_barrel = (
         kind == "pair_mid"
         and street == "turn"
-        and villain is None
+        and villain in (None, "station")
         and ctx.get("prev_street_action") == "call"
     )
     # A first middle-pair call may pay up to half the pot plus K/M rounding, heads-up or three-way.
@@ -889,6 +884,8 @@ def decide(
 def playable_preflop(hole, pos, size, eff=None, bb=None):
     """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
     code = hand_codes.hand_code(*hole)
+    if code in EXCLUDED_SMALL_PAIRS:
+        return False
     keep = VS_BIG_RAISE | OPEN_RAISE
     if size == 5:
         keep |= ranges.OPEN_5MAX.get(pos, frozenset()) | ranges.ISO_5MAX.get(pos, set())

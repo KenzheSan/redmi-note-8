@@ -413,6 +413,7 @@ def _profile_lines(profiles, selected):
             metrics.append(f"{label} {rate} ({count}/{known}, неизвестно {unknown})")
         kind = kinds.get(players.kind(profiles, name), "стиль пока не установлен")
         lines.append(f"  {name}: {'; '.join(metrics)}; {kind}.")
+        lines.append("    " + players.action_summary(profile))
     return lines
 
 

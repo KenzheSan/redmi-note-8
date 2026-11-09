@@ -876,7 +876,12 @@ def villain_diagnostics(session, board, info, in_hand, kind):
         players.sample_count(profile, "vpip"),
         players.unknown_count(profile, "vpip"),
     )
-    detail.update(profile_id=identity, known_hands=known, unknown_hands=unknown)
+    detail.update(
+        profile_id=identity,
+        known_hands=known,
+        unknown_hands=unknown,
+        postflop_observed=players.postflop_counts(profile),
+    )
     detail["reason"] = (
         "classified"
         if kind is not None

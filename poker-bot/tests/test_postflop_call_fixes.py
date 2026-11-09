@@ -42,6 +42,46 @@ class TestRepeatedMiddlePairCalls(unittest.TestCase):
     flop = ["Ad", "8c", "7c"]
     turn = ["Ad", "8c", "7c", "Ts"]
 
+    def test_oleg_a7_turn_does_not_pay_again_just_because_vpip_is_high(self):
+        # 4beb8d2eef5a:6: Ad7d called 45000 on 7s5hTd, then faced Oleg's 90000 on 2c.
+        # The flop bettor was not established; the station label is not proof of a bluff.
+        action, why, _ = play(
+            ["Ad", "7d"],
+            ["7s", "5h", "Td", "2c"],
+            90000,
+            269500,
+            prev_street_action="call",
+            villain="station",
+        )
+        self.assertEqual(action, "fold")
+        self.assertIn("after flop call", why)
+
+    def test_station_first_turn_call_and_confirmed_maniac_remain_available(self):
+        for villain, previous in (("station", "check"), ("maniac", "call")):
+            with self.subTest(villain=villain, previous=previous):
+                self.assertEqual(
+                    play(
+                        ["Ad", "7d"],
+                        ["7s", "5h", "Td", "2c"],
+                        90000,
+                        269500,
+                        prev_street_action=previous,
+                        villain=villain,
+                    )[0],
+                    "call",
+                )
+
+    def test_station_guard_keeps_a_free_check_improvement_and_sufficient_draw(self):
+        context = {"prev_street_action": "call", "villain": "station"}
+        cases = (
+            (["Ad", "7d"], ["7s", "5h", "Td", "2c"], 0, 179500, "check"),
+            (["Ad", "7d"], ["7s", "5h", "Td", "7c"], 90000, 269500, "raise"),
+            (["9s", "9d"], ["Th", "8c", "6s", "2d"], 1000, 49950, "call"),
+        )
+        for hole, board, call, pot, expected in cases:
+            with self.subTest(hole=hole, board=board):
+                self.assertEqual(play(hole, board, call, pot, **context)[0], expected)
+
     def test_hand_151_calls_flop_but_does_not_pay_the_second_barrel(self):
         self.assertEqual(play(self.hole, self.flop, 22500, 67450)[0], "call")
         self.assertEqual(

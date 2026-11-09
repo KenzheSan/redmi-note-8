@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest import mock
 
@@ -95,7 +96,7 @@ class TestObserveHand(unittest.TestCase):
 
 
 class TestRuntimeCounting(unittest.TestCase):
-    def run_switch(self, dry_run):
+    def run_switch(self, dry_run, partial=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         history = journal.Journal(
@@ -126,6 +127,17 @@ class TestRuntimeCounting(unittest.TestCase):
             },
         )
         history.event("action", "t2", seat="TL", action="raise", allin=True)
+        if partial:
+            history.event("gap", "t2", reason="late_start")
+            snapshot = deepcopy(history.hand.previous)
+            snapshot.update(time="t3", board=["7s", "5h", "Td"])
+            for record in snapshot["seats"].values():
+                record["bet"] = 0
+            history.observe(1, ["As", "Kd"], snapshot)
+            snapshot = deepcopy(snapshot)
+            snapshot.update(time="t4", pot=35)
+            snapshot["seats"]["TL"].update(stack=975, bet=20)
+            history.observe(1, ["As", "Kd"], snapshot)
         session = SessionState(history=history)
         session.hand.hole, session.hand.history_id = ("As", "Kd"), 2
         info = {"items": [], "bb": 10, "pot": 15}
@@ -156,6 +168,23 @@ class TestRuntimeCounting(unittest.TestCase):
 
     def test_dry_run_does_not_touch_statistics(self):
         session, save = self.run_switch(dry_run=True)
+        self.assertEqual(session.players, {})
+        save.assert_not_called()
+
+    def test_partial_hand_saves_observed_actions_once_without_inventing_full_hand_rates(
+        self,
+    ):
+        session, save = self.run_switch(dry_run=False, partial=True)
+        record = session.players[players.profile_id("bob-note")]
+        self.assertEqual(record["observed_actions"]["streets"]["flop"]["bet"], 1)
+        self.assertEqual(record["observed_actions"]["hands"], 1)
+        self.assertEqual(
+            (record["seen"], record["pushes"], record["cbet_faced"]), (0, 0, 0)
+        )
+        save.assert_called_once_with(session.players)
+
+    def test_partial_dry_run_does_not_save_action_profiles(self):
+        session, save = self.run_switch(dry_run=True, partial=True)
         self.assertEqual(session.players, {})
         save.assert_not_called()
 
