@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import time
 from typing import Optional, Tuple
@@ -37,12 +38,12 @@ def setting(
     return None
 
 
-def _capture() -> bytes:
+def _capture(*, timeout=IO_TIMEOUT) -> bytes:
     # Plain screencap: gzip on the phone only helps on near-blank screens; a table frame compresses
     # ~2.7x and takes longer in total (0.93s raw vs 1.2s gzip, measured 2026-10-22).
     try:
         result = subprocess.run(
-            ["adb", "exec-out", "screencap"], capture_output=True, timeout=IO_TIMEOUT
+            ["adb", "exec-out", "screencap"], capture_output=True, timeout=timeout
         )
     except subprocess.TimeoutExpired:
         return b""
@@ -71,6 +72,16 @@ def grab() -> Screen:
     raise IOError("screencap failed 5 times (phone disconnected?)")
 
 
+def grab_once(*, timeout=IO_TIMEOUT) -> Screen:
+    """One bounded capture for a UI workflow; never spend its deadline retrying."""
+    if timeout <= 0:
+        raise IOError("screen capture deadline expired")
+    screen = _screen(_capture(timeout=timeout))
+    if screen is None:
+        raise IOError("single screencap failed")
+    return screen
+
+
 def grab_png(path: str = SHOT_PNG) -> str:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
@@ -85,10 +96,12 @@ def grab_png(path: str = SHOT_PNG) -> str:
     return path
 
 
-def ocr(png: str, region: Optional[Tuple[int, int, int, int]] = None) -> list:
+def ocr(
+    png: str, region: Optional[Tuple[int, int, int, int]] = None, *, timeout=IO_TIMEOUT
+) -> list:
     cmd = [OCR_BIN, png] + ([str(v) for v in region] if region else [])
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=IO_TIMEOUT)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise IOError("OCR timed out") from exc
     if result.returncode != 0:
@@ -99,10 +112,17 @@ def ocr(png: str, region: Optional[Tuple[int, int, int, int]] = None) -> list:
         return []
 
 
-def tap(x, y):
+def tap(x, y, *, timeout=IO_TIMEOUT):
     return subprocess.run(
-        ["adb", "shell", "input", "tap", str(x), str(y)], timeout=IO_TIMEOUT
+        ["adb", "shell", "input", "tap", str(x), str(y)], timeout=timeout
     )
+
+
+def type_text(text, *, timeout=IO_TIMEOUT):
+    """Only generated ASCII identities may reach Android's shell input parser."""
+    if not isinstance(text, str) or re.fullmatch(r"bot[0-9]{3,12}", text) is None:
+        raise ValueError("only a generated botNNN note can be typed")
+    return subprocess.run(["adb", "shell", "input", "text", text], timeout=timeout)
 
 
 def swipe(x1, y1, x2, y2, ms):

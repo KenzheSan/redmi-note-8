@@ -13,6 +13,7 @@ SHOT_PNG = os.path.join(HERE, "debug", "last.png")
 LOG = os.path.join(HERE, "bot.log")
 UNKNOWN = os.path.join(HERE, "debug", "unknown.json")
 PLAYERS_PATH = os.path.join(HERE, "players.json")
+NOTES_PATH = os.path.join(HERE, "player-notes.json")
 HANDS_PATH = os.path.join(HERE, "hands.csv")
 HISTORY_PATH = os.path.join(HERE, "history.jsonl")
 HISTORY_DRY_PATH = os.path.join(HERE, "debug", "history-dry-run.jsonl")
@@ -29,6 +30,7 @@ class Settings:
     collect: bool = False
     bb: Optional[int] = None
     varied_lines: bool = True
+    auto_notes: bool = True
 
 
 def positive_int(value: str) -> int:
@@ -46,6 +48,9 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--collect", action="store_true")
+    parser.add_argument(
+        "--auto-notes", action=argparse.BooleanOptionalAction, default=True
+    )
     parser.add_argument(
         "--varied-lines", action=argparse.BooleanOptionalAction, default=True
     )

@@ -35,9 +35,25 @@ class InputUncertain(RuntimeError):
 
 
 def tap_at(
-    session, x: int, y: int, action: str, **details: object
+    session, x: int, y: int, action: str, *, timeout=None, **details: object
 ) -> subprocess.CompletedProcess:
-    return _send(session, lambda: android.tap(x, y), [x, y], action, details)
+    send = (
+        (lambda: android.tap(x, y))
+        if timeout is None
+        else (lambda: android.tap(x, y, timeout=timeout))
+    )
+    return _send(session, send, [x, y], action, details)
+
+
+def type_note(session, text, *, timeout):
+    """Use the same uncertain-delivery barrier as game taps for note typing."""
+    return _send(
+        session,
+        lambda: android.type_text(text, timeout=timeout),
+        [],
+        "note_text",
+        {"label": text},
+    )
 
 
 def swipe_at(

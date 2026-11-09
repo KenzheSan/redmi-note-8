@@ -85,3 +85,5 @@ class SessionState:
     screen_kind: Optional[str] = None
     panel_status: Optional[str] = None
     start_wait_reason: Optional[str] = None
+    # One note workflow and at most four current-seat visits; no cross-session cache.
+    player_notes: dict = field(default_factory=dict)

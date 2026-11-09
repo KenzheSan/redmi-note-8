@@ -5,7 +5,14 @@ import time
 from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, table
-from pokerbot.engine import actions, events, observations, range_diagnostics, tracking
+from pokerbot.engine import (
+    actions,
+    events,
+    observations,
+    player_notes,
+    range_diagnostics,
+    tracking,
+)
 from pokerbot.poker import analysis as hand_analysis
 from pokerbot.poker import (
     cbet_context,
@@ -84,6 +91,8 @@ def decision_still_current(templates, hole, board):
 
 
 def turn_step(session, args, templates):
+    if player_notes.active(session):
+        return player_notes.step(session, args, templates)
     s = android.grab()
     try:
         s._history_time = events.timestamp()
@@ -161,6 +170,8 @@ def turn_step(session, args, templates):
     pre_step(session, s, args, templates, hole=hole, board=board, info=info)
     if cooldown:
         return False
+    if player_notes.maybe_start(session, args, s, hole, board, info):
+        return True
     if table.button_state(info) != "active":
         return False
     if not hole:

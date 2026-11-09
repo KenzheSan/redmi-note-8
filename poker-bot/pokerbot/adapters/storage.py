@@ -4,13 +4,21 @@ import csv
 import datetime
 import json
 import os
+import re
 import shutil
 import tempfile
 from typing import Optional, Sequence
 
 from pokerbot.adapters.vision import cards
 from pokerbot.settings import HANDS_PATH as HANDS
-from pokerbot.settings import HERE, KEEP_SHOTS, PLAYERS_PATH, SHOT_PNG, UNKNOWN
+from pokerbot.settings import (
+    HERE,
+    KEEP_SHOTS,
+    NOTES_PATH,
+    PLAYERS_PATH,
+    SHOT_PNG,
+    UNKNOWN,
+)
 
 FIELDS = ["time", "hole", "pos", "bb", "stack_start", "stack_end", "delta", "delta_bb"]
 
@@ -50,6 +58,36 @@ def load_players():
 def save_players(db: object) -> None:
     """Persist opponent statistics without exposing a partial JSON file."""
     atomic_json_dump(PLAYERS_PATH, db)
+
+
+def reserve_player_note(profiles, labels=()):
+    """Reserve a never-reused neutral identity for the single phone controller.
+
+    bot001 was created during the manual UI calibration. A corrupt or unreadable
+    counter must stop allocation, rather than quietly reusing an existing identity.
+    """
+    try:
+        with open(NOTES_PATH) as source:
+            state = json.load(source)
+    except FileNotFoundError:
+        state = {"schema": 1, "next_number": 2}
+    if (
+        not isinstance(state, dict)
+        or type(state.get("schema")) is not int
+        or state["schema"] != 1
+        or type(state.get("next_number")) is not int
+        or state["next_number"] < 2
+    ):
+        raise ValueError("invalid player note counter; refusing to reuse identities")
+    number = state["next_number"]
+    for label in [*profiles, *labels]:
+        if not isinstance(label, str):
+            continue
+        match = re.fullmatch(r"(?:label:)?bot([0-9]+)", label.strip().casefold())
+        if match:
+            number = max(number, int(match[1]) + 1)
+    atomic_json_dump(NOTES_PATH, {"schema": 1, "next_number": number + 1})
+    return f"bot{number:03d}"
 
 
 def append_hand(row):

@@ -1,0 +1,143 @@
+"""Persistent neutral note identities and bounded, non-shell Android input."""
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from pokerbot import settings
+from pokerbot.adapters import android, storage
+from pokerbot.engine import actions
+from pokerbot.engine.state import SessionState
+
+
+class TestNoteSupport(unittest.TestCase):
+    def reserve(self, profiles=None, labels=()):
+        self.assertTrue(callable(getattr(storage, "reserve_player_note", None)))
+        return storage.reserve_player_note(profiles or {}, labels)
+
+    def test_flag_is_on_by_default(self):
+        self.assertIs(getattr(settings.Settings(), "auto_notes", None), True)
+        with mock.patch("sys.argv", ["bot.py"]):
+            self.assertTrue(settings.parse_args().auto_notes)
+
+    def test_flag_can_be_explicitly_enabled(self):
+        with mock.patch("sys.argv", ["bot.py", "--auto-notes", "--dry-run"]):
+            args = settings.parse_args()
+        self.assertTrue(args.auto_notes)
+        self.assertTrue(args.dry_run)
+
+    def test_flag_can_be_explicitly_disabled(self):
+        self.assertTrue(settings.Settings().auto_notes)
+        with mock.patch("sys.argv", ["bot.py", "--no-auto-notes"]):
+            self.assertFalse(settings.parse_args().auto_notes)
+
+    def test_reserved_number_is_not_reused_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.json"
+            with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
+                self.assertEqual(self.reserve(), "bot002")
+                self.assertEqual(self.reserve(), "bot003")
+            self.assertEqual(
+                json.loads(path.read_text()), {"schema": 1, "next_number": 4}
+            )
+
+    def test_known_and_visible_labels_are_reserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.json"
+            with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
+                self.assertEqual(
+                    self.reserve({"label:bot012": {}}, ["BOT099", "station"]),
+                    "bot100",
+                )
+
+    def test_corrupt_counter_never_resets_or_overwrites(self):
+        for original in (
+            "broken",
+            '{"schema":1,"next_number":true}',
+            '{"schema":2,"next_number":4}',
+            '{"schema":true,"next_number":4}',
+        ):
+            with self.subTest(original=original), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "notes.json"
+                path.write_text(original)
+                with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
+                    self.assertTrue(
+                        callable(getattr(storage, "reserve_player_note", None))
+                    )
+                    with self.assertRaises(ValueError):
+                        storage.reserve_player_note({})
+                self.assertEqual(path.read_text(), original)
+
+    def test_failed_atomic_reservation_preserves_previous_counter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.json"
+            original = '{"schema":1,"next_number":8}'
+            path.write_text(original)
+            with (
+                mock.patch.object(storage, "NOTES_PATH", str(path), create=True),
+                mock.patch.object(
+                    storage.os, "replace", side_effect=OSError("disk full")
+                ),
+            ):
+                self.assertTrue(callable(getattr(storage, "reserve_player_note", None)))
+                with self.assertRaises(OSError):
+                    storage.reserve_player_note({})
+            self.assertEqual(path.read_text(), original)
+
+    def test_text_input_accepts_only_neutral_generated_labels(self):
+        self.assertTrue(callable(getattr(android, "type_text", None)))
+        with mock.patch.object(
+            android.subprocess, "run", return_value=mock.Mock(returncode=0)
+        ) as run:
+            android.type_text("bot002", timeout=0.4)
+        self.assertEqual(
+            run.call_args.args[0], ["adb", "shell", "input", "text", "bot002"]
+        )
+        self.assertEqual(run.call_args.kwargs["timeout"], 0.4)
+        self.assertNotIn("shell", run.call_args.kwargs)
+        for text in (
+            "bot002;input tap 0 0",
+            "station",
+            "bot 002",
+            "bot002\n",
+            "",
+            "бот002",
+        ):
+            with (
+                self.subTest(text=text),
+                mock.patch.object(android.subprocess, "run") as run,
+            ):
+                with self.assertRaises(ValueError):
+                    android.type_text(text)
+                run.assert_not_called()
+
+    def test_single_capture_has_no_retry_after_timeout(self):
+        self.assertTrue(callable(getattr(android, "grab_once", None)))
+        with mock.patch.object(
+            android.subprocess, "run", side_effect=subprocess.TimeoutExpired("adb", 0.2)
+        ) as run:
+            with self.assertRaises(IOError):
+                android.grab_once(timeout=0.2)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs["timeout"], 0.2)
+
+    def test_note_text_timeout_uses_the_existing_uncertain_input_stop(self):
+        self.assertTrue(callable(getattr(actions, "type_note", None)))
+        with mock.patch.object(
+            android,
+            "type_text",
+            side_effect=subprocess.TimeoutExpired("adb", 0.2),
+            create=True,
+        ):
+            with self.assertRaises(actions.InputUncertain):
+                actions.type_note(SessionState(), "bot002", timeout=0.2)
+
+    def test_note_tap_passes_its_remaining_deadline(self):
+        with mock.patch.object(
+            android, "tap", return_value=mock.Mock(returncode=0)
+        ) as tap:
+            actions.tap_at(SessionState(), 184, 735, "note_close", timeout=0.3)
+        self.assertEqual(tap.call_args.kwargs, {"timeout": 0.3})

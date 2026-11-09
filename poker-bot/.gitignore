@@ -2,6 +2,7 @@
 *.log
 /hands.csv
 /players.json
+/player-notes.json
 /history.jsonl
 /debug/
 
