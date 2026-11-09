@@ -127,10 +127,8 @@ def turn_step(session, args, templates):
             session.finished_history = None
             session.hand.depth_reads.clear()
             session.hand.depth_low = None
-            session.start_chips = None
-            session.start_chips_bounds = None
-            session.start_chips_bb = None
-            session.stop_loss_pending = False
+            session.balance_bb = None
+            session.balance_pending = False
         session.screen_kind = screen
         session.chips_candidate = None
         session.hand.empty_frames = 0
@@ -139,7 +137,7 @@ def turn_step(session, args, templates):
     if (
         not cooldown
         and not args.dry_run
-        and not session.stop_loss_pending
+        and not session.balance_pending
         and actions.handle_open_panel(session, s, info)
     ):
         time.sleep(1.0)
@@ -222,24 +220,20 @@ def turn_step(session, args, templates):
             observation=s,
         )
     if not board and not session.hand.observed and not args.dry_run:
-        if not tracking.check_stop_loss(
+        if not tracking.check_balance(
             session,
             observations.balance_info(s, seat_info),
             bb=bb,
             pos=pos,
             observation=s,
         ):
-            reason = (
-                "balance_confirmation"
-                if session.start_chips_bounds is None
-                else "stop_loss_confirmation"
-            )
+            reason = "balance_confirmation"
             if session.start_wait_reason != reason:
                 session.start_wait_reason = reason
                 events.emit_history(session, "decision_wait", reason=reason)
                 logger.safe_log(f"waiting: {reason}; no game input")
             return False
-    if session.stop_loss_pending and not args.dry_run:
+    if session.balance_pending and not args.dry_run:
         return False
     session.start_wait_reason = None
     opp = len(in_hand)

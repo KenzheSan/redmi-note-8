@@ -101,16 +101,9 @@ DEALER_SETTLE_SECONDS = 2.5
 DEALER_INITIAL_SECONDS = 5.0
 # An interrupted observation sequence must not carry an early dealer hypothesis into a later hand.
 DEALER_CONFIRM_SECONDS = 5.0
-# Stop the session once our chips fall below this share of what we sat down with (agreed with the user:
-# "2 buy-ins" of ~25bb each on these tables, i.e. half of the starting stack).
-STOP_LOSS_SHARE = 0.5
 # A hand we left before the flop for at most a blind cannot move our balance by more than this: 10:50 a table
 # re-entry took 1170000 to 709000 and hands.csv recorded it as a -93bb loss on a folded 9s6h.
 BALANCE_BREAK_BB = 2
-
-
-class StopLoss(Exception):
-    """The session lost its allowed share of the starting chips; stop before the next decision."""
 
 
 def occupied_reader(s):
@@ -289,7 +282,7 @@ def _observe_chips(session, info, bb, pos, observation):
     Without a frame token, only distinct info objects count as separate observations."""
     if info.get("_balance_verified") is False:
         # A failed independent view is not the ordinary permissive unread-stack case.
-        session.stop_loss_pending = True
+        session.balance_pending = True
         # An unread stack contradicts nothing: 10:48:51-10:48:59 alternated 1.17M with unread frames,
         # and clearing the earlier read kept two agreeing frames from ever being seen.
         if _shown_chips(info.get("ME", {}))[0] is None:
@@ -333,57 +326,37 @@ def _observe_chips(session, info, bb, pos, observation):
     return candidate
 
 
-def check_stop_loss(session, info, *, bb=None, pos=None, observation=None):
-    """Return permission to continue; a pending suspicion must be retried before any game input.
-    Only call with preflop reads: stack plus the current street bet is no longer a hand-start total
-    once chips have reached the pot. Initial and below-limit balances need separate agreeing frames."""
-    limit_changed = (
-        session.start_chips_bounds is not None and session.start_chips_bb != bb
-    )
-    needs_baseline = session.start_chips_bounds is None or limit_changed
+def check_balance(session, info, *, bb=None, pos=None, observation=None):
+    """Verify preflop chip readings without comparing them to a session loss limit.
+    Startup, a changed blind level and recovery from conflicting OCR need separate agreeing frames.
+    Ordinary verified balances may rise or fall by any amount without suspending play."""
+    needs_verification = session.balance_bb != bb
     if not strategy.valid_amount(bb, positive=True):
-        return False  # An unread header is not evidence of a different table or buy-in.
+        return False  # An unread header cannot establish a new verification scope.
     candidate = _observe_chips(session, info, bb, pos, observation)
     if candidate is None:
-        if needs_baseline:
-            session.stop_loss_pending = True
-        return session.start_chips_bounds is not None and not session.stop_loss_pending
-    if needs_baseline:
+        if needs_verification:
+            session.balance_pending = True
+        return not needs_verification and not session.balance_pending
+    if needs_verification or session.balance_pending:
         if not candidate["confirmed"]:
-            session.stop_loss_pending = True
+            session.balance_pending = True
             return False
-        previous_balance, previous_bb = session.start_chips, session.start_chips_bb
-        session.start_chips = candidate["shown"]
-        session.start_chips_bounds = candidate["bounds"]
-        session.start_chips_bb = bb
-        session.stop_loss_pending = False
-        if limit_changed:
+        previous_bb = session.balance_bb
+        session.balance_bb = bb
+        if previous_bb is not None and previous_bb != bb:
             events.emit_history(
                 session,
                 "balance_reset",
                 reason="limit_changed",
                 previous_bb=previous_bb,
                 bb=bb,
-                previous_balance=previous_balance,
-                balance=session.start_chips,
-                balance_bounds=list(session.start_chips_bounds),
+                balance=candidate["shown"],
+                balance_bounds=list(candidate["bounds"]),
                 samples=2,
             )
-        return True
-    low, high = candidate["bounds"]
-    start_low, start_high = session.start_chips_bounds
-    if low >= start_high * STOP_LOSS_SHARE:
-        if session.stop_loss_pending and not candidate["confirmed"]:
-            return False
-        session.stop_loss_pending = False
-        return True
-    session.stop_loss_pending = True
-    if candidate["confirmed"] and high < start_low * STOP_LOSS_SHARE:
-        raise StopLoss(
-            f"stop-loss: {low}..{high} chips < {STOP_LOSS_SHARE:.0%} "
-            f"of initial {start_low}..{start_high}"
-        )
-    return False
+    session.balance_pending = False
+    return True
 
 
 def effective_stack(info, in_hand):
@@ -447,7 +420,7 @@ def table_context(session, s, items):
     seats = table.table_layout(s)
     info = table.read_seats(items, seats, s, precision=True)
     for rec in info.values():
-        # Display-rounded chips (three significant digits) for results and the stop-loss: a K/M stack is
+        # Display-rounded chips (three significant digits) for results and balance checks: a K/M stack is
         # never exact, and requiring it recorded no hand at all on K tables. Badge-covered stays None.
         rec["shown_stack"], rec["shown_bet"] = rec["stack"], rec["bet"]
         for field in ("bet", "stack"):

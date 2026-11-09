@@ -74,14 +74,12 @@ class SessionState:
     opponent_visits: dict = field(default_factory=dict)
     finished_history: Optional[object] = None
     vision: VisionCache = field(default_factory=VisionCache)
-    # One bounded current-hand observation shared by result tracking and the stop-loss.
+    # One bounded current-hand observation shared by results and balance verification.
     chips_candidate: Optional[dict] = None
-    # The first confirmed display estimate and its interval; a repeated K/M label is still rounded.
-    start_chips: Optional[int] = None
-    start_chips_bounds: Optional[Tuple[int, int]] = None
-    start_chips_bb: Optional[int] = None
-    # A suspected loss blocks input until a confirmed safe read or a confirmed stop.
-    stop_loss_pending: bool = False
+    # The blind level verified by separate frames; no session loss baseline is kept.
+    balance_bb: Optional[int] = None
+    # Conflicting or unread balance evidence blocks input until confirmed reads recover.
+    balance_pending: bool = False
     screen_kind: Optional[str] = None
     panel_status: Optional[str] = None
     start_wait_reason: Optional[str] = None

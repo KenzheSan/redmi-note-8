@@ -443,9 +443,7 @@ class TestHistoryBot(unittest.TestCase):
     ):
         """One decision frame; fresh_info is the OCR of a later frame (e.g. an expired turn)."""
         s = SimpleNamespace()
-        me = raw.get("ME", {})
-        balance = (me.get("stack") or 0) + (me.get("bet") or 0) or 1000
-        settled_hand(self.session, hole, dealer="BR", bb=info["bb"], balance=balance)
+        settled_hand(self.session, hole, dealer="BR", bb=info["bb"])
         frames = [s] if fresh_info is None else [s, SimpleNamespace()]
         infos = [info] if fresh_info is None else [info, fresh_info]
         with (

@@ -556,7 +556,7 @@ class TestHeroMillionStack(unittest.TestCase):
                 self.assertEqual(table_vision.parse_amount(items[0]["t"]), 1170000)
 
     def test_crop_without_million_units_is_refused(self):
-        # '117' for 1.17M would become an exact stack, pass the balance check and trip the stop-loss.
+        # '117' for 1.17M must not become an exact stack accepted by the balance check.
         for crop in ("117", "117K", "1.17", ".17M"):
             with self.subTest(crop=crop):
                 items = [self._token("17M")]
@@ -564,11 +564,9 @@ class TestHeroMillionStack(unittest.TestCase):
                 self.assertEqual(result, [])
                 self.assertEqual([it["t"] for it in items], ["17M"])
 
-    def test_refused_crop_cannot_confirm_a_false_stop_loss(self):
+    def test_refused_crop_cannot_pass_balance_verification(self):
         session = SessionState(
-            start_chips=1170000,
-            start_chips_bounds=(1165000, 1179999),
-            start_chips_bb=5000,
+            balance_bb=5000,
         )
         crop = [self._token("117")]
         for _ in range(2):
@@ -600,7 +598,7 @@ class TestHeroMillionStack(unittest.TestCase):
                 info = observations.balance_info(shot, seat)
             self.assertFalse(info["_balance_verified"])
             self.assertFalse(
-                tracking.check_stop_loss(
+                tracking.check_balance(
                     session, info, bb=5000, pos="BB", observation=shot
                 )
             )
@@ -948,14 +946,12 @@ class TestBalanceBreak(unittest.TestCase):
         self.assertEqual(len(storage.load_hands()), 1)
 
 
-class TestStopLossUnreadFrames(unittest.TestCase):
+class TestBalanceUnreadFrames(unittest.TestCase):
     def test_unread_frames_do_not_keep_the_balance_unconfirmed(self):
         # 10:48:51-10:48:59: 1.17M alternated with unread frames and input stayed blocked.
         session = SessionState(
-            start_chips=300000,
-            start_chips_bounds=(299000, 301000),
-            start_chips_bb=5000,
-            stop_loss_pending=True,
+            balance_bb=5000,
+            balance_pending=True,
         )
         read = {
             "ME": {
@@ -971,7 +967,7 @@ class TestStopLossUnreadFrames(unittest.TestCase):
         unread = {"ME": {"stack": None, "bet": 0}, "_balance_verified": False}
 
         def check(info, frame):
-            return tracking.check_stop_loss(
+            return tracking.check_balance(
                 session, info, bb=5000, pos="BB", observation=frame
             )
 
@@ -981,10 +977,8 @@ class TestStopLossUnreadFrames(unittest.TestCase):
 
     def test_a_contradicting_view_still_clears_the_read(self):
         session = SessionState(
-            start_chips=300000,
-            start_chips_bounds=(299000, 301000),
-            start_chips_bb=5000,
-            stop_loss_pending=True,
+            balance_bb=5000,
+            balance_pending=True,
         )
         read = {
             "ME": {
@@ -1000,7 +994,7 @@ class TestStopLossUnreadFrames(unittest.TestCase):
         wrong = dict(read, _balance_verified=False)
 
         def check(info, frame):
-            return tracking.check_stop_loss(
+            return tracking.check_balance(
                 session, info, bb=5000, pos="BB", observation=frame
             )
 

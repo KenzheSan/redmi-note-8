@@ -1,4 +1,4 @@
-"""Position fixed per hand after the button chip settles, and the session stop-loss."""
+"""Position fixed per hand after the button chip settles, and balance verification."""
 
 import unittest
 from types import SimpleNamespace
@@ -86,35 +86,80 @@ class TestRoundedResults(unittest.TestCase):
         self.assertTrue(session.hand.start_pending)
 
 
-class TestStopLoss(unittest.TestCase):
-    def test_stops_below_half_of_the_starting_chips(self):
-        # The baseline and a below-limit balance each need two agreeing frames.
+class TestBalanceGuard(unittest.TestCase):
+    def test_confirmed_chip_loss_never_stops_or_waits_for_a_loss_threshold(self):
         session = SessionState()
         for _ in range(2):
-            tracking.check_stop_loss(
+            tracking.check_balance(
                 session, {"ME": {"stack": 198000, "bet": 2000}}, bb=2000
             )
-        self.assertEqual(session.start_chips, 200000)
-        self.assertTrue(
-            tracking.check_stop_loss(
-                session, {"ME": {"stack": 101000, "bet": 0}}, bb=2000
-            )
-        )
-        self.assertFalse(
-            tracking.check_stop_loss(
-                session, {"ME": {"stack": 99000, "bet": 0}}, bb=2000
-            )
-        )
-        with self.assertRaises(tracking.StopLoss):
-            tracking.check_stop_loss(
-                session, {"ME": {"stack": 99000, "bet": 0}}, bb=2000
-            )
+        self.assertEqual(session.balance_bb, 2000)
+        for stack in (101000, 99000, 99000, 1, 1):
+            with self.subTest(stack=stack):
+                self.assertTrue(
+                    tracking.check_balance(
+                        session, {"ME": {"stack": stack, "bet": 0}}, bb=2000
+                    )
+                )
 
-    def test_unread_stack_neither_starts_nor_stops(self):
+    def test_unread_stack_cannot_establish_a_verification_scope(self):
         session = SessionState()
-        tracking.check_stop_loss(session, {"ME": {"stack": None, "bet": 0}})
-        tracking.check_stop_loss(session, {})
-        self.assertIsNone(session.start_chips)
+        tracking.check_balance(session, {"ME": {"stack": None, "bet": 0}})
+        tracking.check_balance(session, {})
+        self.assertIsNone(session.balance_bb)
+
+    def test_one_frame_cannot_confirm_startup_balance_twice(self):
+        session = SessionState()
+        info = {"ME": {"stack": 99000, "bet": 1000}}
+        first = object()
+        for _ in range(2):
+            self.assertFalse(
+                tracking.check_balance(
+                    session, info, bb=1000, pos="BB", observation=first
+                )
+            )
+        self.assertTrue(
+            tracking.check_balance(
+                session, info, bb=1000, pos="BB", observation=object()
+            )
+        )
+        self.assertFalse(session.balance_pending)
+
+    def test_new_blind_level_is_verified_without_comparing_previous_chips(self):
+        session = SessionState(balance_bb=2000)
+        info = {"ME": {"stack": 1000, "bet": 0}}
+        first = object()
+        with mock.patch.object(tracking.events, "emit_history") as emit:
+            for _ in range(2):
+                self.assertFalse(
+                    tracking.check_balance(
+                        session, info, bb=100, pos="CO", observation=first
+                    )
+                )
+            self.assertTrue(
+                tracking.check_balance(
+                    session, info, bb=100, pos="CO", observation=object()
+                )
+            )
+        self.assertEqual(session.balance_bb, 100)
+        self.assertFalse(session.balance_pending)
+        emit.assert_called_once_with(
+            session,
+            "balance_reset",
+            reason="limit_changed",
+            previous_bb=2000,
+            bb=100,
+            balance=1000,
+            balance_bounds=[1000, 1000],
+            samples=2,
+        )
+
+    def test_unread_blind_level_never_replaces_a_verified_scope(self):
+        session = SessionState(balance_bb=2000)
+        self.assertFalse(
+            tracking.check_balance(session, {"ME": {"stack": 1000, "bet": 0}}, bb=None)
+        )
+        self.assertEqual(session.balance_bb, 2000)
 
 
 if __name__ == "__main__":

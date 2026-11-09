@@ -28,16 +28,14 @@ def table_header(bb=10):
 TABLE_HEADER = table_header()
 
 
-def settled_hand(session, hole, dealer="BL", bb=10, balance=1000):
-    """A deal already tracked over earlier frames: confirmed dealer chip and stop-loss baseline.
+def settled_hand(session, hole, dealer="BL", bb=10):
+    """A deal already tracked over earlier frames: confirmed dealer chip and balance scope.
     Live play gets both from two distinct frames before the first preflop input."""
     session.hand.hole = tuple(hole)
     session.hand.dealer = dealer
     session.hand.dealer_confirmed = True
     session.hand.seen_at = time.monotonic() - 2 * tracking.DEALER_SETTLE_SECONDS
-    session.start_chips = balance
-    session.start_chips_bounds = (balance, balance)
-    session.start_chips_bb = bb
+    session.balance_bb = bb
 
 
 # OCR output recorded from a real raise panel (blinds 5/10, pot 35).

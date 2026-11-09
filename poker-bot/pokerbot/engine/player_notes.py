@@ -141,7 +141,7 @@ def maybe_start(session, args, s, hole, board, info):
         or state.get("disabled")
         or active(session)
         or state.get("attempted_hand") == session.hand.history_id
-        or session.stop_loss_pending
+        or session.balance_pending
     ):
         return False
     target = _candidate(session, s, board, info)

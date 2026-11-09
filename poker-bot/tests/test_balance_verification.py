@@ -54,18 +54,16 @@ class TestBalanceVerification(unittest.TestCase):
             self.fixture["full_items"], [layout.SEATS_5[3]], precision=True
         )
         self.assertEqual(me["ME"]["stack"], 7900)
-        self.session.start_chips = 77900
-        self.session.start_chips_bounds = (77850, 77999)
-        self.session.start_chips_bb = 1000
+        self.session.balance_bb = 1000
         for _ in range(2):
             frame = SimpleNamespace()
             verified = self.verify(frame, me)
             self.assertFalse(
-                tracking.check_stop_loss(
+                tracking.check_balance(
                     self.session, verified, bb=1000, pos="CO", observation=frame
                 )
             )
-        self.assertTrue(self.session.stop_loss_pending)
+        self.assertTrue(self.session.balance_pending)
         self.assertIsNone(self.session.chips_candidate)
 
     def test_repeated_wrong_initial_balance_is_not_committed(self):
@@ -76,47 +74,46 @@ class TestBalanceVerification(unittest.TestCase):
                 self.session, verified, 1000, "CO", persist=False, observation=frame
             )
             self.assertFalse(
-                tracking.check_stop_loss(
+                tracking.check_balance(
                     self.session, verified, bb=1000, pos="CO", observation=frame
                 )
             )
-        self.assertIsNone(self.session.start_chips)
+        self.assertIsNone(self.session.balance_bb)
         self.assertIsNone(self.session.hand.start)
         self.assertTrue(self.session.hand.start_pending)
 
-    def test_matching_real_loss_still_needs_two_different_frames(self):
-        self.session.start_chips_bounds = (200000, 200000)
-        self.session.start_chips_bb = 1000
+    def test_matching_real_loss_allows_play_without_a_loss_threshold(self):
+        self.session.balance_bb = 1000
         first = SimpleNamespace()
         verified = self.verify(first, self.info(77900))
-        self.assertFalse(
-            tracking.check_stop_loss(
+        self.assertTrue(
+            tracking.check_balance(
                 self.session, verified, bb=1000, pos="CO", observation=first
             )
         )
-        self.assertFalse(
-            tracking.check_stop_loss(
+        self.assertTrue(
+            tracking.check_balance(
                 self.session, verified, bb=1000, pos="CO", observation=first
             )
         )
         second = SimpleNamespace()
         verified = self.verify(second, self.info(77900))
-        with self.assertRaises(tracking.StopLoss):
-            tracking.check_stop_loss(
+        self.assertTrue(
+            tracking.check_balance(
                 self.session, verified, bb=1000, pos="CO", observation=second
             )
+        )
 
     def test_failed_crop_with_known_baseline_blocks_continuation(self):
-        self.session.start_chips_bounds = (100000, 100000)
-        self.session.start_chips_bb = 1000
+        self.session.balance_bb = 1000
         frame = SimpleNamespace()
         verified = self.verify(frame, self.info(77900), crop=[])
         self.assertFalse(
-            tracking.check_stop_loss(
+            tracking.check_balance(
                 self.session, verified, bb=1000, pos="CO", observation=frame
             )
         )
-        self.assertTrue(self.session.stop_loss_pending)
+        self.assertTrue(self.session.balance_pending)
 
     def test_one_crop_per_actual_frame_and_strategy_info_is_unchanged(self):
         frame = SimpleNamespace()
@@ -144,7 +141,7 @@ class TestBalanceVerification(unittest.TestCase):
     def test_agreeing_frames_clear_pending_and_establish_the_initial_balance(self):
         bad_frame = SimpleNamespace()
         bad = self.verify(bad_frame, self.info(17900))
-        tracking.check_stop_loss(
+        tracking.check_balance(
             self.session, bad, bb=1000, pos="CO", observation=bad_frame
         )
         for index in range(2):
@@ -153,12 +150,12 @@ class TestBalanceVerification(unittest.TestCase):
             tracking.record_hand_start(
                 self.session, verified, 1000, "CO", persist=False, observation=frame
             )
-            allowed = tracking.check_stop_loss(
+            allowed = tracking.check_balance(
                 self.session, verified, bb=1000, pos="CO", observation=frame
             )
             self.assertEqual(allowed, index == 1)
-        self.assertFalse(self.session.stop_loss_pending)
-        self.assertEqual(self.session.start_chips, 77900)
+        self.assertFalse(self.session.balance_pending)
+        self.assertEqual(self.session.balance_bb, 1000)
         self.assertEqual(self.session.hand.start, 77900)
 
     def test_crop_io_failure_is_cached_as_unknown_on_this_frame(self):
@@ -174,16 +171,15 @@ class TestBalanceVerification(unittest.TestCase):
                 self.assertFalse(verified["_balance_verified"])
         read.assert_called_once()
 
-    def test_turn_pre_step_and_stop_loss_share_one_crop_and_block_input(self):
-        # pre_step, hand-start retry and stop-loss all inspect the same actual turn frame.
+    def test_turn_pre_step_and_balance_guard_share_one_crop_and_block_input(self):
+        # pre_step, hand-start retry and balance verification inspect the same turn frame.
         for already_pending in (False, True):
             with self.subTest(already_pending=already_pending):
                 session = SessionState()
                 session.hand.hole = ("8d", "6c")
                 session.hand.start_pending = True
-                session.stop_loss_pending = already_pending
-                session.start_chips_bounds = (77850, 77999)
-                session.start_chips_bb = 1000
+                session.balance_pending = already_pending
+                session.balance_bb = 1000
                 frame = SimpleNamespace()
                 original = self.info(7900)
                 before = deepcopy(original)
@@ -231,7 +227,7 @@ class TestBalanceVerification(unittest.TestCase):
                     mock.patch.object(actions, "tap_at") as tap,
                     mock.patch.object(actions, "swipe_at") as swipe,
                     mock.patch.object(loop.strategy, "decide") as decide,
-                    mock.patch.object(loop.logger, "safe_log"),
+                    mock.patch.object(loop.logger, "safe_log") as log,
                 ):
                     self.assertFalse(
                         loop.turn_step(
@@ -247,7 +243,8 @@ class TestBalanceVerification(unittest.TestCase):
                 decide.assert_not_called()
                 tap.assert_not_called()
                 swipe.assert_not_called()
-                self.assertTrue(session.stop_loss_pending)
+                self.assertTrue(session.balance_pending)
+                log.assert_any_call("waiting: balance_confirmation; no game input")
                 self.assertEqual(original, before)
 
 

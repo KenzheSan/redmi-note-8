@@ -668,7 +668,7 @@ def repair_hero_stack(items, png, s):
 
 def _same_units(line):
     """The crop must prove a million-sized amount: '117' for 1.17M lost its suffix, and as an exact
-    number it would pass the balance check and trip the stop-loss. A refused crop leaves the frame
+    number it would turn a million-sized stack into an exact 117. A refused crop leaves the frame
     unverified, which keeps the amount unknown."""
     reading = balance_reading(line)
     return (
