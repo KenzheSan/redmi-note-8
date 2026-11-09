@@ -9,6 +9,7 @@ from unittest import mock
 
 from pokerbot import settings
 from pokerbot.adapters import android, storage
+from pokerbot.adapters.vision import layout
 from pokerbot.engine import actions
 from pokerbot.engine.state import SessionState
 
@@ -123,6 +124,123 @@ class TestNoteSupport(unittest.TestCase):
                 android.grab_once(timeout=0.2)
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.kwargs["timeout"], 0.2)
+
+    def test_note_fill_sends_text_and_layout_yellow_in_one_bounded_command(self):
+        self.assertTrue(callable(getattr(android, "fill_note", None)))
+        for text in ("bot002", "bot123456789012"):
+            with (
+                self.subTest(text=text),
+                mock.patch.object(layout, "NOTE_EDITOR_YELLOW", (123, 456)),
+                mock.patch.object(
+                    android.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess([], 0),
+                ) as run,
+            ):
+                result = android.fill_note(text, timeout=0.4)
+            self.assertIs(result, run.return_value)
+            run.assert_called_once_with(
+                ["adb", "shell", f"input text {text} && input tap 123 456"],
+                timeout=0.4,
+            )
+
+    def test_note_fill_defaults_to_the_existing_io_timeout(self):
+        self.assertTrue(callable(getattr(android, "fill_note", None)))
+        with mock.patch.object(android.subprocess, "run") as run:
+            android.fill_note("bot002")
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs, {"timeout": settings.IO_TIMEOUT})
+
+    def test_note_fill_rejects_invalid_text_before_starting_adb(self):
+        self.assertTrue(callable(getattr(android, "fill_note", None)))
+        for text in (
+            None,
+            2,
+            b"bot002",
+            "",
+            "station",
+            "bot01",
+            "bot1234567890123",
+            "BOT002",
+            "bot 002",
+            "bot002\n",
+            "бот002",
+            "bot００２",
+            "bot002;input tap 0 0",
+            "bot002 && input tap 0 0",
+            "bot002$(input tap 0 0)",
+            "bot002`input tap 0 0`",
+        ):
+            with (
+                self.subTest(text=text),
+                mock.patch.object(android.subprocess, "run") as run,
+            ):
+                with self.assertRaises(ValueError):
+                    android.fill_note(text)
+                run.assert_not_called()
+
+    def test_note_fill_success_records_label_and_yellow_coordinates(self):
+        self.assertTrue(callable(getattr(actions, "fill_note", None)))
+        session = SessionState()
+        session.history = mock.Mock()
+        with mock.patch.object(
+            android.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess([], 0),
+        ) as run:
+            result = actions.fill_note(session, "bot002", timeout=0.3)
+        self.assertIs(result, run.return_value)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs, {"timeout": 0.3})
+        session.history.event.assert_called_once_with(
+            "input_sent",
+            mock.ANY,
+            action="note_fill",
+            coordinates=list(layout.NOTE_EDITOR_YELLOW),
+            label="bot002",
+        )
+
+    def test_note_fill_nonzero_exit_records_failed_input_without_retry(self):
+        self.assertTrue(callable(getattr(actions, "fill_note", None)))
+        session = SessionState()
+        session.history = mock.Mock()
+        with mock.patch.object(
+            android.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess([], 1),
+        ) as run:
+            result = actions.fill_note(session, "bot002", timeout=0.3)
+        self.assertEqual(result.returncode, 1)
+        run.assert_called_once()
+        session.history.event.assert_called_once_with(
+            "gap",
+            mock.ANY,
+            reason="input_failed",
+            action="note_fill",
+            certainty="unknown",
+            label="bot002",
+        )
+
+    def test_note_fill_timeout_records_gap_and_raises_input_uncertain(self):
+        self.assertTrue(callable(getattr(actions, "fill_note", None)))
+        session = SessionState()
+        session.history = mock.Mock()
+        timeout = subprocess.TimeoutExpired("adb", 0.2)
+        with mock.patch.object(android.subprocess, "run", side_effect=timeout) as run:
+            with self.assertRaises(actions.InputUncertain) as raised:
+                actions.fill_note(session, "bot002", timeout=0.2)
+        self.assertIs(raised.exception.__cause__, timeout)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs, {"timeout": 0.2})
+        session.history.event.assert_called_once_with(
+            "gap",
+            mock.ANY,
+            reason="input_unconfirmed",
+            action="note_fill",
+            certainty="unknown",
+            coordinates=list(layout.NOTE_EDITOR_YELLOW),
+            label="bot002",
+        )
 
     def test_note_text_timeout_uses_the_existing_uncertain_input_stop(self):
         self.assertTrue(callable(getattr(actions, "type_note", None)))

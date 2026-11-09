@@ -118,11 +118,23 @@ def tap(x, y, *, timeout=IO_TIMEOUT):
     )
 
 
-def type_text(text, *, timeout=IO_TIMEOUT):
-    """Only generated ASCII identities may reach Android's shell input parser."""
+def _validate_note_text(text):
     if not isinstance(text, str) or re.fullmatch(r"bot[0-9]{3,12}", text) is None:
         raise ValueError("only a generated botNNN note can be typed")
+
+
+def type_text(text, *, timeout=IO_TIMEOUT):
+    """Only generated ASCII identities may reach Android's shell input parser."""
+    _validate_note_text(text)
     return subprocess.run(["adb", "shell", "input", "text", text], timeout=timeout)
+
+
+def fill_note(text, *, timeout=IO_TIMEOUT):
+    """Type a generated identity, then select yellow only if typing succeeded."""
+    _validate_note_text(text)
+    x, y = layout.NOTE_EDITOR_YELLOW
+    command = f"input text {text} && input tap {x} {y}"
+    return subprocess.run(["adb", "shell", command], timeout=timeout)
 
 
 def swipe(x1, y1, x2, y2, ms):

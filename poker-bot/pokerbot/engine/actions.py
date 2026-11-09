@@ -56,6 +56,17 @@ def type_note(session, text, *, timeout):
     )
 
 
+def fill_note(session, text, *, timeout):
+    """Keep the combined text and color input behind the uncertain-delivery barrier."""
+    return _send(
+        session,
+        lambda: android.fill_note(text, timeout=timeout),
+        list(layout.NOTE_EDITOR_YELLOW),
+        "note_fill",
+        {"label": text},
+    )
+
+
 def swipe_at(
     session, start, end, ms: int, action: str, **details: object
 ) -> subprocess.CompletedProcess:

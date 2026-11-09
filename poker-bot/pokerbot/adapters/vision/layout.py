@@ -145,10 +145,13 @@ NOTE_PROFILE_CLOSE_MIN_WHITE_SHARE = 0.2
 # The editor has shifted upwards after the Android keyboard appears.
 NOTE_EDITOR_HEADER_BOX = (0, 85, 1080, 175)
 NOTE_EDITOR_TEXT_BOX = (12, 177, 1067, 332)
-NOTE_EDITOR_TEXT_INTERIOR = (16, 181, 1063, 328)
+# Full text width is retained; top/bottom avoid the rounded grey field corners.
+# Measured on the live empty editor: (16,181) is border, (16,190) is background.
+NOTE_EDITOR_TEXT_INTERIOR = (16, 190, 1063, 319)
 NOTE_EDITOR_TEXT_CARET_BOX = (18, 212, 26, 298)
 NOTE_EDITOR_TEXT_CARET_MAX_WIDTH = 4
 NOTE_EDITOR_TEXT_CARET_MIN_HEIGHT = 50
+NOTE_EDITOR_TEXT_CARET_MIN_BLUE = 90  # actual dark-blue caret is RGB (0, 51, 102)
 NOTE_EDITOR_TEXT_BACKGROUND_MAX_CHROMA = 12
 NOTE_EDITOR_TEXT_BACKGROUND_DELTA = 10
 NOTE_EDITOR_CANCEL_BOX = (130, 555, 420, 665)
@@ -161,6 +164,14 @@ NOTE_EDITOR_YELLOW_SELECTED_SHARE = 0.6
 NOTE_EDITOR_YELLOW_WHITE_SHARE = 0.65
 NOTE_PIXEL_SAMPLE_STEP = 8
 NOTE_TEXT_LINE_TOLERANCE = 0.45  # fraction of the shorter text height
+# Closure is checked on felt outside avatars, cards, bets and labels, not on
+# NOTE_*_WHITE_PROBES: the editor's positive probes overlap TL/TR when closed.
+# Measured on debug/231205-unsure.png; each area detects profile/editor/keyboard.
+NOTE_OCCLUSION_AREAS = (
+    (135, 1190, 151, 1206),
+    (720, 340, 736, 356),
+    (240, 1540, 256, 1556),
+)
 NOTE_CLEAR_PIXEL_MIN_CHROMA = (
     25  # white/grey modal or keyboard cannot prove clear table
 )

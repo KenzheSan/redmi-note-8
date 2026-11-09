@@ -10,6 +10,7 @@ from unittest import mock
 from pokerbot import settings
 from pokerbot.engine import actions
 from pokerbot.engine.state import HandState, SessionState
+from pokerbot.poker import players
 from pokerbot.poker.history import HandHistory
 
 
@@ -37,7 +38,13 @@ class TestPlayerNotes(unittest.TestCase):
             "pot": 2000,
             "seats": {
                 "ME": {"cards": False, "badge": "fold"},
-                "BR": {"cards": True, "name": "zyre03", "label": None},
+                "BR": {"cards": True, "name": "zyre03", "label": None, "stack": 2000},
+                "TL": {
+                    "cards": True,
+                    "name": "other",
+                    "label": "regular",
+                    "stack": 2000,
+                },
             },
         }
         self.hand.events = [{"type": "input_sent", "action": "fold"}]
@@ -73,9 +80,17 @@ class TestPlayerNotes(unittest.TestCase):
                 notes.android, "tap", return_value=SimpleNamespace(returncode=0)
             )
         )
-        text = stack.enter_context(
+        stack.enter_context(
             mock.patch.object(
                 notes.android, "type_text", return_value=SimpleNamespace(returncode=0)
+            )
+        )
+        text = stack.enter_context(
+            mock.patch.object(
+                notes.android,
+                "fill_note",
+                return_value=SimpleNamespace(returncode=0),
+                create=True,
             )
         )
         reserve = stack.enter_context(
@@ -152,9 +167,7 @@ class TestPlayerNotes(unittest.TestCase):
         notes.step(self.session, self.args, [])
         text.assert_called_once()
         reserve.assert_called_once()
-        view.return_value = dict(editor, text="bot002")
-        notes.step(self.session, self.args, [])
-        self.assertEqual(tap.call_args.args[:2], (340, 448))
+        self.assertEqual(tap.call_count, 2)
         view.return_value = dict(editor, text="bot002", yellow_selected=True)
         notes.step(self.session, self.args, [])
         self.assertEqual(tap.call_args.args[:2], (808, 610))
@@ -185,6 +198,57 @@ class TestPlayerNotes(unittest.TestCase):
         notes.step(self.session, self.args, [])
         self.assertFalse(notes.active(self.session))
 
+    def test_unread_profile_note_stays_pending_after_closing(self):
+        notes = note_module(self)
+        _, text, reserve, view = self.io(notes)
+        self.start(notes)
+        view.return_value = {
+            "kind": "profile",
+            "occluded": True,
+            "name": "zyre03",
+            "close": (184, 735),
+        }
+        notes.step(self.session, self.args, [])
+        view.return_value = {"kind": "unknown", "occluded": False}
+        notes.step(self.session, self.args, [])
+        self.assertFalse(
+            any(row.get("status") == "existing_preserved" for row in self.rows)
+        )
+        self.session.hand.history_id = self.journal.key = 2
+        self.assertTrue(self.start(notes))
+        text.assert_not_called()
+        reserve.assert_not_called()
+
+    def test_closed_profile_finishes_on_real_table_with_neutral_avatars(self):
+        notes = note_module(self)
+        from tests.test_note_vision import item, recorded_clear_table
+
+        real_view = notes.note_vision.read
+        real_kind = notes.table.screen_kind
+        tap, text, reserve, view = self.io(notes)
+        view.side_effect = real_view
+        self.start(notes)
+        self.session.player_notes["attempt"].update(
+            stage="closing", result="existing_preserved"
+        )
+        # The blind header is transcribed from the same recorded table frame.
+        items = [item("2.5K / 5K", 465, 134, 150, 38)]
+        with (
+            mock.patch.object(
+                notes.android, "grab_once", return_value=recorded_clear_table()
+            ),
+            mock.patch.object(notes.android, "ocr", return_value=items),
+            mock.patch.object(notes.table, "screen_kind", side_effect=real_kind),
+        ):
+            notes.step(self.session, self.args, [])
+        self.assertFalse(notes.active(self.session))
+        self.assertEqual(tap.call_count, 1)
+        text.assert_not_called()
+        reserve.assert_not_called()
+        self.assertTrue(
+            any(row.get("status") == "existing_preserved" for row in self.rows)
+        )
+
     def test_disabled_and_dry_run_never_touch_phone_or_counter(self):
         notes = note_module(self)
         tap, text, reserve, _ = self.io(notes)
@@ -207,6 +271,218 @@ class TestPlayerNotes(unittest.TestCase):
         self.hand.previous["seats"]["ME"]["badge"] = None
         self.assertFalse(self.start(notes))
         tap.assert_not_called()
+
+    def test_heads_up_fold_does_not_open_a_profile(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        self.hand.previous["seats"].pop("TL")
+        self.assertFalse(self.start(notes))
+        tap.assert_not_called()
+
+    def test_turn_and_river_defer_notes_until_another_hand(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        for board in (self.board + ["2d"], self.board + ["2d", "Tc"]):
+            with self.subTest(board=board):
+                self.session.player_notes.clear()
+                tap.reset_mock()
+                self.board = board
+                self.hand.previous["board"] = board
+                self.assertFalse(self.start(notes))
+                tap.assert_not_called()
+
+    def test_two_opponents_must_still_be_able_to_act(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        other = self.hand.previous["seats"]["TL"]
+        for stack, badge in ((0, None), (None, None), (2000, "allin"), (2000, "fold")):
+            with self.subTest(stack=stack, badge=badge):
+                self.session.player_notes.clear()
+                tap.reset_mock()
+                other.update(stack=stack, badge=badge)
+                self.assertFalse(self.start(notes))
+                tap.assert_not_called()
+
+    def test_confirmed_folds_and_all_in_are_not_counted_as_actionable_opponents(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        for source in ("history_fold", "ledger_fold", "all_in"):
+            self.session.player_notes.clear()
+            tap.reset_mock()
+            self.hand.folded.clear()
+            self.hand.pot_ledger.folded.clear()
+            self.hand.pot_ledger.all_in_status.states.clear()
+            if source == "history_fold":
+                self.hand.folded.add("TL")
+            elif source == "ledger_fold":
+                self.hand.pot_ledger.folded.add("TL")
+            else:
+                self.hand.pot_ledger.all_in_status.states["TL"] = "all_in"
+            with self.subTest(source=source):
+                self.assertFalse(self.start(notes))
+                tap.assert_not_called()
+
+    def test_cancelled_note_can_be_attempted_again_in_the_next_hand(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.assertTrue(self.start(notes))
+        self.session.player_notes["attempt"].update(stage="closing")
+        view.return_value = {"kind": "unknown", "occluded": False}
+        notes.step(self.session, self.args, [])
+        self.assertFalse(self.start(notes))
+        self.session.hand.history_id = self.journal.key = 2
+        self.assertTrue(self.start(notes))
+
+    def test_cancelled_candidate_moves_behind_other_pending_players(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.hand.previous["seats"]["TR"] = {
+            "cards": True,
+            "name": "third",
+            "label": None,
+            "stack": 2000,
+        }
+        self.assertTrue(self.start(notes))
+        self.assertEqual(self.session.player_notes["attempt"]["seat"], "TR")
+        self.session.player_notes["attempt"].update(stage="closing")
+        view.return_value = {"kind": "unknown", "occluded": False}
+        notes.step(self.session, self.args, [])
+        self.assertEqual(list(self.session.player_notes["pending"]), ["BR", "TR"])
+        self.session.hand.history_id = self.journal.key = 2
+        self.assertTrue(self.start(notes))
+        self.assertEqual(self.session.player_notes["attempt"]["seat"], "BR")
+
+    def test_pending_queue_drops_departed_replaced_and_already_marked_players(self):
+        notes = note_module(self)
+        self.io(notes)
+        self.session.player_notes["pending"] = {
+            "BR": "old-name",
+            "TR": "gone",
+            "TL": "other",
+        }
+        self.assertTrue(self.start(notes))
+        self.assertEqual(
+            self.session.player_notes["pending"], {"BR": players.skeleton("zyre03")}
+        )
+
+    def test_named_hero_is_never_a_note_candidate_on_a_fully_marked_table(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        self.hand.previous["seats"]["ME"].update(name="Luna", label=None)
+        self.hand.previous["seats"]["BR"]["label"] = "known"
+        self.assertFalse(self.start(notes))
+        tap.assert_not_called()
+
+    def test_queue_contains_only_the_four_opponents_when_every_player_has_a_name(self):
+        notes = note_module(self)
+        self.io(notes)
+        seats = self.hand.previous["seats"]
+        seats["ME"].update(name="Luna", label=None)
+        seats["TL"]["label"] = None
+        for seat in ("TR", "BL"):
+            seats[seat] = {"cards": True, "name": seat, "label": None, "stack": 2000}
+        self.assertTrue(self.start(notes))
+        self.assertEqual(
+            set(self.session.player_notes["pending"]), {"TL", "TR", "BR", "BL"}
+        )
+
+    def test_changed_profile_identity_is_closed_without_adding_a_note(self):
+        notes = note_module(self)
+        tap, text, reserve, view = self.io(notes)
+        self.start(notes)
+        view.return_value = {
+            "kind": "profile",
+            "occluded": True,
+            "empty": True,
+            "name": "replacement",
+            "add": (335, 1197),
+            "close": (184, 735),
+        }
+        notes.step(self.session, self.args, [])
+        self.assertEqual(tap.call_args.args[:2], (184, 735))
+        text.assert_not_called()
+        reserve.assert_not_called()
+
+    def test_nearly_expired_work_budget_closes_instead_of_opening_the_editor(self):
+        notes = note_module(self)
+        tap, _, reserve, view = self.io(notes)
+        self.start(notes)
+        self.now = 105.0
+        view.return_value = {
+            "kind": "profile",
+            "occluded": True,
+            "empty": True,
+            "name": "zyre03",
+            "add": (335, 1197),
+            "close": (184, 735),
+        }
+        notes.step(self.session, self.args, [])
+        self.assertEqual(tap.call_args.args[:2], (184, 735))
+        reserve.assert_not_called()
+
+    def test_composite_fill_requires_a_verified_yellow_control(self):
+        notes = note_module(self)
+        _, text, reserve, view = self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"]["stage"] = "editing"
+        view.return_value = {
+            "kind": "editor",
+            "occluded": True,
+            "text": "",
+            "cancel": (270, 610),
+            "confirm": (808, 610),
+        }
+        notes.step(self.session, self.args, [])
+        reserve.assert_not_called()
+        text.assert_not_called()
+
+    def test_composite_fill_timeout_stops_and_is_never_repeated(self):
+        notes = note_module(self)
+        tap, text, _, view = self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"]["stage"] = "editing"
+        view.return_value = {
+            "kind": "editor",
+            "occluded": True,
+            "text": "",
+            "cancel": (270, 610),
+            "confirm": (808, 610),
+            "yellow": (340, 448),
+        }
+        text.side_effect = subprocess.TimeoutExpired("adb", 0.2)
+        for _ in range(2):
+            with self.assertRaises(actions.InputUncertain):
+                notes.step(self.session, self.args, [])
+        self.assertEqual(text.call_count, 1)
+        self.assertEqual(tap.call_count, 1)
+
+    def test_fill_readback_must_verify_both_text_and_selected_color_before_ok(self):
+        notes = note_module(self)
+        tap, text, _, view = self.io(notes)
+        for content, selected, reason in (
+            ("wrong", True, "note_text_mismatch"),
+            ("bot002", False, "note_color_unconfirmed"),
+        ):
+            with self.subTest(content=content, selected=selected):
+                self.session.player_notes.clear()
+                tap.reset_mock()
+                self.start(notes)
+                self.session.player_notes["attempt"].update(
+                    stage="filled", label="bot002"
+                )
+                view.return_value = {
+                    "kind": "editor",
+                    "occluded": True,
+                    "text": content,
+                    "yellow_selected": selected,
+                    "confirm": (808, 610),
+                }
+                notes.step(self.session, self.args, [])
+                self.assertEqual(
+                    self.session.player_notes["attempt"].get("reason"), reason
+                )
+                self.assertEqual(tap.call_count, 1)
+        text.assert_not_called()
 
     def test_stale_snapshot_and_active_hero_turn_do_not_open_profile(self):
         notes = note_module(self)
@@ -232,7 +508,7 @@ class TestPlayerNotes(unittest.TestCase):
         notes = note_module(self)
         tap, text, reserve, view = self.io(notes)
         self.start(notes)
-        self.now += 13
+        self.now += 6.1
         view.return_value = {
             "kind": "profile_loading",
             "occluded": True,
@@ -247,9 +523,9 @@ class TestPlayerNotes(unittest.TestCase):
         notes = note_module(self)
         tap, _, _, _ = self.io(notes)
         self.start(notes)
-        self.now += 13
+        self.now += 6.1
         notes.step(self.session, self.args, [])
-        self.now += 5
+        self.now += 2
         with self.assertRaises(actions.InputUncertain):
             notes.step(self.session, self.args, [])
         self.assertEqual(tap.call_count, 1)
@@ -288,6 +564,51 @@ class TestPlayerNotes(unittest.TestCase):
         for _ in range(3):
             notes.step(self.session, self.args, [])
         self.assertEqual(tap.call_count, 1)
+
+    def test_save_readback_has_a_bounded_budget_instead_of_an_avoidable_timeout(self):
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"].update(stage="filled", label="bot002")
+        self.now = 105.0
+        view.return_value = {
+            "kind": "editor",
+            "occluded": True,
+            "text": "bot002",
+            "yellow_selected": True,
+            "confirm": (808, 610),
+        }
+        notes.step(self.session, self.args, [])
+        self.assertEqual(tap.call_count, 2)
+        self.now = 105.1
+        view.return_value = {"kind": "unknown", "occluded": False}
+
+        def capture(*, timeout):
+            if timeout < 1.5:
+                raise IOError("not enough time for a normal readback")
+            self.now += 1.5
+            return self.frame
+
+        with mock.patch.object(notes.android, "grab_once", side_effect=capture):
+            notes.step(self.session, self.args, [])
+        self.assertFalse(notes.active(self.session))
+        self.assertEqual(tap.call_count, 2)
+        self.assertLessEqual(self.now, 108)
+
+    def test_close_readback_never_extends_the_absolute_eight_second_limit(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.start(notes)
+        self.now = 107.0
+        view.return_value = {
+            "kind": "profile_loading",
+            "occluded": True,
+            "close": (184, 735),
+        }
+        notes.step(self.session, self.args, [])
+        self.assertLessEqual(
+            self.session.player_notes["attempt"]["cleanup_deadline"], 108
+        )
 
     def test_loop_active_note_blocks_the_entire_game_path(self):
         notes = note_module(self)
@@ -388,7 +709,7 @@ class TestPlayerNotes(unittest.TestCase):
         notes = note_module(self)
         self.io(notes)
         self.start(notes)
-        self.now += 9.5
+        self.now += 3.5
 
         def capture(*, timeout):
             self.assertEqual(timeout, 2.5)
@@ -407,7 +728,7 @@ class TestPlayerNotes(unittest.TestCase):
         tap, text, reserve, view = self.io(notes)
         self.start(notes)
         self.session.player_notes["attempt"]["stage"] = "editing"
-        self.now += 13
+        self.now += 6.1
         view.return_value = {"kind": "editor", "occluded": True, "cancel": (270, 610)}
         notes.step(self.session, self.args, [])
         notes.step(self.session, self.args, [])
@@ -419,6 +740,30 @@ class TestPlayerNotes(unittest.TestCase):
         text.assert_not_called()
         reserve.assert_not_called()
 
+    def test_cancel_then_close_share_one_cleanup_budget(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"]["stage"] = "editing"
+        self.session.hand.history_id = 2
+        self.now = 101.0
+        view.return_value = {
+            "kind": "editor",
+            "occluded": True,
+            "cancel": (270, 610),
+        }
+        notes.step(self.session, self.args, [])
+        self.now = 101.5
+        view.return_value = {
+            "kind": "profile",
+            "occluded": True,
+            "close": (184, 735),
+        }
+        notes.step(self.session, self.args, [])
+        self.assertLessEqual(
+            self.session.player_notes["attempt"]["cleanup_deadline"], 103
+        )
+
     def test_visible_generated_labels_are_passed_to_allocator(self):
         notes = note_module(self)
         _, _, reserve, view = self.io(notes)
@@ -426,12 +771,14 @@ class TestPlayerNotes(unittest.TestCase):
             "cards": True,
             "name": "other",
             "label": "bot099",
+            "stack": 2000,
         }
         self.start(notes)
         view.return_value = {
             "kind": "profile",
             "occluded": True,
             "empty": True,
+            "name": "zyre03",
             "add": (335, 1197),
             "close": (184, 735),
         }
@@ -441,6 +788,8 @@ class TestPlayerNotes(unittest.TestCase):
             "occluded": True,
             "text": "",
             "cancel": (270, 610),
+            "confirm": (808, 610),
+            "yellow": (340, 448),
         }
         notes.step(self.session, self.args, [])
         self.assertIn("bot099", reserve.call_args.args[1])
@@ -455,6 +804,8 @@ class TestPlayerNotes(unittest.TestCase):
             "occluded": True,
             "text": "",
             "cancel": (270, 610),
+            "confirm": (808, 610),
+            "yellow": (340, 448),
         }
 
         def slow_reserve(*args):
@@ -462,8 +813,82 @@ class TestPlayerNotes(unittest.TestCase):
             return "bot002"
 
         reserve.side_effect = slow_reserve
-        notes.step(self.session, self.args, [])
+        with self.assertRaises(actions.InputUncertain):
+            notes.step(self.session, self.args, [])
         text.assert_not_called()
+
+    def test_reservation_consuming_the_readback_reserve_cancels_before_fill(self):
+        notes = note_module(self)
+        _, text, reserve, view = self.io(notes)
+        self.start(notes)
+        self.now = 103.5
+        self.session.player_notes["attempt"]["stage"] = "editing"
+        view.return_value = {
+            "kind": "editor",
+            "occluded": True,
+            "text": "",
+            "cancel": (270, 610),
+            "confirm": (808, 610),
+            "yellow": (340, 448),
+        }
+
+        def reserve_with_disk_delay(*args):
+            self.now += 1
+            return "bot002"
+
+        reserve.side_effect = reserve_with_disk_delay
+        notes.step(self.session, self.args, [])
+        reserve.assert_called_once()
+        text.assert_not_called()
+
+    def test_result_reports_stage_timings_without_extra_captures_or_ocr(self):
+        notes = note_module(self)
+        self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"].update(stage="closing")
+
+        def delayed(result, seconds):
+            def read(*args, **kwargs):
+                self.now += seconds
+                return result
+
+            return read
+
+        with (
+            mock.patch.object(
+                notes.android, "grab_once", side_effect=delayed(self.frame, 0.7)
+            ) as grab,
+            mock.patch.object(
+                notes.image, "png_from", side_effect=delayed("frame.png", 0.1)
+            ) as encode,
+            mock.patch.object(
+                notes.android, "ocr", side_effect=delayed([], 0.2)
+            ) as ocr,
+            mock.patch.object(
+                notes.note_vision,
+                "read",
+                side_effect=delayed({"kind": "unknown", "occluded": False}, 0.05),
+            ),
+        ):
+            notes.step(self.session, self.args, [])
+        row = next(
+            row for row in reversed(self.rows) if row.get("status") == "cancelled"
+        )
+        self.assertEqual(row.get("frames"), 1)
+        self.assertEqual(
+            row.get("timings"),
+            {
+                "capture": 0.7,
+                "encode": 0.1,
+                "ocr": 0.2,
+                "vision": 0.05,
+                "input": 0.0,
+                "reserve": 0.0,
+            },
+        )
+        self.assertIn("frames=1", notes.logger.safe_log.call_args.args[0])
+        for call in (grab, encode, ocr):
+            call.assert_called_once()
 
     def test_cross_module_loaded_profile_editor_color_and_table_confirmation(self):
         notes = note_module(self)
@@ -490,7 +915,6 @@ class TestPlayerNotes(unittest.TestCase):
             (profile_screen(), profile_items(name=None, label=None)),
             (profile_screen(), profile_items()),
             (editor_screen(field="caret"), editor_items(None)),
-            (editor_screen(), editor_items("bot002")),
             (editor_screen("selected"), editor_items("bot002")),
             (clear, [item("bot002", 930, 1822, 108, 30)]),
         ]
@@ -508,7 +932,7 @@ class TestPlayerNotes(unittest.TestCase):
         self.assertFalse(notes.active(self.session))
         reserve.assert_called_once()
         self.assertEqual(text.call_count, 1)
-        self.assertEqual(tap.call_count, 4)
+        self.assertEqual(tap.call_count, 3)
         self.assertTrue(any(r.get("status") == "saved" for r in self.rows))
 
 

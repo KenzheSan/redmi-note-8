@@ -1,14 +1,43 @@
 """Observed profile/editor OCR with controlled pixels; no device commands."""
 
+import base64
+import gzip
 import importlib
 import importlib.util
+import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 WHITE = (250, 250, 250)
 FELT = (0, 130, 90)
 RED = (220, 45, 45)
 YELLOW = (245, 220, 25)
+
+
+def recorded_note_frame(name):
+    """Use unmodified RGB patches; never invent missing pixels of the source frame."""
+    path = Path(__file__).parent / "fixtures" / name
+    with gzip.open(path, "rt") as source:
+        fixture = json.load(source)
+    pixels = {}
+    for patch in fixture["patches"]:
+        left, top, right, bottom = patch["box"]
+        raw = base64.b64decode(patch["rgb"])
+        for y in range(top, bottom):
+            for x in range(left, right):
+                offset = ((y - top) * (right - left) + x - left) * 3
+                pixels[x, y] = tuple(raw[offset : offset + 3])
+    width, height = fixture["screen_size"]
+    return SimpleNamespace(
+        w=width, h=height, px=lambda x, y: pixels[x, y], items=fixture.get("items", [])
+    )
+
+
+def recorded_clear_table():
+    return recorded_note_frame("notes-clear-table-231205.json.gz")
+
+
 BLUE = (30, 125, 240)
 
 
@@ -117,6 +146,54 @@ class TestNoteVision(unittest.TestCase):
         self.assertFalse(result["yellow_selected"])
         self.assertFalse(result["occluded"])
         self.assert_no_commands(result)
+
+    def test_recorded_table_with_white_and_dark_avatars_is_not_occluded(self):
+        screen = recorded_clear_table()
+        self.assertEqual(screen.px(20, 350), (52, 41, 46))
+        self.assertEqual(screen.px(1060, 350), (249, 248, 249))
+        result = self.read([], screen)
+        self.assertFalse(result["occluded"])
+        self.assert_no_commands(result)
+
+    def test_recorded_empty_editor_excludes_the_rounded_frame_corner(self):
+        screen = recorded_note_frame("notes-empty-editor-20261109.json.gz")
+        self.assertEqual(screen.px(16, 181), (190, 191, 190))
+        self.assertEqual(screen.px(16, 190), (248, 248, 248))
+        result = self.read(screen.items, screen)
+        self.assertEqual(result["kind"], "editor")
+        self.assertEqual(result.get("text"), "")
+
+    def test_unread_ink_in_the_recorded_empty_editor_blocks_typing(self):
+        screen = recorded_note_frame("notes-empty-editor-20261109.json.gz")
+        actual_pixel = screen.px
+        screen.px = lambda x, y: (
+            (25, 25, 25) if (x, y) == (40, 240) else actual_pixel(x, y)
+        )
+        self.assertIsNone(self.read(screen.items, screen).get("text"))
+
+    def test_recorded_empty_editor_allows_the_actual_dark_blue_caret(self):
+        screen = recorded_note_frame("notes-empty-editor-caret-20261109.json.gz")
+        self.assertEqual(screen.px(20, 216), (0, 51, 102))
+        self.assertEqual(self.read(screen.items, screen).get("text"), "")
+
+    def test_each_overlay_area_vetoes_closure_even_without_ocr(self):
+        for area in (
+            (135, 1190, 151, 1206),
+            (720, 340, 736, 356),
+            (240, 1540, 256, 1556),
+        ):
+            left, top, right, bottom = area
+            screen = SimpleNamespace(
+                w=1080,
+                h=2340,
+                px=lambda x, y: (
+                    WHITE if left <= x < right and top <= y < bottom else FELT
+                ),
+            )
+            with self.subTest(area=area):
+                result = self.read([], screen)
+                self.assertTrue(result["occluded"])
+                self.assert_no_commands(result)
 
     def test_uncalibrated_screens_have_no_commands(self):
         for screen in (

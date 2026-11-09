@@ -169,7 +169,7 @@ def _blank_field(screen):
             if not (
                 caret_left <= x < caret_right
                 and caret_top <= y < caret_bottom
-                and b >= 120
+                and b >= layout.NOTE_EDITOR_TEXT_CARET_MIN_BLUE
                 and b - r >= 60
                 and b - g >= 20
             ):
@@ -213,13 +213,13 @@ def _editor(items, screen):
 
 
 def _occluded(screen):
-    # Missing OCR never proves closure. Profile probes also lie in the keyboard region
-    # while the editor is open; neutral pixels there cannot establish a clear table.
-    probes = layout.NOTE_PROFILE_WHITE_PROBES + layout.NOTE_EDITOR_WHITE_PROBES
+    # Missing OCR never proves closure. Separate felt areas detect an unread modal
+    # or keyboard without mistaking white/dark avatar art for an open editor.
     return any(
         max(pixel) - min(pixel) < layout.NOTE_CLEAR_PIXEL_MIN_CHROMA
         or max(pixel) < layout.NOTE_CLEAR_PIXEL_MIN_BRIGHTNESS
-        for pixel in (screen.px(x, y) for x, y in probes)
+        for area in layout.NOTE_OCCLUSION_AREAS
+        for pixel in _sample(screen, area)
     )
 
 
