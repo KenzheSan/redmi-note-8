@@ -465,6 +465,31 @@ def scary(board):
     return suits_on(board) >= 3 or straighty(board, 4) or paired_river
 
 
+def _short_stack_upper(ctx, hole, board, opponents, before, call):
+    """Only a state-bound upper limit can prove short depth when the observed stack is hidden."""
+    proof = ctx.get("stack_bound")
+    if not isinstance(proof, dict) or ctx.get("eff") is not None:
+        return None
+    upper, seats = proof.get("upper"), proof.get("opponents")
+    low = ctx.get("eff_low")
+    if (
+        proof.get("known") is not True
+        or not valid_amount(upper, positive=True)
+        or not valid_amount(call, positive=True)
+        or call > upper
+        or upper > before
+        or (valid_amount(low, positive=True) and upper < low)
+        or proof.get("hole") != list(hole)
+        or proof.get("board") != list(board)
+        or not isinstance(seats, (list, tuple))
+        or len(seats) != opponents
+        or len(set(seats)) != len(seats)
+        or "ME" in seats
+    ):
+        return None
+    return upper
+
+
 def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     """Returns (action, why, bet_to). bet_to is the bet/raise size in chips.
 
@@ -618,7 +643,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     to = shown if valid_amount(shown, positive=True) and shown > call else call
     before = max(pot - to, 0)
     price = call / (pot + call) if pot + call else 1.0
-    committed = eff is not None and eff <= before  # stack-to-pot <= 1: we're in anyway
+    short_upper = _short_stack_upper(ctx, hole, board, opponents, before, call)
+    committed = (eff is not None and eff <= before) or short_upper is not None
+    if short_upper is not None:
+        why += f" short stack upper{short_upper}"
     # One pair / draws: at most 1/3 of the stack and never more than ONE_PAIR_MAX_BB (deep stacks). If the
     # stack didn't read, only the absolute cap applies - be careful rather than unlimited.
     limit_chips = ranges.ONE_PAIR_MAX_BB * bb if bb else float("inf")

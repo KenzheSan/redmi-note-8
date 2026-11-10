@@ -15,6 +15,7 @@ from pokerbot.engine import (
 )
 from pokerbot.poker import analysis as hand_analysis
 from pokerbot.poker import (
+    call_bounds,
     cbet_context,
     cbet_policy,
     flop_float,
@@ -334,6 +335,17 @@ def turn_step(session, args, templates):
     )
     preflop_pot_unknown = not board and info["pot"] is None
     pot_unread = not strategy.valid_amount(info["pot"]) and not preflop_pot_unknown
+    ctx["stack_bound"] = None
+    if board and eff is None and not call_unread and call > 0 and not pot_unread:
+        ctx["stack_bound"] = call_bounds.effective_stack_upper(
+            history_hand,
+            hole,
+            board,
+            in_hand,
+            observed_at=getattr(s, "__dict__", {}).get("_history_time"),
+        )
+        if ctx["stack_bound"] is not None:
+            money_note += f" eff_upper={ctx['stack_bound']['upper']}"
     bet_policy = None
     bet_evidence = None
     policy_max_amount = None
@@ -572,6 +584,7 @@ def turn_step(session, args, templates):
         fallback=fallback,
         eff=eff,
         eff_low=session.hand.depth_low,
+        stack_bound=ctx["stack_bound"],
         villain=ctx["villain"],
         villain_info=villain_info,
         money_known=bool((ctx.get("pots") or {}).get("known")),

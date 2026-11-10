@@ -1,5 +1,6 @@
-"""Prove a closing river call using displayed intervals, without inventing exact pots."""
+"""Prove call-related chip bounds without inventing exact stacks or pots."""
 
+from pokerbot.poker import history_events, players, strategy
 from pokerbot.poker.amounts import bounds
 
 
@@ -16,6 +17,169 @@ def interval(record, field, recoveries=(), seat=None):
     if type(exact) is not bool or exact != (step == 1):
         return None
     return bounds(record.get(field), step)
+
+
+def _adjacent_frames(hand, hole, board, observed_at):
+    """Bind the last two accepted frames to the live decision, rejecting intervening gaps."""
+    current = getattr(hand, "previous", None)
+    if (
+        not isinstance(current, dict)
+        or not strategy.valid_cards(hole, board)
+        or len(board) not in (3, 4, 5)
+        or getattr(hand, "hole", None) != list(hole)
+        or observed_at is None
+        or current.get("time") != observed_at
+        or current.get("board") != list(board)
+        or current.get("actor") != "ME"
+    ):
+        return None
+    frames = []
+    for event in reversed(getattr(hand, "events", [])):
+        if (
+            history_events.is_observation_gap(event)
+            or event.get("type")
+            in (
+                "identity_unavailable",
+                "player_changed",
+                "observation_restored",
+                "hand_end",
+            )
+            or event.get("source") == "raw_deferred_frame"
+        ):
+            return None
+        if event.get("type") == "snapshot":
+            frames.append(event)
+            if len(frames) == 2:
+                break
+    if len(frames) != 2:
+        return None
+    latest, before = frames
+    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
+    if (
+        type(before.get("frame")) is not int
+        or type(latest.get("frame")) is not int
+        or latest["frame"] != before["frame"] + 1
+        or latest["frame"] != getattr(hand, "frame", None)
+        or latest.get("time") != observed_at
+        or latest.get("actor") != "ME"
+        or latest.get("seats") != current.get("seats")
+        or latest.get("amount_recovery") != current.get("amount_recovery")
+        or any(
+            frame.get("board") != list(board)
+            or frame.get("street") != street
+            or frame.get("hand_id") != getattr(hand, "hand_id", None)
+            or frame.get("amount_recovery", {}).get("conflicts")
+            for frame in frames
+        )
+    ):
+        return None
+    return before, latest
+
+
+def _total_interval(snapshot, seat):
+    record = snapshot.get("seats", {}).get(seat, {})
+    recoveries = snapshot.get("amount_recovery", {}).get("recoveries", [])
+    stack = interval(record, "stack", recoveries, seat)
+    bet = interval(record, "bet", recoveries, seat)
+    return (stack[0] + bet[0], stack[1] + bet[1]) if stack and bet else None
+
+
+def _source_total(hand, source, seat, identity, excluded):
+    """Older same-street totals may veto a transient stack-first source frame."""
+    total = _total_interval(source, seat)
+    if total is None:
+        return None
+    for event in reversed(hand.events):
+        if event.get("seq", 0) >= source["seq"]:
+            continue
+        if event.get("type") in ("street", "hand_start"):
+            break
+        if event.get("type") != "snapshot":
+            continue
+        if event.get("board") != source.get("board"):
+            break
+        if (
+            event.get("amount_recovery", {}).get("conflicts")
+            or players.identities(event.get("seats", {}), excluded).get(seat)
+            != identity
+        ):
+            continue
+        previous = _total_interval(event, seat)
+        if previous is not None and max(previous[0], total[0]) > min(
+            previous[1], total[1]
+        ):
+            return None
+    return total
+
+
+def effective_stack_upper(hand, hole, board, opponents, observed_at):
+    """Bound the current street's effective total using adjacent labelled frames.
+
+    Within one betting street stack plus posted bet cannot increase. A hidden
+    current stack may use the previous total's upper bound; every opponent must
+    be covered. This is call-limit evidence, never an observed stack or All-in.
+    """
+    frames = _adjacent_frames(hand, hole, board, observed_at)
+    if (
+        frames is None
+        or not opponents
+        or "ME" in opponents
+        or len(set(opponents)) != len(opponents)
+    ):
+        return None
+    before, current = frames
+    expected = {"ME", *opponents}
+    if before.get("seats", {}).keys() != current.get("seats", {}).keys():
+        return None
+    for frame in frames:
+        seats = frame.get("seats", {})
+        if (
+            any(type(record.get("cards")) is not bool for record in seats.values())
+            or {n for n, r in seats.items() if r.get("cards") is True} != expected
+            or not set(frame.get("all_in", [])) <= expected
+            or any(seats[n].get("badge") == "fold" for n in expected)
+        ):
+            return None
+    excluded = getattr(hand, "ambiguous_labels", set())
+    old_ids = players.identities(before["seats"], excluded)
+    current_ids = players.identities(current["seats"], excluded)
+    profiles = {}
+    upper = []
+    for seat in opponents:
+        identity = current_ids.get(seat)
+        total = _source_total(hand, before, seat, identity, excluded)
+        recoveries = current.get("amount_recovery", {}).get("recoveries", [])
+        bet = interval(current["seats"][seat], "bet", recoveries, seat)
+        if (
+            not identity
+            or old_ids.get(seat) != identity
+            or getattr(hand, "profile_ids", {}).get(seat) != identity
+            or total is None
+            or bet is None
+            or bet[0] > total[1]
+        ):
+            return None
+        now = _total_interval(current, seat)
+        if now is not None:
+            total = max(total[0], now[0]), min(total[1], now[1])
+            if total[0] > total[1]:
+                return None
+        profiles[seat] = identity
+        upper.append(total[1])
+    ours = _total_interval(current, "ME")
+    if ours is None or min(ours[1], max(upper)) <= 0:
+        return None
+    return {
+        "known": True,
+        "upper": min(ours[1], max(upper)),
+        "hole": list(hole),
+        "board": list(board),
+        "opponents": sorted(opponents),
+        "profiles": profiles,
+        "source_seq": before["seq"],
+        "through_seq": current["seq"],
+        "frame": current["frame"],
+    }
 
 
 def closing_river(hand, opponents, displayed, call):
