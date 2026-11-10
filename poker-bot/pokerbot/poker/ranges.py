@@ -112,3 +112,8 @@ SHORT_CALL_VS_PUSHER = expand("88+, AJs+, AJo+")
 ONE_PAIR_MAX_BB = (
     40  # deep stacks: one pair / draws never put in more than this per call
 )
+
+# All-in call prices agreed with the user on 2026-11-10.
+CALL_VS_ALLIN_25 = expand("77+, A2s+, A7o+, KTs+, KJo+, QJs")
+CALL_VS_ALLIN_33 = expand("77+, A9s+, A9o+, KJs+, KJo+, QJs")
+CALL_VS_ALLIN_40 = expand("99+, AJs+, AJo+, KQs")

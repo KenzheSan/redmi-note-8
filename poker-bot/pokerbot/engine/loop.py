@@ -293,6 +293,7 @@ def turn_step(session, args, templates):
         session, board, seat_info, in_hand, ctx["villain"]
     )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
+    ctx.update(tracking.allin_call_context(session, s, call, bb))
     ctx["shown_call"] = info["call"]
     money_note = f" shown_call={info['call']}" if call != info["call"] else ""
     equity_result = None

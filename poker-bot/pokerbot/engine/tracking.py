@@ -920,3 +920,83 @@ def villain_seat(board, info, in_hand):
     else:
         return None
     return seat
+
+
+def allin_call_values(raw, call, bb):
+    """Current-frame badge evidence only; never borrow effective or cached stacks."""
+    result = dict(villain_allin=False, live_behind=0, hero_covers=False)
+    if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
+        bb, positive=True
+    ):
+        return result
+    me = raw.get("ME", {})
+    stack, step = me.get("stack"), me.get("stack_step", 1)
+    interval = amounts.bounds(stack, step)
+    result["hero_covers"] = bool(
+        interval
+        and strategy.valid_amount(stack, positive=True)
+        and strategy.valid_amount(step, positive=True)
+        and (step == 1 or step <= stack * DEPTH_MAX_ERROR)
+        and not me.get("stack_conflict")
+        and interval[0] > call
+    )
+    bets = {
+        seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))
+        for seat, rec in raw.items()
+    }
+    price_known = all(
+        bets[seat] is not None for seat, rec in raw.items() if rec.get("cards")
+    )
+    maximum = max(
+        (rec["bet"] for rec in raw.values() if strategy.valid_amount(rec.get("bet"))),
+        default=0,
+    )
+    for seat, rec in raw.items():
+        if seat == "ME" or not rec.get("cards") or rec.get("badge") == "fold":
+            continue
+        stack = rec.get("stack")
+        if rec.get("badge") == "allin":
+            if (
+                (stack is None or strategy.valid_amount(stack) and stack < bb)
+                and price_known
+                and maximum > 0
+                and rec.get("bet") == maximum
+            ):
+                result["villain_allin"] = True
+        elif (stack is None or not strategy.valid_amount(stack) or stack > 0) and (
+            bets[seat] is None
+            or any(
+                interval is None or bets[seat][0] < interval[1]
+                for other, interval in bets.items()
+                if other != seat and (raw[other].get("cards") or interval is not None)
+            )
+        ):
+            # Only disjoint bounds (or exact equality) prove a completed call.
+            # Equal K/M labels can still hide a short raise, so uncertainty counts as live.
+            result["live_behind"] += 1
+    return result
+
+
+def allin_call_context(session, s, call, bb):
+    """Use raw seats captured by observations on this exact Screen, never history snapshots."""
+    raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
+    result = allin_call_values(raw, call, bb)
+    if result["villain_allin"]:
+        maximum = max(
+            rec["bet"] for rec in raw.values() if strategy.valid_amount(rec.get("bet"))
+        )
+        # Rounded bets may hide the raiser from the ordinary villain selector.
+        # Check each price-setting all-in against its own confirmed label instead.
+        if any(
+            rec.get("cards")
+            and rec.get("badge") == "allin"
+            and rec.get("bet") == maximum
+            and villain_kind(session, [], raw, [seat]) == "nit"
+            for seat, rec in raw.items()
+            if seat != "ME"
+        ):
+            result["villain_allin"] = False
+    conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
+    if any(str(reason).startswith("ME:stack") for reason in conflicts):
+        result["hero_covers"] = False
+    return result

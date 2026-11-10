@@ -92,6 +92,25 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     tag = f"{code} {pos or '?'}"
     if code in EXCLUDED_SMALL_PAIRS:
         return ("check" if call == 0 else "fold"), tag + " excluded small pair", 0
+    if (
+        ctx.get("villain_allin")
+        and ctx.get("hero_covers")
+        and ctx.get("villain") != "nit"
+        and valid_amount(call, positive=True)
+        and valid_amount(pot, positive=True)
+    ):
+        price = call / (pot + call)
+        tier = next(
+            (i for i, bound in enumerate((0.25, 0.33, 0.40)) if price <= bound), 3
+        )
+        tier += int(ctx.get("live_behind", 1) > 0)
+        charts = (
+            ranges.CALL_VS_ALLIN_25,
+            ranges.CALL_VS_ALLIN_33,
+            ranges.CALL_VS_ALLIN_40,
+        )
+        if tier < len(charts) and code in charts[tier]:
+            return "call", f"{tag} vs allin price{price:.0%}", 0
     eff = ctx.get("eff")
     facing = ctx.get(
         "street_call", call
@@ -690,6 +709,23 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         ):
             return bet(why + " river raise for value", int(to * 2.5))
         return "call", why, 0
+    # A covered opponent's all-in removes the one-pair cap (agreed 2026-11-10).
+    if (
+        ctx.get("villain_allin")
+        and ctx.get("hero_covers")
+        and opponents == 1
+        and villain != "nit"
+        and valid_amount(call, positive=True)
+        and valid_amount(pot, positive=True)
+        and call <= before
+        and kind == "pair_top"
+        and (
+            overpair
+            or not weak_top_pair(hole, board)
+            or villain in ("station", "maniac", None)
+        )
+    ):
+        return "call", f"{why} vs allin price{price:.0%}", 0
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
     # 18:54 KdTh on Ks-2h-Jd-8c paid a turn raise with only a weak top pair. The broad range model's

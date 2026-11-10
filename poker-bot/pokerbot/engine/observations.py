@@ -76,6 +76,7 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
     raw = table.read_history_seats(
         info["items"], seats, s, hero_cards, cache=session.vision
     )
+    s._bot_call_seats = raw
     bb = info.get("bb") or args.bb
     dealer = table.dealer_seat(s, seats)
     at_start = (
@@ -129,6 +130,9 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             )[identity]
         storage.save_players(session.players)
     hand = session.history.hand
+    s._bot_call_conflicts = (
+        hand.pot_ledger.amount_recovery.get("conflicts", []) if hand is not None else []
+    )
     if hand is not None:
         current = hand.profile_ids
         changed = {
