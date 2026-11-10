@@ -301,7 +301,96 @@ def skipped_first_check_hand(observe_first=False, tick=True, echo_check=False):
     return hand
 
 
+def same_frame_responses(wagers=False, actor="ME", wager_seats=("TR", "BR")):
+    """A delivered hero check followed by several actions before one capture."""
+    order = ["TL", "TR", "BR", "ME", "BL"]
+    hand = history.HandHistory("s:same-frame", ["7h", "7c"])
+    s = frame(
+        {n: dict(seat(10000, 0), label=n.lower()) for n in order},
+        board=["7d", "Ks", "2h"],
+        seat_order=order,
+        dealer="BR",
+        pot=3000,
+    )
+    hand.observe(s)
+    hand.record("input_sent", s["time"], action="check")
+    if wagers:
+        s["actor"] = wager_seats[0]
+        hand.observe(s)
+        s.update(actor=actor, pot=4000)
+        for n in wager_seats:
+            s["seats"][n].update(bet=500, stack=9500)
+    else:
+        s["actor"] = "BL"
+        hand.observe(s)
+        s["actor"] = "TR"
+        s["seats"]["BL"]["badge"] = "check_call"
+        s["seats"]["TL"].update(cards=False, badge="fold")
+    hand.observe(s)
+    hand.finish("new_hand", "later")
+    return hand
+
+
 class TestObservationGuards(unittest.TestCase):
+    def test_known_check_survives_a_later_fold_recorded_first_in_the_frame(self):
+        hand = same_frame_responses()
+        actions = [e for e in hand.events if e["type"] == "action"]
+        self.assertEqual(
+            [(e["seat"], e["action"]) for e in actions],
+            [("TL", "fold"), ("BL", "check")],
+        )
+        self.assertEqual(
+            opponent_actions.collect(hand.events)["label:bl"]["streets"]["flop"][
+                "check"
+            ],
+            1,
+        )
+        self.assertEqual(
+            opponent_actions.collect_after_check(hand.events),
+            {"label:bl": {"bet": 0, "check": 1}},
+        )
+
+    def test_sequenced_bet_survives_ambiguous_actions_gap(self):
+        hand = same_frame_responses(wagers=True)
+        self.assertTrue(
+            any(e.get("reason") == "ambiguous_actions" for e in hand.events)
+        )
+        actions = [e for e in hand.events if e["type"] == "action"]
+        self.assertEqual(
+            [(e["seat"], e["action"], e.get("sequence")) for e in actions],
+            [("TR", "bet", True), ("BR", "call", True)],
+        )
+        self.assertEqual(
+            opponent_actions.collect(hand.events)["label:tr"]["streets"]["flop"]["bet"],
+            1,
+        )
+        self.assertEqual(
+            opponent_actions.collect_after_check(hand.events),
+            {"label:tr": {"bet": 1, "check": 0}},
+        )
+
+    def test_unresolved_multi_action_gap_still_excludes_first_responses(self):
+        hand = same_frame_responses(wagers=True, actor=None)
+        self.assertTrue(
+            any(e.get("reason") == "ambiguous_actions" for e in hand.events)
+        )
+        self.assertFalse(
+            any(e.get("sequence") for e in hand.events if e["type"] == "action")
+        )
+        self.assertEqual(opponent_actions.collect_after_check(hand.events), {})
+
+    def test_sequenced_call_recorded_before_bet_does_not_erase_the_bet(self):
+        hand = same_frame_responses(wagers=True, actor="TR", wager_seats=("BL", "TL"))
+        actions = [e for e in hand.events if e["type"] == "action"]
+        self.assertEqual(
+            [(e["seat"], e["action"], e.get("sequence")) for e in actions],
+            [("TL", "call", True), ("BL", "bet", True)],
+        )
+        self.assertEqual(
+            opponent_actions.collect_after_check(hand.events),
+            {"label:bl": {"bet": 1, "check": 0}},
+        )
+
     def test_unread_first_action_duplicate_records_and_label_collision(self):
         original = checked_hand()
         self.assertEqual(

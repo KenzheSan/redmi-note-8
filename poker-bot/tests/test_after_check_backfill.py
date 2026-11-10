@@ -12,7 +12,7 @@ from unittest import mock
 from pokerbot.adapters import journal, storage
 from pokerbot.cli import stats
 from pokerbot.poker import opponent_actions
-from tests.test_check_trap_stab import checked_hand
+from tests.test_check_trap_stab import checked_hand, same_frame_responses
 
 
 class TestAfterCheckBackfill(unittest.TestCase):
@@ -75,6 +75,24 @@ class TestAfterCheckBackfill(unittest.TestCase):
         self.run_command(True)
         self.assertEqual(self.path.read_bytes(), first)
         self.assertEqual(Path(str(self.path) + ".bak").read_bytes(), self.original)
+
+    def test_backfill_keeps_same_frame_check_and_sequenced_bet(self):
+        events = []
+        hands = [
+            same_frame_responses(),
+            same_frame_responses(wagers=True),
+            same_frame_responses(wagers=True, actor="TR", wager_seats=("BL", "TL")),
+        ]
+        for i, hand in enumerate(hands):
+            for event in hand.events:
+                event["hand_id"] = f"s:{i}"
+            events.extend(hand.events)
+        self.history.write_text("".join(json.dumps(e) + "\n" for e in events))
+        self.path.write_text(json.dumps({"label:bl": {}, "label:tr": {}}))
+        self.run_command(True)
+        saved = json.loads(self.path.read_bytes())
+        self.assertEqual(saved["label:bl"]["after_hero_check"], {"bet": 1, "check": 1})
+        self.assertEqual(saved["label:tr"]["after_hero_check"], {"bet": 1, "check": 0})
 
     def test_missing_profiles_not_created_and_nonzero_unproven_counts_preserved(self):
         self.db = {

@@ -4,6 +4,8 @@ A known action type can have an unknown size. Rounded classifications retain
 their own count and never authorize a response rate, a bluff read or a payment.
 """
 
+from itertools import groupby
+
 from pokerbot.poker import hand_codes, players
 
 COUNTERS = ("fold", "check", "call", "bet", "raise", "unknown", "rounded")
@@ -174,12 +176,37 @@ def _response_order(snapshot, pending, hero):
     return [n for n in order[at + 1 :] + order[:at] if n in pending]
 
 
-def _expire_passed(pending, order, actor, hero):
+def _expire_passed(pending, order, actor, hero, known_checks=()):
     """A later turn proves earlier first responses were missed, not checks."""
     if actor == hero:
-        pending.clear()
+        pending.intersection_update(known_checks)
     elif actor in order:
-        pending.difference_update(order[: order.index(actor)])
+        pending.difference_update(set(order[: order.index(actor)]) - set(known_checks))
+
+
+def _response_events(events):
+    """Restore proven wager order without moving actions across gaps or inputs."""
+    snapshots = {
+        (e.get("frame"), e.get("street")): e
+        for e in events
+        if e.get("type") == "snapshot"
+    }
+
+    def group_key(event):
+        if event.get("type") == "action" and event.get("sequence") is True:
+            return event.get("frame"), event.get("street")
+        return None
+
+    for key, group in groupby(events, key=group_key):
+        batch = list(group)
+        if key is not None:
+            snapshot = snapshots.get(key, {})
+            order = _response_order(
+                snapshot, {e.get("seat") for e in batch}, snapshot.get("actor")
+            )
+            if order:
+                batch.sort(key=lambda e: order.index(e.get("seat")))
+        yield from batch
 
 
 def collect_after_check(events, hero="ME"):
@@ -195,9 +222,21 @@ def collect_after_check(events, hero="ME"):
     start = next(e["seq"] for e in ordered if e.get("type") == "hand_start")
     end = next(e["seq"] for e in ordered if e.get("type") == "hand_end")
     ordered = [e for e in ordered if start <= e["seq"] <= end]
+    known_checks, sequenced = {}, {}
+    for event in ordered:
+        key = event.get("frame"), event.get("street")
+        if event["seq"] in evidence and event.get("action") == "check":
+            known_checks.setdefault(key, set()).add(event["seat"])
+        if (
+            event.get("type") == "action"
+            and event.get("sequence") is True
+            and event.get("certainty") in ("observed", "inferred")
+            and event.get("action") in ("bet", "raise", "call")
+        ):
+            sequenced.setdefault(key, set()).add(event.get("seat"))
     result, pending, snapshot = {}, set(), None
     street, wagered, response_order = None, False, []
-    for event in ordered:
+    for event in _response_events(ordered):
         kind = event.get("type")
         if kind == "street":
             street, wagered, pending = event.get("street"), False, set()
@@ -248,6 +287,15 @@ def collect_after_check(events, hero="ME"):
                 "street_started_before_capture",
             }
         ):
+            # HandHistory emits this gap before attempting to recover the order.
+            # Every changed seat must have a proven sequence in this same frame.
+            if (
+                event.get("reason") == "ambiguous_actions"
+                and event.get("seats")
+                and set(event["seats"])
+                <= sequenced.get((event.get("frame"), street), set())
+            ):
+                continue
             if event.get("seat"):
                 pending.discard(event["seat"])
             else:
@@ -272,7 +320,15 @@ def collect_after_check(events, hero="ME"):
             seat, action = event.get("seat"), event.get("action")
             # HandHistory can confirm our delivered check only on the next frame.
             if seat != hero or action != "check":
-                _expire_passed(pending, response_order, seat, hero)
+                # Actions in one capture are emitted in seat order. A later fold
+                # must not erase a check already proven in that same capture.
+                _expire_passed(
+                    pending,
+                    response_order,
+                    seat,
+                    hero,
+                    known_checks.get((event.get("frame"), street), ()),
+                )
             if seat in pending:
                 pending.remove(seat)
                 identity = evidence.get(event["seq"])
