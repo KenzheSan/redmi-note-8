@@ -1,4 +1,4 @@
-"""Independent action evidence, including partial hands; not opportunity rates.
+"""Independent action evidence and first responses to delivered hero checks.
 
 A known action type can have an unknown size. Rounded classifications retain
 their own count and never authorize a response rate, a bluff read or a payment.
@@ -30,8 +30,9 @@ def _same_board(before, after):
 
 
 def _count_frame(profiles, before, after, actions, shared, blocked, hero):
+    evidence = {}
     if not before or not _same_board(before, after):
-        return
+        return evidence
     previous = players.identities(before.get("seats", {}), shared)
     current = players.identities(after.get("seats", {}), shared)
     actions = [
@@ -61,6 +62,8 @@ def _count_frame(profiles, before, after, actions, shared, blocked, hero):
             and (action in ("fold", "check") or ordered)
         )
         row[action if trusted else "unknown"] += 1
+        if trusted:
+            evidence[event["seq"]] = identity
         # Sequenced actions can omit event.rounded; their source bet precision still applies.
         imprecise = action in ("bet", "raise", "call") and any(
             snapshot.get("seats", {}).get(seat, {}).get("bet_exact") is False
@@ -69,8 +72,10 @@ def _count_frame(profiles, before, after, actions, shared, blocked, hero):
         )
         row["rounded"] += int(trusted and (bool(event.get("rounded")) or imprecise))
 
+    return evidence
 
-def collect(events, hero="ME"):
+
+def _collect(events, hero="ME"):
     """Collect one finished hand, binding actions to adjacent labelled snapshots.
 
     Missing actions are never invented. Unknown counts describe recorded but
@@ -81,9 +86,9 @@ def collect(events, hero="ME"):
     for event in events:
         seq = event.get("seq")
         if type(seq) is not int or event.get("dry_run"):
-            return {}
+            return {}, {}
         if seq in unique and unique[seq] != event:
-            return {}
+            return {}, {}
         unique[seq] = event
     ordered = sorted(unique.values(), key=lambda event: event["seq"])
     starts = [e for e in ordered if e.get("type") == "hand_start"]
@@ -96,8 +101,9 @@ def collect(events, hero="ME"):
         or starts[0]["seq"] >= ends[0]["seq"]
         or len(hand_ids) > 1
     ):
-        return {}
+        return {}, {}
     profiles, previous, pending = {}, None, []
+    evidence = {}
     labels, shared, blocked = {}, set(), set()
     for event in ordered:
         if not starts[0]["seq"] <= event["seq"] <= ends[0]["seq"]:
@@ -128,9 +134,11 @@ def collect(events, hero="ME"):
         if kind == "action":
             pending.append(event)
         elif kind == "snapshot":
-            _count_frame(profiles, previous, event, pending, shared, blocked, hero)
+            evidence.update(
+                _count_frame(profiles, previous, event, pending, shared, blocked, hero)
+            )
             previous, pending = event, []
-    return profiles
+    return profiles, evidence
 
 
 def merge(previous, sample):
@@ -144,3 +152,138 @@ def merge(previous, sample):
                 key: before.get(key, 0) + after.get(key, 0) for key in COUNTERS
             }
     return result
+
+
+def collect(events, hero="ME"):
+    """Collect action totals from one finished hand with adjacent identity proofs."""
+    return _collect(events, hero)[0]
+
+
+def _response_order(snapshot, pending, hero):
+    """Clockwise first responses after the delivered check, if seating is known."""
+    order = snapshot.get("seat_order")
+    if (
+        not isinstance(order, list)
+        or not all(isinstance(n, str) for n in order)
+        or len(order) != len(set(order))
+        or hero not in order
+        or not pending <= set(order)
+    ):
+        return []
+    at = order.index(hero)
+    return [n for n in order[at + 1 :] + order[:at] if n in pending]
+
+
+def _expire_passed(pending, order, actor, hero):
+    """A later turn proves earlier first responses were missed, not checks."""
+    if actor == hero:
+        pending.clear()
+    elif actor in order:
+        pending.difference_update(order[: order.index(actor)])
+
+
+def collect_after_check(events, hero="ME"):
+    """Count each opponent's first known bet/check after a delivered unbet hero check.
+
+    Reuse the same finished-hand, duplicate, ordering and identity proofs as action
+    totals. An unknown first response consumes its opportunity rather than a check.
+    """
+    _, evidence = _collect(events, hero)
+    if not evidence:
+        return {}
+    ordered = sorted({e["seq"]: e for e in events}.values(), key=lambda e: e["seq"])
+    start = next(e["seq"] for e in ordered if e.get("type") == "hand_start")
+    end = next(e["seq"] for e in ordered if e.get("type") == "hand_end")
+    ordered = [e for e in ordered if start <= e["seq"] <= end]
+    result, pending, snapshot = {}, set(), None
+    street, wagered, response_order = None, False, []
+    for event in ordered:
+        kind = event.get("type")
+        if kind == "street":
+            street, wagered, pending = event.get("street"), False, set()
+        if kind == "snapshot":
+            if event.get("street") != street:
+                street, wagered, pending = event.get("street"), False, set()
+            if pending:
+                actor = event.get("actor")
+                # Seeing our still-active turn again is not a completed orbit.
+                if (
+                    actor != hero
+                    or (snapshot and snapshot.get("actor") != hero)
+                    or wagered
+                ):
+                    _expire_passed(pending, response_order, actor, hero)
+                # A newly observed tick proves a response happened, even when its
+                # Check/Call type could not be classified by HandHistory.
+                before = snapshot.get("seats", {}) if snapshot else {}
+                for seat, rec in event.get("seats", {}).items():
+                    if (
+                        rec.get("badge") == "check_call"
+                        and before.get(seat, {}).get("badge") != "check_call"
+                    ):
+                        pending.discard(seat)
+            snapshot = event
+            wagered |= any(
+                (r.get("bet") or 0) > 0 for r in event.get("seats", {}).values()
+            )
+        elif (
+            kind == "gap"
+            and event.get("street") == street
+            and event.get("reason")
+            in {
+                "unknown_action",
+                "ambiguous_actions",
+                "missing_street_action",
+                "skipped_street",
+                "street_end_unobserved",
+                "player_changed",
+                "seat_left",
+                "seat_joined",
+                "deferred_amount_unconfirmed",
+                "cards_disappeared",
+                "unread_bet",
+                "unread_board",
+                "screen_not_table",
+                "deferred_action_order_unknown",
+                "street_started_before_capture",
+            }
+        ):
+            if event.get("seat"):
+                pending.discard(event["seat"])
+            else:
+                pending.clear()
+            # Without the intervening actions a later check may follow an unseen bet.
+            wagered = True
+        elif kind == "input_sent" and event.get("action") == "check":
+            if (
+                street in ("flop", "turn")
+                and not wagered
+                and snapshot
+                and event.get("street") == street
+                and event.get("frame") == snapshot.get("frame")
+            ):
+                pending = {
+                    seat
+                    for seat, r in snapshot.get("seats", {}).items()
+                    if seat != hero and r.get("cards") is True
+                }
+                response_order = _response_order(snapshot, pending, hero)
+        elif kind == "action" and event.get("street") == street:
+            seat, action = event.get("seat"), event.get("action")
+            # HandHistory can confirm our delivered check only on the next frame.
+            if seat != hero or action != "check":
+                _expire_passed(pending, response_order, seat, hero)
+            if seat in pending:
+                pending.remove(seat)
+                identity = evidence.get(event["seq"])
+                if identity and action in ("bet", "raise", "check"):
+                    row = result.setdefault(identity, {"bet": 0, "check": 0})
+                    row["check" if action == "check" else "bet"] += 1
+            if action not in ("fold", "check"):
+                wagered = True
+    return result
+
+
+def merge_after_check(previous, sample):
+    """Return fixed-size counters without aliasing saved profiles."""
+    return {key: previous.get(key, 0) + sample.get(key, 0) for key in ("bet", "check")}

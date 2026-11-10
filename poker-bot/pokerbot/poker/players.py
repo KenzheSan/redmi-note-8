@@ -306,6 +306,17 @@ def postflop_counts(record):
     }
 
 
+def after_check_counts(record):
+    """Known first responses to our delivered unbet checks; old profiles have zero."""
+    counts = record.get("after_hero_check", {})
+    return {key: counts.get(key, 0) for key in ("bet", "check")}
+
+
+def after_check_summary(record):
+    counts = after_check_counts(record)
+    return f"после нашего чека ставит {counts['bet']} из {sum(counts.values())}"
+
+
 def action_summary(record):
     """Keep entry width separate from incomplete, selectively observed postflop actions."""
     counts = postflop_counts(record)

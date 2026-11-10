@@ -121,6 +121,13 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             record["observed_actions"] = opponent_actions.merge(
                 record.get("observed_actions", {}), sample
             )
+        for identity, sample in opponent_actions.collect_after_check(
+            finished.events
+        ).items():
+            record = players._record(session.players, identity)
+            record["after_hero_check"] = opponent_actions.merge_after_check(
+                record.get("after_hero_check", {}), sample
+            )
         samples = opponent_responses.collect(finished.events)["profiles"]
         for identity, sample in samples.items():
             record = players._record(session.players, identity)

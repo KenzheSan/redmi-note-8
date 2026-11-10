@@ -546,8 +546,29 @@ def turn_step(session, args, templates):
             and not float_guard
             and getattr(args, "varied_lines", False)
         ):
+            varied_base = dict(bet_evidence)
+            if varied_base.get("opponents") != list(in_hand):
+                varied_base["participation_known"] = False
+            snapshot = history_hand.previous if history_hand is not None else None
+            if (
+                snapshot
+                and snapshot.get("time") == getattr(s, "_history_time", None)
+                and snapshot.get("board") == board
+                and history_hand.hole == hole
+            ):
+                varied_base.update(
+                    snapshot_time=snapshot["time"],
+                    opponents=list(in_hand),
+                    trap_possible_all_in=_all_in_signal(
+                        history_hand, seat_info, in_hand
+                    ),
+                    trap_money_conflicts=sorted(
+                        cbet_context.MONEY_CONFLICTS
+                        & set(history_hand.pot_ledger.context(call).get("reasons", []))
+                    ),
+                )
             varied_evidence = varied_context.extend(
-                bet_evidence,
+                varied_base,
                 session.history.hand if history_available else None,
                 identity_confirmed=bool(villain_info.get("profile_id"))
                 and villain_info["reason"] == "classified",
@@ -556,6 +577,10 @@ def turn_step(session, args, templates):
                 varied_evidence["participation_known"] = False
             varied_evidence.update(
                 opponents=list(in_hand),
+                rule_action=rule[0],
+                opponent_kinds=tracking.trap_opponents(session, seat_info, in_hand),
+                after_check=villain_info.get("after_check", {}),
+                stab_identity_confirmed=bool(villain_info.get("profile_id")),
                 free_action_known=not call_unread,
                 pot_low=info["pot"],
                 eff=eff,

@@ -7,6 +7,9 @@ from pokerbot.poker import hand_codes, strategy
 
 VERSION = "varied-lines-v1"
 CHECK_FREQUENCY = 0.2
+STAB_CHECK_FREQUENCY = 0.5
+STAB_MIN_OPPORTUNITIES = 5
+TRAP_MIN_BB = 40
 
 
 def _lower(bounds):
@@ -144,7 +147,7 @@ def _delayed(context, result):
     result["reasons"].append("checked_flop_turn_value")
 
 
-def _mix(context, result, window):
+def _mix(context, result, window, frequency=CHECK_FREQUENCY):
     seed = json.dumps(
         [
             VERSION,
@@ -159,9 +162,9 @@ def _mix(context, result, window):
     result.update(
         handled=True,
         line=window,
-        mix=dict(window=window, check_frequency=CHECK_FREQUENCY, sample=sample),
+        mix=dict(window=window, check_frequency=frequency, sample=sample),
     )
-    if sample < CHECK_FREQUENCY:
+    if sample < frequency:
         _check(result, "mixed_check")
     else:
         result["reasons"].append("mixed_keep_bet")
@@ -211,6 +214,71 @@ def _mixed_window(context, result, category, kind):
         and context.get("opponent_checked") is True
     ):
         _mix(context, result, "top_pair_mix")
+
+
+def _stab_trap(context, result, category, kind):
+    """A check-only relaxation of proof requirements, separate from all other windows."""
+    hole, board = context["hole"], context["board"]
+    if (
+        result["handled"]
+        or result["action"] != "raise"
+        or result["baseline"]["action"] != "raise"
+        or context.get("rule_action", result["baseline"]["action"]) != "raise"
+        or not isinstance(context.get("hand_id"), str)
+        or not context["hand_id"]
+        or kind != "strong"
+        or category < 3
+        or category <= strategy.board_category(board)
+        or strategy.one_card_straight(hole, board) is not None
+        or strategy.suits_on(board) > 2
+        or strategy.straighty(board, 4)
+        or strategy.paired(board)
+        or context.get("hero_first") is not True
+        or context.get("trap_possible_all_in", context.get("possible_all_in"))
+        is not False
+        or context.get("money_conflicts") != []
+        or context.get("trap_money_conflicts", []) != []
+        or context.get("attempted") is not False
+    ):
+        return
+    depths = [
+        n
+        for n in (context.get("eff"), context.get("eff_low"))
+        if strategy.valid_amount(n, positive=True)
+    ]
+    bb = context.get("bb")
+    if (
+        not depths
+        or not strategy.valid_amount(bb, positive=True)
+        or min(depths) < TRAP_MIN_BB * bb
+    ):
+        return
+    opponents, kinds = context.get("opponents"), context.get("opponent_kinds", {})
+    if (
+        not isinstance(opponents, list)
+        or not opponents
+        or len(set(opponents)) != len(opponents)
+    ):
+        return
+    if context.get("villain") in ("station", "nit") or any(
+        kinds.get(n) in ("station", "nit") for n in opponents
+    ):
+        return
+    if len(opponents) == 1:
+        counts = context.get("after_check") or {}
+        bet, check = counts.get("bet", 0), counts.get("check", 0)
+        if (
+            context.get("stab_identity_confirmed") is not True
+            or not all(strategy.valid_amount(n) for n in (bet, check))
+            or bet + check < STAB_MIN_OPPORTUNITIES
+            or 5 * bet < 3 * (bet + check)
+        ):
+            return
+        reason = f"stab={bet}/{bet + check}"
+    else:
+        reason = "multiway"
+    result["reasons"].append(reason)
+    _mix(context, result, "check_trap_stab", STAB_CHECK_FREQUENCY)
 
 
 def evaluate(context, baseline):
@@ -273,6 +341,7 @@ def evaluate(context, baseline):
         _pot_control(context, result)
     if heads_up:
         _mixed_window(context, result, category, kind)
+    _stab_trap(context, result, category, kind)
     if not result["handled"]:
         result["reasons"].append("outside_varied_windows")
     return result

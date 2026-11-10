@@ -53,16 +53,16 @@ def extend(evidence, hand, *, identity_confirmed=False):
         history_events.is_observation_gap(e) for e in hand.events
     )
     opponents = evidence.get("opponents")
-    if not isinstance(opponents, list) or len(opponents) != 1:
+    if not isinstance(opponents, list) or not opponents:
         return result
     order = snapshot.get("seat_order")
     if isinstance(order, list) and all(isinstance(n, str) for n in order):
-        result["hero_first"] = (
-            opponent_responses.after_hero(
-                order, evidence.get("dealer"), {"ME", opponents[0]}, "ME"
-            )
-            == opponents
+        after = opponent_responses.after_hero(
+            order, evidence.get("dealer"), {"ME", *opponents}, "ME"
         )
+        result["hero_first"] = after is not None and len(after) == len(opponents)
+    if len(opponents) != 1:
+        return result
     result["flop_checked"] = (
         result["history_complete"]
         and len(evidence["board"]) == 4

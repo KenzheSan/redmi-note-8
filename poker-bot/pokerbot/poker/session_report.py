@@ -414,6 +414,7 @@ def _profile_lines(profiles, selected):
         kind = kinds.get(players.kind(profiles, name), "стиль пока не установлен")
         lines.append(f"  {name}: {'; '.join(metrics)}; {kind}.")
         lines.append("    " + players.action_summary(profile))
+        lines.append("    " + players.after_check_summary(profile))
     return lines
 
 

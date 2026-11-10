@@ -881,6 +881,7 @@ def villain_diagnostics(session, board, info, in_hand, kind):
         known_hands=known,
         unknown_hands=unknown,
         postflop_observed=players.postflop_counts(profile),
+        after_check=players.after_check_counts(profile),
     )
     detail["reason"] = (
         "classified"
@@ -1004,4 +1005,19 @@ def allin_call_context(session, s, call, bb):
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
     if any(str(reason).startswith("ME:stack") for reason in conflicts):
         result["hero_covers"] = False
+    return result
+
+
+def trap_opponents(session, info, in_hand):
+    """Current confirmed profiles only; unknown opponents remain explicitly unknown."""
+    result = {}
+    for seat in in_hand:
+        identity = current_identity(session, info, seat)
+        record = info.get(seat, {})
+        result[seat] = (
+            players.note_kind(record.get("label"))
+            or players.kind(session.players, identity)
+            if identity
+            else None
+        )
     return result
