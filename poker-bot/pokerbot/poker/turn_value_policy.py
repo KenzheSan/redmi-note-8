@@ -28,6 +28,7 @@ def checks(hole, board, value):
         hs is not None
         and hs < CHECK_BELOW_HS
         and strategy.classify(hole, board) == "pair_top"
+        and strategy.one_card_straight(hole, board) is None
         and strategy.outs(hole, board) < REDRAW_MIN_OUTS
     )
 

@@ -486,6 +486,42 @@ def scary(board):
     return suits_on(board) >= 3 or straighty(board, 4) or paired_river
 
 
+def one_card_straight(hole, board):
+    """Describe a straight improved by one hole card, comparing only straight ranks.
+
+    Enumerate unseen pairs as in unbeatable(), ignoring flush/full-house threats when
+    finding the highest straight. A straight hidden beneath a flush still counts.
+    """
+    if len(board) not in (3, 4, 5):
+        return None
+    ours = best(hole + board)
+    if ours[0] != 4 or not one_card_hand(hole, board, 4):
+        return None
+    if len(board) == 5 and ours <= best(board):
+        return None
+    seen = set(hole + board)
+    rest = [c for c in DECK if c not in seen]
+    top = True
+    for a, b in combinations(rest, 2):
+        vals = {hand_codes.RV[c[0]] for c in board + [a, b]}
+        if 14 in vals:
+            vals.add(1)
+        if any(set(range(hi - 4, hi + 1)) <= vals for hi in range(ours[1][0] + 1, 15)):
+            top = False
+            break
+    flush, pair = suits_on(board) >= 3, paired(board)
+    threat = (
+        "flush+paired"
+        if flush and pair
+        else "flush"
+        if flush
+        else "paired"
+        if pair
+        else "none"
+    )
+    return dict(top=top, threat=threat, severe=suits_on(board) >= 4 or (flush and pair))
+
+
 def _short_stack_upper(ctx, hole, board, opponents, before, call):
     """Only a state-bound upper limit can prove short depth when the observed stack is hidden."""
     proof = ctx.get("stack_bound")
@@ -525,15 +561,25 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     street = {3: "flop", 4: "turn", 5: "river"}.get(len(board), "?")
     tex = texture(board)
     n_outs = outs(hole, board)
+    straight = one_card_straight(hole, board)
     if kind == "pair_top" and scary(board):
         kind = "pair_scary"
     if kind == "pair_mid" and scary(board):
         kind = "weak"
+    if straight:
+        kind = (
+            "strong"
+            if straight["top"] and straight["threat"] == "none"
+            else "pair_scary"
+        )
     why = (
         f"{kind} {street} {tex} vs{opponents}"
         + (f" outs{n_outs}" if n_outs else "")
         + (f" {villain}" if villain else "")
     )
+    if straight:
+        level = "top" if straight["top"] else "low"
+        why += f" one-card straight {level} threat={straight['threat']}"
     # A maniac pays like a station (vasya calls shoves, agreed with the user 2026-10-26).
     loose = villain in ("station", "maniac")
     value_frac = 0.75 if loose else 0.5
@@ -554,6 +600,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return size
 
     if call == 0:
+        if straight and kind != "strong":
+            if straight["severe"]:
+                return "check", why, 0
+            frac = 0.5 if straight["top"] or straight["threat"] == "none" else 0.4
+            return bet(why + " value", one_pair_size(int(pot * frac)))
         if kind == "strong":
             # Loose callers pay a pot-sized bet as often as 3/4; a station gets a 1.25 pot river overbet.
             # Scary boards keep 3/4: there mostly better hands call (agreed with the user).
@@ -762,6 +813,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "fold", why + (" vs nit" if villain == "nit" else " too big"), 0
     if kind == "pair_scary" and call <= before / 2 and pair_affordable:
         return "call", why, 0
+    if straight:
+        return "fold", why + " too big", 0
     # A high VPIP does not prove weak turn bets: apply the unknown-player protection to stations too
     # (Ad7d, 4beb8d2eef5a:6; agreed 2026-11-09). A known maniac keeps the existing calls.
     second_middle_barrel = (
