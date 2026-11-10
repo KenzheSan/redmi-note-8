@@ -74,10 +74,17 @@ class TestVariedRuntime(unittest.TestCase):
         rows, bet, tap, _ = self.run_turn(
             ["Ad", "Kh"], varied_lines=True, conflict=True
         )
-        bet.assert_not_called()
-        self.assertEqual(tap.call_args.kwargs["action"], "check")
         policy = next(r for r in rows if r["type"] == "varied_policy")
         self.assertFalse(policy["handled"])
+        # A money conflict sizes the top-pair value bet instead of cancelling it (agreed 2026-11-10).
+        self.assertEqual(bet.call_args.args[1], 1500)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        tap.assert_not_called()
+        rows, bet, tap, _ = self.run_turn(
+            ["Ah", "Qh"], varied_lines=True, conflict=True
+        )
+        bet.assert_not_called()
+        self.assertEqual(tap.call_args.kwargs["action"], "check")
 
     def test_delayed_pair_requires_sent_flop_check(self):
         hand = turn_hand()
@@ -100,6 +107,25 @@ class TestVariedRuntime(unittest.TestCase):
                 self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
             else:
                 bet.assert_not_called()
+
+    def test_refused_delayed_value_keeps_the_strategy_value_bet(self):
+        # 15:57 AhAc turn: the flop check was unproven and the strategy's value bet was checked.
+        hand = turn_hand()
+        records = [e for e in hand.events if e["type"] != "input_sent"]
+        rows, bet, tap, _ = self.run_turn(
+            hand.hole,
+            varied_lines=True,
+            board_cards=hand.previous["board"],
+            hand_events=records,
+            hand_complete=True,
+            previous_action="check",
+            baseline_decision=("raise", "pair_top turn wet vs1 value", 2250),
+        )
+        varied = next(r for r in rows if r["type"] == "varied_policy")
+        self.assertIn("delayed_value_refused", varied["reasons"])
+        self.assertEqual(bet.call_args.args[1], 1500)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        tap.assert_not_called()
 
     def test_repeat_cancel_does_not_try_again(self):
         rows, bet, _, _ = self.run_turn(

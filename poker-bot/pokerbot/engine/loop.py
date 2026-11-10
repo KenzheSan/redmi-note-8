@@ -24,6 +24,7 @@ from pokerbot.poker import (
     players,
     strategy,
     turn_value_policy,
+    value_fallback,
     varied_context,
     varied_lines,
 )
@@ -112,6 +113,24 @@ def decision_still_current(templates, hole, board):
         and strategy.valid_cards(new_hole, new_board)
         and new_hole == hole
         and new_board == board
+    )
+
+
+def _all_in_signal(history_hand, seat_info, in_hand):
+    """Any explicit sign that someone in the hand is all-in; an unread stack alone is not one."""
+    if any(
+        (seat_info.get(name) or {}).get("badge") == "allin" for name in ("ME", *in_hand)
+    ):
+        return True
+    if history_hand is None:
+        return False
+    ledger = history_hand.pot_ledger
+    tracker = getattr(ledger, "all_in_status", None)
+    return bool(
+        getattr(ledger, "all_in", False)
+        or getattr(ledger, "required", False)
+        or getattr(tracker, "seen_hint", False)
+        or (getattr(history_hand, "previous", None) or {}).get("side_pots")
     )
 
 
@@ -380,6 +399,7 @@ def turn_step(session, args, templates):
     policy_max_amount = None
     turn_policy = None
     varied_policy = None
+    value_policy = None
     float_policy = None
     if (
         not strategy.valid_cards(hole, board)
@@ -436,6 +456,7 @@ def turn_step(session, args, templates):
             opp,
             ctx,
         )
+        rule = (action, why, raise_to)
         float_guard = bool(float_policy and float_policy["action"] == "check")
         if board and call == 0 and not float_guard:
             bet_evidence = cbet_context.build(
@@ -566,6 +587,31 @@ def turn_step(session, args, templates):
                     f"{varied_policy['version']} {varied_policy['line']} "
                     f"{','.join(varied_policy['reasons'])} was[{why}]"
                 )
+        # A money-proof refusal sizes a value bet instead of cancelling it (agreed 2026-11-10).
+        refused = bool(
+            bet_policy and bet_policy["handled"] and bet_policy["action"] == "check"
+        ) or bool(
+            varied_policy
+            and varied_policy["handled"]
+            and "delayed_value_refused" in varied_policy["reasons"]
+        )
+        if refused and action == "check" and turn_policy is None and not float_guard:
+            value_policy = value_fallback.evaluate(
+                rule,
+                board=list(board),
+                call=call,
+                opponents=len(in_hand),
+                pot_low=info["pot"],
+                depths=(eff, session.hand.depth_low),
+                bb=bb,
+                attempted=ctx["raised_this_street"],
+                checked=session.hand.street_actions.get(len(board)) == "check",
+                all_in=_all_in_signal(history_hand, seat_info, in_hand),
+            )
+            if value_policy["action"] == "raise":
+                action, raise_to = "raise", value_policy["amount"]
+                policy_max_amount = value_policy["max_amount"]
+                why = f"{value_policy['version']} {rule[1]} was[{why}]"
     if (
         not args.dry_run
         and equity_result is not None
@@ -599,6 +645,8 @@ def turn_step(session, args, templates):
         events.emit_history(
             session, "varied_policy", **varied_policy, evidence=varied_evidence
         )
+    if value_policy is not None:
+        events.emit_history(session, "value_fallback", **value_policy)
     float_applied = bool(float_policy and why.startswith(float_policy["version"]))
     if float_policy is not None:
         events.emit_history(

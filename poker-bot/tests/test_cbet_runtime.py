@@ -48,6 +48,7 @@ class TestCbetRuntime(unittest.TestCase):
         current_action=None,
         repeat_frame=False,
         analysis_result=None,
+        badge=None,
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
@@ -62,6 +63,8 @@ class TestCbetRuntime(unittest.TestCase):
             }
             hand.events[0]["players"] = hand.previous["seats"]
         hand.previous["dealer"] = button
+        if badge is not None:
+            hand.previous["seats"]["TR"]["badge"] = badge
         if board_cards is not None:
             hand.previous["board"] = list(board_cards)
         hand.profile_ids = {}
@@ -339,11 +342,59 @@ class TestCbetRuntime(unittest.TestCase):
             {"disabled": True},
             {"stale": True, "attempted": True},
         ):
-            for hole in (["Ah", "Qh"], ["Ad", "Kh"]):
-                with self.subTest(kwargs=kwargs, hole=hole):
-                    _, bet, tap, _ = self.run_turn(hole, **kwargs)
-                    bet.assert_not_called()
-                    self.assertEqual(tap.call_args.kwargs["action"], "check")
+            with self.subTest(kwargs=kwargs):
+                _, bet, tap, _ = self.run_turn(["Ah", "Qh"], **kwargs)
+                bet.assert_not_called()
+                self.assertEqual(tap.call_args.kwargs["action"], "check")
+        _, bet, tap, _ = self.run_turn(["Ad", "Kh"], stale=True, attempted=True)
+        bet.assert_not_called()
+        self.assertEqual(tap.call_args.kwargs["action"], "check")
+
+    def assert_bounded_value(self, rows, bet, tap):
+        # Half the pot's lower bound, under a third of the read stack (agreed 2026-11-10).
+        self.assertEqual(bet.call_args.args[1], 1500)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        self.assertFalse(bet.call_args.kwargs["allin"])
+        tap.assert_not_called()
+        policy = next(r for r in rows if r["type"] == "value_fallback")
+        self.assertEqual(policy["reasons"], ["money_unproven_value"])
+
+    def test_lost_evidence_keeps_a_bounded_top_pair_value_bet(self):
+        for kwargs in ({"stale": True}, {"identity_gap": True}, {"disabled": True}):
+            with self.subTest(kwargs=kwargs):
+                rows, bet, tap, _ = self.run_turn(["Ad", "Kh"], **kwargs)
+                self.assert_bounded_value(rows, bet, tap)
+
+    def test_explicit_all_in_or_sent_check_keeps_the_refusal(self):
+        for kwargs in ({"badge": "allin"}, {"current_action": "check"}):
+            with self.subTest(kwargs=kwargs):
+                rows, bet, tap, _ = self.run_turn(["Ad", "Kh"], stale=True, **kwargs)
+                bet.assert_not_called()
+                policy = next(r for r in rows if r["type"] == "value_fallback")
+                self.assertEqual(policy["action"], "check")
+                reason = (
+                    "already_checked"
+                    if "current_action" in kwargs
+                    else ("opponent_all_in")
+                )
+                self.assertIn(reason, policy["reasons"])
+
+    def test_value_fallback_is_not_marked_as_a_cbet(self):
+        rows, bet, _, _ = self.run_turn(["Ad", "Kh"], stale=True)
+        bet.assert_called_once()
+        decision = next(r for r in rows if r["type"] == "decision")
+        self.assertNotIn("c-bet", decision["why"])
+        policy = next(r for r in rows if r["type"] == "value_fallback")
+        self.assertEqual(policy["rule_amount"], 2250)
+
+    def test_unknown_stack_value_bet_has_no_all_in_cap(self):
+        rows, bet, tap, _ = self.run_turn(
+            ["Ad", "Kh"], stale=True, effective_stack=None
+        )
+        self.assertEqual(bet.call_args.args[1], 1500)
+        self.assertNotIn("max_amount", bet.call_args.kwargs)
+        self.assertFalse(bet.call_args.kwargs["allin"])
+        tap.assert_not_called()
 
     def test_real_duplicate_frame_after_cancel_does_not_retry(self):
         _, bet, tap, _ = self.run_turn(repeat_cancel=True)
@@ -359,17 +410,23 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
         tap.assert_not_called()
 
-    def test_blind_proof_also_blocks_legacy_on_stale_frame(self):
+    def test_blind_proof_on_stale_frame_keeps_only_bounded_value(self):
         _, bet, tap, _ = self.run_turn(
-            ["Ad", "Kh"], missing_dealer=True, blind_proof=True, stale=True
+            ["Ah", "Qh"], missing_dealer=True, blind_proof=True, stale=True
         )
         bet.assert_not_called()
         self.assertEqual(tap.call_args.kwargs["action"], "check")
+        rows, bet, tap, _ = self.run_turn(
+            ["Ad", "Kh"], missing_dealer=True, blind_proof=True, stale=True
+        )
+        self.assert_bounded_value(rows, bet, tap)
 
     def test_fixed_position_without_dealer_proof_cannot_restore_legacy_bet(self):
-        _, bet, tap, _ = self.run_turn(["Ad", "Kh"], missing_dealer=True)
+        _, bet, tap, _ = self.run_turn(["Ah", "Qh"], missing_dealer=True)
         bet.assert_not_called()
         self.assertEqual(tap.call_args.kwargs["action"], "check")
+        rows, bet, tap, _ = self.run_turn(["Ad", "Kh"], missing_dealer=True)
+        self.assert_bounded_value(rows, bet, tap)
 
     def test_confirmed_hand_button_survives_unread_current_chip(self):
         _, bet, _, _ = self.run_turn(["Ad", "Kh"], unread_chip=True)
