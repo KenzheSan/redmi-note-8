@@ -1,6 +1,7 @@
 """Validate and execute inputs without retrying an uncertain action."""
 
 import math
+import re
 import subprocess
 import time
 from typing import Optional, Sequence, Tuple
@@ -9,7 +10,7 @@ from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
 from pokerbot.engine import events, observations
-from pokerbot.poker import strategy
+from pokerbot.poker import amounts, strategy
 
 # The panel has no 3/4-pot preset: a regular raise may round up to this multiple of the target
 # (3/4 pot -> Pot 100%, a 1/3-pot c-bet -> Pot 50%) rather than always rounding down (agreed with the user).
@@ -157,10 +158,16 @@ def do_raise(
     max_amount: Optional[int] = None,
     expected_cards: Optional[Tuple[Tuple[str, ...], Tuple[str, ...]]] = None,
     templates: Sequence[dict] = (),
+    preset_only: bool = False,
+    minimum_amount: Optional[int] = None,
 ) -> str:
     """Select a proven size; an optional hard cap includes all amount uncertainty."""
     if (
         not strategy.valid_amount(raise_to, positive=True)
+        or (
+            minimum_amount is not None
+            and not strategy.valid_amount(minimum_amount, positive=True)
+        )
         or (
             max_amount is not None
             and (
@@ -175,26 +182,82 @@ def do_raise(
         return "invalid raise target; cancelled"
     before = android.grab()
     hole, board, unknown = cards.read_cards(before, templates)
+    info = None
     turn_current = table.our_turn(before)
     if not turn_current:
         info = observations.read_frame_table(before)
         turn_current = (
             table.screen_kind(info) == "table" and table.button_state(info) == "active"
         )
-    if (
+    state_changed = (
         not turn_current
         or unknown
         or not strategy.valid_cards(hole, board)
         or (tuple(hole), tuple(board)) != expected_cards
-    ):
+    )
+    if not state_changed:
+        info = observations.read_frame_table(before) if info is None else info
+        state_changed = table.button_state(info) != "active"
+    if state_changed:
         # Keep the frame: a lost turn ring after a fresh decision needs evidence, not a guess.
         image.png_from(before)
         return (
             f"raise state changed; waiting; shot {storage.keep_debug('raise-changed')}"
         )
+    label = table.right_button_label(info)
+    minimum = info.get("bb") if minimum_amount is None else minimum_amount
+    below_minimum = (
+        not allin
+        and strategy.valid_amount(minimum, positive=True)
+        and raise_to < minimum
+    )
+    if label not in ("raise", "bet") or below_minimum:
+        return redirect_raise(
+            session,
+            before,
+            info,
+            label,
+            raise_to,
+            allin,
+            max_amount=max_amount,
+            preset_only=preset_only,
+            below_minimum=below_minimum,
+        )
     opened_input = tap(session, "right", action="open_raise_panel")
     if getattr(opened_input, "returncode", None) != 0:
         return "open panel input unconfirmed; waiting"
+    try:
+        return _raise_from_open_panel(
+            session,
+            before,
+            label,
+            raise_to,
+            allin,
+            max_amount,
+            expected_cards,
+            templates,
+            preset_only,
+            minimum_amount,
+        )
+    except OSError as exc:
+        raise InputUncertain(
+            "raise panel input sent but follow-up failed; stopping without retry"
+        ) from exc
+
+
+def _raise_from_open_panel(
+    session,
+    before,
+    label,
+    raise_to,
+    allin,
+    max_amount,
+    expected_cards,
+    templates,
+    preset_only,
+    minimum_amount,
+):
+    """After the opening input, every I/O failure is an uncertain delivered action."""
     logger.safe_log(
         f"  open_raise_panel input sent at {layout.BUTTONS['right']}; "
         f"requested_to={raise_to} allin={allin} max_amount={max_amount}; "
@@ -242,6 +305,23 @@ def do_raise(
             cancel_raise_panel(session, opened, "cards changed", presets=presets)
             + f"; shot {shot}"
         )
+    minimum_preset = presets.get("min")
+    if (
+        minimum_amount is not None
+        and not allin
+        and minimum_preset is not None
+        and strategy.valid_amount(minimum_preset[0], positive=True)
+        and raise_to < minimum_preset[0]
+    ):
+        try:
+            _diagnose_raise_redirect(
+                session, opened, label, raise_to, allin, "wait", "below_panel_minimum"
+            )
+            return cancel_raise_panel(session, opened, "below minimum", presets=presets)
+        except OSError as exc:
+            raise InputUncertain(
+                "raise panel input sent but minimum diagnostic failed; stopping without retry"
+            ) from exc
     limit = int(
         raise_to * (1 + ALLIN_DISPLAY_ERROR) if allin else raise_to * PRESET_OVERSHOOT
     )
@@ -281,6 +361,13 @@ def do_raise(
                 and (shove is None or getattr(v, "max_amount", v[0]) < shove[0])
             )
         )
+        and (
+            not (preset_only and allin)
+            or (
+                v[0] >= raise_to / (1 + ALLIN_DISPLAY_ERROR)
+                and getattr(v, "max_amount", v[0]) <= limit
+            )
+        )
     }
     near = any(
         abs(math.log(v[0] / raise_to)) <= math.log(1 + SLIDER_PRESET_TOLERANCE)
@@ -299,8 +386,12 @@ def do_raise(
         return press_preset(session, "max", top_max, raise_to)
     if allin and not sizes and shove is not None and shove[0] > limit:
         # We are deeper: the All-in button would risk our whole stack for a shorter villain.
-        return cover_raise(session, opened, raise_to, presets, shove)
-    plan = None if allin or near else slider_plan(raise_to, presets, shove)
+        return cover_raise(
+            session, opened, raise_to, presets, shove, preset_only=preset_only
+        )
+    plan = (
+        None if allin or near or preset_only else slider_plan(raise_to, presets, shove)
+    )
     if plan is not None and max_amount is not None and plan[1] > max_amount:
         # Releasing the slider sends the bet: even its error bound must fit the cap.
         plan = None
@@ -341,6 +432,137 @@ def do_raise(
         return "raise input unconfirmed; waiting"
     session.hand.raise_panel_pending = False
     return f"raised via {key}={amount}"
+
+
+def _current_stack(before, info):
+    """Only the hero's readable stack in the very frame authorizing input."""
+    seats = table.read_seats(
+        info.get("items", []), table.table_layout(before), before, precision=True
+    )
+    me = seats.get("ME", {})
+    interval = amounts.bounds(me.get("stack"), me.get("stack_step", 0))
+    return interval if interval is not None and interval[0] > 0 else None
+
+
+def _matching_direct_allin(info, target, stack):
+    """A preset-only short-stack push must prove the direct button covers this target."""
+    readings = []
+    for text, x, _ in info.get("buttons", []):
+        if x <= layout.MID_BUTTON_X[1]:
+            continue
+        text = re.sub(r"(?i)^all[- ]?in\s*", "", text.strip())
+        if not text:
+            continue
+        interval = amounts.bounds(table.parse_amount(text), table.amount_step(text))
+        if interval is None:
+            return False
+        readings.append(interval)
+    if readings and len(set(readings)) != 1:
+        return False
+    interval = readings[0] if readings else stack
+    return (
+        interval is not None
+        and interval[0] >= target / (1 + ALLIN_DISPLAY_ERROR)
+        and interval[1] <= target * (1 + ALLIN_DISPLAY_ERROR)
+    )
+
+
+def _proven_middle_call(session, before, info):
+    """Use the same current-frame precision rules as the ordinary decision path."""
+    middle = table.mid_button_text(info).strip()
+    if not re.fullmatch(r"call(?:\s*[\d.,KkMmOo ]+)?", middle, re.IGNORECASE):
+        return False
+    view = observations.decision_table(session, before, info)
+    step, value = view.get("call_step", 0), view.get("call")
+    return (
+        view.get("call_known") is True
+        and strategy.valid_amount(value, positive=True)
+        and type(step) is int
+        and (step == 1 or observations._precise_enough(value, step))
+    )
+
+
+def _diagnose_raise_redirect(session, frame, label, raise_to, allin, action, reason):
+    """Persist the exact frame and intent before any redirect input."""
+    image.png_from(frame)
+    shot = storage.keep_debug("raise-redirected")
+    logger.log(
+        f"  raise redirected: label={label} requested_to={raise_to} allin={allin} "
+        f"action={action} reason={reason}; shot {shot}"
+    )
+    events.emit_history(
+        session,
+        "raise_redirected",
+        label=label,
+        requested_to=raise_to,
+        allin=allin,
+        action=action,
+        reason=reason,
+        shot=shot,
+    )
+
+
+def redirect_raise(
+    session,
+    before,
+    info,
+    label,
+    raise_to,
+    allin,
+    *,
+    max_amount,
+    preset_only,
+    below_minimum,
+):
+    """Diagnose a changed control before exactly one separately authorized input."""
+    free = (
+        info.get("call_known") is True
+        and type(info.get("call")) is int
+        and info["call"] == 0
+        and can_check(info)
+    )
+    action = "check" if free else "fold"
+    reason = "below_minimum" if below_minimum else "right_button_unavailable"
+    if label is None:
+        reason = "right_button_unreadable"
+    if label == "allin" and not below_minimum:
+        stack = _current_stack(before, info) if preset_only or not allin else None
+        direct = allin or (stack is not None and raise_to * 2 > stack[1])
+        if preset_only:
+            direct = direct and _matching_direct_allin(info, raise_to, stack)
+        if max_amount is not None:
+            direct = direct and stack is not None and stack[1] <= max_amount
+        if direct:
+            action, reason = "allin", "direct_allin_authorized"
+        else:
+            reason = "direct_allin_not_authorized"
+    if action != "allin" and not free and label in ("call", "allin", None):
+        if _proven_middle_call(session, before, info):
+            action = "call"
+        elif label is not None:
+            reason = "middle_call_unproven"
+    fallback_info = info if free else dict(info, call_known=False)
+    button, action = (
+        ("right", "allin") if action == "allin" else button_for(action, fallback_info)
+    )
+    _diagnose_raise_redirect(session, before, label, raise_to, allin, action, reason)
+    try:
+        result = tap(session, button, action=action)
+    except OSError as exc:
+        raise InputUncertain(
+            "redirected raise input attempted; stopping without retry"
+        ) from exc
+    if getattr(result, "returncode", None) != 0:
+        raise InputUncertain(
+            "redirected raise input unconfirmed; stopping without retry"
+        )
+    session.hand.raise_panel_pending = False
+    session.hand.raise_aggressor_before = None
+    return (
+        "raised via direct allin"
+        if action == "allin"
+        else f"raise unavailable -> {action}"
+    )
 
 
 def _span(preset) -> Optional[Tuple[int, int]]:
@@ -396,16 +618,18 @@ def slider_labels(presets, shove) -> dict:
     }
 
 
-def cover_raise(session, opened, raise_to: int, presets, shove) -> str:
+def cover_raise(
+    session, opened, raise_to: int, presets, shove, *, preset_only=False
+) -> str:
     """Push against shorter stacks: cover the effective stack, never our own All-in.
 
     Anything above the deepest villain's stack is returned uncalled, so the chips at risk match an
     All-in. The slider is preferred; otherwise the smallest preset at least as large as the target."""
     cover = math.ceil(raise_to * (1 + COVER_MARGIN))
-    plan = slider_plan(cover, presets, shove)
+    plan = None if preset_only else slider_plan(cover, presets, shove)
     if plan is not None:
         return slide_raise(session, cover, *plan)
-    floor = raise_to * (1 + ALLIN_DISPLAY_ERROR)
+    floor = raise_to if preset_only else raise_to * (1 + ALLIN_DISPLAY_ERROR)
     covering = {
         k: v
         for k, v in presets.items()

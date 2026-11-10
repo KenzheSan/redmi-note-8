@@ -8,6 +8,7 @@ from pokerbot.adapters import android
 from pokerbot.adapters.vision import cards, image, layout, table
 from pokerbot.engine import actions
 from pokerbot.engine.state import SessionState
+from tests.raise_fixtures import raise_frame_patch
 
 
 class TestRaisePanelDiagnostics(unittest.TestCase):
@@ -23,6 +24,7 @@ class TestRaisePanelDiagnostics(unittest.TestCase):
 
         session.history.event.side_effect = event
         with (
+            raise_frame_patch(),
             mock.patch.object(android, "grab", return_value=SimpleNamespace()) as grab,
             mock.patch.object(cards, "read_cards", return_value=(hole, board, [])),
             mock.patch.object(table, "our_turn", return_value=True),

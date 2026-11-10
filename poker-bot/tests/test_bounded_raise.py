@@ -10,6 +10,7 @@ from pokerbot.adapters.vision import cards, image, table
 from pokerbot.engine import actions
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import varied_lines
+from tests.raise_fixtures import raise_frame_patch
 from tests.test_raise_safety import labelled
 
 
@@ -38,7 +39,7 @@ class TestBoundedRaise(unittest.TestCase):
         patch(actions.time, "sleep")
         patch(actions.storage, "keep_debug", return_value="debug/bounded.png")
         patch(cards, "hole_unchanged", return_value=False)
-        patch(actions.observations, "read_frame_table", return_value={})
+        self.stack.enter_context(raise_frame_patch())
 
     def raise_with(self, presets, target, cap, **kwargs):
         self.read_panel.return_value = labelled(**presets)

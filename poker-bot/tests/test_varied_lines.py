@@ -2,7 +2,7 @@
 
 import unittest
 
-from pokerbot.poker import varied_lines
+from pokerbot.poker import strategy, varied_lines
 
 
 def context(**changes):
@@ -43,6 +43,98 @@ def baseline(action="allin", amount=159500, max_amount=None):
 
 
 class TestPotControl(unittest.TestCase):
+    def short_ak(self, **changes):
+        return context(
+            **dict(
+                dict(
+                    hole=["As", "Kc"],
+                    board=["Ad", "5h", "3d", "6h"],
+                    pot_low=329500,
+                    eff=4775,
+                    eff_low=4775,
+                    bb=5000,
+                    opponents=["TR"],
+                    free_action_known=True,
+                    call_known=False,
+                ),
+                **changes,
+            )
+        )
+
+    def short_ak_baseline(self):
+        scene = self.short_ak()
+        action, reason, amount = strategy.postflop(
+            scene["hole"], scene["board"], 0, scene["pot_low"], ctx=scene
+        )
+        return dict(baseline(action, amount), reason=reason)
+
+    def test_night_ak_restores_only_original_value_allin_below_bb(self):
+        original = self.short_ak_baseline()
+        self.assertEqual((original["action"], original["amount"]), ("allin", 4775))
+        self.assertIn("value", original["reason"].split())
+        result = varied_lines.evaluate(self.short_ak(), original)
+        self.assertEqual((result["action"], result["amount"]), ("allin", 4775))
+        self.assertIsNone(result["max_amount"])
+        self.assertIn("below_minimum_value_allin", result["reasons"])
+        self.assertEqual(result["baseline"], original)
+
+    def test_qt_4975_below_bb_checks_without_increasing_to_bb(self):
+        result = varied_lines.evaluate(
+            context(
+                hole=["Qc", "Td"],
+                board=["5c", "Qs", "4s"],
+                pot_low=9950,
+                eff=None,
+                eff_low=164487,
+                bb=5000,
+                opponents=["TR"],
+            ),
+            dict(baseline("raise", 7462), reason="pair_top flop wet vs1 value"),
+        )
+        self.assertEqual((result["action"], result["amount"]), ("check", 0))
+        self.assertIsNone(result["max_amount"])
+        self.assertIn("below_minimum_bet", result["reasons"])
+
+    def test_lower_depth_or_nonvalue_baseline_never_creates_below_bb_allin(self):
+        original = self.short_ak_baseline()
+        for scene, decision in (
+            (self.short_ak(eff=None), original),
+            (self.short_ak(eff=True), original),
+            (self.short_ak(), dict(original, action="raise")),
+            (self.short_ak(), dict(original, reason="semi-bluff allin")),
+            (self.short_ak(), dict(original, reason="valueish allin")),
+            (self.short_ak(), dict(original, reason=None)),
+            (self.short_ak(), dict(original, amount=5000)),
+            (self.short_ak(), dict(original, max_amount=4000)),
+            (self.short_ak(eff=5000), dict(original, amount=5000)),
+        ):
+            with self.subTest(scene=scene, decision=decision):
+                result = varied_lines.evaluate(scene, decision)
+                self.assertEqual((result["action"], result["amount"]), ("check", 0))
+                self.assertIn("below_minimum_bet", result["reasons"])
+
+    def test_original_value_allin_preserves_original_nonrestrictive_cap(self):
+        original = dict(self.short_ak_baseline(), max_amount=4775)
+        result = varied_lines.evaluate(self.short_ak(), original)
+        self.assertEqual((result["action"], result["amount"]), ("allin", 4775))
+        self.assertEqual(result["max_amount"], 4775)
+
+    def test_minimum_and_already_acted_guards_do_not_expand_permissions(self):
+        original = self.short_ak_baseline()
+        for changes, expected in (
+            (dict(bb=None), "raise"),
+            (dict(bb=True), "raise"),
+            (dict(bb=0), "raise"),
+            (dict(bb=1511), "raise"),
+            (dict(attempted=True), "check"),
+            (dict(checked_this_street=True), "check"),
+            (dict(blocked=True), "allin"),
+        ):
+            with self.subTest(changes=changes):
+                result = varied_lines.evaluate(self.short_ak(**changes), original)
+                self.assertEqual(result["action"], expected)
+                self.assertNotIn("below_minimum_value_allin", result["reasons"])
+
     def test_ak_195601_is_a_bounded_bet_instead_of_a_shove(self):
         result = varied_lines.evaluate(context(), baseline())
         self.assertEqual(result["action"], "raise")

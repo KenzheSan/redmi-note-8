@@ -19,6 +19,7 @@ from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine.state import SessionState  # noqa: E402
 from pokerbot.poker import opponent_samples, players, strategy
 from pokerbot.poker import strategy as st
+from tests.raise_fixtures import patch_raise_frame
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER, settled_hand
 
 ACTIVE_BUTTONS = {
@@ -458,6 +459,7 @@ class TestPanelLeftOpen(unittest.TestCase):
 
 class TestPanelNotOpened(unittest.TestCase):
     def setUp(self):
+        patch_raise_frame(self)
         self.session = SessionState()
 
     def test_no_blind_cancel_tap(self):

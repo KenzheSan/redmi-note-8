@@ -538,6 +538,7 @@ def turn_step(session, args, templates):
                 pot_low=info["pot"],
                 eff=eff,
                 eff_low=session.hand.depth_low,
+                bb=bb,
                 prev_street_action=ctx["prev_street_action"],
                 checked_this_street=session.hand.street_actions.get(len(board))
                 == "check",
@@ -550,7 +551,12 @@ def turn_step(session, args, templates):
             )
             varied_policy = varied_lines.evaluate(
                 varied_evidence,
-                dict(action=action, amount=raise_to, max_amount=policy_max_amount),
+                dict(
+                    action=action,
+                    amount=raise_to,
+                    max_amount=policy_max_amount,
+                    reason=why,
+                ),
             )
             if varied_policy["handled"]:
                 action, raise_to = varied_policy["action"], varied_policy["amount"]
@@ -622,14 +628,8 @@ def turn_step(session, args, templates):
             ((equity_result or {}).get("range_selection") or {}).get("reasons", [])
         ),
     )
-    # No Raise/Bet button (facing an all-in, or a lone All-in that would shove at once): go straight
-    # to the fallback check/call. Only an agreed push presses a lone All-in, since that is the push.
-    push_button = bool(
-        action == "allin" and raise_to and table.lone_all_in_button(info)
-    )
-    aggressive = push_button or bool(
-        action in ("raise", "allin") and raise_to and table.can_open_raise_panel(info)
-    )
+    # Every raise intent goes through the same fresh-frame label and money guard.
+    aggressive = bool(action in ("raise", "allin") and raise_to)
     target = "ALL-IN" if action == "allin" else f"raise to ~{raise_to}"
     if aggressive and not args.dry_run:
         final = target
@@ -657,12 +657,6 @@ def turn_step(session, args, templates):
             session.hand.aggressor = (
                 True  # so c-bet logic can be checked in dry-run too
             )
-    elif push_button:
-        actions.tap(session, "right", action="allin")
-        logger.safe_log("  pushed via the all-in button")
-        delivered = True
-        if not board:
-            session.hand.aggressor = True
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
@@ -677,8 +671,20 @@ def turn_step(session, args, templates):
                 if policy_max_amount is not None
                 else {}
             ),
+            minimum_amount=bb,
+            **(
+                {"preset_only": True}
+                if varied_policy is not None
+                and "below_minimum_value_allin" in varied_policy["reasons"]
+                else {}
+            ),
         )
         logger.safe_log(f"  {result}")
+        for redirected in ("call", "check", "fold"):
+            if result == f"raise unavailable -> {redirected}":
+                session.hand.street_actions[len(board)] = redirected
+                if redirected == "call" and not board:
+                    session.hand.aggressor = False
         if not board and result.startswith("raised"):
             session.hand.aggressor = True
         # Only these results follow the amount's own input; every other result, "raise state changed"

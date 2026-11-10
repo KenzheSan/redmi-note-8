@@ -288,7 +288,7 @@ class TestRuntimeInputSafety(unittest.TestCase):
             "buttons": [
                 ("Fold", 140, 2150),
                 ("Call", 500, 2140),
-                ("Raise", 835, 2150),
+                ("All-in" if action == "allin" else "Raise", 835, 2150),
             ],
         }
         flop = ["7d", "Ks", "8h"]
@@ -302,9 +302,6 @@ class TestRuntimeInputSafety(unittest.TestCase):
             mock.patch.object(android, "grab", return_value=SimpleNamespace()),
             mock.patch.object(table_vision, "our_turn", return_value=True),
             mock.patch.object(table_vision, "panel_open", return_value=False),
-            mock.patch.object(
-                table_vision, "lone_all_in_button", return_value=action == "allin"
-            ),
             mock.patch.object(
                 card_vision, "read_cards", side_effect=[(h, b, []) for h, b in frames]
             ),
@@ -321,8 +318,8 @@ class TestRuntimeInputSafety(unittest.TestCase):
             mock.patch.object(
                 strategy, "decide", return_value=(action, "value", 50)
             ) as decide,
-            mock.patch.object(actions, "do_raise", return_value=result),
-            mock.patch.object(actions, "tap"),
+            mock.patch.object(actions, "do_raise", return_value=result) as raise_action,
+            mock.patch.object(actions, "tap") as tap,
             mock.patch.object(loop.time, "sleep"),
         ):
             seen = []
@@ -334,6 +331,8 @@ class TestRuntimeInputSafety(unittest.TestCase):
                 seen.append(
                     (ctx["raised_this_street"], ctx["bet_delivered_this_street"])
                 )
+        self.raise_calls = raise_action.call_args_list
+        self.direct_taps = tap.call_args_list
         return seen
 
     def test_delivered_raise_marks_the_street_until_the_next_one(self):
@@ -383,6 +382,12 @@ class TestRuntimeInputSafety(unittest.TestCase):
 
     def test_pushed_all_in_button_is_delivered(self):
         self.assertEqual(self.delivery_flags("allin")[1], (True, True))
+        self.assertEqual(self.direct_taps, [])
+        self.assertTrue(self.raise_calls)
+        for call in self.raise_calls:
+            self.assertEqual(call.args[:2], (self.session, 50))
+            self.assertTrue(call.kwargs["allin"])
+            self.assertEqual(call.kwargs["minimum_amount"], 10)
 
     def test_dry_run_treats_the_wanted_raise_as_delivered(self):
         self.assertEqual(self.delivery_flags("raise", dry_run=True)[1], (True, True))

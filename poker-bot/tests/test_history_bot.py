@@ -21,6 +21,7 @@ from pokerbot.cli import history as history_cli
 from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import opponent_ranges, range_lines, strategy
+from tests.raise_fixtures import raise_frame_patch
 from tests.test_amount_accounting import opening, rounded
 from tests.test_history import frame, seat
 from tests.test_parsing import settled_hand, table_header
@@ -276,6 +277,7 @@ class TestHistoryBot(unittest.TestCase):
     def test_raise_records_requested_and_actual_preset(self):
         self.journal.observe(1, ["Qd", "Td"], frame())
         with (
+            raise_frame_patch(),
             mock.patch.object(android, "grab"),
             mock.patch.object(screen_image, "png_from"),
             mock.patch.object(table_vision, "panel_open", return_value=True),

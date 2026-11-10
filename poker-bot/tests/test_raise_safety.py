@@ -12,6 +12,7 @@ from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop, observations
 from pokerbot.engine.state import HandState, SessionState
+from tests.raise_fixtures import patch_raise_frame
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER
 
 # Only a labelled panel is confirmed: Cancel plus at least two aligned presets above it.
@@ -26,6 +27,7 @@ def labelled(**presets):
 
 class TestRaiseSafety(unittest.TestCase):
     def setUp(self):
+        patch_raise_frame(self)
         self.session = SessionState(hand=HandState(hole=("As", "Ad"), history_id=101))
 
     def test_unowned_panel_is_cancelled_without_confirmation(self):
@@ -471,6 +473,7 @@ class TestSlider(unittest.TestCase):
     before the swipe from the panel's own Min and top labels."""
 
     def setUp(self):
+        patch_raise_frame(self)
         self.session = SessionState(hand=HandState(hole=("As", "Ad"), history_id=101))
 
     def test_finger_position_matches_live_bets(self):

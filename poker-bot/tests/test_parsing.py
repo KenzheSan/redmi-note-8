@@ -18,6 +18,7 @@ from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop, tracking
 from pokerbot.engine.state import HandState, SessionState  # noqa: E402
 from pokerbot.poker import strategy
+from tests.raise_fixtures import patch_raise_frame
 
 
 def table_header(bb=10):
@@ -295,6 +296,7 @@ class TestDoRaise(unittest.TestCase):
     """The panel tap: All-in presses the All-in preset; normal raises never do."""
 
     def setUp(self):
+        patch_raise_frame(self)
         self.session = SessionState()
 
     def run_raise(self, raise_to, allin, presets):
@@ -453,6 +455,7 @@ class TestUnreadSafety(unittest.TestCase):
         ):
             loop.turn_step(self.session, args, [])
         self.decide_args = decide.call_args.args if decide.called else None
+        self.raise_call = do_raise.call_args
         return [c.args[1] for c in tap.call_args_list], do_raise.call_count
 
     def test_unread_pot_folds_instead_of_raising(self):
@@ -462,24 +465,30 @@ class TestUnreadSafety(unittest.TestCase):
         self.assertEqual(self.turn(pot=40)[1], 1)  # set of aces raises for value
 
     def test_all_in_button_is_not_a_raise_panel(self):
-        # 12:46:14 AcAd9... AA7 trips vs two all-ins: the bar's right button was All-in, a direct
-        # shove with no panel. "raise to ~207900" tapped it and pushed our stack; only the
-        # opponents' all-ins returned the excess. Without Raise/Bet the bot takes its fallback call.
-        self.assertEqual(self.turn(pot=40, right=("All-in", 835, 2150)), (["mid"], 0))
+        # A right All-in reaches the fresh executor guard instead of a blind loop fallback.
+        self.assertEqual(self.turn(pot=40, right=("All-in", 835, 2150)), ([], 1))
+        self.assertFalse(self.raise_call.kwargs["allin"])
+        self.assertEqual(self.raise_call.kwargs["minimum_amount"], 10)
+        self.assertEqual(
+            self.raise_call.kwargs["expected_cards"],
+            (("As", "Ad"), ("Ac", "7d", "2s")),
+        )
 
-    def test_push_presses_a_lone_all_in_button(self):
-        # A push (agreed All-in) with no Raise/Bet panel: the lone All-in button is the push itself.
-        decision = ("allin", "test push", 500)
-        self.assertEqual(
-            self.turn(pot=40, right=("All-in", 835, 2150), decision=decision),
-            (["right"], 0),
-        )
-        # A regular raise never presses it; it takes the fallback call.
-        decision = ("raise", "test raise", 40)
-        self.assertEqual(
-            self.turn(pot=40, right=("All-in", 835, 2150), decision=decision),
-            (["mid"], 0),
-        )
+    def test_lone_all_in_passes_push_and_raise_intent_to_executor(self):
+        # Both push and ordinary raise intent must be checked against the fresh action bar.
+        for action, target, allin in (("allin", 500, True), ("raise", 40, False)):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    self.turn(
+                        pot=40,
+                        right=("All-in", 835, 2150),
+                        decision=(action, "test intent", target),
+                    ),
+                    ([], 1),
+                )
+                self.assertEqual(self.raise_call.args[:2], (self.session, target))
+                self.assertEqual(self.raise_call.kwargs["allin"], allin)
+                self.assertEqual(self.raise_call.kwargs["minimum_amount"], 10)
 
     def test_call_button_amount_becomes_the_increment(self):
         # RST prints the total to call ('Call 120K'); strategy and pot ledger expect what we add.

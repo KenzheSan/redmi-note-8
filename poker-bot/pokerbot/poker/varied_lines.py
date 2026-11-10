@@ -41,6 +41,37 @@ def _proof_reasons(context):
     return reasons
 
 
+def _below_minimum(context, result, amount):
+    """Refuse a bounded sub-minimum bet or retain its proven value baseline."""
+    minimum = context.get("bb")
+    if not strategy.valid_amount(minimum, positive=True) or amount >= minimum:
+        return False
+    original = result["baseline"]
+    effective, reason = context.get("eff"), original.get("reason")
+    original_amount, original_cap = original["amount"], original.get("max_amount")
+    if (
+        original["action"] == "allin"
+        and isinstance(reason, str)
+        and "value" in reason.split()
+        and strategy.valid_amount(effective, positive=True)
+        and effective < minimum
+        and strategy.valid_amount(original_amount, positive=True)
+        and abs(original_amount - effective) <= effective * 0.01
+        and (
+            original_cap is None
+            or strategy.valid_amount(original_cap)
+            and original_amount <= original_cap
+        )
+    ):
+        result.update(
+            action=original["action"], amount=original_amount, max_amount=original_cap
+        )
+        result["reasons"].append("below_minimum_value_allin")
+    else:
+        _check(result, "below_minimum_bet")
+    return True
+
+
 def _pot_control(context, result):
     result.update(handled=True, line="pot_control")
     hole, board = context["hole"], context["board"]
@@ -80,6 +111,8 @@ def _pot_control(context, result):
     amount = min(amount, pot // 2, cap * 95 // 100)
     if amount <= 0:
         _check(result, "amount_zero")
+        return
+    if _below_minimum(context, result, amount):
         return
     result.update(action="raise", amount=amount, max_amount=cap)
     result["reasons"].append("one_pair_bounded")

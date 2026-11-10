@@ -155,6 +155,27 @@ def can_open_raise_panel(info):
     return bool(re.search(r"\b(raise|bet)\b", words))
 
 
+def right_button_label(info):
+    """Return one unambiguous right control; middle labels never authorize its tap."""
+    labels = set()
+    amounts = set()
+    for text, x, _ in info.get("buttons", []):
+        if x <= layout.MID_BUTTON_X[1]:
+            continue
+        token = text.strip().lower()
+        if NUMERIC.fullmatch(token):
+            amounts.add((parse_amount(token), amount_step(token)))
+            continue  # a separately printed amount is not a button label
+        match = re.fullmatch(r"(raise|bet|call|all[- ]?in)\s*([\d.,]+[km]?)?", token)
+        if match is None:
+            return None
+        label = match[1]
+        labels.add("allin" if label.startswith("all") else label)
+        if match[2] is not None:
+            amounts.add((parse_amount(match[2]), amount_step(match[2])))
+    return labels.pop() if len(labels) == 1 and len(amounts) <= 1 else None
+
+
 def lone_all_in_button(info):
     """An All-in label on the right of a bar without Raise/Bet: pressing it shoves at once."""
     return not can_open_raise_panel(info) and any(
@@ -190,11 +211,11 @@ def button_state(info):
     The pre-action bar has "Check/Fold" on the left (OCR reads it as "Check" + "Fold") and "Call Any" on the
     right. The active bar has a plain "Fold" on the left, or Raise/Bet/All-in - but facing an all-in it can
     be just Fold + Call, so a raise button must not be required."""
-    words = " ".join(t for t, _, _ in info["buttons"]).lower()
+    words = " ".join(t for t, _, _ in info.get("buttons", [])).lower()
     if not words:
         return None
     left = " ".join(
-        t for t, x, _ in info["buttons"] if x < layout.MID_BUTTON_X[0]
+        t for t, x, _ in info.get("buttons", []) if x < layout.MID_BUTTON_X[0]
     ).lower()
     if "any" in words or "check" in left:
         return "pre"
