@@ -20,6 +20,8 @@ HISTORY_DRY_PATH = os.path.join(HERE, "debug", "history-dry-run.jsonl")
 IO_TIMEOUT = 5.0
 HISTORY_INTERVAL = 0.8
 KEEP_SHOTS = 20
+SCREEN_LOST_AFTER = 30.0
+SCREEN_LOST_REPEAT = 600.0
 
 
 @dataclass(frozen=True)

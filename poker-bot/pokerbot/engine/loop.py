@@ -27,6 +27,30 @@ from pokerbot.poker import (
     varied_context,
     varied_lines,
 )
+from pokerbot.settings import SCREEN_LOST_AFTER, SCREEN_LOST_REPEAT
+
+
+def report_screen_loss(session, screen):
+    """Keep the already encoded current frame, with bounded diagnostics while waiting."""
+    now = time.monotonic()
+    if session.screen_lost_at is None:
+        session.screen_lost_at = now
+    elapsed = now - session.screen_lost_at
+    if elapsed < SCREEN_LOST_AFTER or (
+        session.screen_lost_report_at is not None
+        and now - session.screen_lost_report_at < SCREEN_LOST_REPEAT
+    ):
+        return
+    # Throttle failed writes too: a full disk must not cause a log on every frame.
+    session.screen_lost_report_at = now
+    try:
+        shot = storage.keep_debug("screen-lost")
+    except OSError as exc:
+        shot = f"unavailable ({exc})"
+    logger.safe_log(
+        f"screen={screen}: no verified poker table; duration={elapsed:.0f}s; "
+        f"waiting without input; shot {shot}"
+    )
 
 
 def collect_step(templates):
@@ -107,6 +131,8 @@ def turn_step(session, args, templates):
     info = displayed
     screen = table.screen_kind(info)
     if screen != "table":
+        # read_frame_table encoded this exact frame to SHOT_PNG before any other capture.
+        report_screen_loss(session, screen)
         if session.screen_kind != screen:
             events.emit_history(
                 session, "gap", reason="screen_not_table", certainty="unknown"
@@ -134,6 +160,8 @@ def turn_step(session, args, templates):
         session.chips_candidate = None
         session.hand.empty_frames = 0
         return False
+    session.screen_lost_at = None
+    session.screen_lost_report_at = None
     session.screen_kind = screen
     if (
         not cooldown

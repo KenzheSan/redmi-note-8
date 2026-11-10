@@ -2,6 +2,7 @@
 
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import unittest
@@ -38,6 +39,8 @@ class TestIOSafety(unittest.TestCase):
             ),
             "turn": mock.patch.object(loop, "turn_step", side_effect=KeyboardInterrupt),
             "players_load": mock.patch.object(storage, "load_players", return_value={}),
+            "journal_load": mock.patch.object(journal_adapter, "load", return_value=[]),
+            "hands_load": mock.patch.object(storage, "load_hands", return_value=[]),
             "session_factory": mock.patch.object(
                 bot_main, "SessionState", return_value=self.session
             ),
@@ -253,6 +256,16 @@ class TestIOSafety(unittest.TestCase):
         self.assert_originals_restored()
         self.journal.close.assert_called_once_with("stop", mock.ANY)
         self.assertIsNone(self.session.history)
+
+    def test_mock_report_source_does_not_close_stdout(self):
+        # open(MagicMock()) treats the mock as fd 1; preserve it even on regression.
+        saved_stdout = os.dup(1)
+        try:
+            self.assertEqual(bot_main.main(), 0)
+            os.fstat(1)
+        finally:
+            os.dup2(saved_stdout, 1)
+            os.close(saved_stdout)
 
     def test_start_log_and_loop_agree_on_enabled_lines(self):
         for argv, enabled, notes_enabled in (

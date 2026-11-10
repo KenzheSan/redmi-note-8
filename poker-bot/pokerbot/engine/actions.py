@@ -195,13 +195,35 @@ def do_raise(
     opened_input = tap(session, "right", action="open_raise_panel")
     if getattr(opened_input, "returncode", None) != 0:
         return "open panel input unconfirmed; waiting"
+    logger.safe_log(
+        f"  open_raise_panel input sent at {layout.BUTTONS['right']}; "
+        f"requested_to={raise_to} allin={allin} max_amount={max_amount}; "
+        "panel/action outcome unconfirmed"
+    )
     session.hand.raise_panel_pending = True
     time.sleep(0.5)
     opened = android.grab()
     png = image.png_from(opened)
     presets = table.read_panel(png)
     if not table.confirmed_panel(presets):
-        return f"panel not confirmed; waiting without input; shot {storage.keep_debug('panel-not-opened')}"
+        shot = storage.keep_debug("panel-not-opened")
+        try:
+            events.emit_history(
+                session,
+                "panel_ignored",
+                reason="raise_panel_unconfirmed",
+                requested_to=raise_to,
+                allin=allin,
+                max_amount=max_amount,
+                shot=shot,
+                opening_input_sent=True,
+                outcome="unknown",
+            )
+        except OSError as exc:
+            raise InputUncertain(
+                "open_raise_panel input sent but diagnostic history failed; stopping without retry"
+            ) from exc
+        return f"panel not confirmed; waiting without input; shot {shot}"
     hole, board, unknown = cards.read_cards(opened, templates)
     read_same = (
         not unknown

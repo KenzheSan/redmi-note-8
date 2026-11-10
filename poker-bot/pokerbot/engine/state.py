@@ -81,6 +81,8 @@ class SessionState:
     # Conflicting or unread balance evidence blocks input until confirmed reads recover.
     balance_pending: bool = False
     screen_kind: Optional[str] = None
+    screen_lost_at: Optional[float] = None
+    screen_lost_report_at: Optional[float] = None
     panel_status: Optional[str] = None
     start_wait_reason: Optional[str] = None
     # One note workflow and at most four current-seat visits; no cross-session cache.
