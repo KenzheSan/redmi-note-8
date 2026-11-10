@@ -14,7 +14,8 @@ from pokerbot.settings import BADGE_TEMPLATES
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 # An M label as OCR leaves it over the turn ring: leading digits lost or read as a letter.
 MILLION = 1000000
-DAMAGED_MILLIONS = re.compile(r"[Il|\d.,]+[Mm]")
+# A letter O stands for a zero only beside another kept character ('I.OM'), never on its own ('OM').
+DAMAGED_MILLIONS = re.compile(r"(?=[Il|\dO.,]*[Il|\d.,])[Il|\dO.,]+[Mm]")
 # RST Poker prints K/M amounts with three significant digits and strips trailing zeros: "2K" is 2.00K,
 # "5.5K" is 5.50K, next to "1.62K", "12.8K" and "118K" (screens of 2026-10-21/22, agreed with the user).
 DISPLAY_SIG_DIGITS = 3
@@ -46,11 +47,22 @@ def our_turn(s):
     return left >= 2 or right >= 2
 
 
+def _letter_zeros(t: str) -> str:
+    """OCR prints a zero as the letter O, also right after the decimal point ('13.OK', 2026-10-26;
+    a 1.00x M hero stack '1.0M' read as '1.OM', 2026-11-10). Only an O next to a digit or a
+    separator counts, so names and lone letters keep their text."""
+    return re.sub(r"(?<=[\d.,])O|O(?=\d)", "0", t.upper())
+
+
+def numeric_token(t: str) -> bool:
+    """A printed amount token, judged by the same letter-zero rule the amount parser applies."""
+    return NUMERIC.fullmatch(_letter_zeros(t.strip())) is not None
+
+
 def _amount_value(t: str) -> Optional[Tuple[Decimal, int]]:
     """Normalize a complete token once so its value and display precision cannot disagree."""
     t = re.sub(r"^(?:pot|call)\s*:?\s*", "", t.strip(), flags=re.IGNORECASE)
-    # OCR prints a zero as the letter O, also right after the decimal point ('13.OK', 2026-10-26).
-    t = re.sub(r"(?<=[\d.,])O|O(?=\d)", "0", t.replace(" ", "").upper())
+    t = _letter_zeros(t.replace(" ", ""))
     if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?[KM]?", t):
         t = t.replace(",", "")
     else:
@@ -163,7 +175,7 @@ def right_button_label(info):
         if x <= layout.MID_BUTTON_X[1]:
             continue
         token = text.strip().lower()
-        if NUMERIC.fullmatch(token):
+        if numeric_token(token):
             amounts.add((parse_amount(token), amount_step(token)))
             continue  # a separately printed amount is not a button label
         match = re.fullmatch(r"(raise|bet|call|all[- ]?in)\s*([\d.,]+[km]?)?", token)
@@ -658,7 +670,7 @@ def _hero_crop_line(png, s, region=layout.BALANCE_STACK_CROP):
         [
             it
             for it in items
-            if NUMERIC.fullmatch(it["t"].strip())
+            if numeric_token(it["t"])
             and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
             and _in_box(it, cx, cy, layout.STACK_BOX)
         ]
@@ -715,9 +727,7 @@ def balance_reading(line):
 def _seat_bet(items, cx, cy, box, s):
     """An empty sampled bet region proves zero; missing OCR alone does not."""
     printed_numbers = [
-        it
-        for it in items
-        if NUMERIC.fullmatch(it["t"].strip()) and _in_box(it, cx, cy, box)
+        it for it in items if numeric_token(it["t"]) and _in_box(it, cx, cy, box)
     ]
     if printed_numbers:
         numbers = [parse_amount(it["t"]) for it in printed_numbers]
@@ -740,7 +750,7 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
         [
             it
             for it in items
-            if NUMERIC.fullmatch(it["t"].strip())
+            if numeric_token(it["t"])
             and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
             and _in_box(it, cx, cy, layout.STACK_BOX)
         ]
@@ -835,7 +845,7 @@ def read_seats(items, seats, s=None, *, precision=False):
             [
                 it
                 for it in items
-                if NUMERIC.match(it["t"].strip())
+                if numeric_token(it["t"])
                 and it["h"] >= layout.STACK_TEXT_MIN_HEIGHT
                 and _in_box(it, cx, cy, layout.STACK_BOX)
             ]
@@ -843,7 +853,7 @@ def read_seats(items, seats, s=None, *, precision=False):
         stack_item = line[0] if line else None
         for it in items:
             t = it["t"].strip()
-            if NUMERIC.match(t):
+            if numeric_token(t):
                 if it is stack_item:
                     rec["stack"] = None if covered else parse_amount(t)
                 elif _in_box(
