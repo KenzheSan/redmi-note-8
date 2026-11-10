@@ -982,15 +982,20 @@ def allin_call_context(session, s, call, bb):
     raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
     result = allin_call_values(raw, call, bb)
     if result["villain_allin"]:
-        maximum = max(
-            rec["bet"] for rec in raw.values() if strategy.valid_amount(rec.get("bet"))
+        bets = {
+            seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))
+            for seat, rec in raw.items()
+        }
+        maximum_low = max(
+            interval[0] for interval in bets.values() if interval is not None
         )
         # Rounded bets may hide the raiser from the ordinary villain selector.
-        # Check each price-setting all-in against its own confirmed label instead.
+        # Any all-in whose upper bound reaches every lower bound can set the price.
         if any(
             rec.get("cards")
             and rec.get("badge") == "allin"
-            and rec.get("bet") == maximum
+            and bets[seat] is not None
+            and bets[seat][1] >= maximum_low
             and villain_kind(session, [], raw, [seat]) == "nit"
             for seat, rec in raw.items()
             if seat != "ME"

@@ -41,6 +41,37 @@ class AllinCallTests(unittest.TestCase):
         for hole in [("9c", "5s"), ("Kd", "2s"), ("5c", "5s")]:
             self.assertEqual(self.pre(hole)[0], "fold")
 
+    def test_premiums_keep_isolation_with_live_players_behind(self):
+        for hole in (
+            ("Ah", "Ad"),
+            ("Kh", "Kd"),
+            ("Qh", "Qd"),
+            ("Ah", "Kh"),
+            ("Ah", "Kd"),
+        ):
+            for aggressor in (False, True):
+                for live in (1, 2):
+                    with self.subTest(hole=hole, aggressor=aggressor, live=live):
+                        ctx = dict(live_behind=live, aggressor=aggressor, eff=300000)
+                        result = self.pre(hole, 20000, 80000, **ctx)
+                        self.assertEqual(result[0], "raise")
+                        self.assertIn("4bet" if aggressor else "3bet", result[1])
+                        self.assertEqual(
+                            result,
+                            self.pre(hole, 20000, 80000, villain_allin=False, **ctx),
+                        )
+
+    def test_premium_calls_by_allin_price_without_live_players_behind(self):
+        result = self.pre(("Ah", "Ad"), 20000, 80000, live_behind=0, eff=300000)
+        self.assertEqual(result[0], "call")
+        self.assertIn("vs allin price20%", result[1])
+
+    def test_premium_with_live_players_keeps_old_big_raise_call(self):
+        result = self.pre(("Ah", "Ad"), 80000, 320000, live_behind=2, eff=400000)
+        self.assertEqual(result[0], "call")
+        self.assertIn("vs big raise", result[1])
+        self.assertNotIn("vs allin", result[1])
+
     def test_inclusive_boundaries_and_tightening(self):
         for call, pot, hole in [
             (25, 75, ("As", "2s")),
@@ -65,8 +96,29 @@ class AllinCallTests(unittest.TestCase):
         )
 
     def test_real_aj(self):
+        # 0b30ebf1a47d:47 / seq45: no delivered flop bet before TL's shove.
         self.assertEqual(self.post()[0], "call")
         self.assertIn("vs allin price31%", self.post()[1])
+
+    def test_post_shove_after_delivered_bet_keeps_old_rules(self):
+        for villain in ("station", "reg", "maniac", None):
+            with self.subTest(villain=villain):
+                ctx = dict(villain=villain, bet_delivered_this_street=True)
+                result = self.post(**ctx)
+                self.assertEqual(result[0], "fold")
+                self.assertEqual(result, self.post(villain_allin=False, **ctx))
+                if villain in ("station", "reg"):
+                    self.assertIn(f"raised by {villain}", result[1])
+
+    def test_post_donk_and_shove_after_check_keep_allin_call(self):
+        for raised in (False, True):
+            with self.subTest(raised_this_street=raised):
+                # A cancelled panel marks an attempt, not a delivered bet.
+                result = self.post(
+                    bet_delivered_this_street=False, raised_this_street=raised
+                )
+                self.assertEqual(result[0], "call")
+                self.assertIn("vs allin price31%", result[1])
 
     def test_post_guards(self):
         for changes in (
@@ -195,6 +247,62 @@ class AllinCallTests(unittest.TestCase):
         self.assertIsNone(villain)
         ctx = tracking.allin_call_context(self.session, frame, 55150, 5000)
         self.assertEqual(self.pre(villain=villain, **ctx)[0], "fold")
+
+    def test_mixed_precision_shovers_keep_possible_maximum_nit_excluded(self):
+        # The nit's actual 80050 prints as 80K while another shove reads 80040.
+        # Its 79950..80099 interval can still set the price for the 99 BTN hand.
+        self.session.players["label:tight-player"] = dict(vpip=1, vpip_hands=20)
+        self.session.history = SimpleNamespace(
+            key=0,
+            hand=SimpleNamespace(
+                profile_ids={"TR": "label:tight-player"},
+                pot_ledger=SimpleNamespace(permanent=set()),
+            ),
+        )
+        for other_bet, other_step, expected in (
+            (80040, 1, "fold"),
+            (80099, 1, "fold"),
+            (80100, 1, "call"),
+            (80100, 100, "fold"),
+        ):
+            with self.subTest(other_bet=other_bet, other_step=other_step):
+                raw = {
+                    "ME": dict(stack=235000, stack_step=1000, bet=24900),
+                    "TR": dict(
+                        cards=True,
+                        badge="allin",
+                        stack=None,
+                        bet=80000,
+                        bet_step=100,
+                        bet_exact=False,
+                        label="tight-player",
+                    ),
+                    "BL": dict(
+                        cards=True,
+                        badge="allin",
+                        stack=None,
+                        bet=other_bet,
+                        bet_step=other_step,
+                        bet_exact=other_step == 1,
+                    ),
+                }
+                frame = SimpleNamespace(_bot_call_seats=raw)
+                with (
+                    mock.patch.object(
+                        table, "table_layout", return_value=layout.SEATS_5
+                    ),
+                    mock.patch.object(table, "read_seats", return_value=deepcopy(raw)),
+                    mock.patch.object(
+                        table, "in_hand_seats", return_value=["TR", "BL"]
+                    ),
+                ):
+                    _, info, opponents, _ = tracking.table_context(
+                        self.session, frame, []
+                    )
+                villain = tracking.villain_kind(self.session, [], info, opponents)
+                self.assertIsNone(villain)
+                ctx = tracking.allin_call_context(self.session, frame, 55150, 5000)
+                self.assertEqual(self.pre(villain=villain, **ctx)[0], expected)
 
     def test_equal_rounded_bets_leave_live_response(self):
         # A short shove to 90040 and a live player's 90000 both print 90K.

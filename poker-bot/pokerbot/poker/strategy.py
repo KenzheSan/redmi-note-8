@@ -96,6 +96,8 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         ctx.get("villain_allin")
         and ctx.get("hero_covers")
         and ctx.get("villain") != "nit"
+        # Premiums keep the existing isolation branches while anyone can still respond.
+        and not (code in VS_BIG_RAISE and ctx.get("live_behind", 1) > 0)
         and valid_amount(call, positive=True)
         and valid_amount(pot, positive=True)
     ):
@@ -709,10 +711,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         ):
             return bet(why + " river raise for value", int(to * 2.5))
         return "call", why, 0
-    # A covered opponent's all-in removes the one-pair cap (agreed 2026-11-10).
+    # A covered all-in removes the one-pair cap unless it answers our delivered bet.
     if (
         ctx.get("villain_allin")
         and ctx.get("hero_covers")
+        and not ctx.get("bet_delivered_this_street")
         and opponents == 1
         and villain != "nit"
         and valid_amount(call, positive=True)
