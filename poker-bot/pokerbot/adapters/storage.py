@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+from copy import deepcopy
 from typing import Optional, Sequence
 
 from pokerbot.adapters.vision import cards
@@ -58,6 +59,30 @@ def load_players():
 def save_players(db: object) -> None:
     """Persist opponent statistics without exposing a partial JSON file."""
     atomic_json_dump(PLAYERS_PATH, db)
+
+
+def load_players_for_backfill():
+    """Explicit maintenance refuses unreadable profiles instead of treating them as empty."""
+    with open(PLAYERS_PATH, encoding="utf-8") as source:
+        db = json.load(source)
+    if not isinstance(db, dict) or any(not isinstance(p, dict) for p in db.values()):
+        raise ValueError("invalid players.json profiles")
+    return db
+
+
+def backfill_after_check(expected, replacements):
+    """Back up original bytes, then atomically change only existing counters."""
+    db = load_players_for_backfill()
+    if db != expected:
+        raise ValueError("players.json changed during backfill; stop the bot and retry")
+    updated = deepcopy(db)
+    for identity, counts in replacements.items():
+        updated[identity]["after_hero_check"] = dict(counts)
+    if updated == db:
+        return False
+    shutil.copyfile(PLAYERS_PATH, str(PLAYERS_PATH) + ".bak")
+    atomic_json_dump(PLAYERS_PATH, updated)
+    return True
 
 
 def reserve_player_note(profiles, labels=()):

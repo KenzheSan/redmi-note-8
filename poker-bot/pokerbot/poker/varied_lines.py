@@ -216,6 +216,60 @@ def _mixed_window(context, result, category, kind):
         _mix(context, result, "top_pair_mix")
 
 
+def stab_ready(counts):
+    """One threshold for a confirmed player's known first responses, HU or multiway."""
+    if not isinstance(counts, dict):
+        return False
+    bet, check = counts.get("bet", 0), counts.get("check", 0)
+    return (
+        all(strategy.valid_amount(n) for n in (bet, check))
+        and bet + check >= STAB_MIN_OPPORTUNITIES
+        and 5 * bet >= 3 * (bet + check)
+    )
+
+
+def _stab_opponents(context, opponents):
+    """Return the eligibility reasons, or None; a station needs its own proof."""
+    data = context.get("opponent_kinds", {})
+    profiles = {
+        n: data[n] if isinstance(data.get(n), dict) else {"kind": data.get(n)}
+        for n in opponents
+    }
+    if context.get("villain") == "nit" or any(
+        p.get("kind") == "nit" for p in profiles.values()
+    ):
+        return None
+    reasons = []
+    for n, p in profiles.items():
+        station = p.get("kind") == "station" or (
+            len(opponents) == 1 and context.get("villain") == "station"
+        )
+        if station:
+            counts = p.get("after_check")
+            if p.get("identity_confirmed") is not True or not stab_ready(counts):
+                return None
+            reasons.append(
+                f"station_stab_override stab={counts['bet']}/{counts['bet'] + counts['check']}"
+            )
+    if len(opponents) == 1:
+        p = profiles[opponents[0]]
+        counts = (
+            p.get("after_check")
+            if p.get("identity_confirmed") is True
+            else context.get("after_check")
+        )
+        confirmed = (
+            p.get("identity_confirmed") is True
+            or context.get("stab_identity_confirmed") is True
+        )
+        if not confirmed or not stab_ready(counts):
+            return None
+        reasons.append(f"stab={counts['bet']}/{counts['bet'] + counts['check']}")
+    else:
+        reasons.append("multiway")
+    return reasons
+
+
 def _stab_trap(context, result, category, kind):
     """A check-only relaxation of proof requirements, separate from all other windows."""
     hole, board = context["hole"], context["board"]
@@ -253,31 +307,17 @@ def _stab_trap(context, result, category, kind):
         or min(depths) < TRAP_MIN_BB * bb
     ):
         return
-    opponents, kinds = context.get("opponents"), context.get("opponent_kinds", {})
+    opponents = context.get("opponents")
     if (
         not isinstance(opponents, list)
         or not opponents
         or len(set(opponents)) != len(opponents)
     ):
         return
-    if context.get("villain") in ("station", "nit") or any(
-        kinds.get(n) in ("station", "nit") for n in opponents
-    ):
+    reasons = _stab_opponents(context, opponents)
+    if reasons is None:
         return
-    if len(opponents) == 1:
-        counts = context.get("after_check") or {}
-        bet, check = counts.get("bet", 0), counts.get("check", 0)
-        if (
-            context.get("stab_identity_confirmed") is not True
-            or not all(strategy.valid_amount(n) for n in (bet, check))
-            or bet + check < STAB_MIN_OPPORTUNITIES
-            or 5 * bet < 3 * (bet + check)
-        ):
-            return
-        reason = f"stab={bet}/{bet + check}"
-    else:
-        reason = "multiway"
-    result["reasons"].append(reason)
+    result["reasons"].extend(reasons)
     _mix(context, result, "check_trap_stab", STAB_CHECK_FREQUENCY)
 
 

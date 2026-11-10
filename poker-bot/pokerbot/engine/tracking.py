@@ -1014,10 +1014,16 @@ def trap_opponents(session, info, in_hand):
     for seat in in_hand:
         identity = current_identity(session, info, seat)
         record = info.get(seat, {})
-        result[seat] = (
-            players.note_kind(record.get("label"))
-            or players.kind(session.players, identity)
+        result[seat] = dict(
+            kind=(
+                players.note_kind(record.get("label"))
+                or players.kind(session.players, identity)
+            )
             if identity
-            else None
+            else None,
+            after_check=players.after_check_counts(session.players.get(identity, {}))
+            if identity
+            else None,
+            identity_confirmed=bool(identity),
         )
     return result
