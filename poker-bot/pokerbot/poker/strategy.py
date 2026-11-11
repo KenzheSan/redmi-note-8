@@ -513,8 +513,10 @@ def river_raise_source(ctx):
     """Only delivered aggression, a prior call, or ordered history proves a raise."""
     if ctx.get("bet_delivered_this_street"):
         return "bet_delivered_this_street"
-    if ctx.get("street_action") == "call":
-        return "street_action=call"
+    if history_events.paid_call_before_increase(
+        ctx.get("history_events", ()), "river", ctx.get("shown_call")
+    ):
+        return "observed_call_price_increase"
     if history_events.raise_after_bet(ctx.get("history_events", ()), "river"):
         return "history_bet_raise"
     return None

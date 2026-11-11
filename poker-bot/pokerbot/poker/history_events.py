@@ -1,6 +1,9 @@
 """Select game observations independently of their journal envelope."""
 
 from copy import deepcopy
+from itertools import groupby
+
+from pokerbot.poker import amounts
 
 
 def is_observation_gap(event):
@@ -41,10 +44,85 @@ def preflop_raiser_in_hand(events, seats):
     )
 
 
+def ordered_wagers(events):
+    """Restore proven same-frame wager order without crossing gaps or inputs."""
+    snapshots = {
+        (e.get("frame"), e.get("street")): e
+        for e in events
+        if e.get("type") == "snapshot"
+    }
+
+    def key(event):
+        if event.get("type") == "action" and event.get("sequence") is True:
+            return event.get("frame"), event.get("street")
+        return None
+
+    for frame, group in groupby(events, key=key):
+        batch = list(group)
+        if frame is not None:
+            snapshot = snapshots.get(frame, {})
+            order, actor = snapshot.get("seat_order"), snapshot.get("actor")
+            seats = {e.get("seat") for e in batch}
+            if (
+                isinstance(order, list)
+                and all(isinstance(n, str) for n in order)
+                and len(order) == len(set(order))
+                and actor in order
+                and actor not in seats
+                and seats <= set(order)
+            ):
+                at = order.index(actor)
+                around = order[at + 1 :] + order[:at]
+                batch.sort(key=lambda e: around.index(e.get("seat")))
+        yield from batch
+
+
+def paid_call_before_increase(events, street, shown_call):
+    """A settled hero Call plus a price above its entire observed chip interval."""
+    if (
+        not isinstance(shown_call, int)
+        or isinstance(shown_call, bool)
+        or shown_call <= 0
+    ):
+        return False
+    snapshots = {
+        (e.get("frame"), e.get("street")): e
+        for e in events
+        if e.get("type") == "snapshot"
+    }
+    paid = None
+    for event in events:
+        if is_observation_gap(event):
+            paid = None
+        if (
+            event.get("street") != street
+            or event.get("type") != "action"
+            or event.get("seat") != "ME"
+        ):
+            continue
+        paid = None
+        if event.get("action") != "call" or event.get("certainty") not in (
+            "observed",
+            "inferred",
+        ):
+            continue
+        snapshot = snapshots.get((event.get("frame"), street), {})
+        record = snapshot.get("seats", {}).get("ME")
+        if record is not None:
+            step = record.get("bet_step", 1)
+            if record.get("bet_exact", True) is False and step == 1:
+                continue
+            paid = amounts.bounds(record.get("bet"), step)
+        elif not event.get("rounded") and not event.get("sequence"):
+            # Sequenced actions can be rounded without carrying the rounded flag.
+            paid = amounts.bounds(event.get("to"), 1)
+    return paid is not None and paid[0] > 0 and shown_call > paid[1]
+
+
 def raise_after_bet(events, street):
     """A proven bet followed by another seat's raise, without an observation gap."""
     bettor = None
-    for event in events:
+    for event in ordered_wagers(events):
         if event.get("street") != street:
             continue
         if is_observation_gap(event):
