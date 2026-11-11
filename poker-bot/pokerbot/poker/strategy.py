@@ -983,6 +983,19 @@ def would_bet_first(hole, board, aggressor, opponents, ctx=None):
     return action in ("raise", "allin")
 
 
+def sub_bb_check(action, call, eff, bb):
+    """Avoid a stalled panel for less than one blind (34e284e52fb0:2)."""
+    if (
+        call == 0
+        and action in ("raise", "allin")
+        and valid_amount(eff)
+        and valid_amount(bb, positive=True)
+        and eff < bb
+    ):
+        return "check", f"sub_bb_opponent check eff={eff}", 0
+    return None
+
+
 def decide(
     hole, board, call, pot, bb, pos=None, size=5, aggressor=False, opponents=1, ctx=None
 ):
@@ -1079,7 +1092,7 @@ def decide(
         and 4 * call <= pot
     ):
         return "call", f"{proposal['version']} {proposal['pattern']}", 0
-    return baseline
+    return sub_bb_check(baseline[0], call, ctx.get("eff"), bb) or baseline
 
 
 def playable_preflop(hole, pos, size, eff=None, bb=None):

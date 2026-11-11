@@ -16,6 +16,8 @@ from pokerbot.settings import (
     HERE,
     KEEP_SHOTS,
     NOTES_PATH,
+    PHONE_SETTING_KEYS,
+    PHONE_SETTINGS_PATH,
     PLAYERS_PATH,
     SHOT_PNG,
     UNKNOWN,
@@ -157,3 +159,57 @@ def keep_debug(tag):
     for old in shots[:-KEEP_SHOTS]:
         os.remove(os.path.join(folder, old))
     return dst
+
+
+def load_phone_settings():
+    """Reject corrupt recovery data instead of overwriting the user's originals."""
+    try:
+        with open(PHONE_SETTINGS_PATH, encoding="utf-8") as source:
+            data = json.load(source)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            "Повреждён файл ожидающего возврата настроек телефона"
+        ) from exc
+    if (
+        not isinstance(data, dict)
+        or type(data.get("schema")) is not int
+        or data.get("schema") != 1
+        or not isinstance(data.get("values"), list)
+        or len(data["values"]) != 3
+    ):
+        raise ValueError("Повреждён файл ожидающего возврата настроек телефона")
+    result = []
+    for record, (ns, key) in zip(data["values"], PHONE_SETTING_KEYS):
+        if (
+            not isinstance(record, dict)
+            or record.get("ns") != ns
+            or record.get("key") != key
+            or "value" not in record
+            or not (
+                record["value"] is None
+                or isinstance(record["value"], str)
+                and record["value"].strip()
+            )
+        ):
+            raise ValueError("Повреждён файл ожидающего возврата настроек телефона")
+        result.append((ns, key, record["value"]))
+    return result
+
+
+def save_phone_settings(values):
+    atomic_json_dump(
+        PHONE_SETTINGS_PATH,
+        {
+            "schema": 1,
+            "values": [
+                dict(ns=ns, key=key, value=None if value == "null" else value)
+                for ns, key, value in values
+            ],
+        },
+    )
+
+
+def clear_phone_settings():
+    os.unlink(PHONE_SETTINGS_PATH)

@@ -5,7 +5,9 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -22,6 +24,13 @@ from tests.test_parsing import REAL_PANEL, TABLE_HEADER
 
 class TestIOSafety(unittest.TestCase):
     def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        patch = mock.patch.object(
+            storage, "PHONE_SETTINGS_PATH", str(Path(directory.name) / "pending.json")
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
         self.session = SessionState()
         self.originals = {
             ("system", "accelerometer_rotation"): "1",
@@ -53,6 +62,8 @@ class TestIOSafety(unittest.TestCase):
 
     def fake_run(self, cmd, **kwargs):
         self.commands.append(cmd)
+        if cmd == ["adb", "get-state"]:
+            return SimpleNamespace(returncode=0, stdout="device", stderr="")
         output = self.originals.get(tuple(cmd[4:6]), "") if cmd[3:4] == ["get"] else ""
         return SimpleNamespace(returncode=0, stdout=output, stderr="")
 
@@ -252,7 +263,7 @@ class TestIOSafety(unittest.TestCase):
         self,
     ):
         self.assertEqual(bot_main.main(), 0)
-        self.assertEqual([cmd[3] for cmd in self.commands[:3]], ["get"] * 3)
+        self.assertEqual([cmd[3] for cmd in self.commands[1:4]], ["get"] * 3)
         self.assert_originals_restored()
         self.journal.close.assert_called_once_with("stop", mock.ANY)
         self.assertIsNone(self.session.history)

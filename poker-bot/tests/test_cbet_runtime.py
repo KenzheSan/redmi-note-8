@@ -34,6 +34,7 @@ class TestCbetRuntime(unittest.TestCase):
         aggressor=True,
         board_cards=None,
         effective_stack=10000,
+        bb=10,
         depth_low=None,
         pot=3000,
         varied_lines=False,
@@ -143,7 +144,7 @@ class TestCbetRuntime(unittest.TestCase):
             session.hand.street_actions[len(board)] = current_action
         info = {
             "items": [],
-            "bb": 10,
+            "bb": bb,
             "pot": pot,
             "call": 100 if facing_bet else 0,
             "buttons": [
@@ -216,7 +217,7 @@ class TestCbetRuntime(unittest.TestCase):
             self.assertTrue(
                 loop.turn_step(
                     session,
-                    SimpleNamespace(dry_run=dry_run, bb=10, varied_lines=varied_lines),
+                    SimpleNamespace(dry_run=dry_run, bb=bb, varied_lines=varied_lines),
                     [],
                 )
             )

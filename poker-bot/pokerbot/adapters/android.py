@@ -12,6 +12,19 @@ from pokerbot.adapters.vision.image import Screen
 from pokerbot.settings import IO_TIMEOUT, OCR_BIN, SHOT_PNG
 
 
+def require_connected():
+    """One bounded device-state probe before reading or mutating phone settings."""
+    message = "телефон не подключён: проверь кабель и adb devices"
+    try:
+        result = subprocess.run(
+            ["adb", "get-state"], capture_output=True, text=True, timeout=IO_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise IOError(message) from exc
+    if result.returncode != 0 or result.stdout.strip() != "device":
+        raise IOError(message)
+
+
 def setting(
     ns: str, key: str, value: Optional[str] = None, *, delete: bool = False
 ) -> Optional[str]:

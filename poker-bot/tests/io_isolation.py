@@ -16,6 +16,7 @@ from pokerbot.adapters import logging, storage
 PROJECT = Path(settings.HERE).resolve()
 WORKING_NAMES = (
     "bot.log",
+    "phone-settings-pending.json",
     "history.jsonl",
     "players.json",
     "hands.csv",

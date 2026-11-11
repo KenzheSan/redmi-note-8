@@ -12,3 +12,5 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+
+/phone-settings-pending.json

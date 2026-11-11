@@ -458,7 +458,9 @@ def turn_step(session, args, templates):
             ctx,
         )
         rule = (action, why, raise_to)
-        float_guard = bool(float_policy and float_policy["action"] == "check")
+        float_guard = bool(
+            float_policy and float_policy["action"] == "check"
+        ) or why.startswith("sub_bb_opponent check")
         if board and call == 0 and not float_guard:
             bet_evidence = cbet_context.build(
                 session.history.hand if history_available else None,
@@ -638,6 +640,9 @@ def turn_step(session, args, templates):
                 action, raise_to = "raise", value_policy["amount"]
                 policy_max_amount = value_policy["max_amount"]
                 why = f"{value_policy['version']} {rule[1]} was[{why}]"
+    short_check = strategy.sub_bb_check(action, call, eff, bb) if board else None
+    if short_check is not None:
+        action, why, raise_to = short_check
     if (
         not args.dry_run
         and equity_result is not None

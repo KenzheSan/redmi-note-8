@@ -58,3 +58,11 @@ def parse_args():
     )
     parser.add_argument("--bb", type=positive_int, default=None)
     return Settings(**vars(parser.parse_args()))
+
+
+PHONE_SETTINGS_PATH = os.path.join(HERE, "phone-settings-pending.json")
+PHONE_SETTING_KEYS = (
+    ("system", "accelerometer_rotation"),
+    ("system", "user_rotation"),
+    ("global", "stay_on_while_plugged_in"),
+)

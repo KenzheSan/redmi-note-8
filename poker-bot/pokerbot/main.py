@@ -21,15 +21,16 @@ def main() -> int:
     report_source = None
     try:
         session.players = storage.load_players()
-        # Save every original value before the first write, including an unset (null) key.
-        saved_settings = [
-            (ns, key, android.setting(ns, key))
-            for ns, key in (
-                ("system", "accelerometer_rotation"),
-                ("system", "user_rotation"),
-                ("global", "stay_on_while_plugged_in"),
-            )
-        ]
+        android.require_connected()
+        saved_settings = storage.load_phone_settings()
+        if saved_settings is None:
+            saved_settings = [
+                (ns, key, android.setting(ns, key))
+                for ns, key in settings.PHONE_SETTING_KEYS
+            ]
+            storage.save_phone_settings(saved_settings)
+        else:
+            logger.log("phone settings: restoring originals from previous session")
         mutations_started = True
         android.setting(
             "global", "stay_on_while_plugged_in", "2"
@@ -92,17 +93,29 @@ def main() -> int:
                 exit_code = 1
                 logger.safe_log(f"history close failed: {exc}")
         if mutations_started:
+            restored = True
             for ns, key, original in saved_settings:
                 try:
                     android.setting(
                         ns,
                         key,
-                        original if original != "null" else None,
-                        delete=original == "null",
+                        original if original not in (None, "null") else None,
+                        delete=original in (None, "null"),
                     )
                 except Exception as exc:
                     exit_code = 1
+                    restored = False
                     logger.safe_log(f"restore {ns}.{key} failed: {exc}")
+            if restored:
+                try:
+                    storage.clear_phone_settings()
+                except OSError as exc:
+                    exit_code = 1
+                    logger.safe_log(f"phone settings pending cleanup failed: {exc}")
+            else:
+                logger.safe_log(
+                    "phone settings NOT restored; will restore on next start"
+                )
         if report_source is not None:
             try:
                 logger.safe_log(
