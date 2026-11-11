@@ -4,7 +4,7 @@ import math
 from itertools import combinations
 from typing import Sequence
 
-from pokerbot.poker import hand_codes, ranges
+from pokerbot.poker import hand_codes, history_events, ranges
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -60,6 +60,8 @@ COMBO_DRAW_OUTS = 12
 # model, less two standard errors, beats the price by this much: 15:24 KhKc folded at 76% for a 40% price
 # to a fish's 3x-pot raise (agreed with the user 2026-10-26).
 RANGE_CALL_MARGIN = 0.10
+# Low flush called a river raise at 33%: 96fe01b2a70c:6 (approved 2026-11-11).
+RIVER_RAISE_NON_NUT_MAX_PRICE = 0.20
 # River middle pair calls a small bet: a quarter of the pot plus rounding (pot reads as its lower bound).
 # 10:03 KdTc folded 10000 with 122500 shown after an ace fell (agreed with the user 2026-10-26).
 PAIR_MID_RIVER_POT_SHARE = 0.27
@@ -310,6 +312,12 @@ def board_category(board):
     return 0
 
 
+def high_flush_card(hole, board):
+    """The existing A/K exception uses a hole card of the made flush's suit."""
+    suit = max("hdcs", key=lambda s: sum(c[1] == s for c in hole + board))
+    return any(h[1] == suit and hand_codes.RV[h[0]] >= 13 for h in hole)
+
+
 def one_card_hand(hole, board, cat):
     """True if our best straight/flush is made with just one of our cards (board already has four to it),
     unless it's an ace- or king-high flush card, which is close to the nuts."""
@@ -319,8 +327,7 @@ def one_card_hand(hole, board, cat):
     if not any(best(board + [h]) == full for h in hole):
         return False
     if cat == 5:
-        suit = max("hdcs", key=lambda s: sum(c[1] == s for c in hole + board))
-        if max((hand_codes.RV[h[0]] for h in hole if h[1] == suit), default=0) >= 13:
+        if high_flush_card(hole, board):
             return False
     return True
 
@@ -486,6 +493,62 @@ def scary(board):
     return suits_on(board) >= 3 or straighty(board, 4) or paired_river
 
 
+def top_straight(hole, board):
+    """Compare straight ranks even when an unseen pair also makes a flush."""
+    ours = best(hole + board)
+    seen = set(hole + board)
+    rest = [c for c in DECK if c not in seen]
+    top = True
+    for a, b in combinations(rest, 2):
+        vals = {hand_codes.RV[c[0]] for c in board + [a, b]}
+        if 14 in vals:
+            vals.add(1)
+        if any(set(range(hi - 4, hi + 1)) <= vals for hi in range(ours[1][0] + 1, 15)):
+            top = False
+            break
+    return top
+
+
+def river_raise_source(ctx):
+    """Only delivered aggression, a prior call, or ordered history proves a raise."""
+    if ctx.get("bet_delivered_this_street"):
+        return "bet_delivered_this_street"
+    if ctx.get("street_action") == "call":
+        return "street_action=call"
+    if history_events.raise_after_bet(ctx.get("history_events", ()), "river"):
+        return "history_bet_raise"
+    return None
+
+
+def river_raise_non_nut_fold(hole, board, call, pot, ctx):
+    """Veto only expensive river calls with a strong, vulnerable straight/flush."""
+    if (
+        len(board) != 5
+        or call <= 0
+        or ctx.get("villain") == "maniac"
+        or not river_raise_source(ctx)
+        or classify(hole, board) != "strong"
+    ):
+        return None
+    price = call / (pot + call) if pot + call else 1.0
+    made = best(hole + board)[0]
+    if price <= RIVER_RAISE_NON_NUT_MAX_PRICE or made not in (4, 5):
+        return None
+    reasons = []
+    if made == 5 and not high_flush_card(hole, board):
+        reasons.append("flush_low")
+    if made == 4:
+        if not top_straight(hole, board):
+            reasons.append("straight_not_top")
+        if suits_on(board) >= 3:
+            reasons.append("flush_board")
+    if paired(board):
+        reasons.append("paired_board")
+    if not reasons or unbeatable(hole, board):
+        return None
+    return "fold", f"river raise non-nut fold price{price:.0%} ({'|'.join(reasons)})", 0
+
+
 def one_card_straight(hole, board):
     """Describe a straight improved by one hole card, comparing only straight ranks.
 
@@ -499,16 +562,7 @@ def one_card_straight(hole, board):
         return None
     if len(board) == 5 and ours <= best(board):
         return None
-    seen = set(hole + board)
-    rest = [c for c in DECK if c not in seen]
-    top = True
-    for a, b in combinations(rest, 2):
-        vals = {hand_codes.RV[c[0]] for c in board + [a, b]}
-        if 14 in vals:
-            vals.add(1)
-        if any(set(range(hi - 4, hi + 1)) <= vals for hi in range(ours[1][0] + 1, 15)):
-            top = False
-            break
+    top = top_straight(hole, board)
     flush, pair = suits_on(board) >= 3, paired(board)
     threat = (
         "flush+paired"
@@ -554,6 +608,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     "eff_low": a proven lower bound of that stack when badges hide it}.
     """
     ctx = ctx or {}
+    veto = river_raise_non_nut_fold(hole, board, call, pot, ctx)
+    if veto is not None:
+        return veto
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
     # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
     cap_eff = eff if eff else ctx.get("eff_low")
@@ -942,6 +999,9 @@ def decide(
     if money_known:
         ctx["street_call"] = money.get("street_call", call)
         call, pot = money["call_cost"], money["eligible_pot_before_call"]
+    veto = river_raise_non_nut_fold(hole, board, call, pot, ctx)
+    if veto is not None:
+        return veto
     equity = ctx.get("equity")
     # A proven equity estimate decides a required call; an unknown one falls back to the hand rules.
     if (

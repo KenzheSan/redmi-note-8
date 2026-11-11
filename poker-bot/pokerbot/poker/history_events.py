@@ -39,3 +39,29 @@ def preflop_raiser_in_hand(events, seats):
         and event.get("seat") in seats
         for event in events
     )
+
+
+def raise_after_bet(events, street):
+    """A proven bet followed by another seat's raise, without an observation gap."""
+    bettor = None
+    for event in events:
+        if event.get("street") != street:
+            continue
+        if is_observation_gap(event):
+            bettor = None
+        if event.get("type") != "action" or event.get("certainty") not in (
+            "observed",
+            "inferred",
+        ):
+            continue
+        seat = event.get("seat")
+        if event.get("action") == "bet":
+            bettor = seat
+        elif (
+            event.get("action") == "raise"
+            and bettor is not None
+            and seat is not None
+            and seat not in (bettor, "ME")
+        ):
+            return True
+    return False

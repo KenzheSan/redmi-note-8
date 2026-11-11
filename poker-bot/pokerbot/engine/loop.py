@@ -299,6 +299,8 @@ def turn_step(session, args, templates):
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
         "bet_delivered_this_street": bool(board)
         and session.hand.bet_delivered_board == tuple(board),
+        "street_action": session.hand.street_actions.get(len(board)),
+        "history_events": history_hand.events if history_hand is not None else (),
         "prev_street_action": session.hand.street_actions.get(
             {4: 3, 5: 4}.get(len(board))
         ),
