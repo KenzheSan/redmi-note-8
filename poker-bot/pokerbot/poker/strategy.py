@@ -4,7 +4,7 @@ import math
 from itertools import combinations
 from typing import Sequence
 
-from pokerbot.poker import hand_codes, history_events, ranges
+from pokerbot.poker import four_bet, hand_codes, history_events, ranges
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -200,7 +200,22 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
         if facing > PREMIUM_CALL_ABOVE_BB * bb:
             return "call", tag + " vs big raise", 0
         if aggressor:
-            return "raise", tag + " 4bet", 3 * (facing + bb)
+            return _four_bet_size(tag, 3 * (facing + bb), ctx)
+        evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
+        if (
+            evidence
+            and evidence["level"] == 2
+            and not evidence["hero_raised"]
+            and not evidence["closed"]
+            and ctx.get("four_bet_current", True)
+            and not four_bet.PREFLOP_CONFLICTS
+            & set((ctx.get("pots") or {}).get("reasons", ()))
+            and evidence["last"]["bounds"][0]
+            <= facing + evidence["hero_bet"]
+            <= evidence["last"]["bounds"][1]
+        ):
+            target = evidence["last"]["to"] * (22 if in_position else 25) // 10
+            return _four_bet_size(tag, target, ctx)
         return "raise", tag + " 3bet", three_bet
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
@@ -251,6 +266,69 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
     if code not in calls:
         return "fold", tag, 0
     return "call", tag, 0
+
+
+def _four_bet_size(tag, target, ctx):
+    """The agreed third-stack commitment applies only to premium 4-bets."""
+    eff = ctx.get("eff") if ctx.get("eff") is not None else ctx.get("eff_low")
+    if (
+        valid_amount(eff, positive=True)
+        and 3 * target >= eff
+        and ctx.get("four_bet_current", True)
+        and not four_bet.PREFLOP_CONFLICTS
+        & set((ctx.get("pots") or {}).get("reasons", ()))
+    ):
+        return "allin", tag + " 4bet commit", eff
+    return "raise", tag + " 4bet", target
+
+
+def four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx):
+    """Only a proven HU 4-bet pot with known SPR below one commits on the flop."""
+    eff = ctx.get("eff")
+    if not (
+        len(board) == 3
+        and aggressor
+        and opponents == 1
+        and valid_amount(eff, positive=True)
+        and valid_amount(pot, positive=True)
+        and ctx.get("four_bet_current", True)
+    ):
+        return None
+    if four_bet.MONEY_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ())):
+        return None
+    shown = ctx.get("shown_call")
+    to = shown if valid_amount(shown) and shown > call else call
+    before = pot - to
+    if before <= 0 or eff >= before:
+        return None
+    evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
+    if not evidence or evidence["level"] != 3 or evidence["last"]["seat"] != "ME":
+        return None
+    kind = classify(hole, board)
+    value = kind in ("pair_top", "strong")
+    if call > 0:
+        return ("call", "4bet flop commit value", 0) if value else None
+    ak_unpaired = (
+        hand_codes.hand_code(*hole) in ("AKo", "AKs")
+        and board_category(board) <= 1
+        and not {c[0] for c in hole} & {c[0] for c in board}
+    )
+    if not (value or ak_unpaired):
+        return None
+    acted = any(
+        e.get("street") == "flop"
+        and (
+            e.get("type") == "input_sent"
+            and e.get("action") in ("check", "raise", "allin", "open_raise_panel")
+            or e.get("type") == "action"
+            and e.get("seat") == "ME"
+            and e.get("action") in ("check", "bet", "raise", "call")
+        )
+        for e in ctx.get("history_events", ())
+    )
+    if ctx.get("raised_this_street") or ctx.get("checked_this_street") or acted:
+        return "check", "4bet flop commit no repeat", 0
+    return "allin", "4bet flop commit " + ("value" if value else "AK"), eff
 
 
 # ---------- postflop ----------
@@ -1033,6 +1111,9 @@ def decide(
     if money_known:
         ctx["street_call"] = money.get("street_call", call)
         call, pot = money["call_cost"], money["eligible_pot_before_call"]
+    commit = four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx)
+    if commit is not None:
+        return sub_bb_check(commit[0], call, ctx.get("eff"), bb) or commit
     veto = river_raise_non_nut_fold(hole, board, call, pot, ctx)
     if veto is not None:
         return veto
@@ -1067,7 +1148,7 @@ def decide(
             return action, f"equity EV={ev:.1f} margin={2 * error:.1f}", 0
     if len(board) == 0:
         ctx["aggressor"] = (
-            aggressor  # we already raised this hand: a raise now is a 3-bet
+            aggressor  # our own prior aggression selects the existing 4-bet branch
         )
         ctx["opponents"] = opponents  # an upper bound on callers for squeeze sizing
         return preflop(hole, call, bb, pos, size, pot or 0, ctx)

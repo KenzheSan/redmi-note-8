@@ -297,9 +297,15 @@ def turn_step(session, args, templates):
         "eff_low": session.hand.depth_low,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
+        "checked_this_street": session.hand.street_actions.get(len(board)) == "check",
         "bet_delivered_this_street": bool(board)
         and session.hand.bet_delivered_board == tuple(board),
         "history_events": history_hand.events if history_hand is not None else (),
+        "four_bet_current": history_hand is not None
+        and history_hand.previous is not None
+        and history_hand.previous.get("time") == getattr(s, "_history_time", None)
+        and history_hand.previous.get("board") == board
+        and getattr(history_hand, "pending_pot_snapshot", None) is None,
         "prev_street_action": session.hand.street_actions.get(
             {4: 3, 5: 4}.get(len(board))
         ),
@@ -460,7 +466,7 @@ def turn_step(session, args, templates):
         rule = (action, why, raise_to)
         float_guard = bool(
             float_policy and float_policy["action"] == "check"
-        ) or why.startswith("sub_bb_opponent check")
+        ) or why.startswith(("sub_bb_opponent check", "4bet flop commit"))
         if board and call == 0 and not float_guard:
             bet_evidence = cbet_context.build(
                 session.history.hand if history_available else None,
