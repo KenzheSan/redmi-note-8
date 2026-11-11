@@ -164,6 +164,15 @@ def turn_step(session, args, templates):
             timings.report(session, recorder, status)
 
 
+def _restore_unattempted_raise(session, board, raised_board, street_action):
+    """A failed pre-input freshness check must not consume a street attempt."""
+    session.hand.raised_board = raised_board
+    if street_action is None:
+        session.hand.street_actions.pop(len(board), None)
+    else:
+        session.hand.street_actions[len(board)] = street_action
+
+
 def _turn_step(session, args, templates):
     if player_notes.active(session):
         return player_notes.step(session, args, templates)
@@ -708,9 +717,19 @@ def _turn_step(session, args, templates):
     if short_check is not None:
         action, why, raise_to = short_check
     timings.decision(session, action, hole, board)
+    # do_raise performs the same turn/cards check plus active-bar/label checks on
+    # its own newer frame immediately before input. Do not capture twice for it.
+    raise_checks_freshness = (
+        bool(board)
+        and not args.dry_run
+        and equity_result is not None
+        and action in ("raise", "allin")
+        and strategy.valid_amount(raise_to, positive=True)
+    )
     if (
         not args.dry_run
         and equity_result is not None
+        and not raise_checks_freshness
         and not timings.call(
             session,
             "freshness_total",
@@ -791,6 +810,8 @@ def _turn_step(session, args, templates):
         f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={session.hand.aggressor} eff={eff} eff_low={session.hand.depth_low} vs={ctx['villain']} vs_reason={villain_info['reason']} pot={info['pot']} call={call} bb={bb}{money_note} -> {final} ({why}){wanted}"
         + (" [dry-run]" if args.dry_run else "")
     )
+    raised_board_before = session.hand.raised_board
+    street_action_before = session.hand.street_actions.get(len(board))
     if aggressive and board:
         # Marked on the attempt, even if cancelled: facing a re-raise afterwards we only call, never re-raise.
         session.hand.raised_board = tuple(board)
@@ -813,29 +834,48 @@ def _turn_step(session, args, templates):
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
-        result = timings.call(
-            session,
-            "raise_total",
-            actions.do_raise,
-            session,
-            raise_to,
-            allin=action == "allin",
-            expected_cards=(tuple(hole), tuple(board)),
-            templates=templates,
-            **(
-                {"max_amount": policy_max_amount}
-                if policy_max_amount is not None
-                else {}
-            ),
-            minimum_amount=bb,
-            **(
-                {"preset_only": True}
-                if varied_policy is not None
-                and "below_minimum_value_allin" in varied_policy["reasons"]
-                else {}
-            ),
-        )
+        try:
+            result = timings.call(
+                session,
+                "raise_total",
+                actions.do_raise,
+                session,
+                raise_to,
+                allin=action == "allin",
+                expected_cards=(tuple(hole), tuple(board)),
+                templates=templates,
+                **(
+                    {"max_amount": policy_max_amount}
+                    if policy_max_amount is not None
+                    else {}
+                ),
+                minimum_amount=bb,
+                **(
+                    {"preset_only": True}
+                    if varied_policy is not None
+                    and "below_minimum_value_allin" in varied_policy["reasons"]
+                    else {}
+                ),
+            )
+        except OSError:
+            # do_raise converts post-input OSError to InputUncertain. Pre-input
+            # capture/diagnostic or process-start failures retain the old state.
+            if raise_checks_freshness:
+                _restore_unattempted_raise(
+                    session, board, raised_board_before, street_action_before
+                )
+            raise
         logger.safe_log(f"  {result}")
+        if raise_checks_freshness and result.startswith(
+            "raise state changed; waiting;"
+        ):
+            # The delegated check stopped before any input: retain the old
+            # post-equity refusal semantics, not an attempted street bet.
+            _restore_unattempted_raise(
+                session, board, raised_board_before, street_action_before
+            )
+            events.emit_history(session, "gap", reason="decision_stale_after_equity")
+            return False
         for redirected in ("call", "check", "fold"):
             if result == f"raise unavailable -> {redirected}":
                 session.hand.street_actions[len(board)] = redirected

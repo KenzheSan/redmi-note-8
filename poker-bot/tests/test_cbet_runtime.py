@@ -51,6 +51,9 @@ class TestCbetRuntime(unittest.TestCase):
         analysis_result=None,
         badge=None,
         timings_enabled=False,
+        raise_handler=None,
+        expected_captures=None,
+        expected_acted=True,
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
@@ -213,9 +216,14 @@ class TestCbetRuntime(unittest.TestCase):
                 patch(loop.strategy, "decide", return_value=baseline_decision)
             elif facing_bet:
                 patch(loop.strategy, "decide", return_value=("call", "legacy", 0))
-            raise_bet = patch(loop.actions, "do_raise", return_value="cancelled")
-            tap = patch(loop.actions, "tap")
-            self.assertTrue(
+            raise_bet = patch(
+                loop.actions,
+                "do_raise",
+                return_value="cancelled",
+                side_effect=raise_handler,
+            )
+            tap = patch(loop.actions, "tap", return_value=SimpleNamespace(returncode=0))
+            self.assertEqual(
                 loop.turn_step(
                     session,
                     SimpleNamespace(
@@ -225,7 +233,8 @@ class TestCbetRuntime(unittest.TestCase):
                         timings=timings_enabled,
                     ),
                     [],
-                )
+                ),
+                expected_acted,
             )
             if repeat_cancel or repeat_frame:
                 accepted_at = hand.previous["time"]
@@ -245,9 +254,16 @@ class TestCbetRuntime(unittest.TestCase):
                 self.assertEqual(hand.previous["time"], accepted_at)
             if missing_dealer and blind_proof:
                 self.assertEqual(position.call_args.kwargs["dealer"], "ME")
-            self.assertEqual(grab.call_count, 2 if repeat_cancel or repeat_frame else 1)
+            self.assertEqual(
+                grab.call_count,
+                expected_captures
+                if expected_captures is not None
+                else (2 if repeat_cancel or repeat_frame else 1),
+            )
             self.assertEqual(read_cards.call_count, grab.call_count)
-            self.assertEqual(analysis.call_count, grab.call_count)
+            self.assertEqual(
+                analysis.call_count, 2 if repeat_cancel or repeat_frame else 1
+            )
             self.assertEqual(
                 analysis.call_args.kwargs.get("observed_at"), screen._history_time
             )

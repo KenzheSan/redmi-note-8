@@ -280,11 +280,12 @@ class TestIOSafety(unittest.TestCase):
 
     def test_start_log_and_loop_agree_on_enabled_lines(self):
         for argv, enabled, notes_enabled, timings_enabled in (
-            (["bot.py"], True, True, True),
-            (["bot.py", "--no-varied-lines"], False, True, True),
-            (["bot.py", "--no-auto-notes"], True, False, True),
-            (["bot.py", "--no-varied-lines", "--no-auto-notes"], False, False, True),
+            (["bot.py"], True, True, False),
+            (["bot.py", "--no-varied-lines"], False, True, False),
+            (["bot.py", "--no-auto-notes"], True, False, False),
+            (["bot.py", "--no-varied-lines", "--no-auto-notes"], False, False, False),
             (["bot.py", "--no-timings"], True, True, False),
+            (["bot.py", "--timings"], True, True, True),
         ):
             self.log.reset_mock()
             with mock.patch.object(sys, "argv", argv):

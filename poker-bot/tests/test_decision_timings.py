@@ -101,10 +101,10 @@ class TestTimingRecorder(unittest.TestCase):
 
 
 class TestTimingSettings(unittest.TestCase):
-    def test_default_is_on(self):
+    def test_default_is_off(self):
         with mock.patch("sys.argv", ["bot.py"]):
-            self.assertIs(settings.parse_args().timings, True)
-        self.assertIs(settings.Settings().timings, True)
+            self.assertIs(settings.parse_args().timings, False)
+        self.assertIs(settings.Settings().timings, False)
 
     def test_explicit_disable_preserves_existing_options(self):
         with mock.patch("sys.argv", ["bot.py", "--no-timings", "--dry-run"]):
