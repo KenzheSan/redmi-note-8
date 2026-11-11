@@ -522,6 +522,25 @@ def river_raise_source(ctx):
     return None
 
 
+def flush_beaten_by(hole, board):
+    """Count distinct unseen higher flush-suit cards in winning flush/SF pairs."""
+    ours = best(hole + board)
+    if ours is None or ours[0] != 5:
+        return 0
+    suit = max("hdcs", key=lambda s: sum(c[1] == s for c in hole + board))
+    high = max((hand_codes.RV[c[0]] for c in hole if c[1] == suit), default=0)
+    seen = set(hole + board)
+    rest = [c for c in DECK if c not in seen]
+    higher = set()
+    for a, b in combinations(rest, 2):
+        theirs = best(board + [a, b])
+        if theirs[0] in (5, 8) and theirs > ours:
+            higher.update(
+                c for c in (a, b) if c[1] == suit and hand_codes.RV[c[0]] > high
+            )
+    return len(higher)
+
+
 def river_raise_non_nut_fold(hole, board, call, pot, ctx):
     """Veto only expensive river calls with a strong, vulnerable straight/flush."""
     if (
@@ -537,7 +556,7 @@ def river_raise_non_nut_fold(hole, board, call, pot, ctx):
     if price <= RIVER_RAISE_NON_NUT_MAX_PRICE or made not in (4, 5):
         return None
     reasons = []
-    if made == 5 and not high_flush_card(hole, board):
+    if made == 5 and flush_beaten_by(hole, board) >= 2:
         reasons.append("flush_low")
     if made == 4:
         if not top_straight(hole, board):

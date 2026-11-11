@@ -400,3 +400,65 @@ class TestRiverRaiseNonNut(unittest.TestCase):
             [e["action"] for e in rows if e["type"] == "decision"], ["call", "call"]
         )
         self.assertEqual(sum(e.get("reason") == "input_failed" for e in rows), 2)
+
+    def test_second_nut_flush_on_unpaired_board_keeps_call(self):
+        result = self.decide(
+            hole=["Qh", "7h"],
+            board=["5h", "2c", "As", "Kh", "Th"],
+            after_call=True,
+        )
+        self.assertEqual(result[0], "call")
+        self.assertNotIn("flush_low", result[1])
+
+    def test_second_nut_flush_on_paired_board_folds_only_for_pair(self):
+        result = self.decide(
+            hole=["Qh", "7h"],
+            board=["5h", "5c", "As", "Kh", "Th"],
+            after_call=True,
+        )
+        self.assertEqual(result[0], "fold")
+        self.assertIn("paired_board", result[1])
+        self.assertNotIn("flush_low", result[1])
+
+    def test_third_nut_or_lower_flush_on_unpaired_board_folds(self):
+        result = self.decide(
+            hole=["Jh", "8h"],
+            board=["9h", "6h", "2h", "4c", "Ks"],
+            after_call=True,
+        )
+        self.assertEqual(result[0], "fold")
+        self.assertIn("flush_low", result[1])
+        self.assertNotIn("paired_board", result[1])
+
+    def test_third_nut_flush_with_exactly_two_higher_cards_folds(self):
+        result = self.decide(
+            hole=["Jh", "8h"],
+            board=["9h", "6h", "Ah", "4c", "Ks"],
+            after_call=True,
+        )
+        self.assertEqual(result[0], "fold")
+        self.assertIn("flush_low", result[1])
+
+    def test_nut_flush_with_queen_on_four_suit_board_keeps_call(self):
+        result = self.decide(
+            hole=["Qh", "3c"],
+            board=["Ah", "Kh", "9h", "4h", "2c"],
+            after_call=True,
+        )
+        self.assertEqual(result[0], "call")
+        self.assertNotIn("flush_low", result[1])
+
+    def test_flush_beaten_by_counts_distinct_unseen_higher_cards(self):
+        for hole, board, expected in (
+            ("Qh 3c", "Ah Kh 9h 4h 2c", 0),
+            ("Ah 7h", "5h 2c As Kh Th", 0),
+            ("Qh 7h", "5h 2c As Kh Th", 1),
+            ("Qh 7h", "5h 5c As Kh Th", 1),
+            ("Jh 8h", "9h 6h Ah 4c Ks", 2),
+            ("Jh 8h", "9h 6h 2h 4c Ks", 3),
+            ("7d 5d", "6c 9d 4s 2d 6d", 6),
+        ):
+            with self.subTest(hole=hole, board=board):
+                self.assertEqual(
+                    strategy.flush_beaten_by(hole.split(), board.split()), expected
+                )
