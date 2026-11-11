@@ -11,7 +11,6 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pokerbot import settings
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import cards as card_vision
 from pokerbot.cli import label
@@ -21,9 +20,7 @@ class PersistenceFiles(unittest.TestCase):
     """Keep every file operation inside a disposable debug directory."""
 
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory(
-            prefix="storage-tests-", dir=os.path.join(settings.HERE, "debug")
-        )
+        self.temporary = tempfile.TemporaryDirectory(prefix="storage-tests-")
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.players_path = self.directory / "players.json"
