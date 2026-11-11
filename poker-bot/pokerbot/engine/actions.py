@@ -9,7 +9,7 @@ from typing import Optional, Sequence, Tuple
 from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
-from pokerbot.engine import events, observations
+from pokerbot.engine import events, observations, timings
 from pokerbot.poker import amounts, strategy
 
 # The panel has no 3/4-pot preset: a regular raise may round up to this multiple of the target
@@ -83,7 +83,7 @@ def swipe_at(
 
 def _send(session, send, coordinates, action, details) -> subprocess.CompletedProcess:
     try:
-        result = send()
+        result = timings.call(session, "input", send)
     except subprocess.TimeoutExpired as exc:
         try:
             events.emit_history(
@@ -135,7 +135,8 @@ def cancel_raise_panel(
 ) -> str:
     """Only a labelled panel authorizes Cancel; never use fallback coordinates."""
     if presets is None:
-        presets = table.read_panel(image.png_from(s))
+        png = timings.call(session, "png", image.png_from, s)
+        presets = timings.call(session, "ocr", table.read_panel, png)
     if not table.confirmed_panel(presets):
         return "panel not confirmed; waiting without input"
     cancel = presets["cancel"]
@@ -180,8 +181,10 @@ def do_raise(
         or not strategy.valid_cards(*expected_cards)
     ):
         return "invalid raise target; cancelled"
-    before = android.grab()
-    hole, board, unknown = cards.read_cards(before, templates)
+    before = timings.capture(session)
+    hole, board, unknown = timings.call(
+        session, "cards", cards.read_cards, before, templates
+    )
     info = None
     turn_current = table.our_turn(before)
     if not turn_current:
@@ -200,7 +203,7 @@ def do_raise(
         state_changed = table.button_state(info) != "active"
     if state_changed:
         # Keep the frame: a lost turn ring after a fresh decision needs evidence, not a guess.
-        image.png_from(before)
+        timings.call(session, "png", image.png_from, before)
         return (
             f"raise state changed; waiting; shot {storage.keep_debug('raise-changed')}"
         )
@@ -264,10 +267,10 @@ def _raise_from_open_panel(
         "panel/action outcome unconfirmed"
     )
     session.hand.raise_panel_pending = True
-    time.sleep(0.5)
-    opened = android.grab()
-    png = image.png_from(opened)
-    presets = table.read_panel(png)
+    timings.call(session, "panel_wait", time.sleep, 0.5)
+    opened = timings.capture(session)
+    png = timings.call(session, "png", image.png_from, opened)
+    presets = timings.call(session, "ocr", table.read_panel, png)
     if not table.confirmed_panel(presets):
         shot = storage.keep_debug("panel-not-opened")
         try:
@@ -287,7 +290,9 @@ def _raise_from_open_panel(
                 "open_raise_panel input sent but diagnostic history failed; stopping without retry"
             ) from exc
         return f"panel not confirmed; waiting without input; shot {shot}"
-    hole, board, unknown = cards.read_cards(opened, templates)
+    hole, board, unknown = timings.call(
+        session, "cards", cards.read_cards, opened, templates
+    )
     read_same = (
         not unknown
         and strategy.valid_cards(hole, board)
@@ -299,7 +304,7 @@ def _raise_from_open_panel(
         tuple(board) == expected_cards[1] and cards.hole_unchanged(before, opened)
     ):
         # Keep the frame: the open panel may cover our cards, and Cancel is pressed blind here.
-        image.png_from(opened)
+        timings.call(session, "png", image.png_from, opened)
         shot = storage.keep_debug("panel-cards")
         return (
             cancel_raise_panel(session, opened, "cards changed", presets=presets)
@@ -484,7 +489,7 @@ def _proven_middle_call(session, before, info):
 
 def _diagnose_raise_redirect(session, frame, label, raise_to, allin, action, reason):
     """Persist the exact frame and intent before any redirect input."""
-    image.png_from(frame)
+    timings.call(session, "png", image.png_from, frame)
     shot = storage.keep_debug("raise-redirected")
     logger.log(
         f"  raise redirected: label={label} requested_to={raise_to} allin={allin} "
@@ -727,7 +732,7 @@ def handle_open_panel(session, s: image.Screen, info=None) -> bool:
         session.hand.raise_aggressor_before = None
     if white_hint or presets or session.hand.raise_panel_pending:
         if session.panel_status != "unconfirmed":
-            image.png_from(s)
+            timings.call(session, "png", image.png_from, s)
             shot = storage.keep_debug("panel-unconfirmed")
             events.emit_history(
                 session, "panel_ignored", reason="panel_labels_unconfirmed", shot=shot

@@ -11,6 +11,7 @@ from pokerbot.engine import (
     observations,
     player_notes,
     range_diagnostics,
+    timings,
     tracking,
 )
 from pokerbot.poker import analysis as hand_analysis
@@ -100,14 +101,16 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
     # atomic with the game's transition (TT, 2026-10-23 11:03:45). The ordinary turn path checks for free.
 
 
-def decision_still_current(templates, hole, board):
+def decision_still_current(session, templates, hole, board):
     """Equity adds computation time; confirm our turn and cards before sending input."""
-    fresh = android.grab()
+    fresh = timings.capture(session)
     if not table.our_turn(fresh):
         info = observations.read_frame_table(fresh)
         if table.screen_kind(info) != "table" or table.button_state(info) != "active":
             return False
-    new_hole, new_board, unknown = cards.read_cards(fresh, templates)
+    new_hole, new_board, unknown = timings.call(
+        session, "cards", cards.read_cards, fresh, templates
+    )
     return (
         not unknown
         and strategy.valid_cards(new_hole, new_board)
@@ -135,9 +138,36 @@ def _all_in_signal(history_hand, seat_info, in_hand):
 
 
 def turn_step(session, args, templates):
+    if getattr(args, "timings", False) is not True or player_notes.active(session):
+        return _turn_step(session, args, templates)
+    try:
+        recorder = timings.StepTimings()
+    except Exception:
+        return _turn_step(session, args, templates)
+    previous, session.timings = session.timings, recorder
+    recorder.context["dry_run"] = args.dry_run
+    status = "error"
+    try:
+        acted = _turn_step(session, args, templates)
+        status = "acted" if acted else "waiting"
+        return acted
+    except BaseException as exc:
+        status = "error:" + type(exc).__name__
+        raise
+    finally:
+        session.timings = previous
+        if (
+            recorder.context.get("action")
+            or recorder.counts.get("input")
+            or status.startswith("error")
+        ):
+            timings.report(session, recorder, status)
+
+
+def _turn_step(session, args, templates):
     if player_notes.active(session):
         return player_notes.step(session, args, templates)
-    s = android.grab()
+    s = timings.capture(session)
     try:
         s._history_time = events.timestamp()
     except (AttributeError, TypeError):
@@ -145,7 +175,9 @@ def turn_step(session, args, templates):
     cooldown = (
         session.history is not None and time.monotonic() < session.action_ready_at
     )
-    hole, board, unknown = cards.read_cards(s, templates)
+    hole, board, unknown = timings.call(
+        session, "cards", cards.read_cards, s, templates
+    )
     displayed = observations.read_frame_table(s)
     info = displayed
     screen = table.screen_kind(info)
@@ -345,7 +377,10 @@ def turn_step(session, args, templates):
                 or money["obligations"]
             )
         }
-        equity_result = hand_analysis.context(
+        equity_result = timings.call(
+            session,
+            "analysis",
+            hand_analysis.context,
             session.history.hand,
             hole,
             board,
@@ -432,7 +467,10 @@ def turn_step(session, args, templates):
             and history_hand is not None
         )
         if board:
-            float_policy = flop_float.evaluate(
+            float_policy = timings.call(
+                session,
+                "policies",
+                flop_float.evaluate,
                 history_hand if history_available else None,
                 hole,
                 board,
@@ -451,7 +489,10 @@ def turn_step(session, args, templates):
                 or ctx["raised_this_street"],
             )
             ctx["flop_float"] = float_policy
-        action, why, raise_to = strategy.decide(
+        action, why, raise_to = timings.call(
+            session,
+            "strategy",
+            strategy.decide,
             hole,
             board,
             call,
@@ -468,7 +509,10 @@ def turn_step(session, args, templates):
             float_policy and float_policy["action"] == "check"
         ) or why.startswith(("sub_bb_opponent check", "4bet flop commit"))
         if board and call == 0 and not float_guard:
-            bet_evidence = cbet_context.build(
+            bet_evidence = timings.call(
+                session,
+                "policies",
+                cbet_context.build,
                 session.history.hand if history_available else None,
                 hole,
                 board,
@@ -480,7 +524,9 @@ def turn_step(session, args, templates):
                 attempted=ctx["raised_this_street"],
                 call_known=info.get("call_known", True),
             )
-            bet_policy = cbet_policy.evaluate(bet_evidence)
+            bet_policy = timings.call(
+                session, "policies", cbet_policy.evaluate, bet_evidence
+            )
             if not bet_policy["handled"]:
                 # Current geometry can forbid legacy fallback, never grant a bet
                 # without the accepted history frame and its independent proofs.
@@ -497,7 +543,7 @@ def turn_step(session, args, templates):
                     participation_known=False,
                     scope_only=True,
                 )
-                refusal = cbet_policy.evaluate(scope)
+                refusal = timings.call(session, "policies", cbet_policy.evaluate, scope)
                 if refusal["handled"]:
                     bet_evidence, bet_policy = scope, refusal
             if bet_policy["handled"]:
@@ -520,7 +566,10 @@ def turn_step(session, args, templates):
             and not float_guard
         ):
             ledger = history_hand.pot_ledger
-            turn_policy = turn_value_policy.evaluate(
+            turn_policy = timings.call(
+                session,
+                "policies",
+                turn_value_policy.evaluate,
                 hole,
                 board,
                 call,
@@ -576,7 +625,10 @@ def turn_step(session, args, templates):
                         & set(history_hand.pot_ledger.context(call).get("reasons", []))
                     ),
                 )
-            varied_evidence = varied_context.extend(
+            varied_evidence = timings.call(
+                session,
+                "policies",
+                varied_context.extend,
                 varied_base,
                 session.history.hand if history_available else None,
                 identity_confirmed=bool(villain_info.get("profile_id"))
@@ -605,7 +657,10 @@ def turn_step(session, args, templates):
                     or turn_policy is not None
                 ),
             )
-            varied_policy = varied_lines.evaluate(
+            varied_policy = timings.call(
+                session,
+                "policies",
+                varied_lines.evaluate,
                 varied_evidence,
                 dict(
                     action=action,
@@ -630,7 +685,10 @@ def turn_step(session, args, templates):
             and "delayed_value_refused" in varied_policy["reasons"]
         )
         if refused and action == "check" and turn_policy is None and not float_guard:
-            value_policy = value_fallback.evaluate(
+            value_policy = timings.call(
+                session,
+                "policies",
+                value_fallback.evaluate,
                 rule,
                 board=list(board),
                 call=call,
@@ -649,10 +707,19 @@ def turn_step(session, args, templates):
     short_check = strategy.sub_bb_check(action, call, eff, bb) if board else None
     if short_check is not None:
         action, why, raise_to = short_check
+    timings.decision(session, action, hole, board)
     if (
         not args.dry_run
         and equity_result is not None
-        and not decision_still_current(templates, hole, board)
+        and not timings.call(
+            session,
+            "freshness_total",
+            decision_still_current,
+            session,
+            templates,
+            hole,
+            board,
+        )
     ):
         events.emit_history(session, "gap", reason="decision_stale_after_equity")
         logger.log(
@@ -746,7 +813,10 @@ def turn_step(session, args, templates):
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
-        result = actions.do_raise(
+        result = timings.call(
+            session,
+            "raise_total",
+            actions.do_raise,
             session,
             raise_to,
             allin=action == "allin",

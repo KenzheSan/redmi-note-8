@@ -50,6 +50,7 @@ class TestCbetRuntime(unittest.TestCase):
         repeat_frame=False,
         analysis_result=None,
         badge=None,
+        timings_enabled=False,
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
@@ -217,7 +218,12 @@ class TestCbetRuntime(unittest.TestCase):
             self.assertTrue(
                 loop.turn_step(
                     session,
-                    SimpleNamespace(dry_run=dry_run, bb=bb, varied_lines=varied_lines),
+                    SimpleNamespace(
+                        dry_run=dry_run,
+                        bb=bb,
+                        varied_lines=varied_lines,
+                        timings=timings_enabled,
+                    ),
                     [],
                 )
             )

@@ -646,7 +646,9 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(actions, "tap") as tap,
         ):
             self.assertFalse(
-                loop.decision_still_current([], ["As", "Ad"], ["Ac", "7d", "2s"])
+                loop.decision_still_current(
+                    SessionState(), [], ["As", "Ad"], ["Ac", "7d", "2s"]
+                )
             )
         tap.assert_not_called()
 
@@ -661,7 +663,9 @@ class TestHistoryBot(unittest.TestCase):
             ),
         ):
             self.assertFalse(
-                loop.decision_still_current([], ["As", "Ad"], ["Ac", "7d", "2s"])
+                loop.decision_still_current(
+                    SessionState(), [], ["As", "Ad"], ["Ac", "7d", "2s"]
+                )
             )
 
     def test_turn_step_discards_equity_decision_after_turn_expires(self):

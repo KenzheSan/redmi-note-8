@@ -4,7 +4,7 @@ import time
 
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import cards, image, table
-from pokerbot.engine import events
+from pokerbot.engine import events, timings
 from pokerbot.poker import (
     amounts,
     opponent_actions,
@@ -20,9 +20,12 @@ def read_frame_table(s):
     cached = getattr(s, "__dict__", {}).get("_bot_table")
     if isinstance(cached, dict):
         return cached
-    png = image.png_from(s)
-    info = table.read_table(png)
-    crop = table.repair_hero_stack(info["items"], png, s)
+    recorder = getattr(s, "_bot_timings", None)
+    png = timings.measure(recorder, "png", image.png_from, s)
+    info = timings.measure(recorder, "ocr", table.read_table, png)
+    crop = timings.measure(
+        recorder, "stack_check", table.repair_hero_stack, info["items"], png, s
+    )
     try:
         if crop is not None:  # the balance check reuses this crop, a refusal included
             s._bot_balance_stack = table.balance_reading(crop)
@@ -37,7 +40,11 @@ def balance_info(s, seat_info):
     attributes = getattr(s, "__dict__", {})
     if "_bot_balance_stack" not in attributes:
         try:
-            reading = table.read_balance_stack(image.png_from(s), s)
+            recorder = getattr(s, "_bot_timings", None)
+            png = timings.measure(recorder, "png", image.png_from, s)
+            reading = timings.measure(
+                recorder, "balance_ocr", table.read_balance_stack, png, s
+            )
         except IOError:
             reading = None
         try:

@@ -46,6 +46,7 @@ def main() -> int:
                 else ""
             )
             + (" auto-notes=on" if args.auto_notes and not args.collect else "")
+            + (" timings=on" if args.timings and not args.collect else "")
         )
         if not args.collect:
             session.history = journal.Journal(

@@ -33,6 +33,7 @@ class Settings:
     bb: Optional[int] = None
     varied_lines: bool = True
     auto_notes: bool = True
+    timings: bool = True
 
 
 def positive_int(value: str) -> int:
@@ -57,6 +58,12 @@ def parse_args():
         "--varied-lines", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--bb", type=positive_int, default=None)
+    parser.add_argument(
+        "--timings",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="log per-action stage timings (enabled by default)",
+    )
     return Settings(**vars(parser.parse_args()))
 
 

@@ -129,6 +129,7 @@ poker-bot/
 | Смысл пропусков наблюдения и игровые поля для seed | [poker/history_events.py](pokerbot/poker/history_events.py) |
 | Диагностика линии соперника, срезы и офлайн-проверка вскрытий | [poker/range_lines.py](pokerbot/poker/range_lines.py), [poker/range_sizing.py](pokerbot/poker/range_sizing.py), [poker/range_predictions.py](pokerbot/poker/range_predictions.py), [poker/range_replay.py](pokerbot/poker/range_replay.py), [engine/range_diagnostics.py](pokerbot/engine/range_diagnostics.py), [cli/ranges.py](pokerbot/cli/ranges.py) |
 | Порядок обработки кадра и ожидания | [engine/loop.py](pokerbot/engine/loop.py), [engine/observations.py](pokerbot/engine/observations.py) |
+| Замеры захвата/OCR/расчёта/ввода (`--timings`) | [engine/timings.py](pokerbot/engine/timings.py), [формат и ограничения](docs/development.md#замеры-времени-ответа) |
 | Новая раздача, стартовый стек, профили; состояние сессии | [engine/tracking.py](pokerbot/engine/tracking.py), [engine/state.py](pokerbot/engine/state.py) |
 | Безопасность нажатий и работа с панелью ставки | [engine/actions.py](pokerbot/engine/actions.py) |
 | ADB, снимок экрана, вызов OCR, настройки телефона | [adapters/android.py](pokerbot/adapters/android.py) |

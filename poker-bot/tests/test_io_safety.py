@@ -279,11 +279,12 @@ class TestIOSafety(unittest.TestCase):
             os.close(saved_stdout)
 
     def test_start_log_and_loop_agree_on_enabled_lines(self):
-        for argv, enabled, notes_enabled in (
-            (["bot.py"], True, True),
-            (["bot.py", "--no-varied-lines"], False, True),
-            (["bot.py", "--no-auto-notes"], True, False),
-            (["bot.py", "--no-varied-lines", "--no-auto-notes"], False, False),
+        for argv, enabled, notes_enabled, timings_enabled in (
+            (["bot.py"], True, True, True),
+            (["bot.py", "--no-varied-lines"], False, True, True),
+            (["bot.py", "--no-auto-notes"], True, False, True),
+            (["bot.py", "--no-varied-lines", "--no-auto-notes"], False, False, True),
+            (["bot.py", "--no-timings"], True, True, False),
         ):
             self.log.reset_mock()
             with mock.patch.object(sys, "argv", argv):
@@ -291,9 +292,11 @@ class TestIOSafety(unittest.TestCase):
             self.log.assert_any_call(
                 f"start PLAY varied-lines={'on' if enabled else 'off'}"
                 + (" auto-notes=on" if notes_enabled else "")
+                + (" timings=on" if timings_enabled else "")
             )
             self.assertIs(self.turn.call_args.args[1].varied_lines, enabled)
             self.assertIs(self.turn.call_args.args[1].auto_notes, notes_enabled)
+            self.assertIs(self.turn.call_args.args[1].timings, timings_enabled)
         self.assert_bounded()
 
     def test_startup_log_failure_after_mutation_restores_originals(self):

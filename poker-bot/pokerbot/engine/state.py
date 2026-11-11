@@ -68,6 +68,8 @@ class SessionState:
     history: Optional[object] = None
     history_last_at: float = 0.0
     action_ready_at: float = 0.0
+    # Optional recorder owned by the current turn_step only; never used for game rules.
+    timings: Optional[object] = None
     players: dict = field(default_factory=dict)
     # Long-term profiles stay in players; visits contain only the current seat context.
     opponent_seats: dict = field(default_factory=dict)
