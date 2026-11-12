@@ -206,6 +206,8 @@ class TestRecordedAACheck(unittest.TestCase):
             bb=5000,
             eff=None,
             eff_low=None,
+            # seq30 read our own stack as 545K (step 1000).
+            hero_stack_low=544500,
             effective_bounds=None,
             opponents=["TR"],
             aggressor=True,

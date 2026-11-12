@@ -663,6 +663,7 @@ def _turn_step(session, args, templates):
                 pot_low=info["pot"],
                 eff=eff,
                 eff_low=session.hand.depth_low,
+                hero_stack_low=tracking.hero_stack_low(seat_info),
                 bb=bb,
                 prev_street_action=ctx["prev_street_action"],
                 checked_this_street=session.hand.street_actions.get(len(board))

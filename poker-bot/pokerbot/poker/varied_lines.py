@@ -95,8 +95,12 @@ def _pot_control(context, result):
         for n in (context.get("eff"), context.get("eff_low"))
         if strategy.valid_amount(n, positive=True)
     ]
-    bb = context.get("bb")
-    if not depths and not strategy.valid_amount(bb, positive=True):
+    bb, own = context.get("bb"), context.get("hero_stack_low")
+    # Unknown depth may only fall back to the absolute cap when our own stack bounds it.
+    if not depths and not (
+        strategy.valid_amount(bb, positive=True)
+        and strategy.valid_amount(own, positive=True)
+    ):
         _check(result, "effective_lower_unknown")
         return
     pot = context.get("pot_low")
@@ -104,7 +108,7 @@ def _pot_control(context, result):
         _check(result, "pot_lower_unknown")
         return
     # Unknown depth uses the same one-third share of the absolute one-pair limit.
-    cap = min(depths) // 3 if depths else ranges.ONE_PAIR_MAX_BB * bb // 3
+    cap = min(depths) // 3 if depths else min(ranges.ONE_PAIR_MAX_BB * bb, own) // 3
     previous_cap = result["max_amount"]
     if strategy.valid_amount(previous_cap):
         cap = min(cap, previous_cap)

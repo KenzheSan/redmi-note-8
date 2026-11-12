@@ -35,7 +35,7 @@ def track_hand(
             session.hand.between_hands = True
         return False
     session.hand.empty_frames = 0
-    known_board = bool(board) and all(card in strategy.DECK for card in board)
+    known_board = board_started(board)
     if known_board and session.hand.start_pending:
         commit_start(session)
     new_cards = tuple(hole) != session.hand.hole
@@ -409,6 +409,16 @@ def _depth_amount(rec, field):
     return interval[0] if interval else None
 
 
+def board_started(board):
+    """One recognised board card proves the flop; only unread symbols stay unknown."""
+    return any(card in strategy.DECK for card in board or ())
+
+
+def hero_stack_low(seat_info):
+    """Our own stack behind: exact, or the lowest chips of a fine K/M label; else None."""
+    return _depth_amount((seat_info or {}).get("ME") or {}, "stack")
+
+
 def call_increment(shown, me):
     """The chips we add to call. RST prints the total to call ('Call 120K' with our 57.3K in front,
     12:59 2026-10-26); strategy and the pot ledger expect the increment. A rounded own bet counts at
@@ -532,7 +542,7 @@ def record_hand_start(
 ):
     """Close the previous deal using our preflop total. Retry unread stacks; never invent a late start."""
     # Residual unknown board symbols are not proof of a late postflop entry (33, 2026-11-12).
-    if board and any(card not in strategy.DECK for card in board):
+    if board and not board_started(board):
         return
     if board:
         commit_start(session)
@@ -566,7 +576,8 @@ def _missing_result(session, result_id, reason, **fields):
         getattr(session.history, "session_id", None), str
     ):
         return
-    for hand in (journal_hand, session.finished_history):
+    # Unidentified results cannot be told apart, so each one is journalled.
+    for hand in (journal_hand, session.finished_history) if result_id else ():
         recorded = getattr(hand, "events", None)
         if isinstance(recorded, list) and any(
             event.get("type")
@@ -639,11 +650,11 @@ def _discard_result_start(session, reason):
     hand.start_history_id = None
 
 
-def commit_start(session):
+def commit_start(session, reason=None):
     """End a pending measurement without accepting one frame or merging results across the gap."""
     if session.hand.start_pending:
-        _discard_result_start(session, "next_start_unconfirmed")
-        _missing_current_result(session, "start_unconfirmed")
+        _discard_result_start(session, reason or "next_start_unconfirmed")
+        _missing_current_result(session, reason or "start_unconfirmed")
         session.hand.start_pending = False
         session.hand.start_candidate = None
         session.chips_candidate = None
@@ -651,7 +662,7 @@ def commit_start(session):
 
 def finish_results(session, reason="session_closed"):
     """Close unresolved accounting explicitly, without reading a late or cross-session balance."""
-    commit_start(session)
+    commit_start(session, reason)
     _missing_current_result(session, reason)
     _discard_result_start(session, reason)
     session.result_gap = None
@@ -910,8 +921,8 @@ def _commit_start(session, now, bb, pos, persist, bounds):
             end_bounds=list(bounds),
             bb=bb,
         )
-    if persist:
-        _close_result_gap(session, now, bb, bounds)
+    # The gap is journal-only, so dry-run reports it too; CSV rows still need persist.
+    _close_result_gap(session, now, bb, bounds)
     # A different blind level may include a new table or buy-in, not a result of the old hand.
     if persist and session.hand.start is not None and prev_bb == bb and not broken:
         delta = now - session.hand.start
@@ -1072,6 +1083,8 @@ def villain_name(board, info, in_hand):
 
 def _villain_bet_bounds(rec):
     """Use current fine-rounded bets to identify a leader, never to publish exact money."""
+    if not rec:
+        return None  # A seat in the hand without a record has an unknown bet, not zero.
     value = rec.get("bet", 0)
     if strategy.valid_amount(value):
         return value, value
@@ -1092,7 +1105,7 @@ def villain_seat(board, info, in_hand):
     if len(in_hand) == 1:
         seat = in_hand[0]
     elif not board and in_hand:
-        bets = {n: _villain_bet_bounds(info.get(n, {})) for n in in_hand}
+        bets = {n: _villain_bet_bounds(info.get(n)) for n in in_hand}
         if any(value is None for value in bets.values()):
             return None
         leaders = [

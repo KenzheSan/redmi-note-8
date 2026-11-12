@@ -1,6 +1,7 @@
 """Optional lines reach the real loop with their mandatory execution caps."""
 
 import unittest
+from unittest import mock
 
 from pokerbot.poker import ranges
 from tests import test_cbet_runtime as scenes
@@ -56,9 +57,13 @@ class TestVariedRuntime(unittest.TestCase):
         self.assertEqual(tap.call_args.kwargs["action"], "check")
 
     def test_unknown_depth_cap_reaches_executor_and_dry_run_does_not_tap(self):
-        rows, bet, tap, _ = self.ak(
-            varied_lines=True, effective_stack=None, depth_low=None
-        )
+        # Opponent depth unread while our own stack still reads (442 of 445 postflop turns).
+        with mock.patch.object(
+            scenes.loop.tracking, "hero_stack_low", return_value=159500
+        ):
+            rows, bet, tap, _ = self.ak(
+                varied_lines=True, effective_stack=None, depth_low=None
+            )
         policy = next(r for r in rows if r["type"] == "varied_policy")
         cap = ranges.ONE_PAIR_MAX_BB * policy["evidence"]["bb"] // 3
         self.assertEqual(bet.call_args.args[1], cap * 95 // 100)

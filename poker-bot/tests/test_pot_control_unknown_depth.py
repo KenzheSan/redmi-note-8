@@ -16,6 +16,8 @@ class TestUnknownDepthPotControl(unittest.TestCase):
             bb=200,
             eff=None,
             eff_low=None,
+            # 12.11 10:49 AsAh: our own stack read 53.5K (step 100) on that frame.
+            hero_stack_low=53450,
             opponents=["BL", "TL", "TR"],
             history_complete=False,
         )
@@ -44,6 +46,7 @@ class TestUnknownDepthPotControl(unittest.TestCase):
             board=["5c", "3s", "7d"],
             bb=5000,
             pot_low=44950,
+            hero_stack_low=352500,  # 6d90334d94ec:58 seq33 read our stack as 353K
             original=baseline("raise", 33712),
         )
         self.assertEqual(result["action"], "raise")
