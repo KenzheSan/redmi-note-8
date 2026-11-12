@@ -1,0 +1,319 @@
+{
+  "source": "history.jsonl",
+  "source_sha256": "e19ebda77d527f40b8635ab22d8ece566a7aa5e5453557e09bce77e4acba7702",
+  "evidence_limit": "Проекция сохранённых наблюдений; независимый OCR вырезки и факт commit в источнике отсутствуют. Пригодность чтений в replay задаётся отдельно, не восстанавливается из snapshot.",
+  "events": [
+    {
+      "hand_id": "d54eacecaa2d:67",
+      "seq": 1,
+      "frame": 0,
+      "time": "2026-11-12T11:09:26.442",
+      "type": "gap",
+      "board": [
+        "?d",
+        "?s",
+        "?s",
+        "?h"
+      ],
+      "reason": "unread_board"
+    },
+    {
+      "hand_id": "d54eacecaa2d:67",
+      "seq": 5,
+      "frame": 1,
+      "time": "2026-11-12T11:09:28.038",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 50900,
+        "bet": 200,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:67",
+      "seq": 6,
+      "frame": 2,
+      "time": "2026-11-12T11:09:29.709",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 50900,
+        "bet": 200,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:68",
+      "seq": 4,
+      "frame": 1,
+      "time": "2026-11-12T11:10:45.018",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 58900,
+        "bet": 100,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:68",
+      "seq": 7,
+      "frame": 2,
+      "time": "2026-11-12T11:10:47.033",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 58900,
+        "bet": 100,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:109",
+      "seq": 4,
+      "frame": 1,
+      "time": "2026-11-12T11:39:58.005",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 55400,
+        "bet": 0,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:109",
+      "seq": 5,
+      "frame": 1,
+      "time": "2026-11-12T11:40:00.207",
+      "type": "gap",
+      "board": [
+        "?d",
+        "??",
+        "??",
+        "?s"
+      ],
+      "reason": "unread_board"
+    },
+    {
+      "hand_id": "d54eacecaa2d:109",
+      "seq": 14,
+      "frame": 2,
+      "time": "2026-11-12T11:40:05.187",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": null,
+        "bet": 0,
+        "name": null,
+        "cards": false,
+        "badge": "fold",
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 0,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:110",
+      "seq": 4,
+      "frame": 1,
+      "time": "2026-11-12T11:40:46.447",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 55400,
+        "bet": 0,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:110",
+      "seq": 9,
+      "frame": 2,
+      "time": "2026-11-12T11:40:48.497",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 55400,
+        "bet": 0,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:147",
+      "seq": 4,
+      "frame": 1,
+      "time": "2026-11-12T12:08:29.705",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 53900,
+        "bet": 0,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:147",
+      "seq": 10,
+      "frame": 2,
+      "time": "2026-11-12T12:08:31.718",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 53900,
+        "bet": 0,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:148",
+      "seq": 4,
+      "frame": 1,
+      "time": "2026-11-12T12:09:15.243",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 53700,
+        "bet": 0,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 0,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "d54eacecaa2d:148",
+      "seq": 13,
+      "frame": 2,
+      "time": "2026-11-12T12:09:23.720",
+      "type": "snapshot",
+      "board": [
+        "7d",
+        "3d",
+        "Qd"
+      ],
+      "bb": 200,
+      "ME": {
+        "stack": null,
+        "bet": null,
+        "name": null,
+        "cards": null,
+        "badge": null,
+        "bet_step": 0,
+        "bet_exact": false,
+        "stack_step": 0,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "2051eb16752a:1",
+      "seq": 4,
+      "frame": 1,
+      "time": "2026-11-12T12:09:40.561",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 53000,
+        "bet": 100,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    },
+    {
+      "hand_id": "2051eb16752a:1",
+      "seq": 10,
+      "frame": 2,
+      "time": "2026-11-12T12:09:42.587",
+      "type": "snapshot",
+      "board": [],
+      "bb": 200,
+      "ME": {
+        "stack": 53000,
+        "bet": 100,
+        "name": null,
+        "cards": true,
+        "badge": null,
+        "bet_step": 1,
+        "bet_exact": true,
+        "stack_step": 100,
+        "stack_exact": false
+      }
+    }
+  ]
+}

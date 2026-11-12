@@ -7,7 +7,7 @@ from pokerbot import settings
 from pokerbot.adapters import android, journal, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards
-from pokerbot.engine import actions, events, loop
+from pokerbot.engine import actions, events, loop, tracking
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import session_report
 
@@ -87,9 +87,12 @@ def main() -> int:
             closing_journal = session.history
             if not args.dry_run:
                 report_source = closing_journal
-            session.history = None
             try:
-                closing_journal.close("stop", events.timestamp())
+                try:
+                    tracking.finish_results(session)
+                finally:
+                    session.history = None
+                    closing_journal.close("stop", events.timestamp())
             except Exception as exc:
                 exit_code = 1
                 logger.safe_log(f"history close failed: {exc}")

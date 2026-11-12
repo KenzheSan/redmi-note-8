@@ -35,7 +35,8 @@ def track_hand(
             session.hand.between_hands = True
         return False
     session.hand.empty_frames = 0
-    if board and session.hand.start_pending:
+    known_board = bool(board) and all(card in strategy.DECK for card in board)
+    if known_board and session.hand.start_pending:
         commit_start(session)
     new_cards = tuple(hole) != session.hand.hole
     if not new_cards and board and strategy.valid_cards(hole, board):
@@ -46,10 +47,9 @@ def track_hand(
     if new_cards or session.hand.between_hands or dealer_changed:
         confirmed_dealer = session.hand.dealer_candidate if dealer_changed else None
         commit_start(session)
-        if board:
-            session.hand.start = None  # an unmeasured deal must not merge several hands into one CSV result
-            session.hand.start_bounds = None
-            session.hand.start_history_id = None
+        _missing_current_result(session, "start_unconfirmed")
+        if known_board:
+            _discard_result_start(session, "joined_postflop")
         session.hand.hole, session.hand.aggressor, session.hand.observed = (
             tuple(hole),
             False,
@@ -61,7 +61,7 @@ def track_hand(
             session.hand.stacks,
             session.hand.eff,
             session.hand.eff_bb,
-        ) = not bool(board), None, {}, None, None
+        ) = not known_board, None, {}, None, None
         session.chips_candidate = None
         session.hand.depth_reads, session.hand.depth_low = {}, None
         session.hand.street_actions = {}
@@ -529,6 +529,9 @@ def record_hand_start(
     session, info, bb, pos, board=(), persist=True, *, observation=None
 ):
     """Close the previous deal using our preflop total. Retry unread stacks; never invent a late start."""
+    # Residual unknown board symbols are not proof of a late postflop entry (33, 2026-11-12).
+    if board and any(card not in strategy.DECK for card in board):
+        return
     if board:
         commit_start(session)
         return
@@ -547,15 +550,134 @@ def record_hand_start(
         )
 
 
+def _result_id(session, number):
+    session_id = getattr(session.history, "session_id", None)
+    if isinstance(session_id, str) and type(number) is int and number > 0:
+        return f"{session_id}:{number}"
+    return None
+
+
+def _missing_result(session, result_id, reason, **fields):
+    """Journal a skipped result once, even when its envelope belongs to the next hand."""
+    journal_hand = getattr(session.history, "hand", None)
+    if journal_hand is None or not isinstance(
+        getattr(session.history, "session_id", None), str
+    ):
+        return
+    for hand in (journal_hand, session.finished_history):
+        recorded = getattr(hand, "events", None)
+        if isinstance(recorded, list) and any(
+            event.get("type")
+            in (
+                "hand_result",
+                "unattributed_balance_change",
+                "hand_result_missing",
+                "balance_break",
+            )
+            and event.get("result_hand_id") == result_id
+            for event in recorded
+        ):
+            return
+    events.emit_history(
+        session,
+        "hand_result_missing",
+        result_hand_id=result_id,
+        reason=reason,
+        attributed=False,
+        **fields,
+    )
+
+
+def _missing_current_result(session, reason):
+    """An unmeasured hand is not allowed to disappear when cards change or a run ends."""
+    hand = session.hand
+    target = _result_id(session, hand.history_id)
+    if target is None or hand.start_history_id == hand.history_id:
+        return
+    candidate = hand.start_candidate
+    _missing_result(
+        session,
+        target,
+        reason,
+        hole=list(hand.hole or ()),
+        stack_start=None,
+        start_bounds=None,
+        stack_end=None,
+        end_bounds=None,
+        candidate_bounds=list(candidate["bounds"]) if candidate else None,
+        candidate_samples=1 if candidate else 0,
+    )
+
+
+def _discard_result_start(session, reason):
+    """Keep a lost anchor for gap accounting only, never for a later CSV row."""
+    hand = session.hand
+    if hand.start is not None:
+        target = _result_id(session, hand.start_history_id)
+        _missing_result(
+            session,
+            target,
+            reason,
+            hole=list(hand.prev_hole or ()),
+            bb=hand.bb,
+            stack_start=hand.start,
+            start_bounds=hand.start_bounds,
+            stack_end=None,
+            end_bounds=None,
+        )
+        if session.result_gap is None:
+            session.result_gap = dict(
+                first_result_hand_id=target,
+                stack_start=hand.start,
+                start_bounds=hand.start_bounds,
+                bb=hand.bb,
+            )
+    hand.start = None
+    hand.start_bounds = None
+    hand.start_history_id = None
+
+
 def commit_start(session):
     """End a pending measurement without accepting one frame or merging results across the gap."""
     if session.hand.start_pending:
-        session.hand.start = None
-        session.hand.start_bounds = None
-        session.hand.start_history_id = None
+        _discard_result_start(session, "next_start_unconfirmed")
+        _missing_current_result(session, "start_unconfirmed")
         session.hand.start_pending = False
         session.hand.start_candidate = None
         session.chips_candidate = None
+
+
+def finish_results(session, reason="session_closed"):
+    """Close unresolved accounting explicitly, without reading a late or cross-session balance."""
+    commit_start(session)
+    _missing_current_result(session, reason)
+    _discard_result_start(session, reason)
+    session.result_gap = None
+
+
+def _close_result_gap(session, now, bb, bounds):
+    gap = session.result_gap
+    if gap is None:
+        return
+    same_level = gap["bb"] == bb and strategy.valid_amount(bb, positive=True)
+    delta = now - gap["stack_start"] if same_level else None
+    start_bounds = gap["start_bounds"]
+    events.emit_history(
+        session,
+        "hand_result_gap",
+        **gap,
+        through_result_hand_id=getattr(session.finished_history, "hand_id", None),
+        stack_end=now,
+        end_bounds=list(bounds),
+        end_bb=bb,
+        delta=delta,
+        delta_bb=round(delta / bb, 2) if delta is not None else None,
+        delta_bounds=[bounds[0] - start_bounds[1], bounds[1] - start_bounds[0]]
+        if start_bounds is not None and same_level
+        else None,
+        reason="unconfirmed_hand_boundaries" if same_level else "blind_level_changed",
+        attributed=False,
+    )
 
 
 def _result_attribution(session, low, high):
@@ -736,6 +858,18 @@ def _commit_start(session, now, bb, pos, persist, bounds):
         and prev_bb == bb
         and _balance_break(session, bounds, bb)
     )
+    events.emit_history(
+        session,
+        "hand_balance_start",
+        start_hand_id=_result_id(session, session.hand.history_id),
+        stack_start=now,
+        start_bounds=list(bounds),
+        bb=bb,
+        pos=pos,
+        hole=list(session.hand.hole or ()),
+        samples=2,
+        persist=persist,
+    )
     if broken:
         events.emit_history(
             session,
@@ -749,6 +883,33 @@ def _commit_start(session, now, bb, pos, persist, bounds):
             delta=now - session.hand.start,
             bb=bb,
         )
+    elif session.hand.start is not None and (not persist or prev_bb != bb):
+        _missing_result(
+            session,
+            _result_id(session, session.hand.start_history_id),
+            "persistence_disabled" if not persist else "blind_level_changed",
+            stack_start=session.hand.start,
+            start_bounds=session.hand.start_bounds,
+            stack_end=now,
+            end_bounds=list(bounds),
+            bb=prev_bb,
+            end_bb=bb,
+        )
+    elif session.hand.start is None:
+        previous = session.finished_history
+        target = getattr(previous, "hand_id", None)
+        _missing_result(
+            session,
+            target if isinstance(target, str) else None,
+            "start_unconfirmed" if target else "session_start_untracked",
+            stack_start=None,
+            start_bounds=None,
+            stack_end=now,
+            end_bounds=list(bounds),
+            bb=bb,
+        )
+    if persist:
+        _close_result_gap(session, now, bb, bounds)
     # A different blind level may include a new table or buy-in, not a result of the old hand.
     if persist and session.hand.start is not None and prev_bb == bb and not broken:
         delta = now - session.hand.start
@@ -801,6 +962,7 @@ def _commit_start(session, now, bb, pos, persist, bounds):
     session.hand.start_candidate = None
     session.hand.start_bounds = bounds
     session.hand.start_history_id = session.hand.history_id
+    session.result_gap = None
 
 
 def observe_opponents(session, s, seats, info, in_hand, bb):

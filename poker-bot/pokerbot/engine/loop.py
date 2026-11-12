@@ -202,10 +202,7 @@ def _turn_step(session, args, templates):
             )
         if screen == "other" and session.screen_kind != "other":
             # Entering a lobby ends the table context, including an unmeasured buy-in.
-            tracking.commit_start(session)
-            session.hand.start = None
-            session.hand.start_bounds = None
-            session.hand.start_history_id = None
+            tracking.finish_results(session, "table_left")
             session.hand.between_hands = True
             session.hand.aggressor = False
             session.hand.stacks.clear()
@@ -333,6 +330,9 @@ def _turn_step(session, args, templates):
         # A single initial read cannot be accepted after our input.
         tracking.commit_start(session)
         session.hand.observed = True
+    elif session.hand.start_pending and not strategy.valid_cards(hole, board):
+        # An unsure check/fold also closes the window for measuring the initial stack.
+        tracking.commit_start(session)
     ctx = {
         "eff": eff,
         "eff_low": session.hand.depth_low,

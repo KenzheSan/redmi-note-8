@@ -78,6 +78,8 @@ class SessionState:
     vision: VisionCache = field(default_factory=VisionCache)
     # One bounded current-hand observation shared by results and balance verification.
     chips_candidate: Optional[dict] = None
+    # A discarded result anchor is diagnostic only; it can never become a CSV baseline again.
+    result_gap: Optional[dict] = None
     # The blind level verified by separate frames; no session loss baseline is kept.
     balance_bb: Optional[int] = None
     # Conflicting or unread balance evidence blocks input until confirmed reads recover.

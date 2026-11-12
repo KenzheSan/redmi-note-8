@@ -119,8 +119,9 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             "at_start": bool(at_start),
         },
     )
-    if finished is not None and not args.dry_run:
+    if finished is not None:
         session.finished_history = finished
+    if finished is not None and not args.dry_run:
         if opponent_responses.complete(finished.events):
             players.observe_hand(session.players, finished.events, finished.profile_ids)
         for identity, sample in opponent_actions.collect(finished.events).items():
