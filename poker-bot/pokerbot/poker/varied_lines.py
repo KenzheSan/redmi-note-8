@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from pokerbot.poker import hand_codes, strategy
+from pokerbot.poker import hand_codes, ranges, strategy
 
 VERSION = "varied-lines-v1"
 CHECK_FREQUENCY = 0.2
@@ -95,14 +95,16 @@ def _pot_control(context, result):
         for n in (context.get("eff"), context.get("eff_low"))
         if strategy.valid_amount(n, positive=True)
     ]
-    if not depths:
+    bb = context.get("bb")
+    if not depths and not strategy.valid_amount(bb, positive=True):
         _check(result, "effective_lower_unknown")
         return
     pot = context.get("pot_low")
     if not strategy.valid_amount(pot, positive=True):
         _check(result, "pot_lower_unknown")
         return
-    cap = min(depths) // 3
+    # Unknown depth uses the same one-third share of the absolute one-pair limit.
+    cap = min(depths) // 3 if depths else ranges.ONE_PAIR_MAX_BB * bb // 3
     previous_cap = result["max_amount"]
     if strategy.valid_amount(previous_cap):
         cap = min(cap, previous_cap)
@@ -119,6 +121,8 @@ def _pot_control(context, result):
         return
     result.update(action="raise", amount=amount, max_amount=cap)
     result["reasons"].append("one_pair_bounded")
+    if not depths:
+        result["reasons"].append("depth_unknown_absolute_cap")
 
 
 def _delayed(context, result):

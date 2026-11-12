@@ -194,8 +194,8 @@ class TestRaiseFreshness(unittest.TestCase):
 
 
 class TestRecordedAACheck(unittest.TestCase):
-    def test_real_aa_flop_unknown_depth_still_checks_by_pot_control(self):
-        # d98b9cccb340:13, seq38: no change to the agreed strategy in this perf fix.
+    def test_real_aa_flop_unknown_depth_keeps_bounded_value_bet(self):
+        # d98b9cccb340:13, seq38: the unknown-depth extension was approved 2026-11-12.
         hole, board = ["As", "Ah"], ["Jh", "2h", "8d"]
         rule = strategy.decide(hole, board, 0, 32450, 5000, aggressor=True)
         self.assertEqual(rule, ("raise", "pair_top flop dry vs1 value", 24337))
@@ -217,5 +217,11 @@ class TestRecordedAACheck(unittest.TestCase):
             evidence,
             dict(action=rule[0], reason=rule[1], amount=rule[2], max_amount=None),
         )
-        self.assertEqual((result["action"], result["line"]), ("check", "pot_control"))
-        self.assertIn("effective_lower_unknown", result["reasons"])
+        self.assertEqual((result["action"], result["line"]), ("raise", "pot_control"))
+        self.assertEqual(result["amount"], 16225)
+        self.assertEqual(result["max_amount"], 40 * 5000 // 3)
+        self.assertLessEqual(result["amount"], 32450 // 2)
+        self.assertLessEqual(result["amount"], result["max_amount"] * 95 // 100)
+        self.assertEqual(
+            result["reasons"], ["one_pair_bounded", "depth_unknown_absolute_cap"]
+        )

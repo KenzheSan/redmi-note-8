@@ -2,6 +2,7 @@
 
 import unittest
 
+from pokerbot.poker import ranges
 from tests import test_cbet_runtime as scenes
 from tests.test_varied_context import turn_hand
 
@@ -54,14 +55,19 @@ class TestVariedRuntime(unittest.TestCase):
         bet.assert_not_called()
         self.assertEqual(tap.call_args.kwargs["action"], "check")
 
-    def test_unknown_depth_checks_and_dry_run_does_not_tap(self):
+    def test_unknown_depth_cap_reaches_executor_and_dry_run_does_not_tap(self):
         rows, bet, tap, _ = self.ak(
             varied_lines=True, effective_stack=None, depth_low=None
         )
-        bet.assert_not_called()
-        self.assertEqual(tap.call_args.kwargs["action"], "check")
+        policy = next(r for r in rows if r["type"] == "varied_policy")
+        cap = ranges.ONE_PAIR_MAX_BB * policy["evidence"]["bb"] // 3
+        self.assertEqual(bet.call_args.args[1], cap * 95 // 100)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], cap)
+        self.assertFalse(bet.call_args.kwargs["allin"])
+        tap.assert_not_called()
+        self.assertIn("depth_unknown_absolute_cap", policy["reasons"])
         self.assertEqual(
-            next(r for r in rows if r["type"] == "decision")["action"], "check"
+            next(r for r in rows if r["type"] == "decision")["action"], "raise"
         )
         rows, bet, tap, _ = self.ak(varied_lines=True, dry_run=True)
         bet.assert_not_called()
