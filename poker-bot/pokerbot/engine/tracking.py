@@ -1068,18 +1068,40 @@ def villain_name(board, info, in_hand):
     return info.get(seat, {}).get("name") if seat else None
 
 
+def _villain_bet_bounds(rec):
+    """Use current fine-rounded bets to identify a leader, never to publish exact money."""
+    value = rec.get("bet", 0)
+    if strategy.valid_amount(value):
+        return value, value
+    shown, step = rec.get("shown_bet"), rec.get("bet_step")
+    if (
+        rec.get("bet_exact") is False
+        and strategy.valid_amount(shown, positive=True)
+        and strategy.valid_amount(step, positive=True)
+        and step > 1
+        and step <= shown * DEPTH_MAX_ERROR
+    ):
+        return amounts.bounds(shown, step)
+    return None
+
+
 def villain_seat(board, info, in_hand):
-    """Seat of the only opponent left, or preflop of the single biggest bettor; None when ambiguous."""
+    """Only opponent, or a proven unique preflop leader, including disjoint fine K/M intervals."""
     if len(in_hand) == 1:
         seat = in_hand[0]
     elif not board and in_hand:
-        bets = {n: info.get(n, {}).get("bet", 0) for n in in_hand}
-        if any(not strategy.valid_amount(value) for value in bets.values()):
+        bets = {n: _villain_bet_bounds(info.get(n, {})) for n in in_hand}
+        if any(value is None for value in bets.values()):
             return None
-        top = max(bets.values())
-        if not top or list(bets.values()).count(top) > 1:
-            return None  # nobody bet, or a raiser and a caller hold the same amount: ambiguous
-        seat = next(n for n, b in bets.items() if b == top)
+        leaders = [
+            n
+            for n, (low, _) in bets.items()
+            if low > 0
+            and all(low > high for other, (_, high) in bets.items() if other != n)
+        ]
+        if len(leaders) != 1:
+            return None  # Ties and overlapping intervals do not distinguish a raiser from a caller.
+        seat = leaders[0]
     else:
         return None
     return seat

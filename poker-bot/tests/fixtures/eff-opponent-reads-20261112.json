@@ -1,0 +1,385 @@
+{
+  "source_sha256": "e19ebda77d527f40b8635ab22d8ece566a7aa5e5453557e09bce77e4acba7702",
+  "events": [
+    {
+      "schema": 1,
+      "session_id": "d54eacecaa2d",
+      "hand_id": "d54eacecaa2d:6",
+      "seq": 9,
+      "frame": 4,
+      "time": "2026-11-12T10:19:54.705",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "snapshot",
+      "board": [],
+      "pot": 700,
+      "pot_step": 1,
+      "bb": 200,
+      "at_start": false,
+      "dealer": "ME",
+      "actor": "ME",
+      "table_size": 5,
+      "seat_order": [
+        "TL",
+        "TR",
+        "BR",
+        "ME",
+        "BL"
+      ],
+      "seats": {
+        "TL": {
+          "stack": 24500,
+          "bet": 200,
+          "name": null,
+          "label": "панда",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": null,
+          "bet": 200,
+          "name": "Манноз",
+          "cards": true,
+          "badge": "check_call",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 9500,
+          "bet": 200,
+          "name": "Adllet",
+          "label": "адилет-м",
+          "cards": true,
+          "badge": "check_call",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 33500,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 3900,
+          "bet": 100,
+          "name": "gena",
+          "label": "гена",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 10,
+          "stack_exact": false
+        }
+      },
+      "all_in": [],
+      "all_in_states": {
+        "TL": "active",
+        "TR": "active",
+        "BR": "active",
+        "ME": "active",
+        "BL": "active"
+      }
+    },
+    {
+      "schema": 1,
+      "session_id": "d54eacecaa2d",
+      "hand_id": "d54eacecaa2d:83",
+      "seq": 18,
+      "frame": 5,
+      "time": "2026-11-12T11:22:33.508",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "snapshot",
+      "board": [],
+      "pot": 3300,
+      "pot_step": 10,
+      "bb": 200,
+      "at_start": false,
+      "dealer": "BR",
+      "actor": "ME",
+      "table_size": 5,
+      "seat_order": [
+        "TL",
+        "TR",
+        "BR",
+        "ME",
+        "BL"
+      ],
+      "seats": {
+        "TL": {
+          "stack": 3470,
+          "bet": 3000,
+          "name": "Clebaci",
+          "label": "глебак",
+          "cards": true,
+          "badge": null,
+          "bet_step": 10,
+          "bet_exact": false,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": null,
+          "bet": 0,
+          "name": "Sama...",
+          "label": "samandara",
+          "cards": false,
+          "badge": "fold",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 12000,
+          "bet": 0,
+          "name": "ДБаир ...",
+          "label": "баир-р",
+          "cards": false,
+          "badge": "fold",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 59400,
+          "bet": 100,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 7420,
+          "bet": 200,
+          "name": "inevita",
+          "label": "иневит",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 10,
+          "stack_exact": false
+        }
+      },
+      "all_in": [],
+      "all_in_states": {
+        "TL": "active",
+        "TR": "folded",
+        "BR": "folded",
+        "ME": "active",
+        "BL": "active"
+      }
+    },
+    {
+      "schema": 1,
+      "session_id": "d54eacecaa2d",
+      "hand_id": "d54eacecaa2d:125",
+      "seq": 39,
+      "frame": 12,
+      "time": "2026-11-12T11:52:26.976",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "snapshot",
+      "board": [],
+      "pot": 4220,
+      "pot_step": 10,
+      "bb": 200,
+      "at_start": false,
+      "dealer": "BL",
+      "actor": "ME",
+      "table_size": 5,
+      "seat_order": [
+        "TL",
+        "TR",
+        "BR",
+        "ME",
+        "BL"
+      ],
+      "seats": {
+        "TL": {
+          "stack": 5010,
+          "bet": 1810,
+          "name": "Nur BUL",
+          "label": "nurbol",
+          "cards": true,
+          "badge": null,
+          "bet_step": 10,
+          "bet_exact": false,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": null,
+          "bet": 200,
+          "name": "Никит...",
+          "label": "никита-т",
+          "cards": false,
+          "badge": "fold",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": null,
+          "bet": 200,
+          "name": "nickul!...",
+          "label": "никулин",
+          "cards": false,
+          "badge": "fold",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 53300,
+          "bet": 1000,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 10,
+          "bet_exact": false,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 10900,
+          "bet": 1000,
+          "name": "mellfan",
+          "label": "меллфан",
+          "cards": true,
+          "badge": null,
+          "bet_step": 10,
+          "bet_exact": false,
+          "stack_step": 100,
+          "stack_exact": false
+        }
+      },
+      "all_in": [],
+      "all_in_states": {
+        "TL": "active",
+        "T2": "pending",
+        "TR": "folded",
+        "BR": "folded",
+        "ME": "active",
+        "BL": "active"
+      }
+    },
+    {
+      "schema": 1,
+      "session_id": "2051eb16752a",
+      "hand_id": "2051eb16752a:17",
+      "seq": 20,
+      "frame": 4,
+      "time": "2026-11-12T12:20:47.948",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "snapshot",
+      "board": [],
+      "pot": 10900,
+      "pot_step": 100,
+      "bb": 200,
+      "at_start": false,
+      "dealer": "TR",
+      "actor": "ME",
+      "table_size": 5,
+      "seat_order": [
+        "TL",
+        "TR",
+        "BR",
+        "ME",
+        "BL"
+      ],
+      "seats": {
+        "TL": {
+          "stack": 11,
+          "bet": 10400,
+          "name": null,
+          "label": "лесик",
+          "cards": true,
+          "badge": "allin",
+          "bet_step": 100,
+          "bet_exact": false,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": null,
+          "bet": 0,
+          "name": "Rusla...",
+          "label": "руслан-к...",
+          "cards": false,
+          "badge": "fold",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": null,
+          "bet": 100,
+          "name": "Егор Ч.",
+          "label": "ЧИСТЯКОВ",
+          "cards": false,
+          "badge": "fold",
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 71400,
+          "bet": 200,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 10800,
+          "bet": 200,
+          "name": "mellfan",
+          "label": "меллфан",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        }
+      },
+      "all_in": [],
+      "all_in_states": {
+        "TL": "pending",
+        "TR": "folded",
+        "BR": "folded",
+        "ME": "active",
+        "BL": "active"
+      }
+    }
+  ]
+}

@@ -213,7 +213,7 @@ class AllinCallTests(unittest.TestCase):
 
     def test_rounded_shover_keeps_confirmed_nit_exclusion(self):
         # 99 BTN at 29.23% must keep the old Fold against a known nit even
-        # though table_context cannot publish the rounded 80K street bet.
+        # though the rounded 80K bet stays inexact; its disjoint interval now selects the nit.
         raw = {
             "ME": dict(stack=235000, stack_step=1000, bet=24900),
             "TR": dict(
@@ -244,7 +244,7 @@ class AllinCallTests(unittest.TestCase):
             _, info, opponents, _ = tracking.table_context(self.session, frame, [])
         self.assertIsNone(info["TR"]["bet"])
         villain = tracking.villain_kind(self.session, [], info, opponents)
-        self.assertIsNone(villain)
+        self.assertEqual(villain, "nit")
         ctx = tracking.allin_call_context(self.session, frame, 55150, 5000)
         self.assertEqual(self.pre(villain=villain, **ctx)[0], "fold")
 
