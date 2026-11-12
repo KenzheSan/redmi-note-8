@@ -1063,7 +1063,7 @@ class TestLiveHands20261022(unittest.TestCase):
                 True,
                 2,
             ),
-            ("raise", "strong river dry vs2 river raise for value", 26250),
+            ("raise", "strong river dry vs2 river raise for value pot-sized", 67500),
         )
         self.assertEqual(
             st.decide(

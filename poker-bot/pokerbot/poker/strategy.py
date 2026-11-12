@@ -66,6 +66,8 @@ RIVER_RAISE_NON_NUT_MAX_PRICE = 0.20
 # See docs/reports/2026-11-12-river-raise-one-pair-step0.md; unpaired boards keep cheaper calls.
 RIVER_RAISE_ONE_PAIR_PAIRED_MAX_PRICE = 0.20
 RIVER_RAISE_ONE_PAIR_UNPAIRED_MAX_PRICE = 0.30
+# 2026-11-12: 3h3c raised a river full house to 1000 into 13250; use a pot-based floor.
+RIVER_FULL_HOUSE_RAISE_POT_SHARE = 0.60
 # River middle pair calls a small bet: a quarter of the pot plus rounding (pot reads as its lower bound).
 # 10:03 KdTc folded 10000 with 122500 shown after an ace fell (agreed with the user 2026-10-26).
 PAIR_MID_RIVER_POT_SHARE = 0.27
@@ -957,7 +959,14 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             and villain != "nit"
             and not ctx.get("raised_this_street")
         ):
-            return bet(why + " river raise for value", int(to * 2.5))
+            size = int(to * 2.5)
+            reason = why + " river raise for value"
+            if made >= 6:
+                target = max(size, int(pot * RIVER_FULL_HOUSE_RAISE_POT_SHARE))
+                if target > size:
+                    reason += " pot-sized"
+                size = target
+            return bet(reason, size)
         return "call", why, 0
     # A covered all-in removes the one-pair cap unless it answers our delivered bet.
     if (
