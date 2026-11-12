@@ -68,6 +68,8 @@ RIVER_RAISE_ONE_PAIR_PAIRED_MAX_PRICE = 0.20
 RIVER_RAISE_ONE_PAIR_UNPAIRED_MAX_PRICE = 0.30
 # 2026-11-12: 3h3c raised a river full house to 1000 into 13250; use a pot-based floor.
 RIVER_FULL_HOUSE_RAISE_POT_SHARE = 0.60
+# 2026-11-12: AsAh paid 5630 after BL bet and TL call on Kd Qc 7h 5h Jd.
+RIVER_OVERCALL_ONE_PAIR_MAX_PRICE = 0.10
 # River middle pair calls a small bet: a quarter of the pot plus rounding (pot reads as its lower bound).
 # 10:03 KdTc folded 10000 with 122500 shown after an ace fell (agreed with the user 2026-10-26).
 PAIR_MID_RIVER_POT_SHARE = 0.27
@@ -625,6 +627,19 @@ def flush_beaten_by(hole, board):
     return len(higher)
 
 
+def own_one_pair(hole, board):
+    """Match the river one-pair window, excluding two own pairs and board-only hands."""
+    if len(board) != 5 or classify(hole, board) not in ("pair_top", "pair_mid"):
+        return False
+    made = best(hole + board)
+    if made[0] > 2 or made <= best(board):
+        return False
+    # classify() can call two own pairs "pair_top" when a lower pair is on the board.
+    if made[0] == 2 and set(made[1][:2]) <= {hand_codes.RV[h[0]] for h in hole}:
+        return False
+    return hole[0][0] == hole[1][0] or any(h[0] == b[0] for h in hole for b in board)
+
+
 def river_raise_one_pair_fold(hole, board, call, pot, ctx):
     """Veto expensive river raise calls with a pair made using our own cards."""
     if (
@@ -632,19 +647,8 @@ def river_raise_one_pair_fold(hole, board, call, pot, ctx):
         or call <= 0
         or ctx.get("villain") == "maniac"
         or not river_raise_source(ctx)
-        or classify(hole, board) not in ("pair_top", "pair_mid")
+        or not own_one_pair(hole, board)
     ):
-        return None
-    made = best(hole + board)
-    if made[0] > 2 or made <= best(board):
-        return None
-    # classify() can call two own pairs "pair_top" when a lower pair is on the board.
-    if made[0] == 2 and set(made[1][:2]) <= {hand_codes.RV[h[0]] for h in hole}:
-        return None
-    own_pair = hole[0][0] == hole[1][0] or any(
-        h[0] == b[0] for h in hole for b in board
-    )
-    if not own_pair:
         return None
     is_paired = paired(board)
     limit = (
@@ -657,6 +661,24 @@ def river_raise_one_pair_fold(hole, board, call, pot, ctx):
         return None
     reason = "paired_board" if is_paired else "unpaired"
     return "fold", f"river raise one-pair fold price{price:.0%} ({reason})", 0
+
+
+def river_overcall_one_pair_fold(hole, board, call, pot, ctx):
+    """Veto an expensive one-pair overcall after a proven opponent bet and call."""
+    if (
+        len(board) != 5
+        or call <= 0
+        or ctx.get("villain") == "maniac"
+        or not own_one_pair(hole, board)
+        or not history_events.bet_call_before_hero(
+            ctx.get("history_events", ()), "river"
+        )
+    ):
+        return None
+    price = call / (pot + call) if pot + call else 1.0
+    if price <= RIVER_OVERCALL_ONE_PAIR_MAX_PRICE:
+        return None
+    return "fold", f"river overcall one-pair fold price{price:.0%}", 0
 
 
 def river_raise_non_nut_fold(hole, board, call, pot, ctx):
@@ -751,6 +773,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if veto is not None:
         return veto
     veto = river_raise_non_nut_fold(hole, board, call, pot, ctx)
+    if veto is not None:
+        return veto
+    veto = river_overcall_one_pair_fold(hole, board, call, pot, ctx)
     if veto is not None:
         return veto
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
@@ -1168,6 +1193,9 @@ def decide(
     if veto is not None:
         return veto
     veto = river_raise_non_nut_fold(hole, board, call, pot, ctx)
+    if veto is not None:
+        return veto
+    veto = river_overcall_one_pair_fold(hole, board, call, pot, ctx)
     if veto is not None:
         return veto
     equity = ctx.get("equity")

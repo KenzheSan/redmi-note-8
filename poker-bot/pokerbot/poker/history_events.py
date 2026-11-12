@@ -143,3 +143,88 @@ def raise_after_bet(events, street):
         ):
             return True
     return False
+
+
+def _unordered_wager_frames(events, street):
+    """Reject same-frame money actions unless their full rotation is proven."""
+    snapshots = {
+        e.get("frame"): e
+        for e in events
+        if e.get("type") == "snapshot" and e.get("street") == street
+    }
+    frames = {}
+    for index, event in enumerate(events):
+        if (
+            event.get("street") == street
+            and event.get("frame") is not None
+            and event.get("type") == "action"
+            and event.get("action") in ("bet", "call", "raise", "contribution")
+        ):
+            frames.setdefault(event["frame"], []).append((index, event))
+    unknown = set()
+    for frame, batch in frames.items():
+        if len(batch) == 1 and not batch[0][1].get("sequence"):
+            continue
+        snapshot = snapshots.get(frame, {})
+        order, actor = snapshot.get("seat_order"), snapshot.get("actor")
+        seats = {e.get("seat") for _, e in batch}
+        if (
+            not all(e.get("sequence") is True for _, e in batch)
+            or not isinstance(order, list)
+            or not all(isinstance(seat, str) for seat in order)
+            or len(order) != len(set(order))
+            or actor not in order
+            or actor in seats
+            or not seats <= set(order)
+            or any(
+                e.get("type") != "action"
+                or e.get("sequence") is not True
+                or e.get("frame") != frame
+                or e.get("street") != street
+                for e in events[batch[0][0] : batch[-1][0] + 1]
+            )
+        ):
+            unknown.add(frame)
+    return unknown
+
+
+def bet_call_before_hero(events, street):
+    """Return the current opponent bettor/caller pair; lost evidence stays unknown."""
+    events = list(events)
+    unordered = _unordered_wager_frames(events, street)
+    bettor, price, callers = None, None, []
+    for event in ordered_wagers(events):
+        kind = event.get("type")
+        if kind == "street" or is_observation_gap(event):
+            bettor, price, callers = None, None, []
+        if event.get("street") != street:
+            continue
+        if kind == "input_sent":
+            bettor, price, callers = None, None, []
+        if kind != "action":
+            continue
+        seat, action = event.get("seat"), event.get("action")
+        if (
+            event.get("frame") in unordered
+            or event.get("certainty") not in ("observed", "inferred")
+            or action in ("contribution", "raise")
+            or seat in (None, "ME")
+        ):
+            bettor, price, callers = None, None, []
+            continue
+        if action == "bet":
+            value = amounts.bounds(event.get("to"), 1)
+            bettor, price, callers = (
+                (seat, value[0], []) if value and value[0] > 0 else (None, None, [])
+            )
+        elif action == "call":
+            if bettor is None or seat == bettor or event.get("to") != price:
+                bettor, price, callers = None, None, []
+            elif seat not in callers:
+                callers.append(seat)
+        elif action == "fold":
+            if seat == bettor:
+                bettor, price, callers = None, None, []
+            elif seat in callers:
+                callers.remove(seat)
+    return (bettor, callers[0]) if bettor and callers else None
