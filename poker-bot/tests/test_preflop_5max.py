@@ -107,8 +107,8 @@ class TestVsRaise(unittest.TestCase):
         self.assertEqual(act(["Kh", "Th"], 20, "BB", 45)[0], "call")
         self.assertEqual(act(["9h", "8h"], 20, "BB", 45)[0], "call")
 
-    def test_small_pairs_are_excluded_even_with_implied_odds(self):
-        # The user's 22--66 exclusion takes priority over the former set-mining rule.
+    def test_small_pairs_stay_excluded_against_raises_even_with_implied_odds(self):
+        # The new limp window does not permit set-mining against a raise.
         self.assertEqual(act(["5h", "5d"], 40, "BTN", 55)[0], "fold")
         self.assertEqual(act(["5h", "5d"], 40, "BTN", 55, eff=600)[0], "fold")
         self.assertEqual(act(["5h", "5d"], 40, "BTN", 55, eff=599)[0], "fold")

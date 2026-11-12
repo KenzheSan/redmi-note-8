@@ -61,6 +61,13 @@ ISO_5MAX = {
     "BTN": _ISO_CO,
     "BB": _ISO_MP,
 }
+# Approved 2026-11-12: bounded SB completes and 22--66 overlimps; existing value raises keep priority.
+LIMP_COMPLETE_SB = expand(
+    "66-22, ATo, KTo, QTo, JTo, KJo, QJo, A2s+, "
+    "54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs, "
+    "64s, 75s, 86s, 97s, T8s, J9s, QTs, KJs"
+)
+LIMP_SET_MINE_DEPTH_MULTIPLE = 20
 THREE_BET_LATE = expand("JJ, AQs")  # value 3-bets added on the BTN and in the blinds
 THREE_BET_VS_STATION = expand(
     "JJ, TT, AQs, AQo, AJs, KQs"

@@ -65,6 +65,8 @@ def track_hand(
         session.chips_candidate = None
         session.hand.depth_reads, session.hand.depth_low = {}, None
         session.hand.street_actions = {}
+        session.hand.preflop_limp = False
+        session.hand.small_pair_limp = False
         session.hand.flop_float = None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()

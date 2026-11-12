@@ -20,6 +20,7 @@ from pokerbot.poker import (
     cbet_context,
     cbet_policy,
     flop_float,
+    hand_codes,
     history_events,
     opponent_responses,
     players,
@@ -336,6 +337,8 @@ def _turn_step(session, args, templates):
     ctx = {
         "eff": eff,
         "eff_low": session.hand.depth_low,
+        "limped_preflop": session.hand.preflop_limp,
+        "small_pair_limp": session.hand.small_pair_limp,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
         "checked_this_street": session.hand.street_actions.get(len(board)) == "check",
@@ -513,10 +516,15 @@ def _turn_step(session, args, templates):
             opp,
             ctx,
         )
+        limp_veto = strategy.small_pair_limp_no_set(hole, board, call, ctx)
+        if limp_veto is not None:
+            action, why, raise_to = limp_veto
         rule = (action, why, raise_to)
-        float_guard = bool(
-            float_policy and float_policy["action"] == "check"
-        ) or why.startswith(("sub_bb_opponent check", "4bet flop commit"))
+        float_guard = (
+            bool(float_policy and float_policy["action"] == "check")
+            or limp_veto is not None
+            or why.startswith(("sub_bb_opponent check", "4bet flop commit"))
+        )
         if board and call == 0 and not float_guard:
             bet_evidence = timings.call(
                 session,
@@ -790,6 +798,8 @@ def _turn_step(session, args, templates):
         fallback=fallback,
         eff=eff,
         eff_low=session.hand.depth_low,
+        limped_preflop=ctx["limped_preflop"],
+        small_pair_limp=ctx["small_pair_limp"],
         stack_bound=ctx["stack_bound"],
         villain=ctx["villain"],
         villain_info=villain_info,
@@ -888,7 +898,18 @@ def _turn_step(session, args, templates):
         delivered = result.startswith(("raised via", "raise input unconfirmed"))
         # Cancellation or an uncertain input requires a fresh decision, never the old fallback button.
     else:
-        actions.tap(session, button, action=fallback)
+        result = actions.tap(session, button, action=fallback)
+        if (
+            getattr(result, "returncode", None) == 0
+            and not board
+            and final == "call"
+            and action == "call"
+            and why.endswith((" limp complete", " overlimp small pair"))
+        ):
+            session.hand.preflop_limp = True
+            session.hand.small_pair_limp = (
+                hand_codes.hand_code(*hole) in strategy.EXCLUDED_SMALL_PAIRS
+            )
     if delivered and board:
         session.hand.bet_delivered_board = tuple(board)
     if session.history is not None:

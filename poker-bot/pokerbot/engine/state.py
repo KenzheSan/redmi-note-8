@@ -12,6 +12,9 @@ class HandState:
 
     hole: Optional[Tuple[str, ...]] = None
     aggressor: bool = False
+    # Set only after a successful delivered Call from the approved new limp window.
+    preflop_limp: bool = False
+    small_pair_limp: bool = False
     start: Optional[int] = None
     start_bounds: Optional[Tuple[int, int]] = None
     start_history_id: Optional[int] = None

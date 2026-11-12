@@ -28,10 +28,9 @@ def valid_amount(value: object, positive: bool = False) -> bool:
 # Ranges agreed with the user. OPEN_RAISE is our open/isolation range in every position (tight play);
 # open_range() keeps the wider position charts as the model of how opponents open.
 OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
-# The user's preflop exclusion takes priority over every entry chart, including short pushes (2026-11-09).
+# Paid entries stay excluded except the bounded 5-max limp window approved 2026-11-12.
 EXCLUDED_SMALL_PAIRS = hand_codes.expand("66-22")
-# How opponents call a raise or limp behind (opponent range model only): we play OPEN_RAISE alone, no
-# overlimps or wider isolation, until the bot is proven at the tables (agreed with the user).
+# Opponent range model only; our bounded limps use ranges.LIMP_COMPLETE_SB independently.
 LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
 VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
 PREMIUM_CALL_ABOVE_BB = 15
@@ -100,7 +99,18 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
     iso_to = ranges.iso_size(bb, limpers)
     tag = f"{code} {pos or '?'}"
+    eff = ctx.get("eff")
+    facing = ctx.get("street_call", call)
+    if ctx.get("aggressor") or ctx.get("limped_preflop"):
+        if valid_amount(ctx.get("shown_call"), positive=True):
+            facing = max(facing, ctx["shown_call"])
+    if ctx.get("limped_preflop") and call > 0:
+        # Our delivered complete already matched the BB: another payment faces a raise.
+        facing = max(facing, bb + call)
     if code in EXCLUDED_SMALL_PAIRS:
+        reason = limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx)
+        if reason is not None:
+            return "call", tag + reason, 0
         return ("check" if call == 0 else "fold"), tag + " excluded small pair", 0
     if (
         ctx.get("villain_allin")
@@ -123,14 +133,6 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         )
         if tier < len(charts) and code in charts[tier]:
             return "call", f"{tag} vs allin price{price:.0%}", 0
-    eff = ctx.get("eff")
-    facing = ctx.get(
-        "street_call", call
-    )  # a stack-capped payment must not turn a raise into an unopened pot
-    # Facing a re-raise of our own open, the charts and sizes were built on the total the Call button
-    # prints (14:52 KhKs 4-bet only to 20200 from the 6015 increment; agreed 2026-10-26).
-    if ctx.get("aggressor") and valid_amount(ctx.get("shown_call"), positive=True):
-        facing = max(facing, ctx["shown_call"])
     unraised = facing == 0 or (facing <= bb and pos != "BB")
 
     # Short stack: push/fold. All-in with the push range, re-shove a raise only with premiums.
@@ -151,7 +153,9 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         )
 
     if size == 5 and pos in ("MP", "CO", "BTN", "SB", "BB"):
-        return _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot)
+        return _preflop_5max(
+            code, tag, facing, bb, pos, limpers, iso_to, ctx, pot, call=call
+        )
     if facing == 0:  # big blind, nobody raised
         return ("raise", tag, iso_to) if code in OPEN_RAISE else ("check", tag, 0)
     # Unraised pot: open / isolate with the blue chart, else fold. In the big blind any call
@@ -175,7 +179,40 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     return ("call", tag, 0) if code in OPEN_RAISE else ("fold", tag, 0)
 
 
-def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
+def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
+    """A lower bound permits only the new cheap call, never a short-stack All-in."""
+    if (
+        size != 5
+        or pos not in ("SB", "CO", "BTN")
+        or limpers < 1
+        or not valid_amount(call, positive=True)
+        or not valid_amount(bb, positive=True)
+        or call > bb
+        or facing > bb
+        or facing <= 0
+        or ctx.get("villain") == "maniac"
+        or ctx.get("aggressor")
+        or ctx.get("limped_preflop")
+    ):
+        return None
+    depth = ctx.get("eff")
+    if depth is None:
+        depth = ctx.get("eff_low")
+    if not valid_amount(depth, positive=True) or depth <= ranges.SHORT_BB * bb:
+        return None
+    small_pair = code in EXCLUDED_SMALL_PAIRS
+    if small_pair and depth < ranges.LIMP_SET_MINE_DEPTH_MULTIPLE * call:
+        return None
+    if pos == "SB" and code in ranges.LIMP_COMPLETE_SB:
+        return " limp complete"
+    if pos in ("CO", "BTN") and small_pair:
+        return " overlimp small pair"
+    return None
+
+
+def _preflop_5max(
+    code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0, *, call=None
+):
     """The agreed 5-max chart (2026-10-26); short stacks are handled before this."""
     if facing == 0:  # big blind, checked to: raise limpers with the MP range
         return (
@@ -183,11 +220,20 @@ def _preflop_5max(code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0):
             if code in ranges.ISO_5MAX["BB"]
             else ("check", tag, 0)
         )
-    if facing <= bb and pos != "BB":  # unraised: raise or fold
+    if facing <= bb and pos != "BB":
         chart = ranges.OPEN_5MAX[pos] if limpers == 0 else ranges.ISO_5MAX[pos]
-        return ("raise", tag, iso_to) if code in chart else ("fold", tag, 0)
+        if code in chart and code not in EXCLUDED_SMALL_PAIRS:
+            return "raise", tag, iso_to
+        reason = limp_call_reason(
+            code, facing if call is None else call, facing, bb, pos, 5, limpers, ctx
+        )
+        return ("call", tag + reason, 0) if reason is not None else ("fold", tag, 0)
     aggressor = ctx.get("aggressor")
-    posted = 0 if aggressor else {"BB": bb, "SB": bb // 2}.get(pos, 0)
+    posted = (
+        0
+        if aggressor or ctx.get("limped_preflop")
+        else {"BB": bb, "SB": bb // 2}.get(pos, 0)
+    )
     raise_size = facing + posted
     in_position = pos in ("CO", "BTN")
     base = (3 if in_position else 4) * raise_size
@@ -762,6 +808,21 @@ def _short_stack_upper(ctx, hole, board, opponents, before, call):
     return upper
 
 
+def small_pair_limp_no_set(hole, board, call, ctx):
+    """Only new paid 22--66 limps surrender without an own set or a made straight+."""
+    if (
+        not ctx.get("small_pair_limp")
+        or not board
+        or not valid_cards(hole, board)
+        or not valid_amount(call)
+        or hand_codes.hand_code(*hole) not in EXCLUDED_SMALL_PAIRS
+    ):
+        return None
+    if any(card[0] == hole[0][0] for card in board) or best(hole + board)[0] >= 4:
+        return None
+    return ("check" if call == 0 else "fold"), "small pair limp no set", 0
+
+
 def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     """Returns (action, why, bet_to). bet_to is the bet/raise size in chips.
 
@@ -769,6 +830,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     "eff_low": a proven lower bound of that stack when badges hide it}.
     """
     ctx = ctx or {}
+    veto = small_pair_limp_no_set(hole, board, call, ctx)
+    if veto is not None:
+        return veto
     veto = river_raise_one_pair_fold(hole, board, call, pot, ctx)
     if veto is not None:
         return veto
@@ -1186,6 +1250,9 @@ def decide(
     if money_known:
         ctx["street_call"] = money.get("street_call", call)
         call, pot = money["call_cost"], money["eligible_pot_before_call"]
+    veto = small_pair_limp_no_set(hole, board, call, ctx)
+    if veto is not None:
+        return veto
     commit = four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx)
     if commit is not None:
         return sub_bb_check(commit[0], call, ctx.get("eff"), bb) or commit
@@ -1258,14 +1325,16 @@ def decide(
 
 
 def playable_preflop(hole, pos, size, eff=None, bb=None):
-    """Could this hand continue preflop in any spot? If not, pre-select Check/Fold."""
+    """Could this hand continue in any spot? This helper never authorizes an input."""
     code = hand_codes.hand_code(*hole)
     if code in EXCLUDED_SMALL_PAIRS:
-        return False
+        return size == 5 and pos in ("SB", "CO", "BTN")
     keep = VS_BIG_RAISE | OPEN_RAISE
     if size == 5:
         keep |= ranges.OPEN_5MAX.get(pos, frozenset()) | ranges.ISO_5MAX.get(pos, set())
         keep |= ranges.CALL_IP_5MAX | ranges.BB_VS_RAISE
+        if pos == "SB":
+            keep |= ranges.LIMP_COMPLETE_SB
     # Short-stack push/re-shove hands stay playable unless we know the stack is deep.
     if not (eff and bb and eff > ranges.SHORT_BB * bb):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL

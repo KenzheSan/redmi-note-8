@@ -1,4 +1,4 @@
-"""The user's 22--66 exclusion applies before every preflop entry branch."""
+"""The 22--66 exclusion remains outside the approved bounded limp window."""
 
 import unittest
 from itertools import combinations, product
@@ -21,7 +21,7 @@ class TestSmallPairPolicy(unittest.TestCase):
     def test_66_no_longer_opens_the_real_five_seat_mp_chart(self):
         self.assertEqual(st.preflop(["6c", "6d"], 10, 10, "MP", 5, 15)[0], "fold")
 
-    def test_each_small_pair_folds_before_paid_entry_in_every_position(self):
+    def test_each_small_pair_folds_outside_the_new_limp_window(self):
         for rank, suits, size, pos in product(
             "23456",
             combinations("shdc", 2),
@@ -32,7 +32,15 @@ class TestSmallPairPolicy(unittest.TestCase):
             with self.subTest(hole=hole, size=size, pos=pos):
                 for call, pot in ((5, 25), (10, 15), (30, 45), (40, 55)):
                     for eff in (None, 100, 600, 10000):
-                        ctx = {"eff": eff, "villain": "maniac", "pusher": True}
+                        # These deep cheap limps are covered explicitly in test_limped_pots.
+                        if (
+                            size == 5
+                            and pos in ("SB", "CO", "BTN")
+                            and call == 5
+                            and eff in (600, 10000)
+                        ):
+                            continue
+                        ctx = {"eff": eff, "villain": None, "pusher": True}
                         self.assertEqual(
                             st.decide(hole, [], call, pot, 10, pos, size, ctx=ctx)[0],
                             "fold",
@@ -80,12 +88,14 @@ class TestSmallPairPolicy(unittest.TestCase):
         self.assertIn("22", st.open_range("BTN", 5))
         self.assertIn("66", st.open_range("MP", 9))
 
-    def test_preflop_playability_agrees_with_the_paid_entry_exclusion(self):
+    def test_preflop_playability_recognizes_only_the_new_small_pair_positions(self):
         for rank in "23456":
             with self.subTest(rank=rank):
-                self.assertFalse(
-                    st.playable_preflop([rank + "c", rank + "d"], "BTN", 5, 100, 10)
-                )
+                for pos in ("SB", "CO", "BTN", "MP", "BB", None):
+                    self.assertEqual(
+                        st.playable_preflop([rank + "c", rank + "d"], pos, 5, 100, 10),
+                        pos in ("SB", "CO", "BTN"),
+                    )
 
     def test_a_set_after_a_free_flop_uses_the_existing_postflop_rules(self):
         self.assertEqual(
