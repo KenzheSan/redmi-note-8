@@ -808,6 +808,67 @@ def _short_stack_upper(ctx, hole, board, opponents, before, call):
     return upper
 
 
+# All-in call by equity (agreed with the user 2026-11-13). When our call leaves no betting behind, the hand
+# realizes its whole equity, so price alone decides: 13.11 09:57 Ah6h folded 11000 into 33950 (24.5%)
+# against a maniac with the range model at 44%. Only folds change; ordinary bets keep the hand rules.
+ALLIN_CALL_MAX_PRICE = 0.25
+# Margin over the price for the range model's own error.
+ALLIN_EQUITY_MARGIN = 0.05
+# Unknown model, flop: two overcards are six outs with two cards to come (about 24%).
+ALLIN_OVERCARDS_MAX_PRICE = 0.20
+ALLIN_OVERCARDS_MAX_OPPONENTS = 2
+
+
+def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
+    """Our call leaves less than a big blind of effective stack behind: nobody can bet again."""
+    eff = ctx.get("eff")
+    if valid_amount(eff):
+        depth = eff
+    else:
+        shown = ctx.get("shown_call")
+        to = shown if valid_amount(shown, positive=True) and shown > call else call
+        depth = _short_stack_upper(ctx, hole, board, opponents, max(pot - to, 0), call)
+    return depth is not None and depth - call < bb
+
+
+def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
+    """Call an all-in whose price our equity clearly beats; None keeps the normal decision."""
+    if (
+        len(board) not in (3, 4, 5)
+        or not valid_amount(call, positive=True)
+        or not valid_amount(pot, positive=True)
+        or not valid_amount(bb, positive=True)
+    ):
+        return None
+    price = call / (pot + call)
+    if price > ALLIN_CALL_MAX_PRICE or not _closes_betting(
+        ctx, hole, board, opponents, pot, call, bb
+    ):
+        return None
+    equity = ctx.get("equity") or {}
+    value = equity.get("equity")
+    if (
+        equity.get("known") is True
+        and equity.get("hole", hole) == hole
+        and equity.get("board", board) == board
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    ):
+        if value >= price + ALLIN_EQUITY_MARGIN:
+            return "call", f"allin equity{value:.0%} price{price:.0%}", 0
+        return None
+    top = max(hand_codes.RV[c[0]] for c in board)
+    if (
+        len(board) == 3
+        and opponents <= ALLIN_OVERCARDS_MAX_OPPONENTS
+        and price <= ALLIN_OVERCARDS_MAX_PRICE
+        and all(hand_codes.RV[c[0]] > top for c in hole)
+    ):
+        return "call", f"allin overcards price{price:.0%}", 0
+    return None
+
+
 def small_pair_limp_no_set(hole, board, call, ctx):
     """Only new paid 22--66 limps surrender without an own set or a made straight+."""
     if (
@@ -1321,6 +1382,10 @@ def decide(
         and 4 * call <= pot
     ):
         return "call", f"{proposal['version']} {proposal['pattern']}", 0
+    if baseline[0] == "fold":
+        allin = allin_equity_call(hole, board, call, pot, bb, opponents, ctx)
+        if allin is not None:
+            return allin[0], baseline[1] + " " + allin[1], 0
     return sub_bb_check(baseline[0], call, ctx.get("eff"), bb) or baseline
 
 
