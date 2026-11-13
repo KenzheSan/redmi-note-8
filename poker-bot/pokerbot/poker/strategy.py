@@ -588,6 +588,27 @@ def weak_top_pair(hole, board):
     return sum(r > kicker and r not in seen for r in range(2, 15)) >= 2
 
 
+def is_overpair(hole, board):
+    """A pocket pair above every board card."""
+    return hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > max(
+        hand_codes.RV[c[0]] for c in board
+    )
+
+
+def low_paired_river(hole, board):
+    """Overpair on a river whose only scare is one pair below the board's two highest ranks."""
+    if len(board) != 5 or hole[0][0] != hole[1][0] or board_category(board) != 1:
+        return False
+    ranks = [hand_codes.RV[c[0]] for c in board]
+    pair = next(r for r in ranks if ranks.count(r) == 2)
+    return (
+        hand_codes.RV[hole[0][0]] > max(ranks)
+        and suits_on(board) < 3
+        and not straighty(board, 4)
+        and pair not in sorted(set(ranks), reverse=True)[:2]
+    )
+
+
 def suits_on(board):
     return max(sum(c[1] == s for c in board) for s in "hdcs") if board else 0
 
@@ -981,16 +1002,39 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 opponents <= 2 or (opponents == 3 and tex == "dry")
             ):
                 return bet(capped, one_pair_size(int(pot / 3)))
+            # The 2026-11-13 wet three-way bet is not for a weak kicker against the raiser.
+            if opponents >= 3 and tex != "dry":
+                return "check", capped, 0
         if kind == "pair_top" and opponents <= 2 and street != "river":
             return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
-        # Three loose callers on a dry board still pay top pair: 10:02 KdTc on 2-Q-K checked flop and
-        # turn of a 102500 pot (agreed with the user 2026-10-26).
-        if kind == "pair_top" and opponents == 3 and street != "river" and tex == "dry":
+        # Three loose callers still pay top pair: 10:02 KdTc on 2-Q-K checked flop and turn of a
+        # 102500 pot (agreed with the user 2026-10-26). A wet board needs the bet even more: 13.11
+        # 21:33 QdQc checked 9-8-3 and 9-8-3-2 four-way (agreed 2026-11-13; scary boards are pair_scary).
+        # Where three board cards already make a straight (J-T-9, 3-6-2), only an overpair bets:
+        # guides check top pair multiway there (agreed with the user 2026-11-13, variant 2).
+        if (
+            kind == "pair_top"
+            and opponents == 3
+            and street != "river"
+            and (tex == "dry" or not straighty(board, 3) or is_overpair(hole, board))
+        ):
             return bet(why + " value", one_pair_size(int(pot / 2)))
         # Two loose callers on the river still pay top pair: 13:25 JdTc checked a T river three-way
         # (agreed with the user 2026-10-26). A regular calls the river only with better (2026-10-26).
         if kind == "pair_top" and opponents <= 2 and villain != "reg":
             return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
+        # A low card pairing on the river is a blank for an overpair two-way: 13.11 21:34 QdQc
+        # checked 9-8-3-2-2 at 80% (agreed with the user 2026-11-13). Heads-up keeps the 2026-11-07
+        # rule below; multiway the villain type is unknown, so no reg/nit exception can apply.
+        if (
+            kind == "pair_scary"
+            and street == "river"
+            and opponents == 2
+            and low_paired_river(hole, board)
+        ):
+            return bet(
+                why + " low paired river thin value", one_pair_size(int(pot / 2))
+            )
         # A paired river alone does not make top pair worse heads-up: 10:51 Ac9d checked A-7-7 at 84%
         # against the range model (agreed with the user 2026-11-07). A flush or straight board still checks.
         if (

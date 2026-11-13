@@ -932,8 +932,18 @@ class TestLiveHands20261026(unittest.TestCase):
             )[0],
             "raise",
         )
-        # A wet board or four opponents still check.
-        for board, opponents in ((["Kh", "Jh", "4d"], 3), (["2s", "Qd", "Kh"], 4)):
+        # 13.11: a wet board bets too (agreed with the user); four opponents and a
+        # flush board still check.
+        self.assertEqual(
+            st.decide(
+                ["Kd", "Tc"], ["Kh", "Jh", "4d"], 0, 102500, 5000, "BTN", 5, True, 3
+            ),
+            ("raise", "pair_top flop wet vs3 value", 51250),
+        )
+        for board, opponents in (
+            (["2s", "Qd", "Kh"], 4),
+            (["Kh", "Jh", "4h"], 3),
+        ):
             self.assertEqual(
                 st.decide(
                     ["Kd", "Tc"], board, 0, 102500, 5000, "BTN", 5, True, opponents
@@ -1328,6 +1338,186 @@ class TestAuditFixes20261107(unittest.TestCase):
     def test_a_real_raise_above_the_limit_still_folds(self):
         self.assertEqual(
             st.decide(["Kh", "Qh"], [], 22500, 57450, 5000, "SB", 5)[0], "fold"
+        )
+
+
+class TestLiveHands20261113(unittest.TestCase):
+    """Agreed 13.11: top pair three-way on wet boards, overpair on a low paired river."""
+
+    def test_live_qq_four_way_wet_board_and_low_paired_river(self):
+        # 13.11 21:33 QdQc CO raised, three called; checked 9c8h3c, 2h and 2d at 80%.
+        ctx = {"eff": None, "eff_low": 54350, "bb": 500}
+        hole = ["Qd", "Qc"]
+        for board, opponents, why in (
+            (["9c", "8h", "3c"], 3, "pair_top flop wet vs3 value"),
+            (["9c", "8h", "3c", "2h"], 3, "pair_top turn wet vs3 value"),
+            (
+                ["9c", "8h", "3c", "2h", "2d"],
+                2,
+                "pair_scary river dry vs2 low paired river thin value",
+            ),
+        ):
+            with self.subTest(board=board):
+                self.assertEqual(
+                    st.decide(
+                        hole, board, 0, 5995, 500, "CO", 5, True, opponents, dict(ctx)
+                    ),
+                    ("raise", why, 2997),
+                )
+
+    def test_live_t9_top_pair_bets_a_wet_flop_three_way(self):
+        # 13.11 16:08 Th9h SB checked Td5c8d and the 2s turn into three opponents.
+        self.assertEqual(
+            st.decide(
+                ["Th", "9h"],
+                ["Td", "5c", "8d"],
+                0,
+                5835,
+                200,
+                "SB",
+                5,
+                True,
+                3,
+                {"eff": 36650, "bb": 200},
+            ),
+            ("raise", "pair_top flop wet vs3 value", 2917),
+        )
+
+    def test_straight_ready_wet_flop_three_way_bets_only_an_overpair(self):
+        # Agreed 13.11 (variant 2): three board cards in one straight window -> top pair checks.
+        ctx = {"bb": 100}
+        for hole, board, action in (
+            (["Kc", "Jh"], ["Jd", "Tc", "9h"], "check"),
+            (["Ts", "6h"], ["3h", "6s", "2c"], "check"),
+            (["Qc", "Qh"], ["Jd", "Tc", "9h"], "raise"),
+            (["Th", "9h"], ["Td", "5c", "8d"], "raise"),
+        ):
+            with self.subTest(hole=hole, board=board):
+                self.assertEqual(
+                    st.decide(hole, board, 0, 6000, 100, "BTN", 5, True, 3, dict(ctx))[
+                        0
+                    ],
+                    action,
+                )
+
+    def test_low_paired_river_is_narrow(self):
+        qq = ["Qd", "Qc"]
+        self.assertTrue(st.low_paired_river(qq, ["9c", "8h", "3c", "2h", "2d"]))
+        for board in (
+            ["9c", "8h", "3c", "2h", "9d"],  # the top card paired
+            ["8c", "8h", "3c", "2h", "8d"],  # trips on board (a top rank)
+            ["9c", "8h", "2c", "2h", "2d"],  # low trips on board
+            ["9c", "8h", "8c", "2h", "2d"],  # two pairs on board
+            ["9c", "8h", "3c", "2c", "2d"],  # three clubs
+            ["9c", "8h", "7c", "6h", "6d"],  # four to a straight
+            ["Kc", "8h", "3c", "2h", "2d"],  # not an overpair
+        ):
+            with self.subTest(board=board):
+                self.assertFalse(st.low_paired_river(qq, board))
+        self.assertFalse(
+            st.low_paired_river(["Kd", "Qc"], ["9c", "8h", "3c", "2h", "2d"])
+        )
+
+    def test_low_paired_river_never_bets_into_a_regular_or_three(self):
+        board = ["9c", "8h", "3c", "2h", "2d"]
+        ctx = {"eff": 54350, "bb": 500}
+        self.assertEqual(
+            st.decide(["Qd", "Qc"], board, 0, 5995, 500, "CO", 5, True, 3, dict(ctx))[
+                0
+            ],
+            "check",
+        )
+        self.assertEqual(
+            st.decide(
+                ["Qd", "Qc"],
+                board,
+                0,
+                5995,
+                500,
+                "CO",
+                5,
+                True,
+                1,
+                dict(ctx, villain="reg"),
+            )[0],
+            "check",
+        )
+        # Heads-up keeps the 2026-11-07 rule: a nit is not bet into either.
+        self.assertEqual(
+            st.decide(
+                ["Qd", "Qc"],
+                board,
+                0,
+                5995,
+                500,
+                "CO",
+                5,
+                True,
+                1,
+                dict(ctx, villain="nit"),
+            )[0],
+            "check",
+        )
+
+    def test_low_paired_river_two_way_bets_half_pot_whatever_the_villain(self):
+        board = ["9c", "8h", "3c", "2h", "2d"]
+        for villain in (None, "station", "maniac"):
+            with self.subTest(villain=villain):
+                self.assertEqual(
+                    st.decide(
+                        ["Qd", "Qc"],
+                        board,
+                        0,
+                        6000,
+                        500,
+                        "CO",
+                        5,
+                        True,
+                        2,
+                        {"eff": 54350, "bb": 500, "villain": villain},
+                    )[2],
+                    3000,
+                )
+
+    def test_weak_kicker_against_the_raiser_keeps_its_old_lines(self):
+        # Review 13.11: the wet three-way bet must not reach a weak kicker against the raiser.
+        ctx = {"bb": 100, "villain_raised_preflop": True}
+        hole = ["Ac", "Ts"]
+        cases = (
+            (
+                ["Ad", "9h", "8h"],
+                ("check", "pair_top flop wet vs3 weak kicker vs raiser", 0),
+            ),
+            (
+                ["Ad", "9h", "8h", "2c"],
+                ("check", "pair_top turn wet vs3 weak kicker vs raiser", 0),
+            ),
+            (
+                ["Ad", "9c", "2h"],
+                ("raise", "pair_top flop dry vs3 weak kicker vs raiser", 2000),
+            ),
+        )
+        for board, expected in cases:
+            with self.subTest(board=board):
+                self.assertEqual(
+                    st.decide(hole, board, 0, 6000, 100, "BB", 5, False, 3, dict(ctx)),
+                    expected,
+                )
+        # A dry turn without a delivered flop bet still bets, as before.
+        self.assertEqual(
+            st.decide(
+                hole,
+                ["Ad", "9c", "2h", "7s"],
+                0,
+                6000,
+                100,
+                "BB",
+                5,
+                False,
+                3,
+                dict(ctx),
+            )[0],
+            "raise",
         )
 
 
