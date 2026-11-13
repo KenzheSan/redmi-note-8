@@ -660,7 +660,9 @@ class TestPlayerNotes(unittest.TestCase):
         notes = note_module(self)
         _, _, _, view = self.io(notes)
         self.start(notes)
-        self.now = 100.0 + notes.BUDGET_SECONDS + notes.CLEANUP_SECONDS - 1
+        self.now = (
+            100.0 + notes.BUDGET_SECONDS + notes.CLEANUP_SECONDS
+        ) - notes.MIN_INPUT_SECONDS
         view.return_value = {
             "kind": "profile_loading",
             "occluded": True,
@@ -690,6 +692,66 @@ class TestPlayerNotes(unittest.TestCase):
         self.assertIn("window_suspect", self.session.player_notes)
         statuses = [r.get("status") for r in self.rows if r["type"] == "player_note"]
         self.assertEqual(statuses[-1], "window_unverified")
+
+    def test_ok_at_the_end_of_work_gets_a_timeout_it_can_meet(self):
+        # 13.11 20:02:58 bot006: OK went out with ~0.01 s timeout, was delivered, timed out
+        # and stopped the bot.
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"].update(stage="filled", label="bot006")
+        self.now = 100.0 + notes.BUDGET_SECONDS - 0.01
+        view.return_value = {
+            "kind": "editor",
+            "occluded": True,
+            "text": "bot006",
+            "yellow_selected": True,
+            "confirm": (808, 610),
+        }
+        notes.step(self.session, self.args, [])
+        self.assertEqual(tap.call_args.args[:2], (808, 610))
+        self.assertGreaterEqual(
+            tap.call_args.kwargs["timeout"], notes.MIN_INPUT_SECONDS
+        )
+
+    def test_too_little_time_for_a_tap_ends_without_input(self):
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"]["cleanup_deadline"] = self.now + 1.4
+        self.session.player_notes["attempt"]["stage"] = "cancelled"
+        view.return_value = {
+            "kind": "profile",
+            "occluded": True,
+            "close": (184, 735),
+        }
+        self.assertTrue(notes.step(self.session, self.args, []))
+        self.assertEqual(tap.call_count, 1)  # only the opening tap
+        self.assertFalse(notes.active(self.session))
+
+    def test_one_misread_letter_of_the_table_name_is_the_same_player(self):
+        notes = note_module(self)
+        table = players.skeleton("бродята")
+        self.assertTrue(notes._same_player("бродяга", table))
+        self.assertFalse(notes._same_player("диван", table))
+
+    def test_refusal_on_the_profile_keeps_its_frame(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.start(notes)
+        view.return_value = {
+            "kind": "profile",
+            "occluded": True,
+            "name": "zyre03",
+            "close": (184, 735),
+        }
+        with mock.patch.object(
+            notes.storage, "keep_debug", return_value="debug/x.png"
+        ) as keep:
+            notes.step(self.session, self.args, [])
+        keep.assert_called_once_with("note-profile_note_unconfirmed")
+        aborting = [r for r in self.rows if r.get("status") == "aborting"]
+        self.assertEqual(aborting[-1]["shot"], "debug/x.png")
 
     def test_loop_active_note_blocks_the_entire_game_path(self):
         notes = note_module(self)

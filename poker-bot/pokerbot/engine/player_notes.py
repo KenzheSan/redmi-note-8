@@ -28,6 +28,9 @@ SUSPECT_SECONDS = 20.0
 # and fill + check frame + OK.
 PROFILE_RESERVE_SECONDS = 4.5
 EDITOR_RESERVE_SECONDS = 3.0
+# An adb tap takes ~0.55 s (live 2026-11-13). 13.11 20:02 OK was sent with ~0.01 s left of the
+# budget as its timeout: it was delivered (bot006 saved) but timed out and stopped the bot.
+MIN_INPUT_SECONDS = 1.5
 
 
 class _Expired(Exception):
@@ -122,8 +125,13 @@ def _same_player(profile_name, table_name):
     Only the table name may be the shorter one: a longer table name never matches a shorter
     profile, so a neighbour 'Alex' is not taken for the seat's 'Alexandr...'."""
     profile = players.skeleton(profile_name)
-    return profile == table_name or (
-        len(table_name) >= NAME_PREFIX_MIN and profile.startswith(table_name)
+    if not profile:
+        return False
+    # 13.11 'бродяга' read as 'бродята' on the table: one misread letter, as players.same_player.
+    return (
+        profile == table_name
+        or players.same_player(profile, table_name)
+        or (len(table_name) >= NAME_PREFIX_MIN and profile.startswith(table_name))
     )
 
 
@@ -136,14 +144,18 @@ def _close_control(view):
     return None
 
 
-def _remaining(attempt):
-    end = attempt.get("cleanup_deadline", attempt["deadline"])
+def _remaining(attempt, until=None):
+    end = until or attempt.get("cleanup_deadline", attempt["deadline"])
     return min(IO_TIMEOUT, max(0.0, end - time.monotonic()))
+
+
+def _absolute(attempt):
+    return attempt["started"] + BUDGET_SECONDS + CLEANUP_SECONDS
 
 
 def _verification_deadline(attempt):
     """Read back a delivered close/save without exceeding the absolute UI budget."""
-    absolute = attempt["started"] + BUDGET_SECONDS + CLEANUP_SECONDS
+    absolute = _absolute(attempt)
     return min(
         absolute,
         time.monotonic() + CLEANUP_SECONDS,
@@ -160,9 +172,10 @@ def _measure(attempt, phase, call, *args, **kwargs):
         timings[phase] = timings.get(phase, 0.0) + time.monotonic() - started
 
 
-def _tap(session, attempt, point, action, next_stage):
-    timeout = _remaining(attempt)
-    if timeout <= 0:
+def _tap(session, attempt, point, action, next_stage, *, until=None):
+    """One input with a timeout it can meet; too little time ends the attempt without input."""
+    timeout = _remaining(attempt, until)
+    if timeout < MIN_INPUT_SECONDS:
         raise _Expired(action)
     attempt["stage"] = "uncertain"
     result = _measure(
@@ -211,11 +224,24 @@ def maybe_start(session, args, s, hole, board, info):
     return True
 
 
+# Refusals decided on the profile itself: keep that frame (13.11 'бродяга' twice, no shot).
+SHOT_REASONS = ("profile_identity_changed", "profile_note_unconfirmed")
+
+
 def _abort(session, attempt, reason):
     if "cleanup_deadline" not in attempt:
         attempt["cleanup_deadline"] = _verification_deadline(attempt)
         attempt["reason"] = reason
-        events.emit_history(session, "player_note", status="aborting", reason=reason)
+        shot = {}
+        if reason in SHOT_REASONS:
+            try:
+                # _frame encoded the frame this refusal was read from to SHOT_PNG.
+                shot = {"shot": storage.keep_debug(f"note-{reason}")}
+            except OSError:
+                pass  # a missing diagnostic never changes the attempt
+        events.emit_history(
+            session, "player_note", status="aborting", reason=reason, **shot
+        )
 
 
 def _finish(session, attempt, status):
@@ -344,7 +370,16 @@ def _edit(session, attempt, view):
             _abort(session, attempt, "note_text_mismatch")
         elif view.get("text") == attempt["label"]:
             if view.get("yellow_selected") and view.get("confirm"):
-                _tap(session, attempt, view["confirm"], "note_save", "saving")
+                # OK ends the work like a close: it may use the cleanup budget, while the
+                # readback after it keeps its own bounded verification time.
+                _tap(
+                    session,
+                    attempt,
+                    view["confirm"],
+                    "note_save",
+                    "saving",
+                    until=_absolute(attempt) - CLEANUP_SECONDS / 2,
+                )
             elif view.get("yellow_selected") is False:
                 _abort(session, attempt, "note_color_unconfirmed")
     elif stage == "editing" and view.get("text"):
