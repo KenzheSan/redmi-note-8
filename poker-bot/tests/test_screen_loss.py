@@ -97,7 +97,8 @@ class TestScreenLoss(unittest.TestCase):
         self.keep.assert_called_once_with("screen-lost")
 
     def test_storage_failure_is_throttled_and_still_waits_without_input(self):
-        self.keep.side_effect = OSError("disk full")
+        # keep_debug reports a file error instead of raising it (14.11).
+        self.keep.return_value = "unavailable (disk full)"
         self.frame(0)
         self.frame(30)
         self.frame(31)

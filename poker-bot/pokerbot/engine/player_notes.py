@@ -284,11 +284,8 @@ def _abort(session, attempt, reason):
         attempt["reason"] = reason
         shot = {}
         if reason in SHOT_REASONS:
-            try:
-                # _frame encoded the frame this refusal was read from to SHOT_PNG.
-                shot = {"shot": storage.keep_debug(f"note-{reason}")}
-            except OSError:
-                pass  # a missing diagnostic never changes the attempt
+            # _frame encoded the frame this refusal was read from to SHOT_PNG.
+            shot = {"shot": storage.keep_debug(f"note-{reason}")}
         events.emit_history(
             session, "player_note", status="aborting", reason=reason, **shot
         )
@@ -565,10 +562,7 @@ def _suspect_blocks(state):
 
 def _report_stuck(view, closes):
     """One line Monitor filters ('still open') and the frame, already encoded to SHOT_PNG."""
-    try:
-        shot = storage.keep_debug("note-window-stuck")
-    except OSError as exc:
-        shot = f"unavailable ({exc})"
+    shot = storage.keep_debug("note-window-stuck")
     logger.safe_log(
         f"note window {view['kind']} still open after {closes} closes; "
         f"waiting without input; shot {shot}"

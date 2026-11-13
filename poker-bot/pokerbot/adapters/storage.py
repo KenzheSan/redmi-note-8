@@ -149,15 +149,25 @@ def save_unknown(glyphs: Sequence[dict]) -> int:
 
 
 def keep_debug(tag):
+    """Copy the last encoded frame for diagnosis; a file error is never a reason to fail a decision.
+
+    14.11: with debug/ emptied by hand no frame existed and the UNSURE path raised; files
+    removed while the bot runs could break the rotation the same way."""
     folder = os.path.join(HERE, "debug")
     dst = os.path.join(folder, f"{datetime.datetime.now():%H%M%S}-{tag}.png")
-    shutil.copy(SHOT_PNG, dst)
-    shots = sorted(
-        (f for f in os.listdir(folder) if f.endswith(f"-{tag}.png")),
-        key=lambda f: os.path.getmtime(os.path.join(folder, f)),
-    )
-    for old in shots[:-KEEP_SHOTS]:
-        os.remove(os.path.join(folder, old))
+    try:
+        shutil.copy(SHOT_PNG, dst)
+    except OSError as exc:
+        return f"unavailable ({exc})"
+    try:
+        shots = sorted(
+            (f for f in os.listdir(folder) if f.endswith(f"-{tag}.png")),
+            key=lambda f: os.path.getmtime(os.path.join(folder, f)),
+        )
+        for old in shots[:-KEEP_SHOTS]:
+            os.remove(os.path.join(folder, old))
+    except OSError:
+        pass  # the shot is saved; the rotation catches up on the next one
     return dst
 
 

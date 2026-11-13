@@ -124,10 +124,7 @@ def report_screen_loss(session, screen):
         return
     # Throttle failed writes too: a full disk must not cause a log on every frame.
     session.screen_lost_report_at = now
-    try:
-        shot = storage.keep_debug("screen-lost")
-    except OSError as exc:
-        shot = f"unavailable ({exc})"
+    shot = storage.keep_debug("screen-lost")
     logger.safe_log(
         f"screen={screen}: no verified poker table; duration={elapsed:.0f}s; "
         f"waiting without input; shot {shot}"
