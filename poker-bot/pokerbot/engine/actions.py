@@ -35,6 +35,15 @@ class InputUncertain(RuntimeError):
     """An input may already have reached the phone and must never be retried."""
 
 
+class InputTimedOut(InputUncertain):
+    """The adb input command outlived its timeout: the input may still reach the phone late."""
+
+    def __init__(self, message, action=None):
+        # `action` stays out of args: copy/pickle rebuild the exception from the message alone.
+        super().__init__(message)
+        self.action = action
+
+
 def tap_at(
     session, x: int, y: int, action: str, *, timeout=None, **details: object
 ) -> subprocess.CompletedProcess:
@@ -97,8 +106,8 @@ def _send(session, send, coordinates, action, details) -> subprocess.CompletedPr
             )
         finally:
             # Even a failed journal/log must not turn this into a retryable I/O error.
-            raise InputUncertain(
-                f"{action} input timed out; delivery unknown, stopping"
+            raise InputTimedOut(
+                f"{action} input timed out; delivery unknown", action=action
             ) from exc
     if session.history is not None:
         try:

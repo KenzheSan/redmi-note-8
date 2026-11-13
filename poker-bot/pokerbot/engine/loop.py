@@ -1,6 +1,7 @@
 """Orchestrate observation, decisions and checked game actions."""
 
 import time
+from types import SimpleNamespace
 
 from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
@@ -31,6 +32,83 @@ from pokerbot.poker import (
     varied_lines,
 )
 from pokerbot.settings import SCREEN_LOST_AFTER, SCREEN_LOST_REPEAT
+
+# 13.11 two of 1397 game taps outlived the 5 s adb timeout and stopped the bot (median 0.56 s).
+# Agreed with the user: no retry, wait for the turn to pass; repeated timeouts still stop.
+INPUT_TIMEOUT_LIMIT = 2
+INPUT_TIMEOUT_WINDOW = 600.0
+# A late delivery lands within this time after the timeout; only later frames may clear the block.
+INPUT_TIMEOUT_SETTLE = 3.0
+# The game's turn timer ends our turn well before this; a still-active turn means stop.
+INPUT_BLOCK_MAX = 60.0
+
+
+def recover_input_timeout(session, exc, board=None):
+    """Keep running after one timed-out game input; re-raise when the bot must stop."""
+    if exc.action is None or exc.action.startswith("note_"):
+        raise exc
+    now = time.monotonic()
+    recent = [t for t in session.input_timeouts if now - t < INPUT_TIMEOUT_WINDOW]
+    session.input_timeouts = recent + [now]
+    if len(session.input_timeouts) >= INPUT_TIMEOUT_LIMIT:
+        raise actions.InputUncertain(
+            f"{exc}; {len(session.input_timeouts)} input timeouts within "
+            f"{INPUT_TIMEOUT_WINDOW:.0f}s, stopping"
+        ) from exc
+    session.input_block = {
+        "since": now,
+        "action": exc.action,
+        "hand": session.hand.history_id,
+        "board": None if board is None else len(board),
+    }
+    if exc.action == "open_raise_panel":
+        # A late-opened panel must be handled as ours, never as an unknown overlay.
+        session.hand.raise_panel_pending = True
+    events.emit_history(
+        session, "decision_wait", reason="input_timeout", action=exc.action
+    )
+    logger.safe_log(f"{exc}; no retry, game input waits until our turn passes")
+
+
+def _input_settling(session):
+    """A late delivery may still land: no input of any kind, panel cancels included."""
+    block = session.input_block
+    return (
+        block is not None and time.monotonic() - block["since"] < INPUT_TIMEOUT_SETTLE
+    )
+
+
+def _input_blocked(session, info, board):
+    """True while a timed-out input may still be pending on our current turn.
+
+    Only positive evidence clears it: a new hand, a new street or the pre-action bar.
+    Unread buttons (None) are no proof that the turn passed."""
+    block = session.input_block
+    if block is None:
+        return False
+    if _input_settling(session):
+        return True
+    passed = (
+        session.hand.history_id != block["hand"]
+        or (block["board"] is not None and len(board) != block["board"])
+        or table.button_state(info) == "pre"
+    )
+    if passed:
+        session.input_block = None
+        events.emit_history(
+            session,
+            "decision_wait",
+            reason="input_timeout_cleared",
+            action=block["action"],
+        )
+        logger.safe_log(f"{block['action']} timeout cleared: our turn passed")
+        return False
+    if time.monotonic() - block["since"] > INPUT_BLOCK_MAX:
+        raise actions.InputUncertain(
+            f"{block['action']} timed out and the same turn is still current after "
+            f"{INPUT_BLOCK_MAX:.0f}s; stopping"
+        )
+    return True
 
 
 def report_screen_loss(session, screen):
@@ -165,6 +243,16 @@ def turn_step(session, args, templates):
             timings.report(session, recorder, status)
 
 
+def _timed_out_raise_result(action):
+    """The existing do_raise result a timed-out input inside it amounts to."""
+    if action in ("raise", "allin"):
+        return "raise input unconfirmed; amount input timed out"
+    if action in ("call", "check", "fold"):
+        return f"raise unavailable -> {action}"
+    # The panel opening or its cancel: no amount was sent.
+    return f"{action} input timed out; waiting"
+
+
 def _restore_unattempted_raise(session, board, raised_board, street_action):
     """A failed pre-input freshness check must not consume a street attempt."""
     session.hand.raised_board = raised_board
@@ -190,7 +278,10 @@ def _turn_step(session, args, templates):
     )
     displayed = observations.read_frame_table(s)
     info = displayed
-    if player_notes.close_stray(session, args, s, info.get("items", [])):
+    settling = _input_settling(session)
+    if not settling and player_notes.close_stray(
+        session, args, s, info.get("items", [])
+    ):
         return True
     screen = table.screen_kind(info)
     if screen != "table":
@@ -226,6 +317,7 @@ def _turn_step(session, args, templates):
     session.screen_kind = screen
     if (
         not cooldown
+        and not settling
         and not args.dry_run
         and not session.balance_pending
         and actions.handle_open_panel(session, s, info)
@@ -256,6 +348,8 @@ def _turn_step(session, args, templates):
     )
     observations.observe_shown(session, s, templates, board)
     pre_step(session, s, args, templates, hole=hole, board=board, info=info)
+    if _input_blocked(session, info, board):
+        return False
     if cooldown:
         return False
     if player_notes.maybe_start(session, args, s, hole, board, info):
@@ -879,6 +973,9 @@ def _turn_step(session, args, templates):
                     session, board, raised_board_before, street_action_before
                 )
             raise
+        except actions.InputTimedOut as exc:
+            recover_input_timeout(session, exc, board)
+            result = _timed_out_raise_result(exc.action)
         logger.safe_log(f"  {result}")
         if raise_checks_freshness and result.startswith(
             "raise state changed; waiting;"
@@ -902,7 +999,12 @@ def _turn_step(session, args, templates):
         delivered = result.startswith(("raised via", "raise input unconfirmed"))
         # Cancellation or an uncertain input requires a fresh decision, never the old fallback button.
     else:
-        result = actions.tap(session, button, action=fallback)
+        try:
+            result = actions.tap(session, button, action=fallback)
+        except actions.InputTimedOut as exc:
+            recover_input_timeout(session, exc, board)
+            # Undelivered, the turn timer ends our turn; delivered, the state must already hold.
+            result = SimpleNamespace(returncode=0)
         if (
             getattr(result, "returncode", None) == 0
             and not board

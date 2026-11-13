@@ -153,7 +153,9 @@ class TestIOSafety(unittest.TestCase):
         self.run.side_effect = subprocess.TimeoutExpired("tap", 5)
         with self.assertRaises(RuntimeError) as raised:
             actions.tap_at(self.session, 12, 34, "raise", requested_to=100)
-        self.assertEqual(type(raised.exception).__name__, "InputUncertain")
+        # 13.11: a timed-out tap is its own uncertain kind; the loop waits instead of stopping.
+        self.assertEqual(type(raised.exception).__name__, "InputTimedOut")
+        self.assertIsInstance(raised.exception, actions.InputUncertain)
         self.assertNotIsInstance(raised.exception, IOError)
         self.run.assert_called_once()
         self.assert_bounded()
@@ -221,7 +223,8 @@ class TestIOSafety(unittest.TestCase):
         self.journal.event.side_effect = IOError("history and log full")
         with self.assertRaises(RuntimeError) as raised:
             actions.tap_at(self.session, 12, 34, "call")
-        self.assertEqual(type(raised.exception).__name__, "InputUncertain")
+        self.assertEqual(type(raised.exception).__name__, "InputTimedOut")
+        self.assertIsInstance(raised.exception, actions.InputUncertain)
         self.run.assert_called_once()
 
     def test_settings_timeout_or_nonzero_exit_raise_ioerror(self):
@@ -459,7 +462,8 @@ class TestIOSafety(unittest.TestCase):
         self.assert_originals_restored()
         self.assert_bounded()
 
-    def test_main_stops_after_one_uncertain_input_without_retry(self):
+    def test_main_stops_after_two_input_timeouts_without_retry(self):
+        # 13.11: one timed-out tap waits for the turn to pass; a second within ten minutes stops.
         def input_timeout(cmd, **kwargs):
             if cmd[2:4] == ["input", "tap"]:
                 self.commands.append(cmd)
@@ -471,9 +475,9 @@ class TestIOSafety(unittest.TestCase):
             session, 12, 34, "call"
         )
         self.assertEqual(bot_main.main(), 1)
-        self.turn.assert_called_once()
+        self.assertEqual(self.turn.call_count, 2)
         self.assertEqual(
-            len([cmd for cmd in self.commands if cmd[2:4] == ["input", "tap"]]), 1
+            len([cmd for cmd in self.commands if cmd[2:4] == ["input", "tap"]]), 2
         )
         self.assert_originals_restored()
         self.sleep.assert_not_called()

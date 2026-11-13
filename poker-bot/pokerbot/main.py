@@ -63,6 +63,9 @@ def main() -> int:
             else:
                 try:
                     acted = loop.turn_step(session, args, templates)
+                except actions.InputTimedOut as exc:
+                    loop.recover_input_timeout(session, exc)
+                    continue
                 except IOError as e:
                     events.emit_history(
                         session, "gap", reason="capture_error", certainty="unknown"

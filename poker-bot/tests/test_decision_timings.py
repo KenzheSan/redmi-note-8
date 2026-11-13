@@ -234,7 +234,7 @@ class TestTimingRuntime(unittest.TestCase):
                 loop.turn_step(session, args, [])
         tap.assert_called_once()
         self.assertIsNone(session.timings)
-        self.assertEqual(report.call_args.args[2], "error:InputUncertain")
+        self.assertEqual(report.call_args.args[2], "error:InputTimedOut")
         self.assertEqual(report.call_args.args[1].counts["input"], 1)
 
     def test_real_k6_raise_keeps_same_target_inputs_and_capture_count(self):

@@ -47,17 +47,27 @@ def _pending(session, snapshot):
     state = session.player_notes
     visits = state.setdefault("visits", {})
     pending = state.setdefault("pending", {})
-    current = {
-        seat: players.skeleton(snapshot["seats"][seat].get("name"))
-        for seat, _, _ in layout.SEATS_5
-        if seat != "ME" and snapshot.get("seats", {}).get(seat, {}).get("name")
-    }
+    current = {}
+    for seat, _, _ in layout.SEATS_5:
+        rec = snapshot.get("seats", {}).get(seat)
+        if seat == "ME" or not rec:
+            continue
+        if rec.get("name"):
+            current[seat] = players.skeleton(rec["name"])
+        elif _positive_stack(rec):
+            # A nickname of symbols ('.' is shorter than any read name): seat known, no letters.
+            current[seat] = ""
+    pictures = state.setdefault("visited_pictures", {})
     for records in (visits, pending):
         for seat in list(records):
             if records[seat] != current.get(seat):
                 records.pop(seat)
+    for seat in list(pictures):
+        if seat not in visits:
+            pictures.pop(seat)
     for seat, name in current.items():
-        if snapshot["seats"][seat].get("label") or visits.get(seat) == name:
+        # Seats without letters all share the name '': _candidate compares the visited picture.
+        if snapshot["seats"][seat].get("label") or (name and visits.get(seat) == name):
             pending.pop(seat, None)
         else:
             pending.setdefault(seat, name)
@@ -109,16 +119,26 @@ def _candidate(session, s, board, info):
     )
     if len(board) not in (0, 3) or can_act < 2 or not pending:
         return None
-    seat = next(iter(pending))
-    _, x, y = next(row for row in layout.SEATS_5 if row[0] == seat)
-    return {
-        "seat": seat,
-        "name": pending[seat],
-        "avatar": (round(x * layout.K), round(y * layout.K)),
-        "visible_labels": [
-            r["label"] for r in snapshot["seats"].values() if r.get("label")
-        ],
-    }
+    for seat, name in pending.items():
+        picture = None
+        if not name:
+            # No letters or digits to compare with the profile: only the seat's own picture
+            # can identify it. A plain picture (default silhouette) is skipped, not waited on.
+            picture = note_vision.seat_avatar(s, seat)
+            visited = session.player_notes.get("visited_pictures", {}).get(seat)
+            if picture is None or note_vision.same_avatar(picture, visited):
+                continue
+        _, x, y = next(row for row in layout.SEATS_5 if row[0] == seat)
+        return {
+            "seat": seat,
+            "name": name,
+            "picture": picture,
+            "avatar": (round(x * layout.K), round(y * layout.K)),
+            "visible_labels": [
+                r["label"] for r in snapshot["seats"].values() if r.get("label")
+            ],
+        }
+    return None
 
 
 def _same_player(profile_name, table_name):
@@ -142,6 +162,27 @@ def _same_player(profile_name, table_name):
             and players.same_player(start, table_name)
         )
     )
+
+
+def _identified_note(attempt, view, s):
+    """The profile's note fields once it is proven to be the attempt's player.
+
+    False: another player's profile. None: not proven yet (loading). A table name with
+    letters is compared by name; a seat without one ('.', '...') only by its picture."""
+    if attempt.get("picture") is None:
+        if view["kind"] != "profile":
+            return None
+        return view if _same_player(view.get("name"), attempt["name"]) else False
+    unnamed = view.get("unnamed") or {}
+    loaded = view["kind"] == "profile" or bool(unnamed)
+    shown = note_vision.profile_avatar(s)
+    if shown is None:
+        return None  # a plain placeholder: the picture has not loaded yet
+    if not note_vision.same_avatar(attempt["picture"], shown):
+        return False if loaded else None
+    if view["kind"] == "profile":
+        return view
+    return dict(unnamed, close=view["close"]) if unnamed else None
 
 
 def _close_control(view):
@@ -258,6 +299,10 @@ def _finish(session, attempt, status):
     name = pending.pop(attempt["seat"], None)
     if status in ("saved", "existing_preserved"):
         session.player_notes.setdefault("visits", {})[attempt["seat"]] = attempt["name"]
+        if attempt.get("picture") is not None:
+            session.player_notes.setdefault("visited_pictures", {})[attempt["seat"]] = (
+                attempt["picture"]
+            )
     elif name == attempt["name"]:
         pending[attempt["seat"]] = name
     elapsed = round(time.monotonic() - attempt["started"], 3)
@@ -441,22 +486,27 @@ def _step(session, attempt, templates):
             _abort(session, attempt, "new_hand_visible")
     if "cleanup_deadline" in attempt:
         _cleanup(session, attempt, view)
-    elif view["kind"] == "profile" and attempt["stage"] == "opening":
-        if not _same_player(view.get("name"), attempt["name"]):
+    elif (
+        view["kind"] in ("profile", "profile_loading") and attempt["stage"] == "opening"
+    ):
+        note = _identified_note(attempt, view, s)
+        if note is False:
             _abort(session, attempt, "profile_identity_changed")
             _cleanup(session, attempt, view)
-        elif view.get("empty") is True and view.get("add"):
+        elif note is None:
+            pass  # still loading: the deadline bounds the wait
+        elif note.get("empty") is True and note.get("add"):
             if attempt["deadline"] - time.monotonic() < PROFILE_RESERVE_SECONDS:
                 _abort(session, attempt, "not_enough_time_to_open_editor")
                 _cleanup(session, attempt, view)
                 return True
-            _tap(session, attempt, view["add"], "note_add", "editing")
-        elif view.get("close"):
-            if view.get("label"):
+            _tap(session, attempt, note["add"], "note_add", "editing")
+        elif note.get("close"):
+            if note.get("label"):
                 attempt["result"] = "existing_preserved"
             else:
                 _abort(session, attempt, "profile_note_unconfirmed")
-            _tap(session, attempt, view["close"], "note_close", "closing")
+            _tap(session, attempt, note["close"], "note_close", "closing")
     elif view["kind"] == "editor":
         _edit(session, attempt, view)
         if "cleanup_deadline" in attempt:

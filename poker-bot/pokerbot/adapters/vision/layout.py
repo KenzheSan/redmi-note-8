@@ -149,6 +149,22 @@ NOTE_PROFILE_CLOSE_BOX = (160, 710, 208, 760)
 NOTE_PROFILE_CLOSE_MIN_RED_SHARE = 0.04
 NOTE_PROFILE_CLOSE_MAX_RED_SHARE = 0.65
 NOTE_PROFILE_CLOSE_MIN_WHITE_SHARE = 0.2
+# Avatar squares as (left, top, size), measured 2026-11-13 on debug/204227 and 202200: the profile
+# picture spans x 185..487, y 850..1152; a seat picture is 147 px wide, centred on the seat for the
+# top row (TL x 18..164, y 265..411) and 12 px above it for the bottom row (BL y 1599..1745).
+NOTE_PROFILE_AVATAR = (185, 850, 303)
+SEAT_AVATAR_HALF = 73
+SEAT_AVATAR_BOTTOM_DY = -12
+# Compared share of each square: the corners hold the level number, trophies and the fold bubble.
+AVATAR_SPAN = (0.15, 0.70)
+AVATAR_GRID = 12
+# Same picture: mean per-channel correlation 0.95-0.97 (TL, BL under the turn timer); other seats
+# at most 0.36 on the same frames. Per-channel correlation ignores the dimming of folded seats.
+AVATAR_MATCH_MIN = 0.85
+# A plain picture (the default grey silhouette, a letter on a flat colour) proves no identity:
+# this share of samples falls into two colours of AVATAR_COLOR_STEP-wide channel bins.
+AVATAR_PLAIN_SHARE = 0.85
+AVATAR_COLOR_STEP = 24
 
 # The editor has shifted upwards after the Android keyboard appears.
 NOTE_EDITOR_HEADER_BOX = (0, 85, 1080, 175)

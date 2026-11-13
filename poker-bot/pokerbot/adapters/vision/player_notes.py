@@ -1,5 +1,8 @@
 """Read verified player-profile and note-editor controls from one existing frame."""
 
+import math
+from collections import Counter
+
 from pokerbot.adapters.vision import layout
 
 ADD_TEXT = "+ добавить метку"
@@ -121,16 +124,72 @@ def _profile_pixels(screen):
     )
 
 
-def _profile(items, screen):
-    if not all(
-        _control(items, text, box) is not None
-        for text, box in layout.NOTE_PROFILE_MARKERS
-    ) or not _profile_pixels(screen):
+def _avatar(screen, left, top, size):
+    """Mean RGB of a grid over the square's middle; None for a plain or flat picture."""
+    low, high = layout.AVATAR_SPAN
+    count = layout.AVATAR_GRID
+    step = max(1, size // 100)
+    samples = []
+    for row in range(count):
+        for column in range(count):
+            x = int(left + (low + (high - low) * (column + 0.5) / count) * size)
+            y = int(top + (low + (high - low) * (row + 0.5) / count) * size)
+            block = [
+                screen.px(x + dx, y + dy)
+                for dy in (-step, 0, step)
+                for dx in (-step, 0, step)
+            ]
+            samples.append(tuple(sum(p[c] for p in block) / 9 for c in range(3)))
+    bins = Counter(
+        tuple(int(v) // layout.AVATAR_COLOR_STEP for v in sample) for sample in samples
+    )
+    top_two = sum(n for _, n in bins.most_common(2))
+    if top_two >= layout.AVATAR_PLAIN_SHARE * len(samples):
         return None
-    name = _field_text(items, layout.NOTE_PROFILE_NAME_BOX)
-    if name is None or not any(character.isalnum() for character in name):
-        return {"kind": "profile_loading", "close": layout.NOTE_PROFILE_CLOSE}
-    result = {"kind": "profile", "name": name, "close": layout.NOTE_PROFILE_CLOSE}
+    return tuple(samples)
+
+
+def seat_avatar(screen, seat):
+    """Avatar samples of a five-seat place, or None when the picture cannot prove identity."""
+    _, dx, dy = next(row for row in layout.SEATS_5 if row[0] == seat)
+    cx, cy = round(dx * layout.K), round(dy * layout.K)
+    if dy >= layout.TOP_SEAT_Y_MAX:
+        cy += layout.SEAT_AVATAR_BOTTOM_DY
+    half = layout.SEAT_AVATAR_HALF
+    return _avatar(screen, cx - half, cy - half, 2 * half + 1)
+
+
+def profile_avatar(screen):
+    """Avatar samples of an open profile card, read only for an attempt that needs them."""
+    return _avatar(screen, *layout.NOTE_PROFILE_AVATAR)
+
+
+def _correlation(a, b):
+    total = 0.0
+    for channel in range(3):
+        xs = [p[channel] for p in a]
+        ys = [p[channel] for p in b]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        sx = math.sqrt(sum((v - mx) ** 2 for v in xs))
+        sy = math.sqrt(sum((v - my) ** 2 for v in ys))
+        if sx < 1e-6 or sy < 1e-6:
+            return 0.0
+        total += sum((u - mx) * (v - my) for u, v in zip(xs, ys)) / (sx * sy)
+    return total / 3
+
+
+def same_avatar(a, b):
+    """Both pictures usable and alike; a missing or plain picture never matches."""
+    return (
+        a is not None
+        and b is not None
+        and len(a) == len(b)
+        and _correlation(a, b) >= layout.AVATAR_MATCH_MIN
+    )
+
+
+def _profile_note(items):
+    """Empty/add or the existing label read under the avatar; {} when neither is proven."""
     # Digits alone are the trophy count under the avatar, never a note or the add control.
     labels = [
         it
@@ -142,11 +201,35 @@ def _profile(items, screen):
         and _normalized(labels[0]["t"]) == ADD_TEXT
         and _inside(labels[0], layout.NOTE_PROFILE_ADD_BOX)
     ):
-        result.update(empty=True, add=_center(labels[0]))
-    elif labels and not any(_normalized(it["t"]) == ADD_TEXT for it in labels):
+        return {"empty": True, "add": _center(labels[0])}
+    if labels and not any(_normalized(it["t"]) == ADD_TEXT for it in labels):
         label = _field_text(items, layout.NOTE_PROFILE_LABEL_BOX)
         if label is not None:
-            result["label"] = label
+            return {"label": label}
+    return {}
+
+
+def _profile(items, screen):
+    if not all(
+        _control(items, text, box) is not None
+        for text, box in layout.NOTE_PROFILE_MARKERS
+    ) or not _profile_pixels(screen):
+        return None
+    name = _field_text(items, layout.NOTE_PROFILE_NAME_BOX)
+    if name is None or not any(character.isalnum() for character in name):
+        # Still loading, or a nickname of symbols ('.', '...') that no text can identify:
+        # the note state is kept apart and only an avatar match may use it.
+        return {
+            "kind": "profile_loading",
+            "close": layout.NOTE_PROFILE_CLOSE,
+            "unnamed": _profile_note(items),
+        }
+    result = {
+        "kind": "profile",
+        "name": name,
+        "close": layout.NOTE_PROFILE_CLOSE,
+    }
+    result.update(_profile_note(items))
     return result
 
 
