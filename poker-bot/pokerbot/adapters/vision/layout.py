@@ -129,7 +129,10 @@ PLAYER_LABEL_LINE_TOLERANCE = 0.5  # fraction of text height
 
 # Player profile and note editor, observed live on 2026-11-09 at 1080x2340.
 # These boxes use original-pixel (left, top, right, bottom) bounds, right/bottom exclusive.
-NOTE_PROFILE_NAME_BOX = (235, 760, 535, 845)
+# A short name is centred (Inde: x 264..389); a long one fills the column (Khaled Alawa...: x 135..535),
+# measured live 2026-11-13 (names at y 760..822). The old left edge 235 left most names unread as
+# a loading profile. The top stays below the close cross centre (y 735) so its glyph cannot join.
+NOTE_PROFILE_NAME_BOX = (130, 750, 540, 845)
 NOTE_PROFILE_LABEL_BOX = (145, 1157, 535, 1229)
 NOTE_PROFILE_ADD_BOX = (145, 1157, 535, 1230)
 NOTE_PROFILE_MARKERS = (

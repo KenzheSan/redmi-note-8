@@ -190,6 +190,8 @@ def _turn_step(session, args, templates):
     )
     displayed = observations.read_frame_table(s)
     info = displayed
+    if player_notes.close_stray(session, args, s, info.get("items", [])):
+        return True
     screen = table.screen_kind(info)
     if screen != "table":
         # read_frame_table encoded this exact frame to SHOT_PNG before any other capture.

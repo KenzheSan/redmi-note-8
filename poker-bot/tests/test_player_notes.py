@@ -466,7 +466,7 @@ class TestPlayerNotes(unittest.TestCase):
         notes = note_module(self)
         tap, _, reserve, view = self.io(notes)
         self.start(notes)
-        self.now = 105.0
+        self.now = 100.0 + notes.BUDGET_SECONDS - 1
         view.return_value = {
             "kind": "profile",
             "occluded": True,
@@ -567,7 +567,7 @@ class TestPlayerNotes(unittest.TestCase):
         notes = note_module(self)
         tap, text, reserve, view = self.io(notes)
         self.start(notes)
-        self.now += 6.1
+        self.now += notes.BUDGET_SECONDS + 0.1
         view.return_value = {
             "kind": "profile_loading",
             "occluded": True,
@@ -578,15 +578,17 @@ class TestPlayerNotes(unittest.TestCase):
         text.assert_not_called()
         reserve.assert_not_called()
 
-    def test_unknown_window_after_cleanup_deadline_stops_without_blind_tap(self):
+    def test_unknown_window_after_cleanup_deadline_ends_without_blind_tap(self):
+        # 9 Nov: the bot stopped here with the profile still open; the game loop now closes a
+        # window it sees on its own fresh frame.
         notes = note_module(self)
         tap, _, _, _ = self.io(notes)
         self.start(notes)
-        self.now += 6.1
+        self.now += notes.BUDGET_SECONDS + 0.1
         notes.step(self.session, self.args, [])
-        self.now += 2
-        with self.assertRaises(actions.InputUncertain):
-            notes.step(self.session, self.args, [])
+        self.now += notes.CLEANUP_SECONDS
+        notes.step(self.session, self.args, [])
+        self.assertFalse(notes.active(self.session))
         self.assertEqual(tap.call_count, 1)
 
     def test_visible_new_hole_cards_cancel_instead_of_creating_a_note(self):
@@ -654,11 +656,11 @@ class TestPlayerNotes(unittest.TestCase):
         self.assertEqual(tap.call_count, 2)
         self.assertLessEqual(self.now, 108)
 
-    def test_close_readback_never_extends_the_absolute_eight_second_limit(self):
+    def test_close_readback_never_extends_the_absolute_limit(self):
         notes = note_module(self)
         _, _, _, view = self.io(notes)
         self.start(notes)
-        self.now = 107.0
+        self.now = 100.0 + notes.BUDGET_SECONDS + notes.CLEANUP_SECONDS - 1
         view.return_value = {
             "kind": "profile_loading",
             "occluded": True,
@@ -666,8 +668,28 @@ class TestPlayerNotes(unittest.TestCase):
         }
         notes.step(self.session, self.args, [])
         self.assertLessEqual(
-            self.session.player_notes["attempt"]["cleanup_deadline"], 108
+            self.session.player_notes["attempt"]["cleanup_deadline"],
+            100.0 + notes.BUDGET_SECONDS + notes.CLEANUP_SECONDS,
         )
+
+    def test_budget_spent_between_read_and_close_ends_without_input(self):
+        # Review 13.11: _tap used to stop the bot (code 1) here although nothing was sent.
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.start(notes)
+        self.now = 100.0 + notes.BUDGET_SECONDS + notes.CLEANUP_SECONDS - 0.5
+
+        def slow_read(*args):
+            self.now += 1
+            return {"kind": "profile_loading", "occluded": True, "close": (184, 735)}
+
+        view.side_effect = slow_read
+        self.assertTrue(notes.step(self.session, self.args, []))
+        self.assertEqual(tap.call_count, 1)  # only the opening tap
+        self.assertFalse(notes.active(self.session))
+        self.assertIn("window_suspect", self.session.player_notes)
+        statuses = [r.get("status") for r in self.rows if r["type"] == "player_note"]
+        self.assertEqual(statuses[-1], "window_unverified")
 
     def test_loop_active_note_blocks_the_entire_game_path(self):
         notes = note_module(self)
@@ -768,7 +790,7 @@ class TestPlayerNotes(unittest.TestCase):
         notes = note_module(self)
         self.io(notes)
         self.start(notes)
-        self.now += 3.5
+        self.now += notes.BUDGET_SECONDS - 2.5
 
         def capture(*, timeout):
             self.assertEqual(timeout, 2.5)
@@ -787,7 +809,7 @@ class TestPlayerNotes(unittest.TestCase):
         tap, text, reserve, view = self.io(notes)
         self.start(notes)
         self.session.player_notes["attempt"]["stage"] = "editing"
-        self.now += 6.1
+        self.now += notes.BUDGET_SECONDS + 0.1
         view.return_value = {"kind": "editor", "occluded": True, "cancel": (270, 610)}
         notes.step(self.session, self.args, [])
         notes.step(self.session, self.args, [])
@@ -820,7 +842,8 @@ class TestPlayerNotes(unittest.TestCase):
         }
         notes.step(self.session, self.args, [])
         self.assertLessEqual(
-            self.session.player_notes["attempt"]["cleanup_deadline"], 103
+            self.session.player_notes["attempt"]["cleanup_deadline"],
+            101.0 + notes.CLEANUP_SECONDS,
         )
 
     def test_visible_generated_labels_are_passed_to_allocator(self):
@@ -870,19 +893,22 @@ class TestPlayerNotes(unittest.TestCase):
         }
 
         def slow_reserve(*args):
-            self.now += 13
+            self.now += notes.BUDGET_SECONDS + notes.CLEANUP_SECONDS + 1
             return "bot002"
 
         reserve.side_effect = slow_reserve
-        with self.assertRaises(actions.InputUncertain):
-            notes.step(self.session, self.args, [])
+        # Nothing was typed: the attempt ends instead of stopping the bot (13.11).
+        notes.step(self.session, self.args, [])
         text.assert_not_called()
+        self.assertFalse(notes.active(self.session))
+        finished = [r for r in self.rows if r.get("status") == "window_unverified"]
+        self.assertEqual(len(finished), 1)
 
     def test_reservation_consuming_the_readback_reserve_cancels_before_fill(self):
         notes = note_module(self)
         _, text, reserve, view = self.io(notes)
         self.start(notes)
-        self.now = 103.5
+        self.now = 100.0 + notes.BUDGET_SECONDS - notes.EDITOR_RESERVE_SECONDS - 0.5
         self.session.player_notes["attempt"]["stage"] = "editing"
         view.return_value = {
             "kind": "editor",

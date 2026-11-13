@@ -10,10 +10,28 @@ from pokerbot.engine import actions, events
 from pokerbot.poker import amounts, players, strategy
 from pokerbot.settings import IO_TIMEOUT
 
-BUDGET_SECONDS = 6.0
-CLEANUP_SECONDS = 2.0
-PROFILE_RESERVE_SECONDS = 3.0
-EDITOR_RESERVE_SECONDS = 2.0
+# One look at the phone costs ~1.5 s (grab 0.97 + png 0.09 + OCR 0.42, live 2026-11-13); the
+# old 6 + 2 s left a closed profile unverified (9 Nov: three stops with the window still open).
+BUDGET_SECONDS = 10.0
+CLEANUP_SECONDS = 4.0
+# Shortest cut table nickname accepted as the start of the profile name (players.MATCH_MIN_LEN).
+NAME_PREFIX_MIN = 4
+# Closes of a note window nobody is working on before waiting for a person.
+STRAY_CLOSE_LIMIT = 3
+# Consecutive frames showing that window before a close: one frame may be a closing animation.
+STRAY_SEEN_FRAMES = 2
+# The profile closes within one frame after its cross (live 2026-11-13).
+STRAY_CLOSE_SETTLE = 0.8
+# After an unverified window, game input waits for a clear table frame at most this long.
+SUSPECT_SECONDS = 20.0
+# Time each remaining path needs at ~1.5 s per frame: add + editor frame + fill + check + OK,
+# and fill + check frame + OK.
+PROFILE_RESERVE_SECONDS = 4.5
+EDITOR_RESERVE_SECONDS = 3.0
+
+
+class _Expired(Exception):
+    """The note budget ran out before an input; nothing was sent."""
 
 
 def active(session):
@@ -98,6 +116,26 @@ def _candidate(session, s, board, info):
     }
 
 
+def _same_player(profile_name, table_name):
+    """The seat shows a cut nickname ('Loc P...'), the profile the longer one ('Loc Pham').
+
+    Only the table name may be the shorter one: a longer table name never matches a shorter
+    profile, so a neighbour 'Alex' is not taken for the seat's 'Alexandr...'."""
+    profile = players.skeleton(profile_name)
+    return profile == table_name or (
+        len(table_name) >= NAME_PREFIX_MIN and profile.startswith(table_name)
+    )
+
+
+def _close_control(view):
+    """(point, action) closing a recognised note window, or None."""
+    if view["kind"] == "editor" and view.get("cancel"):
+        return view["cancel"], "note_cancel"
+    if view["kind"] in ("profile", "profile_loading") and view.get("close"):
+        return view["close"], "note_close"
+    return None
+
+
 def _remaining(attempt):
     end = attempt.get("cleanup_deadline", attempt["deadline"])
     return min(IO_TIMEOUT, max(0.0, end - time.monotonic()))
@@ -125,7 +163,7 @@ def _measure(attempt, phase, call, *args, **kwargs):
 def _tap(session, attempt, point, action, next_stage):
     timeout = _remaining(attempt)
     if timeout <= 0:
-        raise actions.InputUncertain("note deadline expired before input; stopping")
+        raise _Expired(action)
     attempt["stage"] = "uncertain"
     result = _measure(
         attempt, "input", actions.tap_at, session, *point, action, timeout=timeout
@@ -213,15 +251,13 @@ def _finish(session, attempt, status):
 def _frame(attempt):
     timeout = _remaining(attempt)
     if timeout <= 0:
-        raise actions.InputUncertain(
-            "note window could not be closed before its deadline"
-        )
+        raise _Expired("capture")
     attempt["frames"] = attempt.get("frames", 0) + 1
     s = _measure(attempt, "capture", android.grab_once, timeout=timeout)
     png = _measure(attempt, "encode", image.png_from, s)
     timeout = _remaining(attempt)
     if timeout <= 0:
-        raise IOError("note frame deadline expired")
+        raise _Expired("ocr")
     return s, _measure(attempt, "ocr", android.ocr, png, timeout=timeout)
 
 
@@ -245,6 +281,9 @@ def _on_table(session, attempt, s, items, view):
     return True
 
 
+STAGE_AFTER = {"note_cancel": "cancelled", "note_close": "closing"}
+
+
 def _cleanup(session, attempt, view):
     if attempt["stage"] in ("closing", "cancelled", "saving"):
         # Cancel may return to a profile, which is closed exactly once below.
@@ -253,10 +292,10 @@ def _cleanup(session, attempt, view):
             "profile_loading",
         ):
             return
-    if view["kind"] == "editor" and view.get("cancel"):
-        _tap(session, attempt, view["cancel"], "note_cancel", "cancelled")
-    elif view["kind"] in ("profile", "profile_loading") and view.get("close"):
-        _tap(session, attempt, view["close"], "note_close", "closing")
+    control = _close_control(view)
+    if control is not None:
+        point, action = control
+        _tap(session, attempt, point, action, STAGE_AFTER[action])
 
 
 def _edit(session, attempt, view):
@@ -313,8 +352,21 @@ def _edit(session, attempt, view):
 
 
 def step(session, args, templates):
-    """Read one bounded frame; only text+color may form a composite modal input."""
+    """Read one bounded frame; only text+color may form a composite modal input.
+
+    A spent budget ends the attempt without input: the bot no longer stops behind the window
+    (9 Nov), and game input waits for a clear table frame (close_stray)."""
     attempt = session.player_notes["attempt"]
+    try:
+        return _step(session, attempt, templates)
+    except _Expired:
+        attempt.setdefault("reason", "deadline")
+        _finish(session, attempt, "window_unverified")
+        session.player_notes["window_suspect"] = time.monotonic()
+        return True
+
+
+def _step(session, attempt, templates):
     if attempt["stage"] == "uncertain":
         raise actions.InputUncertain(
             "previous note input is uncertain; refusing a retry"
@@ -323,6 +375,8 @@ def step(session, args, templates):
         _abort(session, attempt, "hand_changed")
     if time.monotonic() >= attempt["deadline"]:
         _abort(session, attempt, "deadline")
+    if _remaining(attempt) <= 0:
+        raise _Expired("step")
     try:
         s, items = _frame(attempt)
     except IOError:
@@ -340,7 +394,7 @@ def step(session, args, templates):
     if "cleanup_deadline" in attempt:
         _cleanup(session, attempt, view)
     elif view["kind"] == "profile" and attempt["stage"] == "opening":
-        if players.skeleton(view.get("name")) != attempt["name"]:
+        if not _same_player(view.get("name"), attempt["name"]):
             _abort(session, attempt, "profile_identity_changed")
             _cleanup(session, attempt, view)
         elif view.get("empty") is True and view.get("add"):
@@ -360,3 +414,64 @@ def step(session, args, templates):
         if "cleanup_deadline" in attempt:
             _cleanup(session, attempt, view)
     return True
+
+
+def close_stray(session, args, s, items):
+    """Close a profile or note editor that no attempt owns; True blocks game input this frame.
+
+    13.11: with a profile open the frame still classified as "table" and the bot sat behind the
+    window. A close needs the window on STRAY_SEEN_FRAMES consecutive frames; after an
+    unverified window, an occluded but unrecognised frame also blocks input until a clear one."""
+    state = session.player_notes
+    view = note_vision.read(items, s)
+    control = _close_control(view)
+    if control is None:
+        state.pop("stray_seen", None)
+        if view.get("occluded") is False:
+            for key in ("stray_closes", "stray_reported", "window_suspect"):
+                state.pop(key, None)
+            return False
+        return _suspect_blocks(state)
+    state["stray_seen"] = state.get("stray_seen", 0) + 1
+    closes = state.get("stray_closes", 0)
+    if args.dry_run or closes >= STRAY_CLOSE_LIMIT:
+        if not state.get("stray_reported"):
+            state["stray_reported"] = True
+            _report_stuck(view, closes)
+        return True
+    if state["stray_seen"] < STRAY_SEEN_FRAMES:
+        return True
+    point, action = control
+    state["stray_closes"], state["stray_seen"] = closes + 1, 0
+    state["window_suspect"] = time.monotonic()
+    events.emit_history(session, "gap", reason="player_note_ui", certainty="unknown")
+    logger.safe_log(f"note window {view['kind']} open; {action} at {point}")
+    result = actions.tap_at(session, *point, action, timeout=IO_TIMEOUT)
+    if result.returncode != 0:
+        raise actions.InputUncertain(f"{action} failed; stopping without retry")
+    time.sleep(STRAY_CLOSE_SETTLE)
+    return True
+
+
+def _suspect_blocks(state):
+    """Hold game input while a window we could not verify closed may still cover the table."""
+    since = state.get("window_suspect")
+    if since is None:
+        return False
+    if time.monotonic() - since < SUSPECT_SECONDS:
+        return True
+    state.pop("window_suspect", None)
+    logger.safe_log("note window unverified; no clear table frame, resuming play")
+    return False
+
+
+def _report_stuck(view, closes):
+    """One line Monitor filters ('still open') and the frame, already encoded to SHOT_PNG."""
+    try:
+        shot = storage.keep_debug("note-window-stuck")
+    except OSError as exc:
+        shot = f"unavailable ({exc})"
+    logger.safe_log(
+        f"note window {view['kind']} still open after {closes} closes; "
+        f"waiting without input; shot {shot}"
+    )
