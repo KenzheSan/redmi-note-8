@@ -176,6 +176,10 @@ class TestArchitecture(unittest.TestCase):
                 "subprocess.run",
                 side_effect=AssertionError("Import launched a process"),
             ),
+            mock.patch(
+                "subprocess.Popen",
+                side_effect=AssertionError("Import started a process"),
+            ),
         ):
             for path in (PROJECT / "pokerbot").rglob("*.py"):
                 name = "architecture_import_probe_" + path.stem

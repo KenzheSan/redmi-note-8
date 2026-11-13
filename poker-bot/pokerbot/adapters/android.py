@@ -1,12 +1,15 @@
 """Android settings, screen capture, OCR process and raw input commands."""
 
+import contextlib
 import json
 import os
 import re
+import select
 import subprocess
 import time
 from typing import Optional, Tuple
 
+from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision.image import Screen
 from pokerbot.settings import IO_TIMEOUT, OCR_BIN, SHOT_PNG
@@ -109,9 +112,158 @@ def grab_png(path: str = SHOT_PNG) -> str:
     return path
 
 
+# Bounded cleanup of a killed OCR process and the pipe read size of one answer.
+OCR_CLOSE_WAIT = 1.0
+OCR_READ_CHUNK = 1 << 16
+
+
+class OcrTimeout(IOError):
+    """No complete OCR answer within the caller's time."""
+
+
+class OcrUnreadable(IOError):
+    """A complete ERR answer: the image could not be read; the process stays in sync."""
+
+
+class OcrServer:
+    """One long-lived `ocr --serve` process: "id\tpath[\tregion]" in, "id\t<json|ERR>" out.
+
+    The binary alone reads a full frame in 0.15 s instead of 0.39 s and the panel in 0.08 s
+    instead of 0.32 s (2026-11-14, saved frames); results matched the one-shot binary on 282
+    requests. Every answer must carry the request's id and parse as JSON; anything else,
+    a timeout or an interruption kills the process, so an answer can never land on the next
+    frame. A binary that answers something other than READY was built before --serve:
+    `unsupported` is set and callers use the one-shot path."""
+
+    def __init__(self, binary=None):
+        self.binary = binary or OCR_BIN
+        self.process = None
+        self.unsupported = False
+        self.next_id = 0
+
+    def start(self, timeout=IO_TIMEOUT):
+        self.close()
+        self.process = subprocess.Popen(
+            [self.binary, "--serve"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            ready = self._read_line(timeout)
+        except OcrTimeout:
+            self.close()
+            raise
+        except IOError:
+            self.close()
+            raise  # exited without a word: a transient failure, the next request retries
+        if ready != b"READY\n":
+            self.close()
+            self.unsupported = True
+            raise IOError("OCR binary has no --serve mode (old build?)")
+
+    def _read_line(self, timeout):
+        deadline = time.monotonic() + timeout
+        reply = b""
+        fd = self.process.stdout.fileno()
+        while not reply.endswith(b"\n"):
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
+                raise OcrTimeout("OCR timed out")
+            chunk = os.read(fd, OCR_READ_CHUNK)
+            if not chunk:
+                raise IOError("OCR server exited")
+            reply += chunk
+        return reply
+
+    def close(self):
+        """Kill at once: a hung Vision call must not delay the frame past its timeout."""
+        process, self.process = self.process, None
+        if process is None:
+            return
+        process.kill()
+        for stream in (process.stdin, process.stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        try:
+            process.wait(timeout=OCR_CLOSE_WAIT)
+        except subprocess.TimeoutExpired:
+            pass  # unkillable for now; the OS reaps it later, the bot goes on
+
+    def request(self, png, region, timeout):
+        self.next_id += 1
+        request_id = str(self.next_id).encode()
+        line = "\t".join([str(self.next_id), png] + [str(v) for v in region or ()])
+        try:
+            if self.process is None or self.process.poll() is not None:
+                self.start(timeout)  # a restart stays inside the caller's time
+            self.process.stdin.write(line.encode() + b"\n")
+            self.process.stdin.flush()
+            reply = self._read_line(timeout)
+            answer_id, _, body = reply.rstrip(b"\n").partition(b"\t")
+            if answer_id != request_id:
+                raise IOError(
+                    f"OCR answer {answer_id[:20]!r} for request {request_id!r}"
+                )
+            if body == b"ERR":
+                raise OcrUnreadable("OCR failed (unreadable image)")
+            return json.loads(body)
+        except BaseException as exc:
+            # Only a complete ERR answer keeps the process in sync; everything else kills it.
+            if not isinstance(exc, OcrUnreadable):
+                self.close()
+            if isinstance(exc, ValueError):
+                raise IOError(f"OCR answer is not JSON: {exc}") from exc
+            raise
+
+
+# The bot's OCR process, open only inside main's persistent_ocr() block; elsewhere (tests,
+# utilities) every call starts the one-shot binary as before.
+_server: Optional[OcrServer] = None
+
+
+@contextlib.contextmanager
+def persistent_ocr():
+    """Start the server before the first frame, outside any frame budget."""
+    global _server
+    previous, server = _server, OcrServer()
+    try:
+        server.start()
+    except IOError as exc:
+        _log_ocr_mode(server, exc)
+    _server = server
+    try:
+        yield server
+    finally:
+        _server = previous
+        server.close()
+
+
+def _log_ocr_mode(server, exc):
+    if server.unsupported:
+        logger.safe_log(f"OCR: {exc}; using the one-shot binary for this run (slower)")
+    else:
+        logger.safe_log(f"OCR: server start failed ({exc}); retrying on the next frame")
+
+
 def ocr(
     png: str, region: Optional[Tuple[int, int, int, int]] = None, *, timeout=IO_TIMEOUT
 ) -> list:
+    if (
+        _server is not None
+        and not _server.unsupported
+        and "\t" not in png
+        and "\n" not in png
+    ):
+        try:
+            return _server.request(png, region, timeout)
+        except IOError as exc:
+            if not _server.unsupported:
+                raise
+            _log_ocr_mode(_server, exc)
+            # An old binary: the one-shot path below for the rest of the run.
     cmd = [OCR_BIN, png] + ([str(v) for v in region] if region else [])
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)

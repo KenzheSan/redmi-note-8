@@ -14,6 +14,12 @@ from pokerbot.poker import session_report
 
 def main() -> int:
     args = settings.parse_args()
+    # One OCR process for the whole run; it is closed with the session (android.persistent_ocr).
+    with android.persistent_ocr():
+        return _run(args)
+
+
+def _run(args) -> int:
     session = SessionState()
     saved_settings = []
     mutations_started = False

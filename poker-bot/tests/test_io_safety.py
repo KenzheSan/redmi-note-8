@@ -1,5 +1,6 @@
 """Bounded external I/O and restoration without any real subprocess or runtime files."""
 
+import contextlib
 import importlib.util
 import io
 import os
@@ -40,6 +41,15 @@ class TestIOSafety(unittest.TestCase):
         self.commands = []
         patches = {
             "run": mock.patch("subprocess.run", side_effect=self.fake_run),
+            # The persistent OCR server starts through Popen: no real process here either.
+            "popen": mock.patch(
+                "subprocess.Popen",
+                side_effect=AssertionError("Test started a real process"),
+            ),
+            # main starts the OCR server before the first frame; these scenes run without it.
+            "ocr_server": mock.patch.object(
+                android, "persistent_ocr", contextlib.nullcontext
+            ),
             "log": mock.patch.object(logger, "log"),
             "journal_factory": mock.patch.object(journal_adapter, "Journal"),
             "sleep": mock.patch.object(loop.time, "sleep"),
