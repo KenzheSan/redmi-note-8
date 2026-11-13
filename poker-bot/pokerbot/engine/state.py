@@ -46,6 +46,8 @@ class HandState:
     prev_hole: Optional[Tuple[str, ...]] = None
     raise_aggressor_before: Optional[bool] = None
     raise_panel_pending: bool = False
+    # Diagnostics only: a sent raise waiting to show as our bet (engine.raise_watch).
+    raise_watch: Optional[dict] = None
     # Our last decided action per street (keyed by board length): a checked flop allows a delayed c-bet.
     street_actions: dict = field(default_factory=dict)
     # A bounded backdoor call was attempted; no second payment without improvement.

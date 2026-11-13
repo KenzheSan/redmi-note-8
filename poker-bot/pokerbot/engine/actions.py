@@ -9,7 +9,7 @@ from typing import Optional, Sequence, Tuple
 from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
-from pokerbot.engine import events, observations, timings
+from pokerbot.engine import events, observations, raise_watch, timings
 from pokerbot.poker import amounts, strategy
 
 # The panel has no 3/4-pot preset: a regular raise may round up to this multiple of the target
@@ -230,7 +230,7 @@ def do_raise(
     if getattr(opened_input, "returncode", None) != 0:
         return "open panel input unconfirmed; waiting"
     try:
-        return _raise_from_open_panel(
+        result = _raise_from_open_panel(
             session,
             before,
             label,
@@ -242,6 +242,8 @@ def do_raise(
             preset_only,
             minimum_amount,
         )
+        raise_watch.start(session, result, raise_to, expected_cards[1])
+        return result
     except OSError as exc:
         raise InputUncertain(
             "raise panel input sent but follow-up failed; stopping without retry"
@@ -269,6 +271,7 @@ def _raise_from_open_panel(
     session.hand.raise_panel_pending = True
     timings.call(session, "panel_wait", time.sleep, 0.5)
     opened = timings.capture(session)
+    raise_watch.panel_opened(session, opened)
     png = timings.call(session, "png", image.png_from, opened)
     presets = timings.call(session, "ocr", table.read_panel, png)
     if not table.confirmed_panel(presets):
