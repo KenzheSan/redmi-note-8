@@ -212,6 +212,7 @@ def _turn_step(session, args, templates):
             session.finished_history = None
             session.hand.depth_reads.clear()
             session.hand.depth_low = None
+            session.hand.hero_stack_floor = None
             session.balance_bb = None
             session.balance_pending = False
         session.screen_kind = screen

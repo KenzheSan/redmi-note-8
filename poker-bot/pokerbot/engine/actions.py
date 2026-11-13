@@ -303,12 +303,17 @@ def _raise_from_open_panel(
     if not read_same and not (
         tuple(board) == expected_cards[1] and cards.hole_unchanged(before, opened)
     ):
-        # Keep the frame: the open panel may cover our cards, and Cancel is pressed blind here.
+        # Keep both frames and the pixel difference: false cancels (13.11 KQs, AJs with the cards
+        # unchanged on the shot) need the frame before the panel to find what moved.
+        changed, compared, largest = cards.hole_difference(before, opened)
+        timings.call(session, "png", image.png_from, before)
+        before_shot = storage.keep_debug("panel-cards-before")
         timings.call(session, "png", image.png_from, opened)
         shot = storage.keep_debug("panel-cards")
         return (
             cancel_raise_panel(session, opened, "cards changed", presets=presets)
-            + f"; shot {shot}"
+            + f"; read={hole}{board} differ={changed}/{compared} max={largest}"
+            + f"; shot {shot}; before {before_shot}"
         )
     minimum_preset = presets.get("min")
     if (

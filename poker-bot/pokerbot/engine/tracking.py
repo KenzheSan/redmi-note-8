@@ -64,6 +64,7 @@ def track_hand(
         ) = not known_board, None, {}, None, None
         session.chips_candidate = None
         session.hand.depth_reads, session.hand.depth_low = {}, None
+        session.hand.hero_stack_floor = None
         session.hand.street_actions = {}
         session.hand.preflop_limp = False
         session.hand.small_pair_limp = False
@@ -409,6 +410,38 @@ def _depth_amount(rec, field):
     return interval[0] if interval else None
 
 
+def reject_impossible_own_stack(session, me):
+    """Within a hand our chips behind only move into our own bet in front, so stack + bet never falls
+    below the stack behind of an earlier frame. A lower exact read is OCR noise: 114K read as '4' on
+    our turn (13.11 11:41) made the depth 4 and checked a flopped full house three streets. Such a
+    stack is unread; an unread own bet leaves the read unchecked."""
+    if not me:
+        return
+    floor = session.hand.hero_stack_floor
+    stack, bet = me.get("stack"), me.get("bet")
+    if (
+        floor is not None
+        and strategy.valid_amount(stack)
+        and strategy.valid_amount(bet)
+        and stack + bet < floor
+    ):
+        events.emit_history(
+            session,
+            "gap",
+            reason="own_stack_impossible",
+            certainty="unknown",
+            seat="ME",
+            stack=stack,
+            bet=bet,
+            floor=floor,
+        )
+        me["stack"] = me["shown_stack"] = None
+        return
+    low = _depth_amount(me, "stack")
+    if low is not None:
+        session.hand.hero_stack_floor = low
+
+
 def board_started(board):
     """One recognised board card proves the flop; only unread symbols stay unknown."""
     return any(card in strategy.DECK for card in board or ())
@@ -449,6 +482,7 @@ def table_context(session, s, items):
                 info[seat][field] = (
                     raw.get(field) if raw.get(field + "_exact", True) else None
                 )
+    reject_impossible_own_stack(session, info.get("ME"))
     # Cached totals are conservative depth bounds, never observations of the current bet or stack.
     cache = session.hand.stacks
     # Participant changes revoke cached depth even when this frame's money is deferred.

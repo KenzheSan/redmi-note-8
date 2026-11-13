@@ -125,17 +125,31 @@ def match(feat, templates, max_dist=0.32, margin=0.08):
     return None, d
 
 
-def hole_unchanged(before, after):
-    """The open raise panel shades the right hole card's corner; compare the uncovered pixels."""
-    # Card corners only: chips and highlights crossing the felt between the cards must not cancel a raise.
+def _hole_pixels():
+    """Card corners only: chips and highlights crossing the felt between the cards must not count."""
     left, right = layout.HOLE_LEFT
     columns = list(range(left, left + layout.HOLE_W)) + list(
         range(right, layout.PANEL_SHADOW_LEFT)
     )
     y0, y1 = layout.HOLE_Y
-    return all(
-        before.px(x, y) == after.px(x, y) for y in range(y0, y1) for x in columns
-    )
+    return [(x, y) for y in range(y0, y1) for x in columns]
+
+
+def hole_unchanged(before, after):
+    """The open raise panel shades the right hole card's corner; compare the uncovered pixels."""
+    return all(before.px(x, y) == after.px(x, y) for x, y in _hole_pixels())
+
+
+def hole_difference(before, after):
+    """Diagnostics for a cancelled raise: (changed pixels, compared pixels, largest channel change)."""
+    changed, largest = 0, 0
+    points = _hole_pixels()
+    for x, y in points:
+        delta = max(abs(a - b) for a, b in zip(before.px(x, y), after.px(x, y)))
+        if delta:
+            changed += 1
+            largest = max(largest, delta)
+    return changed, len(points), largest
 
 
 def shown_present(s, left, top):

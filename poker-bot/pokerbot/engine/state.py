@@ -29,6 +29,8 @@ class HandState:
     # bound of the effective stack: one-pair caps only, never the All-in rules.
     depth_reads: dict = field(default_factory=dict)
     depth_low: Optional[int] = None
+    # Lowest chips our own stack behind could hold on the last accepted read this hand.
+    hero_stack_floor: Optional[int] = None
     dealer: Optional[str] = None
     # Dealer reads are confirmed across distinct frames; early movement belongs to the new deal.
     dealer_candidate: Optional[dict] = None
