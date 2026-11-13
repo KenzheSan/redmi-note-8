@@ -131,7 +131,12 @@ def _profile(items, screen):
     if name is None or not any(character.isalnum() for character in name):
         return {"kind": "profile_loading", "close": layout.NOTE_PROFILE_CLOSE}
     result = {"kind": "profile", "name": name, "close": layout.NOTE_PROFILE_CLOSE}
-    labels = _area_items(items, layout.NOTE_PROFILE_LABEL_BOX)
+    # Digits alone are the trophy count under the avatar, never a note or the add control.
+    labels = [
+        it
+        for it in _area_items(items, layout.NOTE_PROFILE_LABEL_BOX)
+        if not it["t"].strip().isdigit()
+    ]
     if (
         len(labels) == 1
         and _normalized(labels[0]["t"]) == ADD_TEXT

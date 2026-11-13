@@ -1,7 +1,10 @@
 """13.11 live check: an opened profile stayed on screen and the bot sat behind it."""
 
+import gzip
+import json
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -13,6 +16,7 @@ from pokerbot.poker import players
 from tests.test_note_vision import recorded_clear_table, recorded_note_frame
 
 FIXTURE = "notes-profile-long-name-20261113.json.gz"
+TROPHY_ITEMS = "notes-profile-trophy-items-20261113.json.gz"
 
 
 class TestLongProfileName(unittest.TestCase):
@@ -25,6 +29,19 @@ class TestLongProfileName(unittest.TestCase):
         self.assertTrue(view["empty"])
         self.assertEqual(view["close"], (184, 735))
 
+    def test_trophy_number_above_the_add_control_is_ignored(self):
+        # 20:22 Валерий and 20:02 бродяга: '5000' under the avatar joined the label area
+        # and the empty profile was refused as profile_note_unconfirmed.
+        path = Path(__file__).parent / "fixtures" / TROPHY_ITEMS
+        with gzip.open(path, "rt") as source:
+            items = json.load(source)["items"]
+        self.assertIn("500", [it["t"] for it in items])
+        frame = recorded_note_frame(FIXTURE)
+        view = note_vision.read(items, frame)
+        self.assertEqual(view["kind"], "profile")
+        self.assertTrue(view["empty"])
+        self.assertEqual(view["add"], (331, 1200))
+
     def test_cut_table_name_matches_the_longer_profile_name(self):
         same = player_notes._same_player
         self.assertTrue(same("Loc Pham", players.skeleton("Loc P...")))
@@ -36,6 +53,10 @@ class TestLongProfileName(unittest.TestCase):
         # A longer table name never matches a shorter profile (neighbour 'Alex').
         self.assertFalse(same("Alex", players.skeleton("Alexandr...")))
         self.assertFalse(same(None, players.skeleton("Loc P...")))
+        # 13.11 20:20: the dealer chip covered the first letter of 'Комму...'.
+        self.assertTrue(same("коммунярик", players.skeleton("DOMMY.*")))
+        self.assertFalse(same("коммунярик", players.skeleton("DOMKY.*")))
+        self.assertFalse(same("Loca", players.skeleton("Lic")))
 
 
 class TestStrayWindow(unittest.TestCase):

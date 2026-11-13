@@ -753,6 +753,22 @@ class TestPlayerNotes(unittest.TestCase):
         aborting = [r for r in self.rows if r.get("status") == "aborting"]
         self.assertEqual(aborting[-1]["shot"], "debug/x.png")
 
+    def test_one_failed_capture_is_retried_before_giving_up(self):
+        # 13.11 ALEX 20:12: one failed screencap ended the attempt; the next try saved bot009.
+        notes = note_module(self)
+        self.io(notes)
+        self.start(notes)
+        failing = mock.patch.object(
+            notes.android, "grab_once", side_effect=IOError("single screencap failed")
+        )
+        with failing:
+            notes.step(self.session, self.args, [])
+        attempt = self.session.player_notes["attempt"]
+        self.assertNotIn("reason", attempt)
+        with failing:
+            notes.step(self.session, self.args, [])
+        self.assertEqual(attempt["reason"], "note_capture_failed")
+
     def test_loop_active_note_blocks_the_entire_game_path(self):
         notes = note_module(self)
         from pokerbot.engine import loop

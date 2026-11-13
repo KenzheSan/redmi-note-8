@@ -133,8 +133,10 @@ PLAYER_LABEL_LINE_TOLERANCE = 0.5  # fraction of text height
 # measured live 2026-11-13 (names at y 760..822). The old left edge 235 left most names unread as
 # a loading profile. The top stays below the close cross centre (y 735) so its glyph cannot join.
 NOTE_PROFILE_NAME_BOX = (130, 750, 540, 845)
-NOTE_PROFILE_LABEL_BOX = (145, 1157, 535, 1229)
-NOTE_PROFILE_ADD_BOX = (145, 1157, 535, 1230)
+# The trophy number under the avatar ('5000' read as '500' at y 1156..1183, centre 1169.5,
+# live 2026-11-13 20:22) sat inside a top of 1157 and made '+ добавить метку' ambiguous.
+NOTE_PROFILE_LABEL_BOX = (145, 1172, 535, 1229)
+NOTE_PROFILE_ADD_BOX = (145, 1172, 535, 1230)
 NOTE_PROFILE_MARKERS = (
     ("в сезоне", (145, 1215, 530, 1320)),
     ("всего", (400, 1215, 535, 1320)),

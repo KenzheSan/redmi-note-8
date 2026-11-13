@@ -31,6 +31,8 @@ EDITOR_RESERVE_SECONDS = 3.0
 # An adb tap takes ~0.55 s (live 2026-11-13). 13.11 20:02 OK was sent with ~0.01 s left of the
 # budget as its timeout: it was delivered (bot006 saved) but timed out and stopped the bot.
 MIN_INPUT_SECONDS = 1.5
+# Failed note frames tolerated per attempt before giving up; the deadlines still bound it.
+CAPTURE_RETRIES = 1
 
 
 class _Expired(Exception):
@@ -128,10 +130,17 @@ def _same_player(profile_name, table_name):
     if not profile:
         return False
     # 13.11 'бродяга' read as 'бродята' on the table: one misread letter, as players.same_player.
+    # 13.11 20:20 the dealer chip hid the first letter of the cut 'Комму...' ('DOMMY.*'): a cut
+    # name may also differ from the start of the profile name by one letter.
+    start = profile[: len(table_name)]
     return (
         profile == table_name
         or players.same_player(profile, table_name)
-        or (len(table_name) >= NAME_PREFIX_MIN and profile.startswith(table_name))
+        or (len(table_name) >= NAME_PREFIX_MIN and start == table_name)
+        or (
+            len(table_name) >= NAME_PREFIX_MIN + 1
+            and players.same_player(start, table_name)
+        )
     )
 
 
@@ -415,7 +424,11 @@ def _step(session, attempt, templates):
     try:
         s, items = _frame(attempt)
     except IOError:
-        _abort(session, attempt, "note_capture_failed")
+        # 13.11 ALEX 20:12 and Салимхан 19:57: one slow or failed screencap (~2 s) ended the
+        # attempt; the same player was saved on the next try. One failure is retried.
+        attempt["capture_failures"] = attempt.get("capture_failures", 0) + 1
+        if attempt["capture_failures"] > CAPTURE_RETRIES:
+            _abort(session, attempt, "note_capture_failed")
         return True
     view = _measure(attempt, "vision", note_vision.read, items, s)
     if time.monotonic() >= attempt["deadline"]:
