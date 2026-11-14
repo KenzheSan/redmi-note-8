@@ -452,6 +452,7 @@ def _turn_step(session, args, templates):
         and history_events.preflop_raiser_in_hand(history_hand.events, in_hand),
         "flop_bet_delivered": bool(board)
         and session.hand.bet_delivered_board == tuple(board[:3]),
+        "hero_stack_low": tracking.hero_stack_low(seat_info),
     }
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]
@@ -667,9 +668,14 @@ def _turn_step(session, args, templates):
                 if action == "raise" and len(board) == 3 and session.hand.aggressor:
                     # Existing opponent statistics recognize flop c-bets by this marker.
                     why += " c-bet"
-        if action == "raise" and strategy.BLUFF_CBET in why:
+        depth_unknown = strategy.depth_unknown(ctx["eff"], ctx["eff_low"])
+        if action == "raise" and (
+            strategy.BLUFF_CBET in why or (depth_unknown and strategy.SEMI_BLUFF in why)
+        ):
             # A preset may round up by half: the bluff's stack limit must bind the executor as well.
-            policy_max_amount = strategy.bluff_limit(eff, session.hand.depth_low)
+            policy_max_amount = strategy.bluff_limit(
+                ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
+            )
         if (
             history_hand is not None
             and not getattr(session.history, "disabled", True)
@@ -757,7 +763,7 @@ def _turn_step(session, args, templates):
                 pot_low=info["pot"],
                 eff=eff,
                 eff_low=session.hand.depth_low,
-                hero_stack_low=tracking.hero_stack_low(seat_info),
+                hero_stack_low=ctx["hero_stack_low"],
                 bb=bb,
                 prev_street_action=ctx["prev_street_action"],
                 checked_this_street=session.hand.street_actions.get(len(board))

@@ -299,7 +299,7 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(bet.call_args.kwargs["max_amount"], 500)
         self.assertLessEqual(bet.call_args.args[1], 500)
 
-    def test_unknown_bluff_stack_checks_without_opening_the_panel(self):
+    def test_unknown_depth_bluff_over_the_cap_checks_without_opening_the_panel(self):
         rows, bet, tap, _ = self.run_turn(
             ["Ah", "Kd"],
             board_cards=["9h", "9c", "3s"],
@@ -311,6 +311,32 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(
             next(r for r in rows if r["type"] == "decision")["action"], "check"
         )
+
+    def test_unknown_depth_bluff_takes_the_one_pair_share_to_the_executor(self):
+        # Agreed 2026-11-14: eff and eff_low unknown, bb 10 and our 10000 read: the cap is
+        # min(40 BB, 10000) // 3 = 133. A 150 pot fits 3/4 (112), so the bluff bets within it.
+        _, bet, _, _ = self.run_turn(
+            ["Ah", "Kd"],
+            board_cards=["9h", "9c", "3s"],
+            effective_stack=None,
+            pot=150,
+        )
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 133)
+        self.assertLessEqual(bet.call_args.args[1], 133)
+
+    def test_unknown_depth_and_unread_own_stack_check_without_the_panel(self):
+        # Review: with our stack unread too, the old "bluff stack limit unknown" check stays.
+        with mock.patch.object(loop.tracking, "hero_stack_low", return_value=None):
+            rows, bet, tap, _ = self.run_turn(
+                ["Ah", "Kd"],
+                board_cards=["9h", "9c", "3s"],
+                effective_stack=None,
+                pot=150,
+            )
+        bet.assert_not_called()
+        decision = next(r for r in rows if r["type"] == "decision")
+        self.assertEqual(decision["action"], "check")
+        self.assertIn("bluff stack limit unknown", decision["why"])
 
     def test_remembered_bluff_stack_still_caps_the_executor(self):
         _, bet, tap, _ = self.run_turn(

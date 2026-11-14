@@ -660,10 +660,39 @@ def draw_outs(hole, board, n_outs, opponents=1):
     return n_outs + (0 if paired else 2 * len(over))
 
 
-def bluff_limit(eff, eff_low):
-    """A bluff risks at most half the known stack, a remembered lower bound counting as known."""
-    known = eff if eff else eff_low
-    return known // 2 if known else None
+# A bet into an unknown depth risks a third of the absolute one-pair limit, or of our smaller stack
+# (agreed for one pair 2026-11-12, for bluffs 2026-11-14), and leaves room under it for the preset or
+# slider to round up.
+UNKNOWN_DEPTH_SHARE = 3
+UNKNOWN_DEPTH_HEADROOM = 0.95
+SEMI_BLUFF = " semi-bluff"
+
+
+def depth_unknown(eff, eff_low):
+    """Neither a read depth nor a remembered lower bound; a proven 0 is known (and empty)."""
+    return eff is None and eff_low is None
+
+
+def unknown_depth_cap(bb, own):
+    """A third of min(40 BB, our stack) for a bet into an unknown depth, or None if either is unread."""
+    if not (valid_amount(bb, positive=True) and valid_amount(own, positive=True)):
+        return None
+    return min(ranges.ONE_PAIR_MAX_BB * bb, own) // UNKNOWN_DEPTH_SHARE
+
+
+def fits_unknown_depth(size, cap):
+    """A bet into an unknown depth is made whole or not at all: the pool calls small bets."""
+    return bool(cap) and size <= cap * UNKNOWN_DEPTH_HEADROOM
+
+
+def bluff_limit(eff, eff_low, bb=None, own=None):
+    """A bluff risks at most half the known stack, a remembered lower bound counting as known. With
+    the depth unknown, the unknown-depth cap applies (agreed 2026-11-14: six heads-up bluff c-bets
+    checked on 13-14 Nov only for an unknown depth; the pool folded 4 of 7 to the 3/4-pot bluff)."""
+    if depth_unknown(eff, eff_low):
+        return unknown_depth_cap(bb, own)
+    known = eff if eff is not None else eff_low
+    return known // 2 if valid_amount(known, positive=True) else None
 
 
 def has_cheap_call_hand(hole, board):
@@ -1270,9 +1299,17 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                     if ctx.get("raised_this_street"):
                         return "check", why + " bluff after attempt", 0
                     size = int(pot * BLUFF_POT_SHARE)
-                    limit = bluff_limit(eff, ctx.get("eff_low"))
+                    limit = bluff_limit(
+                        eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+                    )
                     if not limit:
                         return "check", why + " bluff stack limit unknown", 0
+                    # The pool calls small bets: a bluff cut down to the unknown-depth cap would be
+                    # called, so it checks instead (a known depth still bets half of it).
+                    if depth_unknown(
+                        eff, ctx.get("eff_low")
+                    ) and not fits_unknown_depth(size, limit):
+                        return "check", why + " bluff over unknown-depth cap", 0
                     return "raise", why + BLUFF_CBET, min(size, limit)
                 return "raise", why + " c-bet", int(pot / 3)
             # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
@@ -1285,7 +1322,13 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
             # delayed c-bet with middle pair or a draw. Bluffs without equity stay checks.
             if prev in ("raise", "allin") and n_outs >= COMBO_DRAW_OUTS:
-                return bet(why + " semi-bluff", one_pair_size(int(pot * 2 / 3)))
+                size = one_pair_size(int(pot * 2 / 3))
+                # A flop bluff into an unknown depth may be called: the barrel keeps its cap.
+                if depth_unknown(eff, ctx.get("eff_low")) and not fits_unknown_depth(
+                    size, unknown_depth_cap(bb, ctx.get("hero_stack_low"))
+                ):
+                    return "check", why + SEMI_BLUFF + " over unknown-depth cap", 0
+                return bet(why + SEMI_BLUFF, size)
             if prev == "check" and (kind in ("pair_mid", "draw") or n_outs >= 8):
                 return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
         return "check", why, 0
