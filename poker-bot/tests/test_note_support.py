@@ -117,13 +117,22 @@ class TestNoteSupport(unittest.TestCase):
 
     def test_single_capture_has_no_retry_after_timeout(self):
         self.assertTrue(callable(getattr(android, "grab_once", None)))
-        with mock.patch.object(
-            android.subprocess, "run", side_effect=subprocess.TimeoutExpired("adb", 0.2)
-        ) as run:
+        with (
+            mock.patch.object(
+                android.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired("adb", 0.2),
+            ) as run,
+            mock.patch.object(android.logger, "safe_log"),
+        ):
             with self.assertRaises(IOError):
                 android.grab_once(timeout=0.2)
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.kwargs["timeout"], 0.2)
+        # One tunnel attempt within the 0.2 s deadline, then only its bounded removal.
+        tunnel, remove = run.call_args_list
+        self.assertGreater(tunnel.kwargs["timeout"], 0)
+        self.assertLessEqual(tunnel.kwargs["timeout"], 0.2)
+        self.assertEqual(remove.args[0][:3], ["adb", "reverse", "--remove"])
+        self.assertEqual(remove.kwargs["timeout"], android.REVERSE_REMOVE_TIMEOUT)
 
     def test_note_fill_sends_text_and_layout_yellow_in_one_bounded_command(self):
         self.assertTrue(callable(getattr(android, "fill_note", None)))

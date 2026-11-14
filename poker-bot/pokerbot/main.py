@@ -80,8 +80,8 @@ def _run(args) -> int:
                     time.sleep(3)
                     continue
                 if not acted:
-                    # A frame already takes ~1.4s (screencap + OCR); a longer idle pause only delays
-                    # seeing our turn (was 0.4s, measured 2026-10-22).
+                    # A frame already takes ~0.8s (screencap 0.65s + OCR, 2026-11-14); a longer idle pause
+                    # only delays seeing our turn (was 0.4s, measured 2026-10-22).
                     time.sleep(0.1)
     except KeyboardInterrupt:
         pass

@@ -280,7 +280,7 @@ snapshot не подменяет это доказательство. Если �
 
 ```text
 каждые 0.4 с, если действие не отправлено:
-  s = android.grab()                     # сырой RGBA-снимок (~0.3–1.7 с)
+  s = android.grab()                     # сырой RGBA-снимок (~0.65 с, 2026-11-14)
   hole, board = cards.read_cards(s, templates)
   tracking.track_hand(session, hole, board, dealer)
   если действует задержка после нажатия:

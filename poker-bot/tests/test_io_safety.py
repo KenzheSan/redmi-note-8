@@ -20,6 +20,7 @@ from pokerbot.adapters.vision import cards as card_vision
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop
 from pokerbot.engine.state import SessionState
+from tests.capture_fakes import FRAME, FakeSender
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER
 
 
@@ -104,24 +105,22 @@ class TestIOSafety(unittest.TestCase):
                 )
 
     def test_capture_timeouts_retry_exactly_five_bounded_attempts(self):
-        self.run.side_effect = subprocess.TimeoutExpired("screencap", 5)
+        self.run.side_effect = subprocess.TimeoutExpired("adb reverse", 5)
         with self.assertRaises(IOError):
             android.grab()
-        self.assertEqual(self.run.call_count, 5)
+        tunnels = [c for c in self.run.call_args_list if c.args[0][2] != "--remove"]
+        self.assertEqual(len(tunnels), 5)
+        self.popen.assert_not_called()
         self.assertEqual(self.sleep.call_args_list, [mock.call(0.5)] * 5)
         self.assert_bounded()
 
     def test_nonzero_capture_is_not_accepted_even_with_a_valid_frame(self):
-        frame = (
-            (1080).to_bytes(4, "little")
-            + (2340).to_bytes(4, "little")
-            + bytes(4 + 1080 * 2340 * 4)
-        )
-        self.run.return_value = SimpleNamespace(returncode=1, stdout=frame)
         self.run.side_effect = None
+        self.run.return_value = SimpleNamespace(returncode=0, stderr=b"")
+        self.popen.side_effect = FakeSender(payload=FRAME, code=1)
         with self.assertRaises(IOError):
             android.grab()
-        self.assertEqual(self.run.call_count, 5)
+        self.assertEqual(self.popen.call_count, 5)
         self.assert_bounded()
 
     def test_ocr_timeout_becomes_recoverable_ioerror_without_local_retry(self):

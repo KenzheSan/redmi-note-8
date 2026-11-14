@@ -4,7 +4,9 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import select
+import socket
 import subprocess
 import time
 from typing import Optional, Tuple
@@ -54,16 +56,146 @@ def setting(
     return None
 
 
+# The frame streams from `screencap | nc` on the phone to a one-shot listener on the Mac through
+# `adb reverse`: the exec-out shell channel tops out at ~10 MB/s on this phone even for
+# /dev/zero. Measured 2026-11-14 from Python, phone straight into the Mac: 1.47 s per frame with
+# exec-out, 0.65 s streamed. Nothing is written to the phone's flash or the Mac's disk (a file
+# and `adb pull` took 0.78 s and wrote 10 MB per frame to the phone's flash).
+FRAME_MAX_BYTES = 16 + layout.SCREEN_SIZE[0] * layout.SCREEN_SIZE[1] * 4
+FRAME_READ_CHUNK = 1 << 20
+# A silent wait for the phone's connection checks this often whether its command already ended.
+ACCEPT_POLL = 0.05
+# Cleanup after the deadline: at most 0.2 s for a killed adb client plus 0.3 s for the ~15 ms
+# tunnel removal, so a capture ends no later than 0.5 s past its timeout.
+SENDER_KILL_WAIT = 0.2
+REVERSE_REMOVE_TIMEOUT = 0.3
+
+
+def _left(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise socket.timeout("capture deadline expired")
+    return left
+
+
+def _accept(listener, sender, deadline):
+    """The phone's connection, or None once its command ended without one (no nc, offline)."""
+    ended = False
+    while True:
+        listener.settimeout(min(ACCEPT_POLL, _left(deadline)))
+        try:
+            return listener.accept()[0]
+        except socket.timeout:
+            if ended:
+                return None
+            ended = (
+                sender.poll() is not None
+            )  # one more accept for a connection just queued
+
+
+def _read(connection, token, deadline) -> bytes:
+    """The frame after our token until the sender closes; b"" for a foreign or oversized stream."""
+    data = bytearray()
+    with connection:
+        while True:
+            connection.settimeout(_left(deadline))
+            chunk = connection.recv(FRAME_READ_CHUNK)
+            if not chunk:
+                break
+            data += chunk
+            if len(data) > len(token) + FRAME_MAX_BYTES:
+                return b""
+    return bytes(data[len(token) :]) if data.startswith(token) else b""
+
+
+def _stream_frame(listener, port, deadline) -> bytes:
+    """Run the phone command and take its frame only with our token and exit code 0.
+
+    The random token keeps out a stream from any other local client that connects first; with
+    pipefail the exit code covers screencap, not only nc."""
+    token = secrets.token_hex(8)
+    sender = subprocess.Popen(
+        [
+            "adb",
+            "shell",
+            f"set -o pipefail; {{ echo {token} && screencap; }} | nc 127.0.0.1 {port}",
+        ],
+        stdin=subprocess.DEVNULL,  # the adb shell client would otherwise read the bot's terminal
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        connection = _accept(listener, sender, deadline)
+        data = (
+            b""
+            if connection is None
+            else _read(connection, f"{token}\n".encode(), deadline)
+        )
+        _, error = sender.communicate(timeout=_left(deadline))
+        if sender.returncode != 0:
+            reason = error.decode(errors="replace").strip()[:200]
+            logger.safe_log(
+                f"capture: phone command exit {sender.returncode}: {reason}"
+            )
+            return b""
+        return data
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+    finally:
+        if sender.poll() is None:
+            sender.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                sender.communicate(timeout=SENDER_KILL_WAIT)
+
+
 def _capture(*, timeout=IO_TIMEOUT) -> bytes:
-    # Plain screencap: gzip on the phone only helps on near-blank screens; a table frame compresses
-    # ~2.7x and takes longer in total (0.93s raw vs 1.2s gzip, measured 2026-10-22).
+    """One raw frame within `timeout` seconds (plus at most 0.5 s of cleanup), or b"".
+
+    Each capture listens on a free Mac port before mirroring it on the phone (`--no-rebind`: a
+    tunnel someone else owns is never taken over) and removes the tunnel afterwards, so no state
+    outlives the call and two processes never share a channel. A short or empty stream is
+    rejected by _screen. Plain screencap: gzip on the phone was slower (2026-10-22)."""
+    deadline = time.monotonic() + timeout
+    try:
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+    except OSError:
+        return b""
+    with listener:
+        port = listener.getsockname()[1]
+        tunnel = f"tcp:{port}"
+        owned = True  # a timed-out `adb reverse` may still have built our tunnel
+        try:
+            result = subprocess.run(
+                ["adb", "reverse", "--no-rebind", tunnel, tunnel],
+                capture_output=True,
+                timeout=_left(deadline),
+            )
+            if result.returncode != 0:
+                owned = False  # refused: the phone port may be someone else's tunnel
+                return b""
+            return _stream_frame(listener, port, deadline)
+        except (OSError, subprocess.TimeoutExpired):
+            return b""
+        finally:
+            if owned:
+                _remove_tunnel(tunnel)
+
+
+def _remove_tunnel(tunnel):
     try:
         result = subprocess.run(
-            ["adb", "exec-out", "screencap"], capture_output=True, timeout=timeout
+            ["adb", "reverse", "--remove", tunnel],
+            capture_output=True,
+            timeout=REVERSE_REMOVE_TIMEOUT,
         )
-    except subprocess.TimeoutExpired:
-        return b""
-    return result.stdout if result.returncode == 0 else b""
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.safe_log(f"capture: tunnel {tunnel} not removed ({exc})")
+        return
+    if result.returncode != 0 and b"not found" not in result.stderr:
+        reason = result.stderr.decode(errors="replace").strip()[:200]
+        logger.safe_log(f"capture: tunnel {tunnel} not removed: {reason}")
 
 
 def _screen(data: bytes) -> Optional[Screen]:
