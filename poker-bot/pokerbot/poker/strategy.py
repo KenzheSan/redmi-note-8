@@ -112,27 +112,19 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         if reason is not None:
             return "call", tag + reason, 0
         return ("check" if call == 0 else "fold"), tag + " excluded small pair", 0
+    behind = ctx.get("live_behind", 1)
     if (
         ctx.get("villain_allin")
         and ctx.get("hero_covers")
         and ctx.get("villain") != "nit"
         # Premiums keep the existing isolation branches while anyone can still respond.
-        and not (code in VS_BIG_RAISE and ctx.get("live_behind", 1) > 0)
+        and not (code in VS_BIG_RAISE and behind > 0)
         and valid_amount(call, positive=True)
         and valid_amount(pot, positive=True)
     ):
-        price = call / (pot + call)
-        tier = next(
-            (i for i, bound in enumerate((0.25, 0.33, 0.40)) if price <= bound), 3
-        )
-        tier += int(ctx.get("live_behind", 1) > 0)
-        charts = (
-            ranges.CALL_VS_ALLIN_25,
-            ranges.CALL_VS_ALLIN_33,
-            ranges.CALL_VS_ALLIN_40,
-        )
-        if tier < len(charts) and code in charts[tier]:
-            return "call", f"{tag} vs allin price{price:.0%}", 0
+        chart = allin_call_chart(call / (pot + call), behind, call, bb, ctx)
+        if code in chart:
+            return "call", f"{tag} vs allin price{call / (pot + call):.0%}", 0
     unraised = facing == 0 or (facing <= bb and pos != "BB")
 
     # Short stack: push/fold. All-in with the push range, re-shove a raise only with premiums.
@@ -177,6 +169,37 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     if pos == "BB" and code in ranges.BB_DEFEND:
         return "call", tag, 0
     return ("call", tag, 0) if code in OPEN_RAISE else ("fold", tag, 0)
+
+
+ALLIN_PRICE_STEPS = (0.25, 0.33, 0.40, 0.50)
+
+
+def allin_call_chart(price, behind, call, bb, ctx):
+    """Hands that call a proven preflop all-in at this price, one row per number of players behind.
+
+    The 10 Nov charts (25/33/40%, one step stricter with anyone behind) hold everywhere. Heads-up
+    against the shover only, not short-stacked with someone behind, they gain the 2026-11-14
+    extension: 77+/AJ+ (99+/AQ+ above 40 BB) up to the 50% price a heads-up shove always has, and
+    TT-JJ at 40-50% with exactly one player behind. Two or more behind keep the old charts."""
+    old = (ranges.CALL_VS_ALLIN_25, ranges.CALL_VS_ALLIN_33, ranges.CALL_VS_ALLIN_40)
+    step = next((i for i, bound in enumerate(ALLIN_PRICE_STEPS) if price <= bound), 4)
+    shifted = step + int(behind > 0)
+    chart = set(old[shifted]) if shifted < len(old) else set()
+    opponents, eff = ctx.get("opponents"), ctx.get("eff")
+    heads_up = isinstance(opponents, int) and opponents - behind == 1
+    short = valid_amount(eff, positive=True) and eff <= ranges.SHORT_BB * bb
+    if not heads_up or behind > 1 or (behind == 1 and short) or step >= 4:
+        return chart
+    extra = (
+        ranges.CALL_VS_ALLIN_EXTRA
+        if call <= ranges.ALLIN_EXTENSION_MAX_BB * bb
+        else ranges.CALL_VS_ALLIN_EXTRA_DEEP
+    )
+    if behind == 0 and step >= 2:
+        chart |= extra
+    if behind == 1:
+        chart |= extra if step <= 2 else ranges.CALL_VS_ALLIN_ONE_BEHIND
+    return chart
 
 
 def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
@@ -1636,7 +1659,9 @@ def decide(
             aggressor  # our own prior aggression selects the existing 4-bet branch
         )
         ctx["opponents"] = opponents  # an upper bound on callers for squeeze sizing
-        return preflop(hole, call, bb, pos, size, pot or 0, ctx)
+        return preflop(
+            hole, call, bb, pos, size, pot or 0, dict(ctx, opponents=opponents)
+        )
     if (
         bound
         and proposal.get("line") == "guard"

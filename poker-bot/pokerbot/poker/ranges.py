@@ -133,3 +133,12 @@ ONE_PAIR_MAX_BB = (
 CALL_VS_ALLIN_25 = expand("77+, A2s+, A7o+, KTs+, KJo+, QJs")
 CALL_VS_ALLIN_33 = expand("77+, A9s+, A9o+, KJs+, KJo+, QJs")
 CALL_VS_ALLIN_40 = expand("99+, AJs+, AJo+, KQs")
+# Heads-up against the shover only (agreed 2026-11-14, narrowed by review): of 112 preflop shoves shown
+# on 7-14 Nov, 30% were junk and 14% weak aces. Against shoves up to 40 BB the bot's evaluator gives JJ
+# 66%, TT 63%, 99 61%, 88 58%, 77 55%, AK 61%, AQ/AJ 55%; against the 32 deeper ones 77 has 49% and AJ
+# 52%, so above 40 BB only 99+ and AQ+ keep five points over a heads-up shove's 43-50% price.
+ALLIN_EXTENSION_MAX_BB = 40
+CALL_VS_ALLIN_EXTRA = expand("77+, AJs+, AJo+")
+CALL_VS_ALLIN_EXTRA_DEEP = expand("99+, AQs+, AQo+")
+# With exactly one player behind, 40-50% only with these (63-66%); QQ+/AK keep isolation branches.
+CALL_VS_ALLIN_ONE_BEHIND = expand("JJ-TT")
