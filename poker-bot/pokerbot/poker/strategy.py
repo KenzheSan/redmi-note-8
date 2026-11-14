@@ -4,7 +4,7 @@ import math
 from itertools import combinations
 from typing import Sequence
 
-from pokerbot.poker import four_bet, hand_codes, history_events, ranges
+from pokerbot.poker import amounts, four_bet, hand_codes, history_events, ranges
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -273,6 +273,10 @@ def _preflop_5max(
         return "raise", tag + " 3bet", three_bet
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
+    if aggressor:
+        reason = cheap_reraise_call(code, call, pot, bb, ctx)
+        if reason is not None:
+            return "call", tag + reason, 0
     if facing > (4 + FACING_ROUND_BB) * bb:
         if (
             aggressor
@@ -322,11 +326,127 @@ def _preflop_5max(
     return "call", tag, 0
 
 
+def known_depth(ctx):
+    """The read effective stack, else (only when unread) the remembered lower bound.
+
+    A read eff, even an invalid one, is never replaced by eff_low (as _four_bet_size did)."""
+    depth = ctx.get("eff") if ctx.get("eff") is not None else ctx.get("eff_low")
+    return depth if valid_amount(depth, positive=True) else None
+
+
+def _postflop_order(snapshot):
+    """Seats in postflop acting order (left of the dealer first), or None if unknown."""
+    order, dealer = snapshot.get("seat_order"), snapshot.get("dealer")
+    if not order or dealer not in order:
+        return None
+    start = order.index(dealer) + 1
+    return order[start:] + order[:start]
+
+
+def _chips_behind(snapshots, seat):
+    """Lowest chips the seat can hold behind now, from its last readable stack.
+
+    A fresh raiser's stack is often hidden by its bet chips (13.11 23:33 BL raised to 2500 with
+    no stack read): the last read stack minus everything bet since then bounds it from below."""
+    if not snapshots:
+        return None
+    last = snapshots[-1].get("seats", {}).get(seat, {})
+    current = amounts.bounds(last.get("bet"), last.get("bet_step", 1))
+    if current is None:
+        return None
+    for snapshot in reversed(snapshots):
+        record = snapshot.get("seats", {}).get(seat, {})
+        stack = record.get("stack")
+        if not valid_amount(stack, positive=True) or record.get("stack_conflict"):
+            continue
+        stack_bounds = amounts.bounds(stack, record.get("stack_step", 1))
+        bet_then = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+        if stack_bounds is None or bet_then is None:
+            continue  # step 0 right after a raise: an earlier proven read still bounds it
+        behind = stack_bounds[0] - (current[1] - bet_then[0])
+        return behind if behind > 0 else None
+    return None
+
+
+def reraise_of_our_open(ctx, call, bb):
+    """Proof that exactly one opponent re-raised our open, with his chips behind and our position.
+
+    Review 2026-11-14: `aggressor` alone also covers our 3-bet facing a 4-bet and a cold 4-bet
+    after someone else's 3-bet. Any doubt (gap, conflict, stale frame, unread stack) is None."""
+    evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
+    if (
+        not evidence
+        or evidence["level"] != 2
+        or evidence["raises"][0]["seat"] != "ME"
+        or evidence["closed"]
+        or not ctx.get("four_bet_current", True)
+        or four_bet.PREFLOP_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ()))
+        or not (
+            evidence["last"]["bounds"][0]
+            <= call + evidence["hero_bet"]
+            <= evidence["last"]["bounds"][1]
+        )
+    ):
+        return None  # the price we face is not exactly this re-raise
+    snapshots = [
+        e for e in ctx.get("history_events", ()) if e.get("type") == "snapshot"
+    ]
+    snapshot = snapshots[-1] if snapshots else {}
+    raiser = evidence["last"]["seat"]
+    behind = _chips_behind(snapshots, raiser)
+    order = _postflop_order(snapshot)
+    if (
+        behind is None
+        or snapshot.get("seats", {}).get(raiser, {}).get("badge") == "allin"
+        or order is None
+        or "ME" not in order
+        or raiser not in order
+    ):
+        return None
+    return dict(behind=behind, in_position=order.index("ME") > order.index(raiser))
+
+
+def cheap_reraise_call(code, call, pot, bb, ctx):
+    """' vs cheap reraise price..' when a proven re-raise of our open is cheap enough, else None.
+
+    Price = call / (pot + call). Any hand we opened up to 20%, the strong part up to 30% (suited
+    broadways too when we act after the re-raiser), TT/JJ up to 40% (agreed 2026-11-14: 74 re-raises
+    7-13 Nov, 57 folds, JJ folded 2bb at 11%). Players still to act behind us move every hand one
+    tier stricter, as for all-in calls. Both we and the re-raiser keep 15 calls behind; a nit was
+    folded before, an all-in keeps its own rules."""
+    if (
+        ctx.get("villain_allin")
+        or not valid_amount(call, positive=True)
+        or not valid_amount(pot, positive=True)
+    ):
+        return None
+    reraise = reraise_of_our_open(ctx, call, bb)
+    depth = known_depth(ctx)
+    need = ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
+    if reraise is None or depth is None or depth < need or reraise["behind"] < need:
+        return None
+    price = call / (pot + call)
+    tiers = (
+        None,  # any hand we opened
+        ranges.VS_CHEAP_RERAISE_STRONG
+        | (ranges.VS_CHEAP_RERAISE_STRONG_IP if reraise["in_position"] else set()),
+        ranges.VS_CHEAP_RERAISE_PAIRS,
+    )
+    shift = int(ctx.get("live_behind", 1) > 0)
+    for tier, bound in enumerate(ranges.VS_CHEAP_RERAISE_PRICES):
+        if price > bound:
+            continue
+        index = tier + shift
+        if index < len(tiers) and (tiers[index] is None or code in tiers[index]):
+            return f" vs cheap reraise price{price:.0%}"
+    return None
+
+
 def _four_bet_size(tag, target, ctx):
     """The agreed third-stack commitment applies only to premium 4-bets."""
-    eff = ctx.get("eff") if ctx.get("eff") is not None else ctx.get("eff_low")
+    eff = known_depth(ctx)
     if (
-        valid_amount(eff, positive=True)
+        eff is not None
         and 3 * target >= eff
         and ctx.get("four_bet_current", True)
         and not four_bet.PREFLOP_CONFLICTS

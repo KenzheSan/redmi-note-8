@@ -84,6 +84,15 @@ BB_DEFEND_MAX_PRICE = (
     0.25  # ...and at any raise up to 4bb when the call is this share of the final pot
 )
 VS_3BET_CALL = expand("JJ-TT, AQs")  # after our open, in position (CO / BTN)
+# A cheap re-raise of our open (agreed 2026-11-14, strategy.cheap_reraise_call), priced as a share
+# of the final pot. QQ+/AK never get here: they 4-bet (VS_BIG_RAISE). Tiers, loosest first:
+# any hand we opened, the strong part (with the in-position broadways), TT/JJ.
+VS_CHEAP_RERAISE_PAIRS = expand("TT, JJ")
+VS_CHEAP_RERAISE_STRONG = expand("77-99, AJs, AQs, KQs, AQo") | VS_CHEAP_RERAISE_PAIRS
+VS_CHEAP_RERAISE_STRONG_IP = expand("KJs, QJs, JTs")
+VS_CHEAP_RERAISE_PRICES = (0.20, 0.30, 0.40)
+# Chips the re-raiser and we both keep behind, in calls: implied odds, not a stack-off.
+VS_CHEAP_RERAISE_DEPTH_CALLS = 15
 VS_3BET_CALL_MAX_BB = 10
 # Against a maniac's 3-bet of our open, from any seat: 17:47 TdTc in the SB folded to a 12.6bb 3-bet from a
 # player raising 52% preflop (agreed with the user 2026-10-26). QQ+/AK keep VS_BIG_RAISE.

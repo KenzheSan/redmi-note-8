@@ -131,6 +131,223 @@ class TestVs3Bet(unittest.TestCase):
         self.assertEqual(act(["Ah", "Kd"], 60, "BTN", 135, aggressor=True)[0], "raise")
 
 
+# Clockwise seats; postflop order runs from the seat left of the dealer.
+SEATS = ["TL", "TR", "BR", "ME", "BL"]
+# Dealer per our position. MP: TR SB, BR BB, BL CO, TL BTN. CO: TL SB, TR BB, BR MP, BL BTN.
+# BTN: BL SB, TL BB, TR MP, BR CO.
+DEALER = {"MP": "TL", "CO": "BL", "BTN": "ME"}
+
+
+def history(pos, raises, stacks=None, badge=None):
+    """Blinds, then each (seat, to) raise with its frame; bb = 100, everyone 20000 deep."""
+    dealer = DEALER[pos]
+    order = SEATS[SEATS.index(dealer) + 1 :] + SEATS[: SEATS.index(dealer) + 1]
+    bets = {n: 0 for n in SEATS}
+    bets[order[0]], bets[order[1]] = 50, 100
+    stacks = dict({n: 20000 for n in SEATS}, **(stacks or {}))
+
+    def snapshot(frame):
+        seats = {
+            n: dict(bet=bets[n], bet_step=1, cards=True, stack=stacks[n], stack_step=1)
+            for n in SEATS
+        }
+        if badge:
+            seats[badge]["badge"] = "allin"
+        return dict(
+            type="snapshot",
+            street="preflop",
+            frame=frame,
+            board=[],
+            dealer=dealer,
+            seat_order=SEATS,
+            seats=seats,
+        )
+
+    events = [snapshot(1)]
+    for frame, (seat, to) in enumerate(raises, start=2):
+        events.append(
+            dict(
+                type="action",
+                street="preflop",
+                frame=frame,
+                seat=seat,
+                action="raise",
+                to=to,
+                certainty="inferred",
+            )
+        )
+        bets[seat] = to
+        events.append(snapshot(frame))
+    return events
+
+
+class TestCheapReraise(unittest.TestCase):
+    """Agreed 2026-11-14: a proven re-raise of our open is called by its price (bb = 100)."""
+
+    def reraise(self, hole, pos, raises, call, pot, eff=20000, events=None, **ctx):
+        context = dict(
+            aggressor=True,
+            eff=eff,
+            live_behind=0,
+            history_events=history(pos, raises) if events is None else events,
+        )
+        context.update(ctx)
+        return st.preflop(hole, call, 100, pos, 5, pot, context)
+
+    def test_live_folds_now_call(self):
+        # Real folds 7-13 Nov: (hole, seat, re-raiser, our open, his total, pot).
+        for hole, pos, raiser, opened, to, pot in (
+            (["Jh", "Jd"], "MP", "BL", 300, 500, 1650),  # 11.11 10:27, 11%
+            (["Kh", "Qd"], "BTN", "TL", 300, 500, 1300),  # 13.11 23:33, 13%
+            (["Ah", "Th"], "CO", "TL", 500, 900, 2490),  # 13.11 21:19, 14%
+            (["Kh", "Qh"], "MP", "BL", 300, 750, 2630),  # 13.11 23:25, 15%
+            (["Ah", "Qd"], "CO", "BL", 300, 1050, 2430),  # 07.11 23:36, 24%
+        ):
+            with self.subTest(hole=hole):
+                action, why, _ = self.reraise(
+                    hole, pos, [("ME", opened), (raiser, to)], to - opened, pot
+                )
+                self.assertEqual(action, "call")
+                self.assertIn("vs cheap reraise", why)
+
+    def test_price_tiers(self):
+        # Our open 300, the re-raise to 720: a 420 call.
+        cases = (
+            (["Ah", "6h"], "CO", "BL", 1900, "call"),  # 18%: any hand we opened
+            (["Ah", "6h"], "CO", "BL", 1070, "fold"),  # 28%: not the strong part
+            (["Kh", "Jh"], "BTN", "TL", 1070, "call"),  # 28%: KJs after the big blind
+            (["Kh", "Jh"], "MP", "BL", 1070, "fold"),  # 28%: KJs before the re-raiser
+            (["Ah", "Qd"], "MP", "BL", 1070, "call"),  # 28%: AQo is the strong part
+        )
+        for hole, pos, raiser, pot, action in cases:
+            with self.subTest(hole=hole, pos=pos, pot=pot):
+                self.assertEqual(
+                    self.reraise(hole, pos, [("ME", 300), (raiser, 720)], 420, pot)[0],
+                    action,
+                )
+
+    def test_position_is_relative_to_the_re_raiser(self):
+        # Review 14.11: CO facing the button's re-raise plays out of position.
+        self.assertEqual(
+            self.reraise(["Kh", "Jh"], "CO", [("ME", 300), ("TL", 720)], 420, 1070)[0],
+            "call",  # TL is the small blind: we act after it
+        )
+        self.assertEqual(
+            self.reraise(["Kh", "Jh"], "CO", [("ME", 300), ("BL", 720)], 420, 1070)[0],
+            "fold",  # BL is the button: it acts after us
+        )
+
+    def test_tens_and_jacks_call_up_to_forty_percent(self):
+        raises = [("ME", 300), ("BL", 1300)]
+        self.assertEqual(
+            self.reraise(["Th", "Td"], "MP", raises, 1000, 1860)[0], "call"
+        )
+        self.assertEqual(
+            self.reraise(["Th", "Td"], "MP", raises, 1000, 1300)[0], "fold"
+        )
+
+    def test_players_behind_make_it_one_tier_stricter(self):
+        raises = [("ME", 300), ("BL", 720)]
+        # 18%: any opened hand alone, the strong part only with someone still to act.
+        self.assertEqual(self.reraise(["Ah", "6h"], "MP", raises, 420, 1900)[0], "call")
+        self.assertEqual(
+            self.reraise(["Ah", "6h"], "MP", raises, 420, 1900, live_behind=1)[0],
+            "fold",
+        )
+        self.assertEqual(
+            self.reraise(["Ah", "Qd"], "MP", raises, 420, 1900, live_behind=1)[0],
+            "call",
+        )
+
+    def test_four_bet_after_our_three_bet_keeps_the_old_fold(self):
+        # Review 14.11: our 3-bet to 900 faced a 4-bet to 2000 at 27%.
+        events = history("BTN", [("TR", 300), ("ME", 900), ("TR", 2000)])
+        for hole in (["Ah", "Jh"], ["Kh", "Qh"], ["Ah", "Qd"], ["Th", "Td"]):
+            with self.subTest(hole=hole):
+                self.assertEqual(
+                    self.reraise(
+                        hole, "BTN", None, 1100, 3050, events=events, eff=50000
+                    )[0],
+                    "fold",
+                )
+
+    def test_cold_four_bet_after_another_three_bet_keeps_the_old_fold(self):
+        events = history("MP", [("ME", 300), ("BL", 900), ("TL", 2000)])
+        self.assertEqual(
+            self.reraise(
+                ["Th", "Td"], "MP", None, 1700, 3350, events=events, eff=30000
+            )[0],
+            "fold",
+        )
+
+    def test_re_raiser_depth_and_all_in_are_proven(self):
+        raises = [("ME", 300), ("BL", 500)]
+        live = (["Kh", "Qd"], "MP", raises, 200, 1300)
+        # A short re-raiser in a deep game: under 15 calls behind him.
+        short = history("MP", raises, stacks={"BL": 2000})
+        self.assertEqual(
+            self.reraise(*live[:2], None, *live[3:], events=short)[0], "fold"
+        )
+        unread = history("MP", raises, stacks={"BL": None})
+        self.assertEqual(
+            self.reraise(*live[:2], None, *live[3:], events=unread)[0], "fold"
+        )
+        allin = history("MP", raises, badge="BL")
+        self.assertEqual(
+            self.reraise(*live[:2], None, *live[3:], events=allin)[0], "fold"
+        )
+        self.assertEqual(self.reraise(*live, eff=2000)[0], "fold")  # our own depth
+        self.assertEqual(self.reraise(*live, eff=None)[0], "fold")  # unknown depth
+        self.assertEqual(self.reraise(*live, eff=None, eff_low=20000)[0], "call")
+        self.assertEqual(self.reraise(*live, eff=0, eff_low=20000)[0], "fold")
+        self.assertEqual(self.reraise(*live, villain="nit")[0], "fold")
+        self.assertEqual(self.reraise(*live, events=())[0], "fold")  # no evidence
+
+    def test_raiser_stack_hidden_after_the_raise_uses_the_last_read(self):
+        # 11.11 10:27 JJ: TL read 185000 before raising to 25000, step 0 afterwards.
+        events = history("MP", [("ME", 300), ("BL", 500)])
+        for snapshot in events[-1:]:
+            snapshot["seats"]["BL"].update(stack=19500, stack_step=0)
+        self.assertEqual(
+            self.reraise(["Kh", "Qd"], "MP", None, 200, 1300, events=events)[0], "call"
+        )
+        for snapshot in events:
+            if snapshot["type"] == "snapshot":
+                snapshot["seats"]["BL"].update(stack=None)
+        self.assertEqual(
+            self.reraise(["Kh", "Qd"], "MP", None, 200, 1300, events=events)[0], "fold"
+        )
+
+    def test_premiums_still_four_bet(self):
+        self.assertEqual(
+            self.reraise(["Ah", "Ad"], "MP", [("ME", 300), ("BL", 500)], 200, 1300)[0],
+            "raise",
+        )
+
+    def test_decide_path_with_the_shown_total(self):
+        # decide() passes the Call label as shown_call; the price uses the call increment.
+        action, why, _ = st.decide(
+            ["Jh", "Jd"],
+            [],
+            200,
+            1650,
+            100,
+            "MP",
+            5,
+            True,
+            1,
+            dict(
+                aggressor=True,
+                eff=20000,
+                live_behind=0,
+                shown_call=500,
+                history_events=history("MP", [("ME", 300), ("BL", 500)]),
+            ),
+        )
+        self.assertEqual(action, "call")
+        self.assertIn("vs cheap reraise price11%", why)
+
+
 class TestOtherTablesKeepTheBlueChart(unittest.TestCase):
     def test_nine_seat_and_unknown_positions(self):
         self.assertEqual(st.preflop(["6c", "6d"], 10, BB, "CO", 9, 15)[0], "fold")
