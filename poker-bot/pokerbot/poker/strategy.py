@@ -1010,6 +1010,76 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
     return None
 
 
+# Cheap multiway flop/turn call by equity (agreed with the user 2026-11-14, narrowed by review). The
+# multiway weak / middle-pair folds came before any price check: 14.11 13:52 KhJd on 4h-Jh-Qd folded 2000
+# into 12450 (13.8%) with the range model at 26.8%. The river, heads-up (flop float line), bigger bets,
+# a raise behind us and models that did not see every opponent act keep the hand rules.
+CHEAP_EQUITY_MAX_PRICE = 0.15
+CHEAP_EQUITY_PRICE_MULTIPLE = 1.5
+
+
+def _finite(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _model_low(result, hole, board, *, chip_error=False):
+    """The range model's equity for these cards less two standard errors, or None. A known-money result
+    has no stderr_equity; with chip_error its chip error is converted by the eligible pot."""
+    if not result or result.get("known") is not True:
+        return None
+    if result.get("hole") != list(hole) or result.get("board") != list(board):
+        return None
+    win, error = result.get("equity"), result.get("stderr_equity")
+    if error is None and chip_error:
+        chips, eligible = (
+            result.get("stderr_return"),
+            result.get("eligible_pot_after_call"),
+        )
+        if _finite(chips) and _finite(eligible) and eligible > 0:
+            error = chips / eligible
+    if not (_finite(win) and _finite(error)) or error < 0:
+        return None
+    return win - 2 * error
+
+
+def _model_saw_every_opponent(result, street, opponents):
+    """One assumption per opponent on the table, none skipped, each with an applied action and at
+    least one acting on this street: otherwise part of the range is close to random hands."""
+    seen = result.get("assumptions") or {}
+    if len(seen) != opponents:
+        return False
+    if any(a.get("skipped") or not a.get("actions") for a in seen.values()):
+        return False
+    return any(
+        e.get("street") == street for a in seen.values() for e in a.get("actions") or ()
+    )
+
+
+def cheap_equity_call(hole, board, price, opponents, ctx):
+    """' cheap equity..' when our equity less two standard errors is at least 1.5x a cheap multiway
+    flop/turn price and our call closes the betting, else None. Never against a nit or a raise of our
+    own bet; an unknown or partial model keeps the fold."""
+    if (
+        len(board) not in (3, 4)
+        or opponents < 2
+        or price > CHEAP_EQUITY_MAX_PRICE
+        or ctx.get("live_behind") != 0
+        or ctx.get("villain") == "nit"
+        or ctx.get("bet_delivered_this_street")
+    ):
+        return None
+    result = ctx.get("equity") or {}
+    street = "flop" if len(board) == 3 else "turn"
+    if not _model_saw_every_opponent(result, street, opponents) or any(
+        a.get("profile") == "nit" for a in result["assumptions"].values()
+    ):
+        return None
+    low = _model_low(result, hole, board, chip_error=True)
+    if low is None or low < CHEAP_EQUITY_PRICE_MULTIPLE * price:
+        return None
+    return f" cheap equity{low:.0%} price{price:.0%}"
+
+
 def small_pair_limp_no_set(hole, board, call, ctx):
     """Only new paid 22--66 limps surrender without an own set or a made straight+."""
     if (
@@ -1387,6 +1457,13 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
     if price <= CHEAP_CALL_PRICE and affordable and has_cheap_call_hand(hole, board):
         return "call", why + f" cheap price{price:.1%}", 0
+    cheap_equity = (
+        cheap_equity_call(hole, board, price, opponents, ctx)
+        if affordable and not second_middle_barrel
+        else None
+    )
+    if cheap_equity is not None:
+        return "call", why + cheap_equity, 0
     return (
         "fold",
         why + (" second barrel after flop call" if second_middle_barrel else ""),
@@ -1398,9 +1475,7 @@ def range_equity(result, hole, board):
     """Our equity against the range model less two standard errors, or None. Only when every opponent's
     range already applied a bet or call on this street and skipped none: without that it is close to
     random hands (10:27 AhJc's 43.9% had no villain action)."""
-    if not result or not result.get("known") or len(board) not in (3, 4, 5):
-        return None
-    if result.get("hole") != list(hole) or result.get("board") != list(board):
+    if not result or len(board) not in (3, 4, 5):
         return None
     street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
     seen = result.get("assumptions") or {}
@@ -1410,13 +1485,7 @@ def range_equity(result, hole, board):
         for a in seen.values()
     ):
         return None
-    win, error = result.get("equity"), result.get("stderr_equity")
-    if not all(
-        isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
-        for x in (win, error)
-    ):
-        return None
-    return win - 2 * error
+    return _model_low(result, hole, board)
 
 
 def would_bet_first(hole, board, aggressor, opponents, ctx=None):
