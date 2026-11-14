@@ -29,6 +29,10 @@ SLIDER_TOP_SHARE = 0.9
 # A push while we are deeper bets the effective stack plus this margin: the depth is the lowest
 # value of a rounded label and the slider lands up to ~1.3% short (agreed 2026-10-26).
 COVER_MARGIN = 0.03
+# The raise panel slides in from the right in ~0.13 s (screen recording 2026-11-14). After this
+# wait a frame is checked for settled preset columns; a moving one gets one more frame.
+PANEL_SLIDE_WAIT = 0.2
+PANEL_SETTLE_RETRIES = 1
 
 
 class InputUncertain(RuntimeError):
@@ -146,8 +150,11 @@ def cancel_raise_panel(
     if presets is None:
         png = timings.call(session, "png", image.png_from, s)
         presets = timings.call(session, "ocr", table.read_panel, png)
-    if not table.confirmed_panel(presets):
-        return "panel not confirmed; waiting without input"
+    state = table.panel_ready(presets)
+    if state != "ready":
+        # Cancel read on a panel still sliding in lands right of the button once it stops,
+        # towards the confirm arrow (review 2026-11-14): wait for a settled frame instead.
+        return f"panel {'still moving' if state == 'moving' else 'not confirmed'}; waiting without input"
     cancel = presets["cancel"]
     result = tap_at(session, cancel[1], cancel[2], "cancel_raise")
     if getattr(result, "returncode", None) != 0:
@@ -259,6 +266,28 @@ def do_raise(
         ) from exc
 
 
+def _settled_panel(session):
+    """The open panel's frame, presets and table.panel_ready state, retried while not ready.
+
+    It slides in from the right in ~0.13 s; the fixed 0.5 s wait (never measured) became a short
+    wait plus a column check, and one more frame while the panel is unread or still moving."""
+    timings.call(session, "panel_wait", time.sleep, PANEL_SLIDE_WAIT)
+    for attempt in range(1 + PANEL_SETTLE_RETRIES):
+        opened = timings.capture(session)
+        raise_watch.panel_opened(session, opened)
+        png = timings.call(session, "png", image.png_from, opened)
+        presets = timings.call(session, "ocr", table.read_panel, png)
+        state = table.panel_ready(presets)
+        if state == "ready":
+            break
+        # Nothing is tapped from this frame: mid-slide labels are cut at the screen edge or
+        # stand right of their column.
+        logger.safe_log(
+            f"  panel {state} after attempt {attempt + 1}: {table.panel_positions(presets)}"
+        )
+    return opened, presets, state
+
+
 def _raise_from_open_panel(
     session,
     before,
@@ -278,18 +307,18 @@ def _raise_from_open_panel(
         "panel/action outcome unconfirmed"
     )
     session.hand.raise_panel_pending = True
-    timings.call(session, "panel_wait", time.sleep, 0.5)
-    opened = timings.capture(session)
-    raise_watch.panel_opened(session, opened)
-    png = timings.call(session, "png", image.png_from, opened)
-    presets = timings.call(session, "ocr", table.read_panel, png)
-    if not table.confirmed_panel(presets):
+    opened, presets, state = _settled_panel(session)
+    if state != "ready":
         shot = storage.keep_debug("panel-not-opened")
         try:
             events.emit_history(
                 session,
                 "panel_ignored",
-                reason="raise_panel_unconfirmed",
+                reason=(
+                    "raise_panel_unsettled"
+                    if state == "moving"
+                    else "raise_panel_unconfirmed"
+                ),
                 requested_to=raise_to,
                 allin=allin,
                 max_amount=max_amount,
@@ -301,7 +330,8 @@ def _raise_from_open_panel(
             raise InputUncertain(
                 "open_raise_panel input sent but diagnostic history failed; stopping without retry"
             ) from exc
-        return f"panel not confirmed; waiting without input; shot {shot}"
+        status = "still moving" if state == "moving" else "not confirmed"
+        return f"panel {status}; waiting without input; shot {shot}"
     hole, board, unknown = timings.call(
         session, "cards", cards.read_cards, opened, templates
     )

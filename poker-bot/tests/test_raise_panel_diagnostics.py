@@ -54,7 +54,8 @@ class TestRaisePanelDiagnostics(unittest.TestCase):
                 )
         tap.assert_called_once_with(*layout.BUTTONS["right"])
         swipe.assert_not_called()
-        self.assertEqual(grab.call_count, 2)
+        # Fresh frame, then the panel frame and one more for a panel that is not read yet.
+        self.assertEqual(grab.call_count, 1 + 1 + actions.PANEL_SETTLE_RETRIES)
         self.assertEqual(
             [e["action"] for e in sent if e["type"] == "input_sent"],
             ["open_raise_panel"],
@@ -70,8 +71,11 @@ class TestRaisePanelDiagnostics(unittest.TestCase):
             with self.subTest(hole=hole, target=target):
                 result, sent, log = self.run_unconfirmed(hole, board, target)
                 self.assertIn("panel not confirmed", result)
-                log.assert_called_once()
-                message = log.call_args.args[0]
+                messages = [call.args[0] for call in log.call_args_list]
+                retries = messages[1:]
+                self.assertEqual(len(retries), 1 + actions.PANEL_SETTLE_RETRIES)
+                self.assertTrue(all("panel unread after attempt" in m for m in retries))
+                message = messages[0]
                 self.assertIn("open_raise_panel input sent", message)
                 self.assertIn(f"requested_to={target}", message)
                 self.assertIn("outcome unconfirmed", message)

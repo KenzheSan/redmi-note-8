@@ -288,10 +288,11 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(
                 table_vision,
                 "read_panel",
+                # Settled positions of a live panel (2026-11-14 log): x is checked now.
                 return_value={
-                    "pot": (11000, 12, 34),
-                    "allin": (99000, 56, 78),
-                    "cancel": (None, 40, 2120),
+                    "pot": (11000, 715, 1370),
+                    "allin": (99000, 711, 1190),
+                    "cancel": (None, 712, 2121),
                 },
             ),
             mock.patch.object(loop.time, "sleep"),

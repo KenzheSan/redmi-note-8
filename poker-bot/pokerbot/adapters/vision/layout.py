@@ -74,6 +74,12 @@ PANEL_SHADOW_LEFT = 576
 
 PANEL_CONFIRM = (949, 2141)  # round arrow button under the slider
 
+# The raise panel slides in from the right in ~0.13 s (screen recording 2026-11-14) and then stands
+# still. Settled labels sit in the PANEL_CANCEL column (x 703-716 over 49 live panels, three
+# layouts) and the slider amount in the SLIDER_LABEL centre (948-952); two video frames before it
+# stopped every label was ~110 px right. Presets are ~215 px wide, so a tap 30 px off still lands.
+PANEL_SETTLED_TOLERANCE = 30
+
 # Bet slider, measured live on 2026-10-26. Its thumb is the PANEL_CONFIRM arrow, at Min when the
 # panel opens, and releasing it sends the bet at once. The amount grows exponentially from the Min
 # preset to the top (All-in/Max) preset; the thumb sits ~67 px above the finger.

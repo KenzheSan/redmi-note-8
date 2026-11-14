@@ -280,6 +280,28 @@ class TestPanel(unittest.TestCase):
             {"pot": 55, "half": 38, "plus2": 30, "min": 20, "cancel": None},
         )
 
+    def test_short_stack_panel_with_border_glued_to_cancel_is_confirmed(self):
+        # 12:52 2026-11-14, 8h4h flush on the river vs a 918 stack: OCR of the real frame.
+        items = [
+            {"t": "500", "x": 906, "y": 1161, "w": 92, "h": 46},
+            {"t": "Max", "x": 661, "y": 1259, "w": 99, "h": 42},
+            {"t": "918", "x": 668, "y": 1319, "w": 92, "h": 44},
+            {"t": "Min", "x": 672, "y": 1617, "w": 84, "h": 42},
+            {"t": "500", "x": 668, "y": 1679, "w": 92, "h": 44},
+            {"t": "| Отмена", "x": 600, "y": 2010, "w": 206, "h": 44},
+        ]
+        for border in ("| Отмена", "¡Отмена"):  # both reads of the same frame 9 s apart
+            items[-1] = dict(items[-1], t=border)
+            with (
+                self.subTest(border=border),
+                mock.patch.object(android, "ocr", return_value=items),
+            ):
+                p = table_vision.read_panel("x")
+                self.assertEqual(p["max"][0], 918)
+                self.assertEqual(p["min"][0], 500)
+                self.assertEqual(p["cancel"][1:3], (703, 2032))
+                self.assertTrue(table_vision.confirmed_panel(p))
+
     def test_label_below_label_is_not_an_amount(self):
         items = [
             {"t": "+2 BB", "x": 630, "y": 1707, "w": 155, "h": 48},

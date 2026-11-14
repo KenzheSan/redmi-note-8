@@ -386,7 +386,10 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
     ]
 
     def label(text):
-        return re.sub(r"[\s-]+", "", text.casefold())
+        # Only letters, digits, % and + matter. The panel's left border is read as a glyph glued
+        # to the label beside it: '| Отмена' and '¡Отмена' at 12:52 2026-11-14 (short-stack
+        # panel Max/Min/Cancel) lost Cancel and with it the whole panel.
+        return re.sub(r"[^\w%+]+", "", text.casefold())
 
     labels = {
         "allin": "allin",
@@ -408,6 +411,15 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
         # the top preset and with it the slider. Cyrillic labels ('отмена') must still match exactly.
         if text[-1:] and not text[-1].isascii() and text[:-1].isascii():
             return labels.get(text[:-1])
+        # The panel border glued in front of Cancel may also read as a letter or digit ('IОтмена',
+        # '1 Отмена'); the short-stack panel puts Cancel right at that border (2026-11-14).
+        prefix = text[: -len("отмена")]
+        if (
+            text.endswith("отмена")
+            and len(prefix) <= 2
+            and not re.search("[а-яё]", prefix)
+        ):
+            return "cancel"
         return None
 
     found = {}
@@ -489,6 +501,29 @@ def confirmed_panel(presets):
         )
         and len({choice[2] for choice in choices}) == len(choices)
     )
+
+
+def panel_settled(presets):
+    """Every read label stands in the Cancel column and the slider amount in its own: the panel
+    no longer slides in. Nothing read is not a settled panel."""
+    slider_x = layout.SLIDER_LABEL[0] + layout.SLIDER_LABEL[2] / 2
+    return bool(presets) and all(
+        abs(preset[1] - (slider_x if name == "slider" else layout.PANEL_CANCEL[0]))
+        <= layout.PANEL_SETTLED_TOLERANCE
+        for name, preset in presets.items()
+    )
+
+
+def panel_ready(presets):
+    """'ready' (labelled and settled), 'moving' (labelled, off its columns) or 'unread'."""
+    if not confirmed_panel(presets):
+        return "unread"
+    return "ready" if panel_settled(presets) else "moving"
+
+
+def panel_positions(presets):
+    """Compact preset coordinates for the log."""
+    return " ".join(f"{name}=({p[1]},{p[2]})" for name, p in sorted(presets.items()))
 
 
 def slider_finger_y(target, low, top):
