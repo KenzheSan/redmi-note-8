@@ -232,7 +232,7 @@ class AllinCallTests(unittest.TestCase):
             key=0,
             hand=SimpleNamespace(
                 profile_ids={"TR": "label:tight-player"},
-                pot_ledger=SimpleNamespace(permanent=set()),
+                pot_ledger=SimpleNamespace(permanent=set(), participant_resets=0),
             ),
         )
         frame = SimpleNamespace(_bot_call_seats=raw)
@@ -256,7 +256,7 @@ class AllinCallTests(unittest.TestCase):
             key=0,
             hand=SimpleNamespace(
                 profile_ids={"TR": "label:tight-player"},
-                pot_ledger=SimpleNamespace(permanent=set()),
+                pot_ledger=SimpleNamespace(permanent=set(), participant_resets=0),
             ),
         )
         for other_bet, other_step, expected in (

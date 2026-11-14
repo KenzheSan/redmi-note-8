@@ -95,6 +95,13 @@ def call_context(
     return result
 
 
+# A seat or player change, or a street closed without someone's observed call: chips read before it
+# no longer bound that seat's depth. Each occurrence counts, so a repeated reason still resets.
+PARTICIPANT_RESET_REASONS = frozenset(
+    {"seat_changed", "player_changed", "missing_street_action"}
+)
+
+
 class PotLedger:
     """Track cumulative contributions from snapshots, separately from action names and journal I/O."""
 
@@ -107,6 +114,7 @@ class PotLedger:
         self.board, self.last_good = None, None
         self.last_good_raw = None
         self.permanent, self.errors, self.returns = set(), set(), []
+        self.participant_resets = 0
         self.initialized, self.required = False, False
         self.awaiting_close = False
         self.amounts = AmountTracker()
@@ -138,9 +146,15 @@ class PotLedger:
             for n, b in (self.bets if bets is None else bets).items()
         }
 
+    def _mark(self, reason):
+        """The only write of a permanent reason, so the reset counter cannot be bypassed."""
+        self.permanent.add(reason)
+        if reason in PARTICIPANT_RESET_REASONS:
+            self.participant_resets += 1
+
     def invalidate(self, reason):
         """An externally confirmed participant change cannot inherit the previous player's money."""
-        self.permanent.add(reason)
+        self._mark(reason)
         self.amounts.clear()
 
     @staticmethod
@@ -247,7 +261,7 @@ class PotLedger:
         self.all_in_status.begin(status)
         if self.all_in_closures - self.all_in:
             # A later fold cannot establish that the earlier short payment was complete.
-            self.permanent.add("all_in_closure_invalidated")
+            self._mark("all_in_closure_invalidated")
         self.folded.update(
             n for n, state in self.all_in_status.states.items() if state == "folded"
         )
@@ -287,10 +301,10 @@ class PotLedger:
             self.bets = {n: 0 for n in seats}
             self.precise = {n: True for n in seats}
             if board:
-                self.permanent.add("late_start")
+                self._mark("late_start")
         elif new_street:
             if self.awaiting_close:
-                self.permanent.add("missing_street_data")
+                self._mark("missing_street_data")
             price = max(self.bets.values(), default=0)
             old_seats = self.last_good["seats"] if self.last_good else {}
             closing_folds = {
@@ -308,13 +322,13 @@ class PotLedger:
             }
             self.all_in_closures.update(short & self.all_in)
             if short - self.all_in:
-                self.permanent.add("missing_street_action")
+                self._mark("missing_street_action")
             if not self.initialized:
-                self.permanent.add("missing_street_data")
+                self._mark("missing_street_data")
             if len(board) - len(self.board) != (3 if not self.board else 1):
-                self.permanent.add("skipped_street")
+                self._mark("skipped_street")
             if not all(self.precise.values()):
-                self.permanent.add("imprecise_contribution")
+                self._mark("imprecise_contribution")
             close_proof = street_closure.prove(self, snapshot)
             self.prior = self._totals()
             self.bets = {n: 0 for n in self.bets}
@@ -327,7 +341,7 @@ class PotLedger:
         for n in seats.keys() - self.bets.keys():
             # Someone sitting down without cards or chips in front takes no part in this hand.
             if seats[n].get("cards") is not False or (seats[n].get("bet") or 0) > 0:
-                self.permanent.add("seat_changed")
+                self._mark("seat_changed")
             self.prior[n], self.bets[n], self.precise[n] = 0, 0, True
         for n in self.bets.keys() - seats.keys():
             if n not in self.folded:

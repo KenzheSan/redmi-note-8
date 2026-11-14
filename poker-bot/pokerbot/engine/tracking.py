@@ -13,6 +13,7 @@ from pokerbot.poker import (
     opponent_responses,
     opponent_samples,
     players,
+    pots,
     strategy,
 )
 
@@ -64,6 +65,7 @@ def track_hand(
         ) = not known_board, None, {}, None, None
         session.chips_candidate = None
         session.hand.depth_reads, session.hand.depth_low = {}, None
+        session.hand.depth_resets_seen = 0
         session.hand.hero_stack_floor = None
         session.hand.street_actions = {}
         session.hand.preflop_limp = False
@@ -493,13 +495,18 @@ def table_context(session, s, items):
         and session.history.key == session.hand.history_id
         else None
     )
-    if hand is not None and hand.pot_ledger.permanent & {
-        "seat_changed",
-        "player_changed",
-        "missing_street_action",
-    }:
+    ledger = hand.pot_ledger if hand is not None else None
+    # The exact stack+bet cache never subtracts later chips: after any participant change or missed
+    # street action it stays empty for the rest of the hand, so eff cannot be overstated (review
+    # 2026-11-14: 60000 cached against a real 30000).
+    if ledger is not None and ledger.permanent & pots.PARTICIPANT_RESET_REASONS:
         cache.clear()
+    # The remembered lower bound subtracts our own drop, so reads taken after the event stay valid:
+    # each new event clears it once. Clearing on every later frame lost 80 of 100 depths on 14.11.
+    resets = ledger.participant_resets if ledger is not None else 0
+    if resets > session.hand.depth_resets_seen:
         session.hand.depth_reads.clear()
+        session.hand.depth_resets_seen = resets
     depth_info = {seat: dict(rec) for seat, rec in info.items()}
     for seat, rec in info.items():
         if strategy.valid_amount(rec["stack"]) and strategy.valid_amount(

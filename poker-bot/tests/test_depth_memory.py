@@ -7,7 +7,7 @@ from unittest import mock
 from pokerbot.adapters.vision import layout, table
 from pokerbot.engine import tracking
 from pokerbot.engine.state import HandState, SessionState
-from pokerbot.poker import strategy
+from pokerbot.poker import pots, strategy
 
 
 def seat(stack, step=1, bet=0, badge=None):
@@ -79,6 +79,126 @@ class TestDepthMemory(unittest.TestCase):
         tracking.track_hand(self.session, ["7h", "2c"], board=[])
         self.assertEqual(self.session.hand.depth_reads, {})
         self.assertIsNone(self.session.hand.depth_low)
+
+
+class TestGapsClearTheMemoryOnce(unittest.TestCase):
+    """14.11: 80 of 100 decisions without a depth had a good earlier read of the villain's stack. One
+    missed street action made the ledger reason permanent, and the memory was cleared on every
+    frame for the rest of the hand, so even later reads never stuck (replay 13-14 Nov: 177 of 740
+    postflop decisions regain a depth). A gap now clears the memory once, when it appears."""
+
+    def setUp(self):
+        self.session = SessionState(hand=HandState(hole=("Ac", "Qd"), history_id=66))
+        self.ledger = SimpleNamespace(permanent=set(), participant_resets=0)
+        self.session.history = SimpleNamespace(
+            key=66,
+            hand=SimpleNamespace(pot_ledger=self.ledger),
+            event=lambda *args, **fields: None,
+        )
+
+    def context(self, raw, in_hand):
+        with (
+            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
+            mock.patch.object(table, "read_seats", return_value=raw),
+            mock.patch.object(table, "in_hand_seats", return_value=in_hand),
+        ):
+            return tracking.table_context(self.session, SimpleNamespace(), [])
+
+    def gap(self, reason):
+        """What PotLedger does on a seat change, player change or missed street action."""
+        self.ledger.permanent.add(reason)
+        self.ledger.participant_resets += 1
+
+    def test_reads_after_a_missed_action_are_remembered(self):
+        # Flop: both 5000 in front, so our 100000 total and TR's 60000 are read.
+        self.context({"ME": seat(95000, bet=5000), "TR": seat(55000, bet=5000)}, ["TR"])
+        # The turn arrives without TR's flop call on any frame: the gap clears the old read once.
+        self.gap("missing_street_action")
+        self.context({"ME": seat(95000), "TR": seat(55000)}, ["TR"])
+        self.assertEqual(self.session.hand.depth_low, 55000)
+        # River: TR's stack hides under a check badge; the read after the gap still bounds it.
+        self.context({"ME": seat(95000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
+        self.assertEqual(self.session.hand.depth_low, 55000)
+
+    def test_the_read_before_the_gap_is_still_forgotten(self):
+        self.context({"ME": seat(95000, bet=5000), "TR": seat(55000, bet=5000)}, ["TR"])
+        self.gap("missing_street_action")
+        self.context({"ME": seat(95000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
+        self.assertIsNone(self.session.hand.depth_low)
+
+    def test_a_later_player_change_clears_again(self):
+        self.gap("missing_street_action")
+        self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
+        self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
+        self.assertEqual(self.session.hand.depth_low, 60000)
+        # Another player now sits there: nothing read before may bound the new one.
+        self.gap("player_changed")
+        self.context({"ME": seat(100000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
+        self.assertIsNone(self.session.hand.depth_low)
+
+    def test_after_a_gap_the_exact_cache_never_overstates_eff(self):
+        # Review: the exact stack+bet cache does not subtract later chips; after a gap it must not
+        # come back as eff above the remembered lower bound (here 60000 vs the real 30000).
+        self.gap("missing_street_action")
+        self.context(
+            {"ME": seat(70000, bet=30000), "TR": seat(30000, bet=30000)}, ["TR"]
+        )
+        _, _, _, eff = self.context(
+            {"ME": seat(70000), "TR": seat(0, 0, badge="check_call")}, ["TR"]
+        )
+        self.assertIsNone(eff)
+        self.assertEqual(self.session.hand.depth_low, 30000)
+
+    def test_a_second_change_of_the_same_kind_clears_again(self):
+        # The permanent set does not grow on a repeated reason; the reset counter does.
+        self.gap("player_changed")
+        self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
+        self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
+        self.assertEqual(self.session.hand.depth_low, 60000)
+        self.gap("player_changed")
+        self.context({"ME": seat(100000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
+        self.assertIsNone(self.session.hand.depth_low)
+
+    def test_a_new_hand_starts_with_no_reset_seen(self):
+        self.gap("missing_street_action")
+        self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
+        tracking.track_hand(self.session, ["7h", "2c"], board=[])
+        self.assertEqual(self.session.hand.depth_resets_seen, 0)
+
+
+class TestLedgerCountsParticipantResets(unittest.TestCase):
+    def test_a_real_missed_closing_call_counts(self):
+        # Review: the counter must come from the ledger's own street check, not only from tests.
+        from tests.test_pots import snapshot
+
+        ledger = pots.PotLedger()
+        ledger.observe(snapshot({"ME": 50, "A": 100, "B": 100}))
+        ledger.observe(
+            snapshot(
+                {"ME": 0, "A": 0, "B": 0}, {"B": 0}, board=["3c", "3h", "Kd"], pot=300
+            )
+        )
+        self.assertIn("missing_street_action", ledger.permanent)
+        self.assertEqual(ledger.participant_resets, 1)
+
+    def test_every_permanent_reason_goes_through_one_place(self):
+        # Review: only reasons in PARTICIPANT_RESET_REASONS count, wherever they are added.
+        ledger = pots.PotLedger()
+        for reason in ("late_start", "skipped_street", "missing_street_data"):
+            ledger._mark(reason)
+        self.assertEqual(ledger.participant_resets, 0)
+        self.assertEqual(
+            ledger.permanent, {"late_start", "skipped_street", "missing_street_data"}
+        )
+
+    def test_every_confirmed_participant_change_counts(self):
+        ledger = pots.PotLedger()
+        ledger.invalidate("player_changed")
+        ledger.invalidate("player_changed")
+        ledger.invalidate("seat_changed")
+        self.assertEqual(ledger.participant_resets, 3)
+        ledger.invalidate("money_conflict")  # not a participant change
+        self.assertEqual(ledger.participant_resets, 3)
 
 
 class TestOnePairCapsUseTheLowerBound(unittest.TestCase):
