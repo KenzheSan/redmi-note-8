@@ -1,10 +1,11 @@
-"""A cheap multiway flop/turn bet is called when our equity clearly beats its price (agreed 2026-11-14).
+"""A cheap bet is called when our equity clearly beats its price: multiway flop/turn (agreed 2026-11-14)
+and the river with any number of opponents (agreed 2026-11-15).
 
 The multiway "weak" / "pair_mid" folds came before any price check: 13-14 Nov bot.log had 169 postflop
 folds to a bet, 38 of them with the range model above the price. Only the narrow, cheap part changes:
-flop or turn, two or more opponents, a bet (not a raise of ours) that our call closes, price <= 15%,
-equity less two standard errors at least 1.5x the price, a model that saw every opponent act, and no
-nit among them. Review 2026-11-14 narrowed it to that."""
+flop or turn with two or more opponents, or the river heads-up too; a bet (not a raise of ours) that our
+call closes, price <= 15%, equity less two standard errors at least 1.5x the price, a model that saw
+every opponent act, and no nit among them. Review 2026-11-14 narrowed it to that."""
 
 import unittest
 
@@ -62,6 +63,8 @@ KJ, KJ_BOARD = (
     ["Kh", "Jd"],
     ["4h", "Jh", "Qd"],
 )  # 14.11 13:52, 2000 into 12450 (13.8%), model 26.8%
+
+TT, TT_BOARD = ["Th", "Td"], ["Ac", "6d", "Ah", "9h", "Js"]  # 15.11 06:32
 
 # Multiway folds of 13-14 Nov the rule turns into calls: (hole, board, opponents, pot, call, equity,
 # aggressor, eff_low), straight from bot.log.
@@ -182,11 +185,9 @@ class TestCheapPriceCall(unittest.TestCase):
         self.assertEqual(action, "fold")
         self.assertIn("second barrel", why)
 
-    def test_river_raise_unaffordable_unknown_or_stale_equity_keep_the_fold(self):
+    def test_raise_unaffordable_unknown_or_stale_equity_keep_the_fold(self):
         river = KJ_BOARD + ["2c", "7s"]
-        ak, ak_river = ["As", "Kc"], ["3c", "7c", "Js", "2d", "8h"]
         cases = {
-            "river": decide(ak, ak_river, 8245, 1000, 2, 0.248, True),
             "raise of our bet": decide(
                 KJ, KJ_BOARD, 12450, 2000, 3, 0.268, bet_delivered_this_street=True
             ),
@@ -212,6 +213,86 @@ class TestCheapPriceCall(unittest.TestCase):
             # Over the 40 BB one-pair limit (bb 20): the limit, not the price, decides.
             "unaffordable": decide(KJ, KJ_BOARD, 12450, 2000, 3, 0.268, bb=20),
         }
+        for name, (action, _, _) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(action, "fold")
+
+    def test_real_cheap_river_folds_now_call(self):
+        # Agreed 2026-11-15: the river joins, heads-up too. Both TT folds of 13-15 Nov from bot.log.
+        cases = (
+            # 15.11 06:32 vs a bet and an overcall; they showed Qd4s and 8s8h.
+            (TT, TT_BOARD, 2, 14750, 1000, 0.422, 138001, None),
+            # 14.11 01:34 heads-up against a maniac, n=990 river samples.
+            (
+                TT,
+                ["Ad", "8d", "8c", "Ac", "4s"],
+                1,
+                105500,
+                16500,
+                0.552,
+                None,
+                "maniac",
+            ),
+        )
+        for hole, board, opponents, pot, call, value, low, villain in cases:
+            with self.subTest(board=board):
+                action, why, _ = decide(
+                    hole,
+                    board,
+                    pot,
+                    call,
+                    opponents,
+                    value,
+                    True,
+                    eff_low=low,
+                    villain=villain,
+                    bb=5000 if villain else 500,
+                )
+                self.assertEqual(action, "call")
+                self.assertIn("cheap equity", why)
+
+    def test_river_calls_without_a_pair_and_heads_up_against_an_unknown(self):
+        cases = (
+            # AK high against two, 1000 into 8245 (10.8%) at 24.8%: no pair is needed on the river.
+            (["As", "Kc"], ["3c", "7c", "Js", "2d", "8h"], 2, 8245, 1000, 0.248, False),
+            # 13.11 23:18 8h8d on Ah-7d-7h-9s-Jc heads-up as the aggressor, 1480 into 9265 (13.8%)
+            # at 25.6%.
+            (["8h", "8d"], ["Ah", "7d", "7h", "9s", "Jc"], 1, 9265, 1480, 0.256, True),
+        )
+        for hole, board, opponents, pot, call, value, aggressor in cases:
+            with self.subTest(hole=hole):
+                action, why, _ = decide(
+                    hole, board, pot, call, opponents, value, aggressor
+                )
+                self.assertEqual(action, "call")
+                self.assertIn("cheap equity", why)
+
+    def test_river_keeps_the_price_and_model_limits(self):
+        cases = {
+            # 6% price needs 9%: 8% equity keeps the fold.
+            "below one and a half prices": decide(
+                TT, TT_BOARD, 14750, 1000, 2, 0.08, True
+            ),
+            # 3000 into 14750 is 16.9%.
+            "price above fifteen percent": decide(
+                TT, TT_BOARD, 14750, 3000, 2, 0.42, True
+            ),
+            "player behind": decide(
+                TT, TT_BOARD, 14750, 1000, 2, 0.42, True, live_behind=1
+            ),
+            "nit": decide(TT, TT_BOARD, 14750, 1000, 1, 0.42, True, villain="nit"),
+            "raise of our bet": decide(
+                TT, TT_BOARD, 14750, 1000, 2, 0.42, True, bet_delivered_this_street=True
+            ),
+        }
+        silent = model(TT, TT_BOARD, 0.42, opponents=2)
+        # The river bet never reached the model: a near-random range.
+        silent["assumptions"]["TL"]["actions"] = silent["assumptions"]["TL"]["actions"][
+            :1
+        ]
+        cases["model without the river bet"] = decide(
+            TT, TT_BOARD, 14750, 1000, 2, 0.42, True, equity=silent
+        )
         for name, (action, _, _) in cases.items():
             with self.subTest(case=name):
                 self.assertEqual(action, "fold")

@@ -1064,8 +1064,10 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
 
 # Cheap multiway flop/turn call by equity (agreed with the user 2026-11-14, narrowed by review). The
 # multiway weak / middle-pair folds came before any price check: 14.11 13:52 KhJd on 4h-Jh-Qd folded 2000
-# into 12450 (13.8%) with the range model at 26.8%. The river, heads-up (flop float line), bigger bets,
+# into 12450 (13.8%) with the range model at 26.8%. Heads-up flop/turn (flop float line), bigger bets,
 # a raise behind us and models that did not see every opponent act keep the hand rules.
+# The river joined, heads-up too (agreed with the user 2026-11-15): 15.11 06:32 TdTh on Ac-6d-Ah-9h-Js
+# folded 1000 into 14750 (6%) at 42% against a bet and an overcall, and both showed Q4 and 88.
 CHEAP_EQUITY_MAX_PRICE = 0.15
 CHEAP_EQUITY_PRICE_MULTIPLE = 1.5
 
@@ -1108,12 +1110,12 @@ def _model_saw_every_opponent(result, street, opponents):
 
 
 def cheap_equity_call(hole, board, price, opponents, ctx):
-    """' cheap equity..' when our equity less two standard errors is at least 1.5x a cheap multiway
-    flop/turn price and our call closes the betting, else None. Never against a nit or a raise of our
-    own bet; an unknown or partial model keeps the fold."""
+    """' cheap equity..' when our equity less two standard errors is at least 1.5x a cheap price and
+    our call closes the betting, else None: multiway on the flop/turn, any number of opponents on the
+    river. Never against a nit or a raise of our own bet; an unknown or partial model keeps the fold."""
     if (
-        len(board) not in (3, 4)
-        or opponents < 2
+        len(board) not in (3, 4, 5)
+        or opponents < (2 if len(board) < 5 else 1)
         or price > CHEAP_EQUITY_MAX_PRICE
         or ctx.get("live_behind") != 0
         or ctx.get("villain") == "nit"
@@ -1121,7 +1123,7 @@ def cheap_equity_call(hole, board, price, opponents, ctx):
     ):
         return None
     result = ctx.get("equity") or {}
-    street = "flop" if len(board) == 3 else "turn"
+    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
     if not _model_saw_every_opponent(result, street, opponents) or any(
         a.get("profile") == "nit" for a in result["assumptions"].values()
     ):
