@@ -759,14 +759,66 @@ def balance_reading(line):
     return (value, step) if step else None
 
 
+def _bet_tokens(items, cx, cy, box, exclude=None):
+    """Numeric tokens of one seat's bet label line (2026-11-15). The chip stack is drawn above the
+    label and OCR reads it as text too ("00" over 4.12K), so only the lowest line of the box counts.
+    On it, a label split in adjacent pieces ("9" + ".OK" for 9.0K) is joined when the left piece is
+    digits only and the right one is not a positive amount by itself; anything else stays as read,
+    so real conflicts keep the amount unknown."""
+    tokens = [
+        it
+        for it in items
+        if it is not exclude and numeric_token(it["t"]) and _in_box(it, cx, cy, box)
+    ]
+    if not tokens:
+        return []
+    label = max(tokens, key=_center_y)
+    line = sorted(
+        (it for it in tokens if _same_line(it, label)), key=lambda it: it["x"]
+    )
+    joined = [line[0]]
+    for it in line[1:]:
+        left = joined[-1]
+        text = left["t"].strip() + it["t"].strip()
+        if (
+            -layout.BET_SPLIT_GAP / 2
+            <= it["x"] - (left["x"] + left["w"])
+            <= layout.BET_SPLIT_GAP
+            and left["t"].strip().isdigit()
+            and not parse_amount(it["t"])
+            and parse_amount(text) is not None
+        ):
+            joined[-1] = {
+                "t": text,
+                "x": left["x"],
+                "y": min(left["y"], it["y"]),
+                "w": it["x"] + it["w"] - left["x"],
+                "h": max(left["h"], it["h"]),
+            }
+        else:
+            joined.append(it)
+    return joined
+
+
+def _center_y(item):
+    return item["y"] + item["h"] / 2
+
+
+def _same_line(a, b):
+    return abs(_center_y(a) - _center_y(b)) < min(a["h"], b["h"]) / 2
+
+
 def _seat_bet(items, cx, cy, box, s):
     """An empty sampled bet region proves zero; missing OCR alone does not."""
-    printed_numbers = [
-        it for it in items if numeric_token(it["t"]) and _in_box(it, cx, cy, box)
-    ]
+    printed_numbers = _bet_tokens(items, cx, cy, box)
     if printed_numbers:
         numbers = [parse_amount(it["t"]) for it in printed_numbers]
         bet = numbers[0] if None not in numbers and len(set(numbers)) == 1 else None
+        if bet == 0:
+            return (
+                None,
+                0,
+            )  # a bet label is never 0: a lone zero is chip art over an unread label
         return bet, _matching_amount_step(bet, printed_numbers)
     printed = s is None or any(
         cards.is_white(s.px(x, y))
@@ -886,15 +938,14 @@ def read_seats(items, seats, s=None, *, precision=False):
             ]
         )
         stack_item = line[0] if line else None
+        box = layout.BET_BOX_TOP if top else layout.BET_BOX_BOTTOM
+        for it in _bet_tokens(items, cx, cy, box, exclude=stack_item):
+            rec["bet"] = max(rec["bet"], parse_amount(it["t"]) or 0)
         for it in items:
             t = it["t"].strip()
             if numeric_token(t):
                 if it is stack_item:
                     rec["stack"] = None if covered else parse_amount(t)
-                elif _in_box(
-                    it, cx, cy, layout.BET_BOX_TOP if top else layout.BET_BOX_BOTTOM
-                ):
-                    rec["bet"] = max(rec["bet"], parse_amount(t) or 0)
             elif (
                 name != "ME"
                 and it["h"] >= layout.NAME_TEXT_MIN_HEIGHT

@@ -504,5 +504,98 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(r.get("stack_step"), 0)
 
 
+# OCR items of our seat on live frames where a delivered raise was logged as "raise not seen".
+HERO_SEAT = [("ME", 461, 1490)]
+# 15.11 05:35 JJ 3-bet to 9000: the label "9.0K" came back split in two tokens.
+SPLIT_9K = [
+    {"t": "9", "x": 489, "y": 1601, "w": 27, "h": 34},
+    {"t": ".OK", "x": 519, "y": 1601, "w": 64, "h": 34},
+    {"t": "188K", "x": 523, "y": 1652, "w": 84, "h": 30},
+]
+# 15.11 06:32 TT 3-bet via the half preset: a tall chip stack above "4.12K" read as "00".
+CHIPS_4120 = [
+    {"t": "00", "x": 509, "y": 1537, "w": 108, "h": 51},
+    {"t": "4.12K", "x": 478, "y": 1598, "w": 122, "h": 41},
+    {"t": "277K", "x": 519, "y": 1649, "w": 91, "h": 34},
+]
+
+
+class TestHeroBetLabel(unittest.TestCase):
+    def read(self, items):
+        return table_vision.read_seats(items, HERO_SEAT, precision=True)["ME"]
+
+    def test_split_label_reads_as_one_amount(self):
+        r = self.read(SPLIT_9K)
+        self.assertEqual((r["bet"], r["bet_step"]), (9000, 10))
+
+    def test_chip_art_zero_does_not_unread_the_label(self):
+        r = self.read(CHIPS_4120)
+        self.assertEqual((r["bet"], r["bet_step"], r["bet_exact"]), (4120, 10, False))
+
+    def test_legacy_bet_reads_the_same_amounts(self):
+        for items, bet in ((SPLIT_9K, 9000), (CHIPS_4120, 4120)):
+            with self.subTest(bet=bet):
+                self.assertEqual(
+                    table_vision.read_seats(items, HERO_SEAT)["ME"]["bet"], bet
+                )
+
+    def test_distant_or_complete_pieces_are_not_joined(self):
+        for items in (
+            # A gap wider than one character: two separate texts, still a conflict.
+            [
+                {"t": "9", "x": 470, "y": 1601, "w": 27, "h": 34},
+                {"t": ".OK", "x": 540, "y": 1601, "w": 64, "h": 34},
+            ],
+            # Two complete amounts side by side stay a conflict, never "91000".
+            [
+                {"t": "9", "x": 489, "y": 1601, "w": 27, "h": 34},
+                {"t": "1000", "x": 519, "y": 1601, "w": 64, "h": 34},
+            ],
+        ):
+            with self.subTest(items=[it["t"] for it in items]):
+                r = self.read(items)
+                self.assertIsNone(r["bet"])
+                self.assertEqual(r["bet_step"], 0)
+
+    def test_lone_zero_is_chip_art_not_a_proven_empty_bet(self):
+        # Review 2026-11-15: a bet label is never 0, so "00" alone is an unread label.
+        r = self.read([{"t": "00", "x": 509, "y": 1537, "w": 108, "h": 51}])
+        self.assertEqual((r["bet"], r["bet_step"]), (None, 0))
+
+    def test_review_variants_of_both_artifacts(self):
+        chips_zero = {"t": "00", "x": 500, "y": 1537, "w": 108, "h": 51}
+        cases = (
+            # "100K" cut after the first digit: "00K" reads 0, never an exact bet of 1 chip.
+            ("split 1|00K", [piece("1", 489), piece("00K", 519)], 100000, 1000),
+            # Chip art between the label pieces on the x axis.
+            (
+                "chips over 9|.OK",
+                [piece("9", 489), chips_zero, piece(".OK", 519)],
+                9000,
+                10,
+            ),
+            # OCR boxes overlapping by 1 px.
+            ("overlap", [piece("9", 489, 31), piece(".OK", 519)], 9000, 10),
+            # A positive chip reading above the label is ignored, not a conflict.
+            (
+                "chips 100",
+                [dict(chips_zero, t="100"), piece("4.12K", 478, 122)],
+                4120,
+                10,
+            ),
+        )
+        for name, items, bet, step in cases:
+            with self.subTest(case=name):
+                r = self.read(items)
+                self.assertEqual((r["bet"], r["bet_step"]), (bet, step))
+                legacy = table_vision.read_seats(items, HERO_SEAT)["ME"]["bet"]
+                self.assertEqual(legacy, bet)
+
+
+def piece(text, x, w=27):
+    """One OCR token on the label line of our seat (15.11 05:35 geometry)."""
+    return {"t": text, "x": x, "y": 1601, "w": w if len(text) < 3 else 64, "h": 34}
+
+
 if __name__ == "__main__":
     unittest.main()

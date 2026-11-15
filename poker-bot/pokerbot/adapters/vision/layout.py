@@ -119,6 +119,8 @@ HERO_MILLION_STACK_CROP = (-44, -100, 130, 42)
 BET_BOX_TOP = (-90, 90, 180, 290)
 
 BET_BOX_BOTTOM = (-90, 90, -200, -119)
+# Full-screen OCR split a bet label in two tokens 3 px apart ("9" + ".OK", 2026-11-15 05:35).
+BET_SPLIT_GAP = 10  # screen px between such pieces; wider gaps are separate texts
 
 NAME_BOX = (-100, 100, 40, 115)
 
