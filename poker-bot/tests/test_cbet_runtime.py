@@ -361,8 +361,10 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertFalse(decision["money_known"])
         self.assertEqual(decision["money_reasons"], [])
 
-    def test_missing_check_conflict_and_repeated_attempt_never_open_panel(self):
-        for kwargs in ({"checked": False}, {"conflict": True}, {"attempted": True}):
+    def test_conflict_and_repeated_attempt_never_open_panel(self):
+        # A missing check alone restores the bounded bluff since 2026-11-15 (tests below); a money
+        # conflict too big for the unknown-depth cap and a repeated attempt still check.
+        for kwargs in ({"conflict": True}, {"attempted": True}):
             rows, bet, tap, _ = self.run_turn(**kwargs)
             bet.assert_not_called()
             self.assertEqual(tap.call_args.kwargs["action"], "check")
@@ -523,6 +525,51 @@ class TestCbetRuntime(unittest.TestCase):
                         (1, int(response == "fold")),
                     )
 
+    def bluff_policy(self, rows):
+        return next(r for r in rows if r["type"] == "bluff_fallback")
+
+    def test_unproven_check_keeps_a_bounded_bluff_cbet(self):
+        # Agreed 2026-11-15: the window refused only for proofs, so the strategy's 3/4 bluff returns
+        # under bluff_limit (half the 10000 stack), as a regular raise without our All-in.
+        rows, bet, tap, _ = self.run_turn(checked=False)
+        self.assertEqual(bet.call_args.args[1], 2250)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 5000)
+        self.assertFalse(bet.call_args.kwargs["allin"])
+        tap.assert_not_called()
+        self.assertEqual(self.bluff_policy(rows)["reasons"], ["money_unproven_bluff"])
+        decision = next(r for r in rows if r["type"] == "decision")
+        self.assertTrue(decision["why"].startswith("bluff-fallback-v1"))
+        for response in ("fold", "call"):
+            with self.subTest(response=response):
+                stats = self.response_stats(rows, response)
+                self.assertEqual(
+                    (stats["cbet_faced"], stats["cbet_folded"]),
+                    (1, int(response == "fold")),
+                )
+
+    def test_bluff_fallback_refusals_keep_the_check(self):
+        cases = {
+            # Lost history: a table-only refusal never grants a bet.
+            "table_only_refusal": dict(stale=True),
+            "opponent_all_in": dict(checked=False, badge="allin"),
+            "already_checked": dict(checked=False, current_action="check"),
+            "conflict_over_cap": dict(conflict=True),
+        }
+        for reason, kwargs in cases.items():
+            with self.subTest(reason=reason):
+                rows, bet, tap, _ = self.run_turn(**kwargs)
+                bet.assert_not_called()
+                self.assertEqual(tap.call_args.kwargs["action"], "check")
+                policy = next((r for r in rows if r["type"] == "bluff_fallback"), None)
+                if policy is not None:
+                    self.assertEqual(policy["action"], "check")
+                    if reason != "opponent_all_in":
+                        self.assertIn(reason, policy["reasons"])
+
+    def test_value_hands_do_not_journal_a_bluff_fallback(self):
+        rows, _, _, _ = self.run_turn(["Ad", "Kh"], stale=True)
+        self.assertFalse(any(r["type"] == "bluff_fallback" for r in rows))
+
     def test_non_aggressor_semibluff_is_not_counted_as_cbet(self):
         rows, bet, _, _ = self.run_turn(
             ["As", "Ks"], aggressor=False, board_cards=["2s", "7s", "Jd"]
@@ -532,7 +579,7 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual((stats["cbet_faced"], stats["cbet_folded"]), (0, 0))
 
     def test_refused_new_cbet_is_not_counted(self):
-        rows, bet, _, _ = self.run_turn(checked=False)
+        rows, bet, _, _ = self.run_turn(attempted=True)
         bet.assert_not_called()
         stats = self.response_stats(rows, "fold")
         self.assertEqual((stats["cbet_faced"], stats["cbet_folded"]), (0, 0))

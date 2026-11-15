@@ -17,6 +17,7 @@ from pokerbot.engine import (
 )
 from pokerbot.poker import analysis as hand_analysis
 from pokerbot.poker import (
+    bluff_fallback,
     call_bounds,
     cbet_context,
     cbet_policy,
@@ -549,6 +550,7 @@ def _turn_step(session, args, templates):
     turn_policy = None
     varied_policy = None
     value_policy = None
+    bluff_policy = None
     float_policy = None
     if (
         not strategy.valid_cards(hole, board)
@@ -822,6 +824,39 @@ def _turn_step(session, args, templates):
                 action, raise_to = "raise", value_policy["amount"]
                 policy_max_amount = value_policy["max_amount"]
                 why = f"{value_policy['version']} {rule[1]} was[{why}]"
+        # A refused c-bet window restores the strategy's bounded bluff c-bet (agreed 2026-11-15).
+        if (
+            bet_policy
+            and bet_policy["handled"]
+            and bet_policy["action"] == "check"
+            and bet_evidence.get("aggressor") is True
+            and action == "check"
+            and strategy.BLUFF_CBET in rule[1]
+            and not float_guard
+        ):
+            bluff_policy = timings.call(
+                session,
+                "policies",
+                bluff_fallback.evaluate,
+                rule,
+                hole=list(hole),
+                board=list(board),
+                refusal=bet_policy["reasons"],
+                table_only=bool(bet_evidence.get("scope_only")),
+                opponents=len(in_hand),
+                attempted=ctx["raised_this_street"],
+                checked=session.hand.street_actions.get(len(board)) == "check",
+                all_in=_all_in_signal(history_hand, seat_info, in_hand),
+                limit=strategy.bluff_limit(
+                    ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
+                ),
+                bb=bb,
+                conflict_cap=strategy.unknown_depth_cap(bb, ctx["hero_stack_low"]),
+            )
+            if bluff_policy["action"] == "raise":
+                action, raise_to = "raise", bluff_policy["amount"]
+                policy_max_amount = bluff_policy["max_amount"]
+                why = f"{bluff_policy['version']} {rule[1]} was[{why}]"
     short_check = strategy.sub_bb_check(action, call, eff, bb) if board else None
     if short_check is not None:
         action, why, raise_to = short_check
@@ -879,6 +914,8 @@ def _turn_step(session, args, templates):
         )
     if value_policy is not None:
         events.emit_history(session, "value_fallback", **value_policy)
+    if bluff_policy is not None:
+        events.emit_history(session, "bluff_fallback", **bluff_policy)
     float_applied = bool(float_policy and why.startswith(float_policy["version"]))
     if float_policy is not None:
         events.emit_history(

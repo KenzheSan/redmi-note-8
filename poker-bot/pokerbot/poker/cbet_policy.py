@@ -70,9 +70,7 @@ def _cbet_line(hole, board, kind):
         return "semi_bluff"
     # A low pair or a pocket pair is never an air bluff, even if classify()
     # calls it weak. Backdoors require exactly three suited cards in total.
-    paired_hand = hole[0][0] == hole[1][0] or any(
-        card[0] in {item[0] for item in board} for card in hole
-    )
+    paired_hand = strategy.paired_hole(hole, board)
     overcard = max(hand_codes.RV[card[0]] for card in hole) > max(
         hand_codes.RV[card[0]] for card in board
     )

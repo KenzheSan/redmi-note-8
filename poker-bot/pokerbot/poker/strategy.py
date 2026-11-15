@@ -717,6 +717,13 @@ UNKNOWN_DEPTH_HEADROOM = 0.95
 SEMI_BLUFF = " semi-bluff"
 
 
+def paired_hole(hole, board):
+    """A pocket pair or a hole card paired with the board: showdown value, never an air bluff."""
+    return hole[0][0] == hole[1][0] or any(
+        card[0] in {item[0] for item in board} for card in hole
+    )
+
+
 def depth_unknown(eff, eff_low):
     """Neither a read depth nor a remembered lower bound; a proven 0 is known (and empty)."""
     return eff is None and eff_low is None
