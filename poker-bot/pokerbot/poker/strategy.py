@@ -59,6 +59,17 @@ COMBO_DRAW_OUTS = 12
 # model, less two standard errors, beats the price by this much: 15:24 KhKc folded at 76% for a 40% price
 # to a fish's 3x-pot raise (agreed with the user 2026-10-26).
 RANGE_CALL_MARGIN = 0.10
+# Top pair facing a second bet after our flop call (agreed with the user 2026-11-15): 13-15 Nov, one pair
+# that called the flop and met a turn bet again won 0 of 11 hands (-158 BB), while the same flop calls won
+# 6 of 9 when the turn checked through. Shown flop+turn bettors held two pair or better 55% of the time.
+# Only a bet up to this price is still paid: 13.11 19:59 JdTc paid 29 BB at 34% and folded the river.
+SECOND_BARREL_MAX_PRICE = 0.20
+# Top pair with a flush draw (9) or an open-ended straight draw (8) keeps its old calls (review 2026-11-15).
+SECOND_BARREL_DRAW_OUTS = 8
+# A river flush made with one card on a four-flush board calls a bet up to the pot when at most this many
+# unseen higher flush cards beat it (agreed with the user 2026-11-15): the pool bet such rivers with flushes
+# in 11 of 12 shown hands, often low ones; 13.11 14:28 QcJd folded a jack-high flush (only Ad/Kd above).
+ONE_CARD_FLUSH_MAX_BEATEN = 2
 # Low flush called a river raise at 33%: 96fe01b2a70c:6 (approved 2026-11-11).
 RIVER_RAISE_NON_NUT_MAX_PRICE = 0.20
 # Approved 2026-11-12: 27 river-raiser showdowns and Qc5d (paired board, price 20.457%).
@@ -671,6 +682,21 @@ def outs(hole, board):
     return n
 
 
+def straight_flush_draw_outs(hole, board):
+    """Unseen cards that complete our straight or flush (not a full house or quads from a pair)."""
+    if len(board) not in (3, 4) or best(hole + board)[0] >= 4:
+        return 0
+    seen = set(hole + board)
+    count = 0
+    for c in DECK:
+        if c in seen:
+            continue
+        mine = best(hole + board + [c])
+        if mine[0] in (4, 5, 8) and best(board + [c]) < mine:
+            count += 1
+    return count
+
+
 def draw_outs(hole, board, n_outs, opponents=1):
     """Discounted overcard outs only heads-up without a three-suited board."""
     if not n_outs:
@@ -864,6 +890,29 @@ def flush_beaten_by(hole, board):
                 c for c in (a, b) if c[1] == suit and hand_codes.RV[c[0]] > high
             )
     return len(higher)
+
+
+def one_card_flush_beaten(hole, board, call, before, opponents, ctx):
+    """How many unseen higher flush cards beat our one-card river flush, when the agreed call applies
+    (2026-11-15), else None: heads-up, nobody behind, a bet up to the pot that is not a raise after our
+    bet or call, not a nit, exactly four board cards of the suit and our card improving the board."""
+    if (
+        len(board) != 5
+        or call <= 0
+        or opponents != 1
+        or ctx.get("live_behind") != 0
+        or ctx.get("villain") == "nit"
+        or call > before * PAIR_TOP_MAX_POT_SHARE
+        or river_raise_source(ctx)
+    ):
+        return None
+    made = best(hole + board)
+    if made[0] != 5 or made <= best(board) or suits_on(board) != 4:
+        return None
+    if not one_card_hand(hole, board, 5):
+        return None
+    beaten = flush_beaten_by(hole, board)
+    return beaten if beaten <= ONE_CARD_FLUSH_MAX_BEATEN else None
 
 
 def own_one_pair(hole, board):
@@ -1440,6 +1489,30 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "call", f"{why} vs allin price{price:.0%}", 0
     if street == "river" and unbeatable(hole, board):
         return "call", why + " unbeatable (at least a split)", 0
+    flush_beaten = one_card_flush_beaten(hole, board, call, before, opponents, ctx)
+    if flush_beaten is not None and affordable:
+        return "call", why + f" one-card flush beaten by {flush_beaten}", 0
+    # Planned from the flop: one pair that called there pays a second, bigger bet and then folds the
+    # river (agreed 2026-11-15). Overpairs, two own pairs, pair plus a flush or open-ended draw, a
+    # maniac, a committed stack and an all-in keep their own rules.
+    made = best(hole + board)
+    if (
+        street == "turn"
+        and kind in ("pair_top", "pair_scary")
+        and not overpair
+        and made[0] <= 2
+        and not (
+            made[0] == 2 and set(made[1][:2]) <= {hand_codes.RV[h[0]] for h in hole}
+        )
+        and straight_flush_draw_outs(hole, board) < SECOND_BARREL_DRAW_OUTS
+        and villain != "maniac"
+        and not committed
+        and not ctx.get("villain_allin")
+        and ctx.get("prev_street_action") == "call"
+        and not ctx.get("bet_delivered_this_street")
+        and price > SECOND_BARREL_MAX_PRICE
+    ):
+        return "fold", why + f" second barrel after flop call price{price:.0%}", 0
     # 18:54 KdTh on Ks-2h-Jd-8c paid a turn raise with only a weak top pair. The broad range model's
     # showdown equity is not a reason to stack off here (agreed with the user 2026-11-07).
     # A proven profitable closing call already took priority in decide().
