@@ -67,6 +67,11 @@ LIMP_COMPLETE_SB = expand(
     "54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs, "
     "64s, 75s, 86s, 97s, T8s, J9s, QTs, KJs"
 )
+# Agreed 2026-11-16: suited connectors and gappers overlimp on the CO/BTN behind limpers instead of
+# folding, never raising. The isolation charts keep priority: 98s, T9s and JTs are in both and
+# always raise, so they are not listed; on the BTN 87s, J9s, Q9s and K9s raise too. Weak suited
+# aces stay out (A2-A9 lost 228 BB postflop 13-16.11).
+OVERLIMP_SUITED = expand("54s, 65s, 76s, 87s, 64s, 75s, 86s, 97s, T8s, J9s, Q9s, K9s")
 LIMP_SET_MINE_DEPTH_MULTIPLE = 20
 THREE_BET_LATE = expand("JJ, AQs")  # value 3-bets added on the BTN and in the blinds
 THREE_BET_VS_STATION = expand(

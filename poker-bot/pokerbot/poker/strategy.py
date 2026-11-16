@@ -222,6 +222,10 @@ def allin_call_chart(price, behind, call, bb, ctx):
     return chart
 
 
+# Reasons of limp_call_reason: a delivered Call with one of them marks the hand as limped (loop).
+LIMP_CALL_REASONS = (" limp complete", " overlimp small pair", " overlimp suited")
+
+
 def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
     """A lower bound permits only the new cheap call, never a short-stack All-in."""
     if (
@@ -244,12 +248,17 @@ def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
     if not valid_amount(depth, positive=True) or depth <= ranges.SHORT_BB * bb:
         return None
     small_pair = code in EXCLUDED_SMALL_PAIRS
-    if small_pair and depth < ranges.LIMP_SET_MINE_DEPTH_MULTIPLE * call:
+    # The SB complete keeps its own >12BB depth; the CO/BTN suited overlimp needs 20 calls.
+    suited = pos in ("CO", "BTN") and code in ranges.OVERLIMP_SUITED
+    # Sets and suited draws pay off only deep: both need 20 calls behind.
+    if (small_pair or suited) and depth < ranges.LIMP_SET_MINE_DEPTH_MULTIPLE * call:
         return None
     if pos == "SB" and code in ranges.LIMP_COMPLETE_SB:
         return " limp complete"
     if pos in ("CO", "BTN") and small_pair:
         return " overlimp small pair"
+    if suited:
+        return " overlimp suited"
     return None
 
 
@@ -1850,6 +1859,8 @@ def playable_preflop(hole, pos, size, eff=None, bb=None):
         keep |= ranges.CALL_IP_5MAX | ranges.BB_VS_RAISE
         if pos == "SB":
             keep |= ranges.LIMP_COMPLETE_SB
+        if pos in ("CO", "BTN"):
+            keep |= ranges.OVERLIMP_SUITED
     # Short-stack push/re-shove hands stay playable unless we know the stack is deep.
     if not (eff and bb and eff > ranges.SHORT_BB * bb):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL

@@ -77,11 +77,18 @@ class TestPreflop(unittest.TestCase):
         self.assertNotIn("A5o", st.OPEN_RAISE)
 
     def test_no_speculative_overlimp(self):
-        # 16:00:15 76s CO overlimped 2000, then folded to a raise: only the blue chart plays now.
+        # 16:00:15 76s CO overlimped 2000, then folded to a raise: only the blue chart plays then.
+        # Since 2026-11-16 suited connectors overlimp the CO/BTN again with depth for 20 calls
+        # (ranges.OVERLIMP_SUITED, agreed with the user); without proven depth they still fold.
         self.assertEqual(self.act(["7c", "6c"], 10, "UTG", 40), "fold")
         self.assertEqual(
             st.decide(["7h", "6h"], [], 2000, 4995, 2000, "CO", 5)[0], "fold"
         )
+        action, why, _ = st.decide(
+            ["7h", "6h"], [], 2000, 4995, 2000, "CO", 5, ctx={"eff": 100000}
+        )
+        self.assertEqual(action, "call")
+        self.assertIn("overlimp suited", why)
         self.assertEqual(self.act(["Td", "4s"], 10, "CO", 15), "fold")
 
     def test_big_blind_unraised_never_folds(self):

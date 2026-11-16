@@ -1053,7 +1053,7 @@ def _turn_step(session, args, templates):
             and not board
             and final == "call"
             and action == "call"
-            and why.endswith((" limp complete", " overlimp small pair"))
+            and why.endswith(strategy.LIMP_CALL_REASONS)
         ):
             session.hand.preflop_limp = True
             session.hand.small_pair_limp = (
