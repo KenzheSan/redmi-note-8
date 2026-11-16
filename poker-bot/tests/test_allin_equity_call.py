@@ -98,14 +98,17 @@ class TestAllinEquityCall(unittest.TestCase):
             strategy.decide(hole, board, 5000, 30000, 200, ctx=ctx)[0], "fold"
         )
 
-    def test_turn_short_all_in_without_model_keeps_the_fold(self):
-        # 13.11 15:57 AQo on 3d-6c-Ts-Td, 743 into 10650 with the model unknown: unchanged.
+    def test_turn_short_all_in_without_model_is_no_equity_call(self):
+        # 13.11 15:57 AQo on 3d-6c-Ts-Td, 743 into 10650 with the model unknown: no equity call.
+        # Since 2026-11-16 the 6.5% price alone calls with overcards (strategy.CHEAP_CALL_WIDE_PRICE).
         hole, board = ["Ac", "Qs"], ["3d", "6c", "Ts", "Td"]
         ctx = {"eff": None, "eff_low": 8735, "equity": {"known": False}}
-        self.assertEqual(
-            strategy.decide(hole, board, 743, 10650, 200, opponents=2, ctx=ctx)[0],
-            "fold",
+        action, why, _ = strategy.decide(
+            hole, board, 743, 10650, 200, opponents=2, ctx=ctx
         )
+        self.assertEqual(action, "call")
+        self.assertIn("cheap wide price", why)
+        self.assertNotIn("equity", why)
 
 
 if __name__ == "__main__":

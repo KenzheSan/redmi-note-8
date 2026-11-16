@@ -50,6 +50,15 @@ BLUFF_CBET = " bluff c-bet"
 # A call this cheap needs almost no equity: 11:07 AcKh folded 12600 into 504500 (2.4%) on 2h-4h-Qd for lack
 # of a draw (agreed with the user 2026-11-07).
 CHEAP_CALL_PRICE = 0.05
+# Up to 8% the same hands call when the bet is not a raise of ours, no nit made it and no range model can
+# judge the hand instead (cheap_equity_call keeps priority). A player behind is allowed as at 5%: K/M bet
+# labels keep a caller "live" even after an all-in and a call, and a squeeze costs only this call. 13.11 20:44
+# TsTc folded a 5730 all-in into 95650 (5.7%) on 3-7-8-3-Q, -55.9 BB (agreed with the user 2026-11-16).
+CHEAP_CALL_WIDE_PRICE = 0.08
+# Calling a raise of our delivered bet with one pair and folding later lost 29 of 29 hands 13-16.11
+# (-517 BB). With no more than the pot behind after the call the pot already commits us (SPR guides
+# commit at SPR <= 1), so top pair or an overpair goes All-in instead (agreed with the user 2026-11-16).
+COMMITTED_RERAISE_MAX_SPR = 1.0
 # Our blind reads as its lower bound (2.50K -> 2495), which adds 5 chips to the price: 11:17 KhQh folded in
 # the SB at 20005 against the 4bb limit. One percent of a big blind absorbs that rounding (agreed 2026-11-07).
 FACING_ROUND_BB = 0.01
@@ -1034,6 +1043,12 @@ def one_card_straight(hole, board):
 
 def _short_stack_upper(ctx, hole, board, opponents, before, call):
     """Only a state-bound upper limit can prove short depth when the observed stack is hidden."""
+    upper = _proven_depth_upper(ctx, hole, board, opponents, call)
+    return upper if upper is not None and upper <= before else None
+
+
+def _proven_depth_upper(ctx, hole, board, opponents, call):
+    """The state-bound upper limit of the effective stack before our call, when the stack is hidden."""
     proof = ctx.get("stack_bound")
     if not isinstance(proof, dict) or ctx.get("eff") is not None:
         return None
@@ -1044,7 +1059,6 @@ def _short_stack_upper(ctx, hole, board, opponents, before, call):
         or not valid_amount(upper, positive=True)
         or not valid_amount(call, positive=True)
         or call > upper
-        or upper > before
         or (valid_amount(low, positive=True) and upper < low)
         or proof.get("hole") != list(hole)
         or proof.get("board") != list(board)
@@ -1188,6 +1202,44 @@ def cheap_equity_call(hole, board, price, opponents, ctx):
     if low is None or low < CHEAP_EQUITY_PRICE_MULTIPLE * price:
         return None
     return f" cheap equity{low:.0%} price{price:.0%}"
+
+
+def committed_reraise(hole, board, call, to, pot, kind, opponents, ctx):
+    """All-in with top pair or an overpair whose delivered bet was raised, when calling leaves <= the pot.
+
+    16.11 02:07 ThTc bet 2-4-3, called a raise with 78298 at most behind (SPR 0.88) and folded the turn:
+    -71.1 BB. The depth must be read (eff) or proven by the state-bound upper limit; eff_low only proves
+    a floor. Both count our street bet in, so the raiser's total `to` is what calling leaves us short of.
+    Our bet must be delivered, and the All-in is tried once per street: a cancelled panel falls back to
+    the old rules instead of retrying until the turn timer folds. Stations and regulars were already
+    folded by postflop; one-card straights/flushes are "pair_top" too and stay out (one pair only)."""
+    if (
+        len(board) not in (3, 4)
+        or kind != "pair_top"
+        or opponents != 1
+        or not ctx.get("bet_delivered_this_street")
+        or ctx.get("allin_attempted_this_street")
+        or ctx.get("villain_allin")
+        or ctx.get("villain") == "nit"
+        or best(hole + board)[0] > 2
+        or weak_top_pair(hole, board)
+        or not valid_amount(call, positive=True)
+        or not valid_amount(to, positive=True)
+        or not valid_amount(pot, positive=True)
+    ):
+        return None
+    eff = ctx.get("eff")
+    upper = (
+        eff
+        if valid_amount(eff, positive=True)
+        else _proven_depth_upper(ctx, hole, board, opponents, call)
+    )
+    if upper is None or to >= upper:
+        return None
+    spr = (upper - to) / (pot + call)
+    if spr > COMMITTED_RERAISE_MAX_SPR:
+        return None
+    return f" committed spr{spr:.2f} reraise allin", upper
 
 
 def small_pair_limp_no_set(hole, board, call, ctx):
@@ -1540,6 +1592,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and ctx.get("bet_delivered_this_street")
     ):
         return "fold", f"{why} raised by {villain}", 0
+    committed_allin = committed_reraise(
+        hole, board, call, to, pot, kind, opponents, ctx
+    )
+    if committed_allin is not None:
+        return "allin", why + committed_allin[0], committed_allin[1]
     if kind == "pair_top" and opponents == 1 and affordable:
         win = range_equity(ctx.get("equity"), hole, board)
         if win is not None and win >= price + RANGE_CALL_MARGIN:
@@ -1612,6 +1669,16 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     )
     if cheap_equity is not None:
         return "call", why + cheap_equity, 0
+    if (
+        price <= CHEAP_CALL_WIDE_PRICE
+        and affordable
+        and not second_middle_barrel
+        and has_cheap_call_hand(hole, board)
+        and not ctx.get("bet_delivered_this_street")
+        and villain != "nit"
+        and not (ctx.get("equity") or {}).get("known")
+    ):
+        return "call", why + f" cheap wide price{price:.1%}", 0
     return (
         "fold",
         why + (" second barrel after flop call" if second_middle_barrel else ""),

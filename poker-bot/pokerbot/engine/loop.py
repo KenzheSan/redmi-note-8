@@ -437,6 +437,9 @@ def _turn_step(session, args, templates):
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
         "checked_this_street": session.hand.street_actions.get(len(board)) == "check",
+        # strategy.committed_reraise tries its All-in once per street (agreed 2026-11-16).
+        "allin_attempted_this_street": bool(board)
+        and session.hand.street_actions.get(len(board)) == "allin",
         "bet_delivered_this_street": bool(board)
         and session.hand.bet_delivered_board == tuple(board),
         "history_events": history_hand.events if history_hand is not None else (),

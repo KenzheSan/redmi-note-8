@@ -1302,9 +1302,9 @@ class TestAuditFixes20261107(unittest.TestCase):
             ],
             "fold",
         )
-        # AK at the same pot but a price above 5% follows the old rules.
+        # AK at the same pot but a price above the 8% band (2026-11-16) follows the old rules.
         self.assertEqual(
-            st.decide(["Ac", "Kh"], flop, 40000, 504500, 5000, "BTN", 5, opponents=2)[
+            st.decide(["Ac", "Kh"], flop, 50000, 504500, 5000, "BTN", 5, opponents=2)[
                 0
             ],
             "fold",

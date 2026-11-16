@@ -884,6 +884,52 @@ def _chips_stayed_out(events, bb):
     return True
 
 
+def _stack_rose_while_out(events, bb):
+    """Positive proof that chips came from outside: our stack grew past the whole pot after our cards left.
+
+    No hand pays a player more than the pot, and the displayed pot includes the street bets (16.11
+    journal: 4 x 500 read as 2000). 16.11 02:19 a top-up took a folded 6c2h from 53300 to 100000 with a
+    2500 pot, and 01:56 9s7h lost its cards on the turn of a 2000 pot and read 100000 later; both went
+    to hands.csv as wins. The rise is measured from the highest stack read in the hand against the
+    largest pot read in it: a pot cleared before the payout or a stack cut by a badge cannot fake it.
+    After the first pot read every frame must be present with a read pot, otherwise a peak may be
+    missed; any all-in in the hand may hide side pots, so it proves nothing."""
+    stack_high = pot_high = previous_frame = None
+    for event in events:
+        if event.get("type") != "snapshot":
+            continue
+        seats = event.get("seats") or {}
+        if event.get("all_in") or any(
+            (rec or {}).get("badge") == "allin" for rec in seats.values()
+        ):
+            return False
+        frame = event.get("frame")
+        if previous_frame is not None and (
+            not isinstance(frame, int)
+            or frame not in (previous_frame, previous_frame + 1)
+        ):
+            return False
+        previous_frame = frame
+        pot = amounts.bounds(event.get("pot"), event.get("pot_step"))
+        if pot is None:
+            if pot_high is not None:
+                return False
+            continue
+        pot_high = pot[1] if pot_high is None else max(pot_high, pot[1])
+        me = seats.get("ME") or {}
+        stack = amounts.bounds(me.get("stack"), me.get("stack_step"))
+        if stack is None:
+            continue
+        if (
+            stack_high is not None
+            and not me.get("cards")
+            and stack[0] - stack_high > pot_high + BALANCE_BREAK_BB * bb
+        ):
+            return True
+        stack_high = stack[1] if stack_high is None else max(stack_high, stack[1])
+    return False
+
+
 def _balance_break(session, now_bounds, bb):
     """True only when the hand cannot explain the change, so chips moved outside the game.
 
@@ -902,7 +948,7 @@ def _balance_break(session, now_bounds, bb):
         or now_bounds[0] - start_bounds[1] > limit
     ):
         return False
-    return _chips_stayed_out(hand.events, bb)
+    return _chips_stayed_out(hand.events, bb) or _stack_rose_while_out(hand.events, bb)
 
 
 def _commit_start(session, now, bb, pos, persist, bounds):
