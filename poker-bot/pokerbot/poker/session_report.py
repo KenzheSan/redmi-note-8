@@ -292,6 +292,10 @@ def _decision_reason(event):
         return "чек на тёрне вместо ставки с ловцом блефов"
     if "equity" in why:
         return "сравнение ожидаемой выгоды колла по модели"
+    if "light reraise" in why:
+        return "колл лёгкого 3-бета нашего открытия"
+    if "cheap reraise" in why:
+        return "колл дешёвого 3-бета нашего открытия"
     if event.get("street") == "preflop":
         return (
             "правило короткого стека"

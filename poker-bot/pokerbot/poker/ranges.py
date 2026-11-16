@@ -96,6 +96,13 @@ VS_CHEAP_RERAISE_PAIRS = expand("TT, JJ")
 VS_CHEAP_RERAISE_STRONG = expand("77-99, AJs, AQs, KQs, AQo") | VS_CHEAP_RERAISE_PAIRS
 VS_CHEAP_RERAISE_STRONG_IP = expand("KJs, QJs, JTs")
 VS_CHEAP_RERAISE_PRICES = (0.20, 0.30, 0.40)
+# The pool re-raises light (9 of 16 shown 3-bets 13-16 Nov were junk; we folded 79% of 97 3-bets):
+# AQ/AJs/KQs after the re-raiser with nobody behind call up to 35%, TT/JJ up to 40% with at most one
+# player behind (agreed with the user 2026-11-16; guides: widen vs wide 3-bettors, tighter OOP).
+VS_LIGHT_RERAISE_IP = expand("AQs, AQo, AJs, KQs")
+VS_LIGHT_RERAISE_IP_PRICE = 0.35
+VS_LIGHT_RERAISE_PAIRS_PRICE = 0.40
+VS_LIGHT_RERAISE_MAX_BEHIND = 1
 # Chips the re-raiser and we both keep behind, in calls: implied odds, not a stack-off.
 VS_CHEAP_RERAISE_DEPTH_CALLS = 15
 VS_3BET_CALL_MAX_BB = 10

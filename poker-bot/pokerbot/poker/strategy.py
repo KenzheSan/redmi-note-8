@@ -4,7 +4,14 @@ import math
 from itertools import combinations
 from typing import Sequence
 
-from pokerbot.poker import amounts, four_bet, hand_codes, history_events, ranges
+from pokerbot.poker import (
+    amounts,
+    four_bet,
+    hand_codes,
+    history_events,
+    opponent_samples,
+    ranges,
+)
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -469,8 +476,9 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
     Price = call / (pot + call). Any hand we opened up to 20%, the strong part up to 30% (suited
     broadways too when we act after the re-raiser), TT/JJ up to 40% (agreed 2026-11-14: 74 re-raises
     7-13 Nov, 57 folds, JJ folded 2bb at 11%). Players still to act behind us move every hand one
-    tier stricter, as for all-in calls. Both we and the re-raiser keep 15 calls behind; a nit was
-    folded before, an all-in keeps its own rules."""
+    tier stricter, as for all-in calls. Since 2026-11-16 light_reraise() widens heads-up re-raises of
+    an unlimped open. Both we and the re-raiser keep 15 calls behind; a nit was folded before, an
+    all-in keeps its own rules."""
     if (
         ctx.get("villain_allin")
         or not valid_amount(call, positive=True)
@@ -496,7 +504,72 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
         index = tier + shift
         if index < len(tiers) and (tiers[index] is None or code in tiers[index]):
             return f" vs cheap reraise price{price:.0%}"
+    if light_reraise(code, price, reraise["in_position"], bb, ctx):
+        return f" vs light reraise price{price:.0%}"
     return None
+
+
+def light_reraise(code, price, in_position, bb, ctx):
+    """The pool's light re-raise of our unlimped open, heads-up, is called wider (agreed 2026-11-16).
+
+    TT/JJ up to VS_LIGHT_RERAISE_PAIRS_PRICE with at most one player behind; AQs/AQo/AJs/KQs after the
+    re-raiser with nobody behind up to VS_LIGHT_RERAISE_IP_PRICE. Review 2026-11-16: nobody may have
+    called the re-raise (a caller keeps every price under a third, whatever the size), and our raise
+    must be a proven open without limpers (a limp-reraise is usually strong, not the pool's light
+    3-bet). The caller already proved a single re-raise of our open with the depth behind."""
+    behind = ctx.get("live_behind")
+    opponents = ctx.get("opponents")
+    if (
+        not isinstance(behind, int)
+        or not isinstance(opponents, int)
+        or opponents != behind + 1  # only the re-raiser and the players still to act
+        or not _opened_unlimped(ctx.get("history_events", ()), bb)
+    ):
+        return False
+    if code in ranges.VS_CHEAP_RERAISE_PAIRS:
+        return (
+            behind <= ranges.VS_LIGHT_RERAISE_MAX_BEHIND
+            and price <= ranges.VS_LIGHT_RERAISE_PAIRS_PRICE
+        )
+    return (
+        in_position
+        and behind == 0
+        and code in ranges.VS_LIGHT_RERAISE_IP
+        and price <= ranges.VS_LIGHT_RERAISE_IP_PRICE
+    )
+
+
+def _opened_unlimped(events, bb):
+    """Proof from the journal that nobody put in more than his blind before our first raise."""
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    if not snapshots or not valid_amount(bb, positive=True):
+        return False
+    first = snapshots[0]
+    posted = opponent_samples.posted_blinds(
+        first.get("seat_order"), first.get("dealer"), bb
+    )
+    if posted is None:
+        return False
+    for event in events:
+        if event.get("street") not in (None, "preflop"):
+            return False
+        kind = event.get("type")
+        if (
+            kind == "action"
+            and event.get("seat") == "ME"
+            and event.get("action") == "raise"
+        ):
+            return True
+        if kind == "action" and event.get("action") in ("call", "raise", "bet"):
+            return False
+        if kind == "snapshot":
+            for seat, record in (event.get("seats") or {}).items():
+                if seat == "ME":
+                    continue
+                bet = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+                if bet is None or bet[1] > posted.get(seat, 0):
+                    return False
+    return False
 
 
 def _four_bet_size(tag, target, ctx):
