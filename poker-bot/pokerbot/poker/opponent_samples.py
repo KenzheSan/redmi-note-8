@@ -346,17 +346,17 @@ def after_decision(events, seat, posted, clean, after_seq):
     posted is the seat's compulsory blind (0 for others). Entry is an observed call/raise, a visible
     bet above the blind, or a contribution above it whose kind is unknown (then pfr stays unknown). A
     fold proves vpip=False only for a seat untouched before our decision (`clean`) with no chip of
-    unknown size before it (a contribution up to the blind is compulsory). After a call the rest of the preflop is read: no raise, no gap of the seat
-    and an observed close of the street give pfr=False. Any other gap of the seat before the proof
+    unknown size before it (a contribution up to the blind is compulsory). After a call the rest of
+    the preflop is read: no raise, no gap of the seat and an observed close (the flop opening cleanly,
+    or the seat's own later fold) give pfr=False. Any other gap of the seat before the proof
     leaves it unknown in both directions: a gap that only blocked folds would select callers and
     manufacture stations."""
-    entered = called = pfr_unknown = doubtful = False
+    entered = called = pfr_unknown = doubtful = closed = False
     for index, event in enumerate(events):
         if event.get("seq", 0) <= after_seq:
             continue
         if event.get("street") not in (None, "preflop"):
-            if not _preflop_closed(events[index:]):
-                pfr_unknown = True
+            closed = _preflop_closed(events[index:])
             break
         kind = event.get("type")
         if kind == "snapshot":
@@ -366,6 +366,7 @@ def after_decision(events, seat, posted, clean, after_seq):
                 entered = True
             elif record.get("badge") == "fold" and record.get("cards") is not True:
                 if entered:
+                    closed = True  # its own fold ends the seat's preflop
                     break
                 return (False, False) if clean and not doubtful else None
         elif kind == "action" and event.get("seat") == seat:
@@ -383,6 +384,7 @@ def after_decision(events, seat, posted, clean, after_seq):
                 entered = called = True
             elif action == "fold":
                 if entered:
+                    closed = True
                     break
                 return (False, False) if clean and not doubtful else None
         elif history_events.is_observation_gap(event) and _names(event, seat):
@@ -390,4 +392,5 @@ def after_decision(events, seat, posted, clean, after_seq):
                 return (True, None) if entered else None
     if not entered:
         return None
-    return True, (False if called and not pfr_unknown else None)
+    # A hand that ends before a flop is seen (hand_end) proves no close: a raise may be unseen.
+    return True, (False if called and closed and not pfr_unknown else None)

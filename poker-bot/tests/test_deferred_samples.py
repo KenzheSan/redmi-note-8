@@ -201,6 +201,19 @@ class TestAfterDecision(unittest.TestCase):
             osm.after_decision(PREFIX + [call] + flop, "TL", 0, True, 17), (True, False)
         )
 
+    def test_a_hand_ending_before_the_flop_keeps_pfr_unknown(self):
+        # Review 2026-11-16: call, then hand_end(new_hand) without a flop: no raise proven absent.
+        call = action(30, "TL", "call", 1750)
+        end = dict(type="hand_end", seq=31, street="preflop", reason="new_hand")
+        self.assertEqual(
+            osm.after_decision(PREFIX + [call, end], "TL", 0, True, 17), (True, None)
+        )
+        # The seat's own later fold closes its preflop: pfr=False.
+        fold = action(32, "TL", "fold", 0, "observed")
+        self.assertEqual(
+            osm.after_decision(PREFIX + [call, fold], "TL", 0, True, 17), (True, False)
+        )
+
     def test_a_contribution_above_the_blind_proves_entry_not_pfr(self):
         # cb167c1410ce:17: ambiguous_actions, then BL's contribution of unknown kind to 400.
         events = PREFIX + [
