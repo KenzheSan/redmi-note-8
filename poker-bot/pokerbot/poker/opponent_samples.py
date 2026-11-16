@@ -320,6 +320,26 @@ def _names(event, seat):
     return True
 
 
+# Gaps the journal writes after the next street's start when the preflop's end was not seen.
+CLOSE_GAPS = ("street_end_unobserved", "skipped_street")
+
+
+def _preflop_closed(rest):
+    """The preflop's end was observed: the next street is the flop, with no unseen end or skipped
+    street among the street/gap events that open it (they may follow the street event itself)."""
+    for event in rest:
+        kind = event.get("type")
+        if kind == "street":
+            if event.get("street") != "flop":
+                return False
+        elif kind == "gap":
+            if event.get("reason") in CLOSE_GAPS:
+                return False
+        else:
+            return True
+    return True
+
+
 def after_decision(events, seat, posted, clean, after_seq):
     """(vpip, pfr) of one opponent from the preflop after our first decision, or None if unproven.
 
@@ -331,12 +351,11 @@ def after_decision(events, seat, posted, clean, after_seq):
     leaves it unknown in both directions: a gap that only blocked folds would select callers and
     manufacture stations."""
     entered = called = pfr_unknown = doubtful = False
-    for event in events:
+    for index, event in enumerate(events):
         if event.get("seq", 0) <= after_seq:
             continue
         if event.get("street") not in (None, "preflop"):
-            # The journal records an unseen end of the preflop on the next street.
-            if event.get("reason") == "street_end_unobserved":
+            if not _preflop_closed(events[index:]):
                 pfr_unknown = True
             break
         kind = event.get("type")

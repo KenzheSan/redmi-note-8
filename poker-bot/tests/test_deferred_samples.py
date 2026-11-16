@@ -171,6 +171,36 @@ class TestAfterDecision(unittest.TestCase):
         ]
         self.assertEqual(osm.after_decision(events, "TL", 0, True, 17), (True, None))
 
+    def test_a_skipped_street_after_the_next_street_keeps_pfr_unknown(self):
+        # Review 2026-11-16: the next accepted frame showed the turn; the journal wrote the street
+        # first and then skipped_street, so a re-raise after our call may have been missed.
+        call = action(30, "TL", "call", 1750)
+        for opening in (
+            [
+                dict(
+                    type="street", seq=40, street="turn", board=["5d", "Jh", "3h", "2c"]
+                ),
+                dict(type="gap", seq=41, street="turn", reason="skipped_street"),
+            ],
+            [
+                dict(type="street", seq=40, street="flop", board=["5d", "Jh", "3h"]),
+                dict(type="gap", seq=41, street="flop", reason="street_end_unobserved"),
+            ],
+        ):
+            with self.subTest(gap=opening[1]["reason"]):
+                events = PREFIX + [call] + opening
+                self.assertEqual(
+                    osm.after_decision(events, "TL", 0, True, 17), (True, None)
+                )
+        # An observed flop with an action after it closes the preflop: pfr=False.
+        flop = [
+            dict(type="street", seq=40, street="flop", board=["5d", "Jh", "3h"]),
+            action(42, "TL", "check", 0, "observed"),
+        ]
+        self.assertEqual(
+            osm.after_decision(PREFIX + [call] + flop, "TL", 0, True, 17), (True, False)
+        )
+
     def test_a_contribution_above_the_blind_proves_entry_not_pfr(self):
         # cb167c1410ce:17: ambiguous_actions, then BL's contribution of unknown kind to 400.
         events = PREFIX + [
