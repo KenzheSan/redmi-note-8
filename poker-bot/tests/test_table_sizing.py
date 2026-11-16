@@ -93,6 +93,24 @@ class TestLooseTable(unittest.TestCase):
         )
         self.assertEqual(far[0], "fold")
 
+    def test_scale_only_for_our_loose_open(self):
+        # Review 2026-11-16 (P1): an all-in above our stack caps the call cost; JJ BTN after a 3bb
+        # open facing a 200bb shove with 100bb behind keeps the old fold.
+        ctx = dict(aggressor=True, eff=50000, shown_call=100000)
+        self.assertEqual(st.open_scale(100000, 48500, BB), 1.0)
+        self.assertEqual(
+            st.preflop(["Jh", "Jd"], 48500, BB, "BTN", 5, 101500, ctx)[0], "fold"
+        )
+        # Review 2026-11-16 (P2): after our own 3-bet to 9bb a 4-bet to 27bb keeps the old fold.
+        self.assertEqual(st.open_scale(13500, 9000, BB), 1.0)
+        ctx = dict(aggressor=True, eff=100000, shown_call=13500)
+        self.assertEqual(
+            st.preflop(["Jh", "Jd"], 9000, BB, "BTN", 5, 18000, ctx)[0], "fold"
+        )
+        # Our 3bb open keeps 1.0, the 3.5bb loose open scales by 3.5/3.
+        self.assertEqual(st.open_scale(4500, 3000, BB), 1.0)
+        self.assertAlmostEqual(st.open_scale(5250, 3500, BB), 3.5 / 3)
+
     def test_the_session_report_names_the_rule(self):
         event = dict(street="preflop", why="KTo CO loose table")
         self.assertEqual(

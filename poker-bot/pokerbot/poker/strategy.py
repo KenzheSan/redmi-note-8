@@ -146,6 +146,19 @@ def table_raise_size(iso_to, bb, pos, pot, limpers, ctx):
     return iso_to, ""
 
 
+def open_scale(facing, call, bb):
+    """How much bigger our loose-table open was than 3bb, to keep the 3-bet answer unchanged.
+
+    The 3-bet call limits were set against a 3bb open. Only our 3.5bb loose-table open scales them:
+    after our own 3-bet (a 4-bet to answer) or when an all-in caps our call cost (facing - call is
+    then not our bet), the limits stay as before (reviews 2026-11-16)."""
+    ours = facing - call
+    base, loose = 3 * bb, 3 * bb + bb // 2
+    if base < ours <= loose + FACING_ROUND_BB * bb:
+        return ours / base
+    return 1.0
+
+
 def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     """Returns (action, why, raise_to). raise_to is the total bet size in chips for 'raise'.
 
@@ -385,9 +398,7 @@ def _preflop_5max(
         if reason is not None:
             return "call", tag + reason, 0
     if facing > (4 + FACING_ROUND_BB) * bb:
-        # The 3-bet limits were set against a 3bb open: a bigger loose-table open scales them, so
-        # the same 3-bet multiple is answered as before (review 2026-11-16).
-        scale = max(1.0, (facing - call) / (3 * bb)) if aggressor else 1.0
+        scale = open_scale(facing, call, bb) if aggressor else 1.0
         if (
             aggressor
             and in_position
