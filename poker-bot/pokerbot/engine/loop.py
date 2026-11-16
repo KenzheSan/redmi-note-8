@@ -692,6 +692,7 @@ def _turn_step(session, args, templates):
         if action == "raise" and (
             strategy.BLUFF_CBET in why
             or strategy.TURN_BARREL in why
+            or strategy.TURN_PROBE in why
             or strategy.RIVER_BLUFF in why
             or (depth_unknown and strategy.SEMI_BLUFF in why)
         ):

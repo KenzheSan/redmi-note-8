@@ -740,6 +740,7 @@ UNKNOWN_DEPTH_HEADROOM = 0.95
 SEMI_BLUFF = " semi-bluff"
 # Marks the turn second barrel: the executor applies bluff_limit to its rounding (loop).
 TURN_BARREL = " turn barrel"
+TURN_PROBE = " turn probe semi-bluff"
 # Marks the river bluff (strategy.river_bluff), capped by bluff_limit at the executor as well.
 RIVER_BLUFF = " river bluff"
 RIVER_BLUFF_POT_SHARE = 0.5
@@ -1250,7 +1251,7 @@ def bounded_bluff(why, size, marker, refusal, eff, bb, ctx):
     """A bluff of `size` within bluff_limit, or a check: never cut down into a called small bet.
 
     The pool calls small bets, so a bluff that does not fit the unknown-depth cap checks instead (a
-    known depth still bets up to half of it). Shared by the flop c-bet, the turn barrel and the river
+    known depth still bets up to half of it). Shared by the flop c-bet, turn barrel/probe and river
     bluff; `refusal` names the check in the log."""
     limit = bluff_limit(eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low"))
     if not limit:
@@ -1312,6 +1313,27 @@ def turn_barrel(board, kind, n_outs, prev, loose, ctx):
     if good_barrel_card(board):
         return TURN_BARREL + " bluff"
     return None
+
+
+def turn_probe(board, kind, n_outs, aggressor, opponents, loose, ctx):
+    """A turn semi-bluff after a checked flop without preflop initiative, or None.
+
+    Agreed 2026-11-16: nine eligible 8+ out draws checked 7-16 Nov (three won, -1.4 BB).
+    Only weak/draw hands change; stations and maniacs keep their checks. The caller requires a
+    free action and sizes through bounded_bluff, including its refusal to shrink at unknown depth.
+    """
+    if (
+        len(board) != 4
+        or opponents != 1
+        or aggressor
+        or ctx.get("prev_street_action") != "check"
+        or ctx.get("raised_this_street")
+        or loose
+        or kind not in ("weak", "draw")
+        or n_outs < SECOND_BARREL_DRAW_OUTS
+    ):
+        return None
+    return TURN_PROBE
 
 
 def committed_reraise(hole, board, call, to, pot, kind, opponents, ctx):
@@ -1560,6 +1582,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         if bluff is not None:
             size = int(pot * RIVER_BLUFF_POT_SHARE)
             return bounded_bluff(why, size, bluff, bluff, eff, bb, ctx)
+        probe = turn_probe(board, kind, n_outs, aggressor, opponents, loose, ctx)
+        if probe is not None:
+            size = int(pot * BLUFF_POT_SHARE)
+            return bounded_bluff(why, size, probe, probe, eff, bb, ctx)
         prev = ctx.get("prev_street_action")
         if aggressor and street == "turn" and opponents == 1:
             # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
