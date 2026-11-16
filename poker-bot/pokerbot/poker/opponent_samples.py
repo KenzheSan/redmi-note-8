@@ -259,11 +259,12 @@ FOLD_SAFE_GAPS = ("cards_disappeared", "ambiguous_actions")
 
 def untouched(events, order, posted):
     """Opponents proven still to act in this prefix: no action, no gap of theirs, and the last
-    snapshot reads their bet at most their blind. Posting a blind is no action: the journal records it
-    as an unknown contribution up to the blind. An unread or missing bet proves nothing: the player
-    may have limped before our first frame (review 2026-11-16)."""
+    snapshot shows them holding cards without a fold badge, their bet read at most their blind.
+    Posting a blind is no action: the journal records it as an unknown contribution up to the blind.
+    An unread or missing bet proves nothing: the player may have limped before our first frame; a
+    seat already folded when we started watching may have limped or raised first (reviews 2026-11-16)."""
     seats = {seat for seat in order if seat != "ME"}
-    bets = {}
+    bets, live = {}, {}
     for event in events:
         if event.get("street") not in (None, "preflop"):
             continue
@@ -271,7 +272,11 @@ def untouched(events, order, posted):
         if kind in ("snapshot", "hand_start"):
             records = event.get("seats") if kind == "snapshot" else event.get("players")
             for seat in seats:
-                bets[seat] = _bet_interval(((records or {}).get(seat)) or {})
+                record = ((records or {}).get(seat)) or {}
+                bets[seat] = _bet_interval(record)
+                live[seat] = (
+                    record.get("cards") is True and record.get("badge") != "fold"
+                )
         elif kind == "action":
             seat = event.get("seat")
             blind = (
@@ -286,7 +291,9 @@ def untouched(events, order, posted):
     return {
         seat
         for seat in seats
-        if bets.get(seat) is not None and bets[seat][1] <= posted.get(seat, 0)
+        if live.get(seat)
+        and bets.get(seat) is not None
+        and bets[seat][1] <= posted.get(seat, 0)
     }
 
 

@@ -1,8 +1,8 @@
 """Opponents acting after our first preflop decision get their VPIP from the rest of the preflop.
 
 13-16.11 59% of VPIP observations stayed unknown: they were taken at our first decision, before the
-players behind us acted. Completing them at the hand's end proves 1175 entries and 538 folds (69%
-entered, 74% of the already known ones); stations 62 -> 91 (agreed with the user 2026-11-16, numbers
+players behind us acted. Completing them at the hand's end proves 1175 entries and 526 folds (69%
+entered, 74% of the already known ones); stations 62 -> 90 (agreed with the user 2026-11-16, numbers
 after both reviews).
 Proof stays symmetric: a gap of the seat leaves it unknown whichever way it acted."""
 
@@ -154,6 +154,13 @@ class TestAfterDecision(unittest.TestCase):
                 seats = {"BL": {"cards": True, "bet": bet, "bet_step": 1}}
                 prefix = PREFIX[:-1] + [snap(16, seats), PREFIX[-1]]
                 self.assertNotIn("BL", osm.untouched(prefix, ORDER, POSTED))
+
+    def test_a_seat_already_folded_when_we_start_watching_is_not_untouched(self):
+        # 6aad6c0550ce:1 TL: joined mid-preflop, TL showed a fold badge, no cards and bet 0.
+        folded = {"TL": {"cards": False, "badge": "fold", "bet": 0, "bet_step": 1}}
+        prefix = PREFIX[:-1] + [snap(16, folded), PREFIX[-1]]
+        self.assertNotIn("TL", osm.untouched(prefix, ORDER, POSTED))
+        self.assertIn("BL", osm.untouched(PREFIX, ORDER, POSTED))
 
     def test_an_unseen_end_of_the_preflop_keeps_pfr_unknown(self):
         # cb167c1410ce:107: TR called, then the journal recorded street_end_unobserved on the flop.
