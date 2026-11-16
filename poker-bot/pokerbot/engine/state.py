@@ -84,6 +84,9 @@ class SessionState:
     opponent_seats: dict = field(default_factory=dict)
     opponent_visits: dict = field(default_factory=dict)
     finished_history: Optional[object] = None
+    # Opponents whose VPIP was unknown at our first preflop decision, completed once the hand is
+    # finished (tracking.observe_opponents -> observations.observe_deferred). One hand at a time.
+    pending_samples: Optional[dict] = None
     vision: VisionCache = field(default_factory=VisionCache)
     # One bounded current-hand observation shared by results and balance verification.
     chips_candidate: Optional[dict] = None

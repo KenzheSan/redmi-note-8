@@ -219,12 +219,15 @@ class TestPostflop(unittest.TestCase):
             "fold",
         )  # overbet 1000 into 30
         # Nut flush draw + ace over the king (9 + 2 = 11 outs, 22%): 140 into 400 -> 20.6% call;
-        # 200 into 400 -> 25% fold.
+        # 200 into 400 (25%) calls by the 2026-11-16 flop draw rule; 300 into 400 (43%) folds.
         self.assertEqual(
             st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 140, 540, False, 1)[0], "call"
         )
         self.assertEqual(
-            st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 200, 600, False, 1)[0], "fold"
+            st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 200, 600, False, 1)[0], "call"
+        )
+        self.assertEqual(
+            st.postflop(["Ah", "2h"], ["Kh", "7h", "3d"], 300, 700, False, 1)[0], "fold"
         )
         self.assertEqual(
             st.postflop(["7s", "6c"], ["8h", "Ks", "Ts"], 250, 1000, False, 1)[0],
@@ -380,9 +383,9 @@ class TestOuts(unittest.TestCase):
         self.assertEqual(
             st.postflop(hole, board, 120, 520, False, 1)[0], "call"
         )  # 120 into 400: 18.8% <= 24%
-        self.assertEqual(
-            st.postflop(hole, board, 200, 600, False, 1)[0], "fold"
-        )  # 200 into 400: 25% > 24%
+        # 200 into 400 (25%) calls by the flop draw rule since 2026-11-16; 250 into 400 (38%) folds.
+        self.assertEqual(st.postflop(hole, board, 200, 600, False, 1)[0], "call")
+        self.assertEqual(st.postflop(hole, board, 250, 650, False, 1)[0], "fold")
 
     def test_gutshot_only_tiny_bets(self):
         hole, board = ["9c", "8d"], ["Jh", "7s", "2c"]
@@ -1180,7 +1183,11 @@ class TestLiveHands20261022(unittest.TestCase):
         # Committed stack (300 behind into 600): 9 + 2 outs, one card 22% < 25%, two cards 41%.
         args = (["Ah", "2h"], ["Kh", "7h", "Kd"], 300, 900, False, 1)
         self.assertEqual(st.postflop(*args, ctx={"eff": 300, "bb": 10})[0], "call")
-        self.assertEqual(st.postflop(*args, ctx={"eff": 3000, "bb": 10})[0], "fold")
+        # Deep, the same 25% half-pot bet is called by the 2026-11-16 flop draw rule (<= 26%);
+        # a bigger one still folds.
+        self.assertEqual(st.postflop(*args, ctx={"eff": 3000, "bb": 10})[0], "call")
+        deep = (["Ah", "2h"], ["Kh", "7h", "Kd"], 350, 950, False, 1)
+        self.assertEqual(st.postflop(*deep, ctx={"eff": 3000, "bb": 10})[0], "fold")
 
 
 class TestAggression20261107(unittest.TestCase):

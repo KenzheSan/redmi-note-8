@@ -79,7 +79,16 @@ class TestEffOpponentReads(unittest.TestCase):
 
     def test_postflop_multiway_and_missing_label_keep_their_guards(self):
         session, info, opponents, _ = self.context(self.snapshot("d54eacecaa2d:83"))
-        self.assertIsNone(tracking.villain_seat(["Kd", "Qc", "7h"], info, opponents))
+        flop = ["Kd", "Qc", "7h"]
+        # Since 2026-11-16 the unique bettor of the street is the villain postflop too.
+        self.assertEqual(tracking.villain_seat(flop, info, opponents), "TL")
+        # A bet another opponent already matched, or no bet at all, names nobody.
+        for amount in (info["TL"]["bet"], 0):
+            with self.subTest(amount=amount):
+                for seat in opponents:
+                    info[seat].update(bet=amount, bet_exact=True, bet_step=1)
+                self.assertIsNone(tracking.villain_seat(flop, info, opponents))
+        session, info, opponents, _ = self.context(self.snapshot("d54eacecaa2d:83"))
         info["TL"].pop("label")
         detail = tracking.villain_diagnostics(session, [], info, opponents, None)
         self.assertEqual(detail["reason"], "label_unread")

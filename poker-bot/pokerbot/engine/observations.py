@@ -9,6 +9,7 @@ from pokerbot.poker import (
     amounts,
     opponent_actions,
     opponent_responses,
+    opponent_samples,
     players,
     strategy,
 )
@@ -137,6 +138,7 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             record["after_hero_check"] = opponent_actions.merge_after_check(
                 record.get("after_hero_check", {}), sample
             )
+        observe_deferred(session, finished)
         samples = opponent_responses.collect(finished.events)["profiles"]
         for identity, sample in samples.items():
             record = players._record(session.players, identity)
@@ -331,3 +333,37 @@ def decision_table(session, s, info):
     if recoveries:
         events.emit_history(session, "amount_resolution", recoveries=recoveries)
     return view
+
+
+def observe_deferred(session, finished):
+    """Record each deferred opponent of the finished hand once, known if its preflop proves it.
+
+    after_decision stops at the proof, and any identity gap of the seat before it leaves the sample
+    unknown, so a player who folded and then left keeps the fold. Results are journaled."""
+    pending = session.pending_samples
+    if not pending or pending["hand_id"] != getattr(finished, "hand_id", None):
+        flush_deferred(session)
+        return
+    session.pending_samples = None
+    completed = {}
+    for seat, item in pending["seats"].items():
+        result = opponent_samples.after_decision(
+            finished.events, seat, item["posted"], item["clean"], pending["after_seq"]
+        )
+        vpip, pfr = result if result is not None else (None, None)
+        pfr = item["pfr"] if pfr is None else pfr
+        players.observe(session.players, item["identity"], vpip, pfr)
+        completed[seat] = dict(profile_id=item["identity"], vpip=vpip, pfr=pfr)
+    events.emit_history(
+        session,
+        "opponent_samples_completed",
+        result_hand_id=pending["hand_id"],
+        samples=completed,
+    )
+
+
+def flush_deferred(session):
+    """A hand that never finished in view keeps its deferred opponents as unknown observations."""
+    pending, session.pending_samples = session.pending_samples, None
+    for item in (pending or {}).get("seats", {}).values():
+        players.observe(session.players, item["identity"], None, item["pfr"])

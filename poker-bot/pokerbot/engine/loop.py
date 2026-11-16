@@ -251,6 +251,17 @@ def _timed_out_raise_result(action):
     return f"{action} input timed out; waiting"
 
 
+def _earlier_bet_delivered(delivered_board, board, street_actions):
+    """True when our last delivered bet was on an earlier street of this board and stood: that
+    street ended on our bet, not on a call of a raise over it (review 2026-11-16)."""
+    return bool(
+        delivered_board
+        and len(delivered_board) < len(board)
+        and tuple(board[: len(delivered_board)]) == tuple(delivered_board)
+        and street_actions.get(len(delivered_board)) in ("raise", "allin")
+    )
+
+
 def _restore_unattempted_raise(session, board, raised_board, street_action):
     """A failed pre-input freshness check must not consume a street attempt."""
     session.hand.raised_board = raised_board
@@ -456,6 +467,10 @@ def _turn_step(session, args, templates):
         and history_events.preflop_raiser_in_hand(history_hand.events, in_hand),
         "flop_bet_delivered": bool(board)
         and session.hand.bet_delivered_board == tuple(board[:3]),
+        # One of our bets on an earlier postflop street was delivered (strategy.river_bluff).
+        "earlier_bet_delivered": _earlier_bet_delivered(
+            session.hand.bet_delivered_board, board, session.hand.street_actions
+        ),
         "hero_stack_low": tracking.hero_stack_low(seat_info),
     }
     villain_info = tracking.villain_diagnostics(
@@ -675,7 +690,10 @@ def _turn_step(session, args, templates):
                     why += " c-bet"
         depth_unknown = strategy.depth_unknown(ctx["eff"], ctx["eff_low"])
         if action == "raise" and (
-            strategy.BLUFF_CBET in why or (depth_unknown and strategy.SEMI_BLUFF in why)
+            strategy.BLUFF_CBET in why
+            or strategy.TURN_BARREL in why
+            or strategy.RIVER_BLUFF in why
+            or (depth_unknown and strategy.SEMI_BLUFF in why)
         ):
             # A preset may round up by half: the bluff's stack limit must bind the executor as well.
             policy_max_amount = strategy.bluff_limit(

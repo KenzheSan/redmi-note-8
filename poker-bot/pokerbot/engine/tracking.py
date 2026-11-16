@@ -704,6 +704,10 @@ def commit_start(session, reason=None):
 
 def finish_results(session, reason="session_closed"):
     """Close unresolved accounting explicitly, without reading a late or cross-session balance."""
+    if session.pending_samples:
+        # Deferred opponents of an unfinished hand still count once, as unknown observations.
+        observations.flush_deferred(session)
+        storage.save_players(session.players)
     commit_start(session, reason)
     _missing_current_result(session, reason)
     _discard_result_start(session, reason)
@@ -1076,15 +1080,36 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
         and session.history.key == session.hand.history_id
         else None
     )
-    samples = opponent_samples.collect(
-        info, occ, btn, in_hand, bb, events=hand.events if hand is not None else ()
+    prefix = hand.events if hand is not None else ()
+    samples = opponent_samples.collect(info, occ, btn, in_hand, bb, events=prefix)
+    observations.flush_deferred(session)
+    # Deferral needs proven blinds and the dealt order (review 2026-11-16): otherwise a posted blind
+    # would read as an entry, as collect() already guards.
+    posted = opponent_samples.posted_blinds(occ, btn, bb)
+    defer = (
+        hand is not None
+        and bool(prefix)
+        and posted is not None
+        and not opponent_samples.seat_changed(prefix)
     )
+    clean = opponent_samples.untouched(prefix, occ, posted) if defer else set()
+    deferred = {}
     recorded = {}
     for seat, sample in samples.items():
         identity = current_identity(session, info, seat)
         if not identity:
             continue
-        players.observe(session.players, identity, **sample)
+        if sample["vpip"] is None and seat in clean:
+            # Players still to act show their preflop later: completed when the hand finishes. Only
+            # untouched seats wait, so entries and folds need the same proof.
+            deferred[seat] = dict(
+                identity=identity,
+                pfr=sample["pfr"],
+                clean=seat in clean,
+                posted=posted.get(seat, 0),
+            )
+        else:
+            players.observe(session.players, identity, **sample)
         if identity in session.opponent_visits:
             session.opponent_visits[identity]["hands"] += 1
         recorded[seat] = dict(
@@ -1093,9 +1118,15 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
             label=info.get(seat, {}).get("label"),
             name=info.get(seat, {}).get("name"),
         )
+    if deferred:
+        session.pending_samples = dict(
+            hand_id=hand.hand_id, after_seq=prefix[-1].get("seq", 0), seats=deferred
+        )
     storage.save_players(session.players)
     if recorded:
-        events.emit_history(session, "opponent_samples", samples=recorded)
+        events.emit_history(
+            session, "opponent_samples", samples=recorded, deferred=sorted(deferred)
+        )
 
 
 def current_identity(session, info, seat):
@@ -1189,10 +1220,12 @@ def _villain_bet_bounds(rec):
 
 
 def villain_seat(board, info, in_hand):
-    """Only opponent, or a proven unique preflop leader, including disjoint fine K/M intervals."""
+    """Only opponent, or a proven unique leader of this street's bets, including disjoint fine K/M
+    intervals. Postflop multiway this is the bettor or raiser we face (agreed 2026-11-16: 230 of 337
+    multiway decisions facing a bet 13-16.11); a free action or a bet already called stays None."""
     if len(in_hand) == 1:
         seat = in_hand[0]
-    elif not board and in_hand:
+    elif in_hand:
         bets = {n: _villain_bet_bounds(info.get(n)) for n in in_hand}
         if any(value is None for value in bets.values()):
             return None

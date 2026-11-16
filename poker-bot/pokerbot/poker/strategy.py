@@ -64,6 +64,11 @@ COMMITTED_RERAISE_MAX_SPR = 1.0
 FACING_ROUND_BB = 0.01
 # A turn draw this strong (flush plus straight draw) keeps betting after our flop c-bet.
 COMBO_DRAW_OUTS = 12
+# Heads-up flop draws call a cheap bet by two-card equity (~32-35% for 8-9 outs, ~45% for 12+, less
+# when the turn brings another bet): a half-pot bet (25%) with 8-11 outs, up to 3/4 pot (30%) with
+# 12+ (agreed with the user 2026-11-16; the pool folds to big bets and pays little when we hit).
+FLOP_DRAW_CALL_MAX_PRICE = 0.26
+FLOP_COMBO_DRAW_CALL_MAX_PRICE = 0.30
 # Top pair or an overpair heads-up calls past the one-pair pot limit when its equity against the range
 # model, less two standard errors, beats the price by this much: 15:24 KhKc folded at 76% for a 40% price
 # to a fish's 3x-pot raise (agreed with the user 2026-10-26).
@@ -733,6 +738,11 @@ def draw_outs(hole, board, n_outs, opponents=1):
 UNKNOWN_DEPTH_SHARE = 3
 UNKNOWN_DEPTH_HEADROOM = 0.95
 SEMI_BLUFF = " semi-bluff"
+# Marks the turn second barrel: the executor applies bluff_limit to its rounding (loop).
+TURN_BARREL = " turn barrel"
+# Marks the river bluff (strategy.river_bluff), capped by bluff_limit at the executor as well.
+RIVER_BLUFF = " river bluff"
+RIVER_BLUFF_POT_SHARE = 0.5
 
 
 def paired_hole(hole, board):
@@ -1213,6 +1223,97 @@ def cheap_equity_call(hole, board, price, opponents, ctx):
     return f" cheap equity{low:.0%} price{price:.0%}"
 
 
+def flop_draw_call(street, n_outs, price, opponents, villain, ctx):
+    """' flop draw..' when a heads-up flop draw calls a cheap bet by its two-card equity, else None.
+
+    7-16 Nov all 11 heads-up flop bets faced with 8+ outs were folded: the rule of two counts one
+    card. The pool folds to big bets and pays little when we hit, so only cheap bets change: 8-11
+    outs up to FLOP_DRAW_CALL_MAX_PRICE, 12+ up to FLOP_COMBO_DRAW_CALL_MAX_PRICE (agreed with the
+    user 2026-11-16). Not against a raise of our bet or a nit; the one-pair limit stays the caller's."""
+    if (
+        street != "flop"
+        or opponents != 1
+        or n_outs < SECOND_BARREL_DRAW_OUTS
+        or villain == "nit"
+        or ctx.get("bet_delivered_this_street")
+    ):
+        return None
+    limit = (
+        FLOP_COMBO_DRAW_CALL_MAX_PRICE
+        if n_outs >= COMBO_DRAW_OUTS
+        else FLOP_DRAW_CALL_MAX_PRICE
+    )
+    return f" flop draw{n_outs} price{price:.0%}" if price <= limit else None
+
+
+def bounded_bluff(why, size, marker, refusal, eff, bb, ctx):
+    """A bluff of `size` within bluff_limit, or a check: never cut down into a called small bet.
+
+    The pool calls small bets, so a bluff that does not fit the unknown-depth cap checks instead (a
+    known depth still bets up to half of it). Shared by the flop c-bet, the turn barrel and the river
+    bluff; `refusal` names the check in the log."""
+    limit = bluff_limit(eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low"))
+    if not limit:
+        return "check", why + refusal + " stack limit unknown", 0
+    if depth_unknown(eff, ctx.get("eff_low")) and not fits_unknown_depth(size, limit):
+        return "check", why + refusal + " over unknown-depth cap", 0
+    return "raise", why + marker, min(size, limit)
+
+
+def river_bluff(hole, board, kind, opponents, loose, ctx):
+    """RIVER_BLUFF when heads-up we hold no pair of ours after a called postflop bet, else None.
+
+    Agreed with the user 2026-11-16: the pool folded 56% to heads-up river bets of 41-60% pot (197
+    bets, call counted by showdown), and half pot needs 33%. Our earlier bet must have stood: a bet
+    the opponent raised and we called is no line to bluff (ctx earlier_bet_delivered, set by the
+    loop only when that street ended on our raise). Ace-high keeps its showdown check; stations and
+    maniacs call; one attempt per street. On the river classify() never says "draw"."""
+    if (
+        len(board) != 5
+        or opponents != 1
+        or loose
+        or kind != "weak"
+        or not ctx.get("earlier_bet_delivered")
+        or ctx.get("raised_this_street")
+        or paired_hole(hole, board)
+        or "A" in (hole[0][0], hole[1][0])
+    ):
+        return None
+    return RIVER_BLUFF
+
+
+def good_barrel_card(board):
+    """A turn above every flop card that makes no three-flush: it hits our raising range."""
+    turn, flop = board[3], board[:3]
+    return (
+        hand_codes.RV[turn[0]] > max(hand_codes.RV[c[0]] for c in flop)
+        and suits_on(board) < 3
+    )
+
+
+def turn_barrel(board, kind, n_outs, prev, loose, ctx):
+    """The turn second barrel after our called flop c-bet heads-up, or None (agreed 2026-11-16).
+
+    7-16 Nov the bot checked 8+ outs on such turns in 8 hands and won none (-133.5 BB), and nothing on
+    an overcard turn in 3 more (-38.5 BB); the pool folded to heads-up turn bets of 61-85% pot 13 of 15
+    times. Draws barrel on any turn, hands without a draw only on a good card; made hands keep their
+    rules, combo draws the 2/3 semi-bluff above. Stations and maniacs call: no barrel into them."""
+    if (
+        len(board) != 4
+        or prev not in ("raise", "allin")
+        or not ctx.get("flop_bet_delivered")
+        or ctx.get("raised_this_street")
+        or loose
+        or kind not in ("weak", "draw")
+    ):
+        return None
+    if n_outs >= SECOND_BARREL_DRAW_OUTS:
+        return TURN_BARREL + SEMI_BLUFF
+    if good_barrel_card(board):
+        return TURN_BARREL + " bluff"
+    return None
+
+
 def committed_reraise(hole, board, call, to, pot, kind, opponents, ctx):
     """All-in with top pair or an overpair whose delivered bet was raised, when calling leaves <= the pot.
 
@@ -1440,25 +1541,25 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                     # The executor's stack limit can cancel the panel: a bluff does not try twice.
                     if ctx.get("raised_this_street"):
                         return "check", why + " bluff after attempt", 0
-                    size = int(pot * BLUFF_POT_SHARE)
-                    limit = bluff_limit(
-                        eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+                    return bounded_bluff(
+                        why,
+                        int(pot * BLUFF_POT_SHARE),
+                        BLUFF_CBET,
+                        " bluff",
+                        eff,
+                        bb,
+                        ctx,
                     )
-                    if not limit:
-                        return "check", why + " bluff stack limit unknown", 0
-                    # The pool calls small bets: a bluff cut down to the unknown-depth cap would be
-                    # called, so it checks instead (a known depth still bets half of it).
-                    if depth_unknown(
-                        eff, ctx.get("eff_low")
-                    ) and not fits_unknown_depth(size, limit):
-                        return "check", why + " bluff over unknown-depth cap", 0
-                    return "raise", why + BLUFF_CBET, min(size, limit)
                 return "raise", why + " c-bet", int(pot / 3)
             # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
             if tex == "dry" and kind == "pair_mid":
                 return "raise", why + " c-bet", int(pot / 3)
             if has_something:
                 return bet(why + " c-bet", int(pot * 2 / 3))
+        bluff = river_bluff(hole, board, kind, opponents, loose, ctx)
+        if bluff is not None:
+            size = int(pot * RIVER_BLUFF_POT_SHARE)
+            return bounded_bluff(why, size, bluff, bluff, eff, bb, ctx)
         prev = ctx.get("prev_street_action")
         if aggressor and street == "turn" and opponents == 1:
             # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
@@ -1473,6 +1574,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 return bet(why + SEMI_BLUFF, size)
             if prev == "check" and (kind in ("pair_mid", "draw") or n_outs >= 8):
                 return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
+            barrel = turn_barrel(board, kind, n_outs, prev, loose, ctx)
+            if barrel is not None:
+                size = int(pot * BLUFF_POT_SHARE)
+                return bounded_bluff(why, size, barrel, barrel, eff, bb, ctx)
         return "check", why, 0
 
     # The displayed pot already contains the bet we face: size limits compare against the pot before it,
@@ -1620,11 +1725,12 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if straight:
         return "fold", why + " too big", 0
     # A high VPIP does not prove weak turn bets: apply the unknown-player protection to stations too
-    # (Ad7d, 4beb8d2eef5a:6; agreed 2026-11-09). A known maniac keeps the existing calls.
+    # (Ad7d, 4beb8d2eef5a:6; agreed 2026-11-09). A known maniac keeps the existing calls; since the
+    # multiway bettor became the villain (2026-11-16) a nit's or a regular's bet is protected too.
     second_middle_barrel = (
         kind == "pair_mid"
         and street == "turn"
-        and villain in (None, "station")
+        and villain != "maniac"
         and ctx.get("prev_street_action") == "call"
     )
     # A first middle-pair call may pay up to half the pot plus K/M rounding, heads-up or three-way.
@@ -1669,6 +1775,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     draw_total = draw_outs(hole, board, n_outs, opponents)
     if draw_total and price <= draw_equity(draw_total, cards_to_come) and affordable:
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
+    flop_draw = flop_draw_call(street, n_outs, price, opponents, villain, ctx)
+    if flop_draw is not None and affordable:
+        return "call", why + flop_draw, 0
     if price <= CHEAP_CALL_PRICE and affordable and has_cheap_call_hand(hole, board):
         return "call", why + f" cheap price{price:.1%}", 0
     cheap_equity = (
