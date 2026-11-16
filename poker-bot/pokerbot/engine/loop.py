@@ -251,6 +251,16 @@ def _timed_out_raise_result(action):
     return f"{action} input timed out; waiting"
 
 
+def _table_read(session, board, info, seat_info, in_hand):
+    """The table read only where our open or isolation may follow: preflop, at most a big blind due."""
+    call, bb = info.get("call"), info.get("bb")
+    if board or not strategy.valid_amount(bb, positive=True):
+        return None
+    if not strategy.valid_amount(call) or call > bb:
+        return None
+    return tracking.table_read(session, seat_info, in_hand)
+
+
 def _earlier_bet_delivered(delivered_board, board, street_actions):
     """True when our last delivered bet was on an earlier street of this board and stood: that
     street ended on our bet, not on a call of a raise over it (review 2026-11-16)."""
@@ -472,6 +482,8 @@ def _turn_step(session, args, templates):
             session.hand.bet_delivered_board, board, session.hand.street_actions
         ),
         "hero_stack_low": tracking.hero_stack_low(seat_info),
+        # Preflop with an open/isolation possible: the table read sizes it (table_raise_size).
+        "table_read": _table_read(session, board, info, seat_info, in_hand),
     }
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]
@@ -961,6 +973,7 @@ def _turn_step(session, args, templates):
         limped_preflop=ctx["limped_preflop"],
         small_pair_limp=ctx["small_pair_limp"],
         stack_bound=ctx["stack_bound"],
+        table_read=ctx["table_read"],
         villain=ctx["villain"],
         villain_info=villain_info,
         money_known=bool((ctx.get("pots") or {}).get("known")),

@@ -292,6 +292,8 @@ def _decision_reason(event):
         return "чек на тёрне вместо ставки с ловцом блефов"
     if "equity" in why:
         return "сравнение ожидаемой выгоды колла по модели"
+    if "loose table" in why:
+        return "опен или изоляция крупнее за лузовым столом"
     if "light reraise" in why:
         return "колл лёгкого 3-бета нашего открытия"
     if "cheap reraise" in why:

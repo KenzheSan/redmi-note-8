@@ -1141,15 +1141,40 @@ def current_identity(session, info, seat):
     return identity
 
 
+def table_read(session, info, in_hand):
+    """Average VPIP of the opponents still in the hand with enough known hands (agreed 2026-11-16).
+
+    Only confirmed current labels count, as for villain_kind; the result sizes our preflop raise."""
+    rates, nit = [], False
+    for seat in in_hand:
+        identity = current_identity(session, info, seat)
+        if not identity:
+            continue
+        profile = session.players.get(players.resolve(session.players, identity)) or {}
+        known = players.sample_count(profile, "vpip")
+        if known < players.MIN_HANDS:
+            continue
+        rates.append(profile.get("vpip", 0) / known)
+        nit = nit or seat_kind(session, info, seat, identity) == "nit"
+    return dict(
+        vpip=sum(rates) / len(rates) if rates else None, known=len(rates), nit=nit
+    )
+
+
+def seat_kind(session, info, seat, identity):
+    """The user's note read of the seat first, else the profile's statistics (villain and table)."""
+    return players.note_kind(info.get(seat, {}).get("label")) or players.kind(
+        session.players, identity
+    )
+
+
 def villain_kind(session, board, info, in_hand):
     """Preserve existing note reads and thresholds, gated by confirmed label identity."""
     seat = villain_seat(board, info, in_hand)
     identity = current_identity(session, info, seat)
     if not identity:
         return None
-    return players.note_kind(info[seat].get("label")) or players.kind(
-        session.players, identity
-    )
+    return seat_kind(session, info, seat, identity)
 
 
 def villain_diagnostics(session, board, info, in_hand, kind):

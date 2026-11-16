@@ -128,6 +128,15 @@ def iso_size(bb, limpers):
     return bb * (3 + limpers + (1 if limpers else 0))
 
 
+# Table read (agreed with the user 2026-11-16): the average VPIP of the opponents still in the hand,
+# over profiles with players.MIN_HANDS known hands, sizes our open/isolation. 13-16 Nov our 3bb opens
+# were called 63% at tables averaging >= 70% VPIP (89 opens) against 48% below 50%. A loose table gets
+# a 3.5bb (Pot preset) open and one big blind more over limpers. VPIP counts known hands only; unknown
+# chances lower nothing here, they only make the loose read rarer.
+TABLE_LOOSE_VPIP = 0.70
+TABLE_READ_MIN_PLAYERS = 2
+
+
 # Short stack (effective <= SHORT_BB big blinds): push/fold. Pushes and re-shoves are All-in.
 SHORT_BB = 12
 SHORT_PUSH = expand("22+, A2s+, A2o+, K9s+, KTo+, QTs+, JTs")

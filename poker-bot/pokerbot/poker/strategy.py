@@ -119,17 +119,60 @@ def open_range(pos, size):
     return table.get(key, OPEN_RAISE)
 
 
+def table_raise_size(iso_to, bb, pos, pot, limpers, ctx):
+    """(raise_to, note): our open/isolation sized to the table read (agreed with the user 2026-11-16).
+
+    ctx["table_read"] = {"vpip": average VPIP, "known": profiles counted, "nit": any nit among them}
+    of the opponents still in the hand. A loose table (>= TABLE_LOOSE_VPIP, at least
+    TABLE_READ_MIN_PLAYERS profiles, no nit) gets a pot-sized 3.5bb open from MP/CO/BTN, exactly the
+    panel's Pot preset (review 2026-11-16: 4bb and 2.5bb have no preset and are too short for the
+    slider, so a tighter-table size was dropped), and one big blind more over limpers, which the
+    slider sends. An unread pot proves no limper count and keeps the size."""
+    read = ctx.get("table_read") or {}
+    vpip, known = read.get("vpip"), read.get("known", 0)
+    if (
+        not pot
+        or not isinstance(vpip, (int, float))
+        or not isinstance(known, int)
+        or known < ranges.TABLE_READ_MIN_PLAYERS
+        or vpip < ranges.TABLE_LOOSE_VPIP
+        or read.get("nit")
+    ):
+        return iso_to, ""
+    if limpers:
+        return iso_to + bb, LOOSE_TABLE
+    if pos in ("MP", "CO", "BTN"):
+        return iso_to + bb // 2, LOOSE_TABLE
+    return iso_to, ""
+
+
 def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     """Returns (action, why, raise_to). raise_to is the total bet size in chips for 'raise'.
 
     ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | "maniac" | None,
-    "pusher": the raiser shoves preflop often}.
+    "pusher": the raiser shoves preflop often, "table_read": see table_raise_size}.
     """
     ctx = ctx or {}
-    code = hand_codes.hand_code(*hole)
     # Unknown bank: size against zero proven limpers, keeping the base 3bb raise.
     limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
-    iso_to = ranges.iso_size(bb, limpers)
+    iso_to, note = table_raise_size(
+        ranges.iso_size(bb, limpers), bb, pos, pot, limpers, ctx
+    )
+    action, why, amount = _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to)
+    # Only an open or isolation carries the note: a 3-bet/4-bet/push of the same size does not.
+    if (
+        note
+        and action == "raise"
+        and amount == iso_to
+        and not any(token in why for token in ("bet", "push", "reshove"))
+    ):
+        why += note
+    return action, why, amount
+
+
+def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
+    """The preflop rules with the open/isolation size already chosen."""
+    code = hand_codes.hand_code(*hole)
     tag = f"{code} {pos or '?'}"
     eff = ctx.get("eff")
     facing = ctx.get("street_call", call)
@@ -342,11 +385,14 @@ def _preflop_5max(
         if reason is not None:
             return "call", tag + reason, 0
     if facing > (4 + FACING_ROUND_BB) * bb:
+        # The 3-bet limits were set against a 3bb open: a bigger loose-table open scales them, so
+        # the same 3-bet multiple is answered as before (review 2026-11-16).
+        scale = max(1.0, (facing - call) / (3 * bb)) if aggressor else 1.0
         if (
             aggressor
             and in_position
             and code in ranges.VS_3BET_CALL
-            and facing <= ranges.VS_3BET_CALL_MAX_BB * bb
+            and facing <= ranges.VS_3BET_CALL_MAX_BB * bb * scale
         ):
             return "call", tag + " vs 3bet", 0
         # A call that would leave less than two such calls behind belongs to the All-in decision instead.
@@ -354,7 +400,7 @@ def _preflop_5max(
             aggressor
             and ctx.get("villain") == "maniac"
             and code in ranges.VS_3BET_CALL_MANIAC
-            and facing <= ranges.VS_3BET_CALL_MANIAC_MAX_BB * bb
+            and facing <= ranges.VS_3BET_CALL_MANIAC_MAX_BB * bb * scale
             and not (eff and facing > eff / 3)
         ):
             return "call", tag + " vs maniac 3bet", 0
@@ -811,6 +857,8 @@ def draw_outs(hole, board, n_outs, opponents=1):
 UNKNOWN_DEPTH_SHARE = 3
 UNKNOWN_DEPTH_HEADROOM = 0.95
 SEMI_BLUFF = " semi-bluff"
+# Marks an open/isolation sized up for a loose table (strategy.table_raise_size).
+LOOSE_TABLE = " loose table"
 # Marks the turn second barrel: the executor applies bluff_limit to its rounding (loop).
 TURN_BARREL = " turn barrel"
 TURN_PROBE = " turn probe semi-bluff"
