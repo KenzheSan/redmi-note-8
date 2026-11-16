@@ -258,14 +258,21 @@ FOLD_SAFE_GAPS = ("cards_disappeared", "ambiguous_actions")
 
 
 def untouched(events, order, posted):
-    """Opponents with no action and no observation gap of theirs in this prefix: still to act.
-
-    Posting a blind is no action: the journal records it as an unknown contribution up to the blind."""
+    """Opponents proven still to act in this prefix: no action, no gap of theirs, and the last
+    snapshot reads their bet at most their blind. Posting a blind is no action: the journal records it
+    as an unknown contribution up to the blind. An unread or missing bet proves nothing: the player
+    may have limped before our first frame (review 2026-11-16)."""
     seats = {seat for seat in order if seat != "ME"}
+    bets = {}
     for event in events:
         if event.get("street") not in (None, "preflop"):
             continue
-        if event.get("type") == "action":
+        kind = event.get("type")
+        if kind in ("snapshot", "hand_start"):
+            records = event.get("seats") if kind == "snapshot" else event.get("players")
+            for seat in seats:
+                bets[seat] = _bet_interval(((records or {}).get(seat)) or {})
+        elif kind == "action":
             seat = event.get("seat")
             blind = (
                 event.get("action") == "contribution"
@@ -276,7 +283,11 @@ def untouched(events, order, posted):
                 seats.discard(seat)
         elif history_events.is_observation_gap(event) and not _blind_gap(event, posted):
             seats -= _affected(event, order)
-    return seats
+    return {
+        seat
+        for seat in seats
+        if bets.get(seat) is not None and bets[seat][1] <= posted.get(seat, 0)
+    }
 
 
 def _blind_gap(event, posted):
@@ -305,16 +316,21 @@ def _names(event, seat):
 def after_decision(events, seat, posted, clean, after_seq):
     """(vpip, pfr) of one opponent from the preflop after our first decision, or None if unproven.
 
-    posted is the seat's compulsory blind (0 for others). Entry is an observed call/raise or a visible
-    bet above the blind; a fold proves vpip=False only for a seat untouched before our decision
-    (`clean`) with no voluntary chip before it. After a call the rest of the preflop is read: no raise
-    and no gap of the seat give pfr=False. Any other gap of the seat before the proof leaves it unknown
-    in both directions: a gap that only blocked folds would select callers and manufacture stations."""
-    entered = called = False
+    posted is the seat's compulsory blind (0 for others). Entry is an observed call/raise, a visible
+    bet above the blind, or a contribution above it whose kind is unknown (then pfr stays unknown). A
+    fold proves vpip=False only for a seat untouched before our decision (`clean`) with no chip of
+    unknown size before it (a contribution up to the blind is compulsory). After a call the rest of the preflop is read: no raise, no gap of the seat
+    and an observed close of the street give pfr=False. Any other gap of the seat before the proof
+    leaves it unknown in both directions: a gap that only blocked folds would select callers and
+    manufacture stations."""
+    entered = called = pfr_unknown = doubtful = False
     for event in events:
         if event.get("seq", 0) <= after_seq:
             continue
         if event.get("street") not in (None, "preflop"):
+            # The journal records an unseen end of the preflop on the next street.
+            if event.get("reason") == "street_end_unobserved":
+                pfr_unknown = True
             break
         kind = event.get("type")
         if kind == "snapshot":
@@ -325,11 +341,16 @@ def after_decision(events, seat, posted, clean, after_seq):
             elif record.get("badge") == "fold" and record.get("cards") is not True:
                 if entered:
                     break
-                return (False, False) if clean else None
+                return (False, False) if clean and not doubtful else None
         elif kind == "action" and event.get("seat") == seat:
             action = event.get("action")
             if event.get("certainty") not in ("observed", "inferred"):
-                return (True, None) if entered else None
+                to = event.get("to")
+                if not _amount(to):
+                    doubtful = True  # chips of unknown size may be voluntary
+                elif to > posted:
+                    entered = pfr_unknown = True
+                continue
             if action == "raise":
                 return True, True
             if action == "call":
@@ -337,10 +358,10 @@ def after_decision(events, seat, posted, clean, after_seq):
             elif action == "fold":
                 if entered:
                     break
-                return (False, False) if clean else None
+                return (False, False) if clean and not doubtful else None
         elif history_events.is_observation_gap(event) and _names(event, seat):
             if not _blind_gap(event, {seat: posted}):
                 return (True, None) if entered else None
     if not entered:
         return None
-    return True, (False if called else None)
+    return True, (False if called and not pfr_unknown else None)

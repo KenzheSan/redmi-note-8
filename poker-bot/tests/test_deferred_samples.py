@@ -1,9 +1,9 @@
 """Opponents acting after our first preflop decision get their VPIP from the rest of the preflop.
 
 13-16.11 59% of VPIP observations stayed unknown: they were taken at our first decision, before the
-players behind us acted. Completing them at the hand's end proves 1092 entries and 556 folds (66%
-entered, 74% of the already known ones); stations 62 -> 87 (agreed with the user 2026-11-16, numbers
-after the review guards).
+players behind us acted. Completing them at the hand's end proves 1175 entries and 538 folds (69%
+entered, 74% of the already known ones); stations 62 -> 91 (agreed with the user 2026-11-16, numbers
+after both reviews).
 Proof stays symmetric: a gap of the seat leaves it unknown whichever way it acted."""
 
 import unittest
@@ -52,6 +52,16 @@ PREFIX = [
         type="gap", seq=11, street="preflop", reason="unknown_action", seat="BR", to=500
     ),
     action(12, "BR", "contribution", 500, "unknown"),
+    snap(
+        15,
+        {
+            "TL": {"cards": True, "bet": 0, "bet_step": 1},
+            "TR": {"cards": True, "bet": 250, "bet_step": 1},
+            "BR": {"cards": True, "bet": 500, "bet_step": 1},
+            "ME": {"cards": True, "bet": 0, "bet_step": 1},
+            "BL": {"cards": True, "bet": 0, "bet_step": 1},
+        },
+    ),
     dict(type="decision", seq=17, street="preflop", action="fold"),
 ]
 AFTER = [
@@ -136,6 +146,42 @@ class TestAfterDecision(unittest.TestCase):
     def test_a_blind_first_seen_without_an_amount_stays_untouched(self):
         blind = dict(action(14, "TR", "contribution", 250, "unknown"), amount=None)
         self.assertIn("TR", osm.untouched(PREFIX + [blind], ORDER, POSTED))
+
+    def test_an_unread_or_limped_bet_before_us_is_not_untouched(self):
+        # Review 2026-11-16: an unread first bet may hide a limp; a visible limp is an entry already.
+        for bet in (None, 500):
+            with self.subTest(bet=bet):
+                seats = {"BL": {"cards": True, "bet": bet, "bet_step": 1}}
+                prefix = PREFIX[:-1] + [snap(16, seats), PREFIX[-1]]
+                self.assertNotIn("BL", osm.untouched(prefix, ORDER, POSTED))
+
+    def test_an_unseen_end_of_the_preflop_keeps_pfr_unknown(self):
+        # cb167c1410ce:107: TR called, then the journal recorded street_end_unobserved on the flop.
+        events = PREFIX + [
+            action(20, "TL", "call", 1750),
+            dict(type="gap", seq=35, street="flop", reason="street_end_unobserved"),
+            dict(type="street", seq=36, street="flop", board=["5d", "Jh", "3h"]),
+        ]
+        self.assertEqual(osm.after_decision(events, "TL", 0, True, 17), (True, None))
+
+    def test_a_contribution_above_the_blind_proves_entry_not_pfr(self):
+        # cb167c1410ce:17: ambiguous_actions, then BL's contribution of unknown kind to 400.
+        events = PREFIX + [
+            dict(type="gap", seq=26, street="preflop", reason="ambiguous_actions"),
+            action(28, "BL", "contribution", 400, "unknown"),
+        ]
+        self.assertEqual(osm.after_decision(events, "BL", 0, True, 17), (True, None))
+        # A blind-sized contribution is compulsory: the fold after it still counts.
+        blind = [
+            action(28, "BR", "contribution", 500, "unknown"),
+            action(29, "BR", "fold", 0, "observed"),
+        ]
+        self.assertEqual(
+            osm.after_decision(PREFIX + blind, "BR", 500, True, 17), (False, False)
+        )
+        # Chips of unknown size before the fold may be voluntary: no negative.
+        unsized = [dict(blind[0], to=None, amount=None), blind[1]]
+        self.assertIsNone(osm.after_decision(PREFIX + unsized, "BR", 500, True, 17))
 
     def test_a_visible_bet_above_the_blind_proves_entry(self):
         events = PREFIX + [
