@@ -1569,6 +1569,30 @@ def small_pair_limp_no_set(hole, board, call, ctx):
     return ("check" if call == 0 else "fold"), "small pair limp no set", 0
 
 
+def check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why):
+    """A free flop after we called a preflop raise: check to the raiser acting after us.
+
+    Only the agreed value All-in at SPR <= 1 that varied_lines._spr_commit keeps (heads-up, read
+    depth from the BB to the pot, no nit/regular) is played instead: a checked-back raiser would
+    get a free card into a committed pot. Any other bet the usual rules would make, a capped
+    1/3 pot included, stays a check (review 2026-11-17)."""
+    usual = postflop(
+        hole, board, 0, pot, aggressor, opponents, dict(ctx, raiser_to_act=False)
+    )
+    eff, eff_low, bb = ctx.get("eff"), ctx.get("eff_low"), ctx.get("bb")
+    kept = (
+        usual[0] == "allin"
+        and "value" in usual[1].split()
+        and opponents == 1
+        and not careful_villain(ctx.get("villain"))
+        and valid_amount(bb, positive=True)
+        and valid_amount(eff, positive=True)
+        and bb <= eff <= pot
+        and not (valid_amount(eff_low, positive=True) and eff_low < bb)
+    )
+    return usual if kept else ("check", why + CHECK_TO_RAISER, 0)
+
+
 def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     """Returns (action, why, bet_to). bet_to is the bet/raise size in chips.
 
@@ -1634,19 +1658,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return size
 
     if call == 0:
-        # At SPR <= 1 the agreed one-pair All-in stays where varied_lines._spr_commit keeps it
-        # (heads-up, read depth from the BB to the pot, no nit/regular): a checked-back raiser
-        # would get a free card into a committed pot. Elsewhere that shove becomes a small bet,
-        # so the check stays (review 2026-11-17).
-        spr_commit = (
-            opponents == 1
-            and not careful_villain(villain)
-            and valid_amount(bb, positive=True)
-            and valid_amount(eff, positive=True)
-            and bb <= eff <= pot
-        )
-        if ctx.get("raiser_to_act") and street == "flop" and not spr_commit:
-            return "check", why + CHECK_TO_RAISER, 0
+        if ctx.get("raiser_to_act") and street == "flop":
+            return check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why)
         if straight and kind != "strong":
             if straight["severe"]:
                 return "check", why, 0

@@ -75,6 +75,22 @@ class TestStrategy(unittest.TestCase):
                 self.assertEqual(action, "check")
                 self.assertIn("check to raiser", why)
 
+    def test_review_a_capped_bet_at_low_spr_still_checks(self):
+        # Review 2026-11-17: AdTs on Ah-9c-2d, pot 10000, eff 9000 against the raiser: the weak
+        # kicker bets a third of the pot, not the shove, so the check to the raiser stays.
+        action, why, _ = decide(
+            ["Ad", "Ts"],
+            ["Ah", "9c", "2d"],
+            0,
+            10000,
+            1,
+            eff=9000,
+            villain_raised_preflop=True,
+            raiser_to_act=True,
+        )
+        self.assertEqual(action, "check")
+        self.assertIn("check to raiser", why)
+
     def test_only_the_flop(self):
         action, why, _ = decide(
             ["Kh", "Kc"], ["5h", "Tc", "Ts", "2c"], 0, 81050, 1, raiser_to_act=True
