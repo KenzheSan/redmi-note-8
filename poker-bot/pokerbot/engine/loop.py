@@ -269,6 +269,9 @@ def _raiser_to_act(session, history_hand, board, order, dealer, in_hand):
     raiser = history_events.last_preflop_raiser(history_hand.events)
     if raiser is None or raiser not in in_hand:
         return False
+    # An All-in confirmed after the raise frame cannot bet either (review 2026-11-17).
+    if raiser in history_hand.pot_ledger.all_in:
+        return False
     after = opponent_responses.after_hero(order, dealer, {"ME", *in_hand}, "ME")
     return bool(after) and raiser in after
 

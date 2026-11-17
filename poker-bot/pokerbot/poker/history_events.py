@@ -48,12 +48,19 @@ def preflop_raiser_in_hand(events, seats):
 RAISE_HIDING_GAPS = frozenset({"unknown_action", "ambiguous_actions", "unread_bet"})
 
 
+# A displayed bet above the proven raise beyond K/M rounding shows a raise we did not see.
+RAISE_PRICE_TOLERANCE = 0.01
+
+
 def last_preflop_raiser(events):
     """The opponent who made the last preflop raise, in proven wager order, or None.
 
     None when we raised last, the last raise was an All-in, or an unclassified contribution,
-    unknown action or raise-hiding gap came after it (review 2026-11-17)."""
-    raiser = None
+    unknown action or raise-hiding gap came after it (review 2026-11-17). An animated re-raise
+    can also slip through unrecorded (review 2026-11-17: BL opens 3000, BR 3-bets 5000 unseen,
+    we call), so a preflop price above the raise's amount - any displayed bet, or the price our
+    own call matched - leaves it unproven as well."""
+    raiser, raised_to = None, None
     preflop = [e for e in events if e.get("street") in (None, "preflop")]
     for event in ordered_wagers(preflop):
         if is_observation_gap(event):
@@ -66,9 +73,37 @@ def last_preflop_raiser(events):
         if action in ("bet", "raise"):
             proven = event.get("certainty") in ("observed", "inferred")
             raiser = event.get("seat") if proven and not event.get("allin") else None
+            raised_to = event.get("to")
         elif action not in ("call", "check", "fold"):
             raiser = None
-    return None if raiser == "ME" else raiser
+    if raiser in (None, "ME") or not _amount(raised_to):
+        return None
+    if _preflop_price(preflop) > raised_to * (1 + RAISE_PRICE_TOLERANCE):
+        return None
+    return raiser
+
+
+def _amount(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def _preflop_price(events):
+    """The highest preflop price seen: displayed bets and the price our own calls matched."""
+    price, ours = 0, 0
+    for event in events:
+        if event.get("type") == "snapshot":
+            for record in (event.get("seats") or {}).values():
+                if _amount(record.get("bet")):
+                    price = max(price, record["bet"])
+            mine = (event.get("seats") or {}).get("ME") or {}
+            ours = mine["bet"] if _amount(mine.get("bet")) else 0
+        elif (
+            event.get("type") == "decision"
+            and event.get("action") == "call"
+            and _amount(event.get("call"))
+        ):
+            price = max(price, ours + event["call"])
+    return price
 
 
 def ordered_wagers(events):

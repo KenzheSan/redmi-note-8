@@ -1634,9 +1634,18 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return size
 
     if call == 0:
-        # At SPR <= 1 the agreed one-pair All-in stays: a checked-back raiser would get a free card
-        # with the pot already committed (review 2026-11-17).
-        if ctx.get("raiser_to_act") and street == "flop" and not (eff and eff <= pot):
+        # At SPR <= 1 the agreed one-pair All-in stays where varied_lines._spr_commit keeps it
+        # (heads-up, read depth from the BB to the pot, no nit/regular): a checked-back raiser
+        # would get a free card into a committed pot. Elsewhere that shove becomes a small bet,
+        # so the check stays (review 2026-11-17).
+        spr_commit = (
+            opponents == 1
+            and not careful_villain(villain)
+            and valid_amount(bb, positive=True)
+            and valid_amount(eff, positive=True)
+            and bb <= eff <= pot
+        )
+        if ctx.get("raiser_to_act") and street == "flop" and not spr_commit:
             return "check", why + CHECK_TO_RAISER, 0
         if straight and kind != "strong":
             if straight["severe"]:

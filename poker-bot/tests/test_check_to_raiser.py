@@ -52,13 +52,28 @@ class TestStrategy(unittest.TestCase):
             decide(["9d", "8d"], ["4c", "8h", "2d"], 2000, 7250, 1)[0], "call"
         )
 
-    def test_spr_one_keeps_the_agreed_all_in(self):
-        # Review 2026-11-17: KK 13.11 18:09 with a read 40000 into the 81050 pot shoves.
-        action, why, _ = decide(
-            ["Kh", "Kc"], ["5h", "Tc", "Ts"], 0, 81050, 3, eff=40000, raiser_to_act=True
-        )
+    def test_spr_one_keeps_the_agreed_all_in_only_where_it_shoves(self):
+        # Review 2026-11-17: heads-up with a read 40000 into the 81050 pot the shove stays.
+        hole, board = ["Kh", "Kc"], ["5h", "Tc", "Ts"]
+        action, why, _ = decide(hole, board, 0, 81050, 1, eff=40000, raiser_to_act=True)
         self.assertEqual(action, "allin")
         self.assertNotIn("check to raiser", why)
+        # Multiway or against a regular varied_lines would not keep the shove: check instead
+        # of a small donk bet.
+        for opponents, villain in ((3, None), (1, "reg"), (1, "nit")):
+            with self.subTest(opponents=opponents, villain=villain):
+                action, why, _ = decide(
+                    hole,
+                    board,
+                    0,
+                    81050,
+                    opponents,
+                    eff=40000,
+                    villain=villain,
+                    raiser_to_act=True,
+                )
+                self.assertEqual(action, "check")
+                self.assertIn("check to raiser", why)
 
     def test_only_the_flop(self):
         action, why, _ = decide(
@@ -75,13 +90,14 @@ class TestStrategy(unittest.TestCase):
         )
 
 
-def raise_by(seat, certainty="observed"):
+def raise_by(seat, certainty="observed", to=1500):
     return dict(
         type="action",
         street="preflop",
         seat=seat,
         action="raise",
         certainty=certainty,
+        to=to,
     )
 
 
@@ -90,9 +106,10 @@ class TestRaiserToAct(unittest.TestCase):
         args = dict(dealer="TR", in_hand=["BL", "BR"], order=ORDER)
         args.update(changes)
         session = SimpleNamespace(hand=SimpleNamespace(aggressor=aggressor))
+        ledger = SimpleNamespace(all_in=set(args.get("all_in", ())))
         return loop._raiser_to_act(
             session,
-            SimpleNamespace(events=events),
+            SimpleNamespace(events=events, pot_ledger=ledger),
             list(board),
             args["order"],
             args["dealer"],
@@ -104,8 +121,8 @@ class TestRaiserToAct(unittest.TestCase):
 
     def test_the_last_raiser_counts(self):
         # BR raised, BL re-raised and we called: BL is the raiser and acts after us.
-        self.assertTrue(self.read([raise_by("BR"), raise_by("BL")]))
-        self.assertFalse(self.read([raise_by("BL"), raise_by("BR")]))
+        self.assertTrue(self.read([raise_by("BR"), raise_by("BL", to=4500)]))
+        self.assertFalse(self.read([raise_by("BL"), raise_by("BR", to=4500)]))
 
     def test_no_check_when_unproven_or_not_ours_to_give(self):
         for events, changes in (
@@ -130,7 +147,7 @@ class TestRaiserToAct(unittest.TestCase):
         gap = dict(type="gap", street="preflop", reason="unknown_action")
         for events in (
             [allin],
-            [raise_by("BL"), raise_by("ME")],
+            [raise_by("BL"), raise_by("ME", to=4500)],
             [raise_by("BL"), contribution],
             [raise_by("BL"), gap],
         ):
@@ -138,7 +155,36 @@ class TestRaiserToAct(unittest.TestCase):
                 self.assertFalse(self.read(events))
         # A later proven raise is proven again; a call after it changes nothing.
         call = dict(type="action", street="preflop", seat="BR", action="call")
-        self.assertTrue(self.read([raise_by("BR"), gap, raise_by("BL"), call]))
+        self.assertTrue(self.read([raise_by("BR"), gap, raise_by("BL", to=4500), call]))
+
+    def test_review_unobserved_preflop_end_and_later_all_in(self):
+        # Review 2026-11-17: the unobserved end of preflop follows our last preflop action, and a
+        # re-raise after it would have come back to us, so the raiser stays proven (otherwise
+        # 1 of 55 replay hands would qualify). An All-in confirmed later by all_in_status does
+        # leave the raiser unable to bet.
+        end = dict(type="gap", street="flop", reason="street_end_unobserved")
+        self.assertTrue(self.read([raise_by("BL"), end]))
+        self.assertFalse(self.read([raise_by("BL")], all_in={"BL"}))
+        self.assertTrue(self.read([raise_by("BL")], all_in={"BR"}))
+
+    def test_review_an_unseen_reraise_shows_in_the_price(self):
+        # Review 2026-11-17: BL opens to 3000, BR's 3-bet to 5000 is never recorded, we call.
+        # Our call matched 5000, or a frame displays it: BL is no longer the proven raiser.
+        opened = raise_by("BL", to=3000)
+        shown = dict(
+            type="snapshot",
+            street="preflop",
+            seats={"BL": dict(bet=3000), "BR": dict(bet=5000), "ME": dict(bet=500)},
+        )
+        self.assertFalse(self.read([opened, shown]))
+        ours = dict(type="snapshot", street="preflop", seats={"ME": dict(bet=1000)})
+        called = dict(type="decision", street="preflop", action="call", call=4000)
+        self.assertFalse(self.read([opened, ours, called]))
+        # Calling the open itself (1000 + 2000) keeps BL proven; K/M rounding is tolerated.
+        fair = dict(called, call=2000)
+        self.assertTrue(self.read([opened, ours, fair]))
+        rounded = dict(shown, seats={"BL": dict(bet=3020)})
+        self.assertTrue(self.read([opened, rounded]))
 
     def test_same_frame_raises_follow_the_proven_order(self):
         # After our action (actor ME) BL opens and BR 3-bets in one frame, but the journal lists
@@ -146,7 +192,10 @@ class TestRaiserToAct(unittest.TestCase):
         snapshot = dict(
             type="snapshot", street="preflop", frame=7, seat_order=ORDER, actor="ME"
         )
-        listed = [dict(raise_by(seat), frame=7, sequence=True) for seat in ("BR", "BL")]
+        listed = [
+            dict(raise_by(seat, to=to), frame=7, sequence=True)
+            for seat, to in (("BR", 5000), ("BL", 3000))
+        ]
         self.assertFalse(self.read([snapshot, *listed]))
 
     def test_without_history_nothing_is_proven(self):

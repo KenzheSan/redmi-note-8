@@ -166,6 +166,36 @@ class TestShares(unittest.TestCase):
         self.assertEqual((action, cap), ("raise", 3000))
         self.assertLessEqual(amount, 3000)
 
+    def test_a_regular_among_several_opponents_keeps_the_half_pot(self):
+        # Review 2026-11-17: AA on K-7-2, pot 12000, two opponents and no single villain; a
+        # confirmed regular among them keeps the old half pot (6000, not 8000).
+        kinds = {"TR": dict(kind="reg"), "BL": dict(kind=None)}
+        action, amount, _ = bet(
+            ["Ah", "Ad"],
+            ["Kh", "7c", "2s"],
+            12000,
+            9000,
+            eff=90000,
+            eff_low=90000,
+            opponents=["TR", "BL"],
+            opponent_kinds=kinds,
+        )
+        self.assertEqual((action, amount), ("raise", 6000))
+        kinds["TR"] = dict(kind="station")
+        self.assertEqual(
+            bet(
+                ["Ah", "Ad"],
+                ["Kh", "7c", "2s"],
+                12000,
+                9000,
+                eff=90000,
+                eff_low=90000,
+                opponents=["TR", "BL"],
+                opponent_kinds=kinds,
+            )[1],
+            8000,
+        )
+
     def test_ace_low_boards_are_draw_boards(self):
         self.assertTrue(strategy.draw_board(["Ah", "3c", "9d"]))
         self.assertTrue(strategy.draw_board(["As", "2c", "8d"]))
@@ -270,6 +300,17 @@ class TestSprCommit(unittest.TestCase):
                 result = self.commit(hole, board, 39550, eff, 500, changes)
                 self.assertNotEqual(result["action"], "allin")
                 self.assertNotIn("spr_commit", result["reasons"])
+
+    def test_a_regular_by_profile_blocks_the_commit(self):
+        result = self.commit(
+            ["Qs", "Qh"],
+            ["Jd", "8c", "9s"],
+            39550,
+            38950,
+            500,
+            dict(opponent_kinds={"TR": dict(kind="reg")}),
+        )
+        self.assertNotIn("spr_commit", result["reasons"])
 
     def test_a_non_value_or_mismatched_all_in_is_not_kept(self):
         scene = context(

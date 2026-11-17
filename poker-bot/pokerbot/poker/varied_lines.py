@@ -75,6 +75,17 @@ def _below_minimum(context, result, amount):
     return True
 
 
+def _careful(context):
+    """A nit or regular in the pot, as the villain or among the opponents' confirmed profiles
+    (review 2026-11-17: a free multiway turn has no single villain)."""
+    kinds = context.get("opponent_kinds")
+    kinds = kinds.values() if isinstance(kinds, dict) else ()
+    return strategy.careful_villain(context.get("villain")) or any(
+        isinstance(kind, dict) and strategy.careful_villain(kind.get("kind"))
+        for kind in kinds
+    )
+
+
 def _spr_commit(context, result):
     """Keep the strategy's one-pair value All-in heads-up when the read depth is no bigger than the
     pot (agreed with the user 2026-11-17): 7 of these were cut to a third of the depth 13-17 Nov,
@@ -89,7 +100,7 @@ def _spr_commit(context, result):
         and "value" in original["reason"].split()
         and isinstance(opponents, list)
         and len(opponents) == 1
-        and not strategy.careful_villain(context.get("villain"))
+        and not _careful(context)
         and strategy.valid_amount(effective, positive=True)
         and strategy.valid_amount(pot, positive=True)
         and effective <= pot
@@ -144,11 +155,11 @@ def _pot_control(context, result):
     if not strategy.valid_amount(pot, positive=True):
         _check(result, "pot_lower_unknown")
         return
-    villain = context.get("villain")
+    villain, careful = context.get("villain"), _careful(context)
     # An unread depth stands in the absolute one-pair limit, min(40 BB, our stack).
     depth = min(depths) if depths else strategy.one_pair_depth_limit(bb, own)
     cap = depth // strategy.UNKNOWN_DEPTH_SHARE
-    if not strategy.careful_villain(villain) and (not depths or depth > pot):
+    if not careful and (not depths or depth > pot):
         # A third of the depth shrank bets to 7-30% of a big pot (2026-11-17): half the pot stays
         # allowed up to half the depth. At a read SPR <= 1 one pair keeps a third unless
         # _spr_commit shoves: half the stack there would commit without the shove (review).
@@ -160,7 +171,11 @@ def _pot_control(context, result):
     if not strategy.valid_amount(amount, positive=True):
         _check(result, "amount_unknown")
         return
-    share = strategy.pot_control_share(board, villain)
+    share = (
+        strategy.POT_CONTROL_SHARE_CAREFUL
+        if careful
+        else strategy.pot_control_share(board, villain)
+    )
     # Presets/slider may round up: leave room while binding the executor itself.
     amount = min(amount, int(pot * share), cap * 95 // 100)
     if amount <= 0:
