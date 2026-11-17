@@ -1,0 +1,6745 @@
+{
+  "date": "2026-11-17",
+  "last_event": "2026-11-17T21:13:22.706",
+  "types": {
+    "snapshot": 33029,
+    "action": 14799,
+    "gap": 17738,
+    "decision_wait": 13,
+    "all_in_status": 6691,
+    "street": 4246,
+    "shown_cards": 941,
+    "identity_unavailable": 68,
+    "hand_result_missing": 52,
+    "hand_end": 1356,
+    "hand_start": 1355,
+    "hand_balance_start": 1343,
+    "hand_result_gap": 11,
+    "opponent_samples": 1338,
+    "pot_context": 2183,
+    "decision": 2180,
+    "input_sent": 3243,
+    "range_request": 2176,
+    "player_note": 483,
+    "opponent_samples_completed": 742,
+    "unattributed_balance_change": 1313,
+    "equity_context": 798,
+    "observation_restored": 18,
+    "bet_policy": 542,
+    "varied_policy": 542,
+    "range_shadow": 84,
+    "slider_skipped": 9,
+    "panel_ignored": 7,
+    "amount_resolution": 50,
+    "flop_float_policy": 9,
+    "value_fallback": 10,
+    "bluff_fallback": 2,
+    "turn_value_policy": 1,
+    "balance_break": 2
+  },
+  "selected_events": [
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T00:04:47.854",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "Ah",
+        "Ac"
+      ],
+      "bb": 1000,
+      "dealer": "BR",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": 51800,
+          "bet": 0,
+          "name": "Яросли",
+          "label": "bot413",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 20000,
+          "bet": 0,
+          "name": "Бакыт а",
+          "label": "bot416",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 107000,
+          "bet": 0,
+          "name": "ДВикто....",
+          "label": "bot412",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 219000,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": null,
+          "bet": 0,
+          "name": null,
+          "label": "bot318",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 19,
+      "frame": 5,
+      "time": "2026-11-17T00:04:53.759",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 8000,
+      "why": "AA SB loose table",
+      "call": 500,
+      "pot": 4495,
+      "bb": 1000,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 49376,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": 0.873123123123123,
+        "known": 3,
+        "nit": false
+      },
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 20,
+      "frame": 5,
+      "time": "2026-11-17T00:04:55.228",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 21,
+      "frame": 5,
+      "time": "2026-11-17T00:04:57.365",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1916
+      ],
+      "requested_to": 8000,
+      "actual_to": 8000,
+      "actual_to_exact": false,
+      "max_actual_to": 8195,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 52,
+      "frame": 15,
+      "time": "2026-11-17T00:05:09.696",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Ac"
+      ],
+      "board": [
+        "5h",
+        "9s",
+        "Kd"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.8619384765625,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.005381043312237183
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 55,
+      "frame": 15,
+      "time": "2026-11-17T00:05:09.698",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 9475,
+      "why": "varied-lines-v1 pot_control one_pair_bounded,depth_unknown_absolute_cap was[pair_top flop dry vs1 station value]",
+      "call": 0,
+      "pot": 18950,
+      "bb": 1000,
+      "board": [
+        "5h",
+        "9s",
+        "Kd"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": null,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": "station",
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot412",
+        "reason": "classified",
+        "known_hands": 13,
+        "unknown_hands": 3,
+        "postflop_observed": {
+          "fold": 0,
+          "check": 0,
+          "call": 1,
+          "bet": 17,
+          "raise": 0,
+          "unknown": 9,
+          "rounded": 17
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 56,
+      "frame": 15,
+      "time": "2026-11-17T00:05:11.128",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 57,
+      "frame": 15,
+      "time": "2026-11-17T00:05:12.864",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        711,
+        1552
+      ],
+      "requested_to": 9475,
+      "actual_to": 9520,
+      "actual_to_exact": false,
+      "max_actual_to": 9529,
+      "preset": "half"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 71,
+      "frame": 19,
+      "time": "2026-11-17T00:05:18.153",
+      "street": "turn",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Ac"
+      ],
+      "board": [
+        "5h",
+        "9s",
+        "Kd",
+        "8h"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [
+            "flop:deferred_action_unknown"
+          ],
+          "combos": 1035,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.832763671875,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.005824082203636663
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 74,
+      "frame": 19,
+      "time": "2026-11-17T00:05:18.158",
+      "street": "turn",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 12666,
+      "why": "varied-lines-v1 pot_control one_pair_bounded,depth_unknown_absolute_cap was[pair_top turn wet vs1 station value]",
+      "call": 0,
+      "pot": 38050,
+      "bb": 1000,
+      "board": [
+        "5h",
+        "9s",
+        "Kd",
+        "8h"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": null,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": "station",
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot412",
+        "reason": "classified",
+        "known_hands": 13,
+        "unknown_hands": 3,
+        "postflop_observed": {
+          "fold": 0,
+          "check": 0,
+          "call": 1,
+          "bet": 17,
+          "raise": 0,
+          "unknown": 9,
+          "rounded": 17
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 75,
+      "frame": 19,
+      "time": "2026-11-17T00:05:19.614",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 76,
+      "frame": 19,
+      "time": "2026-11-17T00:05:21.745",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1735
+      ],
+      "requested_to": 12666,
+      "actual_to": 12666,
+      "actual_to_exact": false,
+      "max_actual_to": 12978,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 93,
+      "frame": 24,
+      "time": "2026-11-17T00:05:26.904",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Ac"
+      ],
+      "board": [
+        "5h",
+        "9s",
+        "Kd",
+        "8h",
+        "9h"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [
+            "flop:deferred_action_unknown"
+          ],
+          "combos": 990,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "exact",
+      "samples": 990,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.8513625103220479,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 96,
+      "frame": 24,
+      "time": "2026-11-17T00:05:27.585",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "pair_scary river wet vs1 station",
+      "call": 0,
+      "pot": 63250,
+      "bb": 1000,
+      "board": [
+        "5h",
+        "9s",
+        "Kd",
+        "8h",
+        "9h"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": null,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": "station",
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot412",
+        "reason": "classified",
+        "known_hands": 13,
+        "unknown_hands": 3,
+        "postflop_observed": {
+          "fold": 0,
+          "check": 0,
+          "call": 1,
+          "bet": 17,
+          "raise": 0,
+          "unknown": 9,
+          "rounded": 17
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 97,
+      "frame": 24,
+      "time": "2026-11-17T00:05:28.138",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 104,
+      "frame": 27,
+      "time": "2026-11-17T00:05:32.385",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Ac"
+      ],
+      "board": [
+        "5h",
+        "9s",
+        "Kd",
+        "8h",
+        "9h"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            },
+            {
+              "street": "river",
+              "action": "bet",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [
+            "flop:deferred_action_unknown"
+          ],
+          "combos": 990,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "exact",
+      "samples": 990,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.807897545357524,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 105,
+      "frame": 27,
+      "time": "2026-11-17T00:05:33.077",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "call",
+      "requested_to": null,
+      "why": "pair_scary river wet vs1 station",
+      "call": 31600,
+      "pot": 94850,
+      "bb": 1000,
+      "board": [
+        "5h",
+        "9s",
+        "Kd",
+        "8h",
+        "9h"
+      ],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": null,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": "station",
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot412",
+        "reason": "classified",
+        "known_hands": 13,
+        "unknown_hands": 3,
+        "postflop_observed": {
+          "fold": 0,
+          "check": 0,
+          "call": 1,
+          "bet": 17,
+          "raise": 0,
+          "unknown": 9,
+          "rounded": 17
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 106,
+      "frame": 27,
+      "time": "2026-11-17T00:05:33.626",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "call",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:21",
+      "seq": 114,
+      "frame": 30,
+      "time": "2026-11-17T00:05:36.743",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "BR",
+      "cards": [
+        "Ts",
+        "9c"
+      ],
+      "name": "Д Викто...",
+      "board": [
+        "5h",
+        "9s",
+        "Kd",
+        "8h",
+        "9h"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:22",
+      "seq": 10,
+      "frame": 2,
+      "time": "2026-11-17T00:05:45.377",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "0c2c92b4f5be:21",
+      "quality": "confirmed_display",
+      "stack_start": 218500,
+      "stack_end": 157000,
+      "delta": -61500,
+      "delta_bb": -61.5,
+      "bb": 1000,
+      "delta_bounds": [
+        -62999,
+        -60501
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 00:05:45"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T01:03:55.212",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "As",
+        "Td"
+      ],
+      "bb": 1000,
+      "dealer": "TR",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": null,
+          "bet": 0,
+          "name": "ob 262",
+          "label": "bot421",
+          "cards": false,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 439000,
+          "bet": 0,
+          "name": "Doobur",
+          "label": "bobur-s",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 111000,
+          "bet": 0,
+          "name": "Konsta.",
+          "label": "bot420",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 85200,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 84000,
+          "bet": 0,
+          "name": "Nikitoz2",
+          "label": "bot419",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 27,
+      "frame": 7,
+      "time": "2026-11-17T01:04:04.316",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "call",
+      "requested_to": null,
+      "why": "ATo BB",
+      "call": 2505,
+      "pot": 7995,
+      "bb": 1000,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 85145,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 28,
+      "frame": 7,
+      "time": "2026-11-17T01:04:04.958",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "call",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 40,
+      "frame": 10,
+      "time": "2026-11-17T01:04:13.242",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "As",
+        "Td"
+      ],
+      "board": [
+        "9d",
+        "Ad",
+        "Ts"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "MP",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "raise",
+              "group": "open"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.5
+        },
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "SB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "flop",
+              "action": "bet",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.7914632161458334,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.006266049271676737
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 41,
+      "frame": 10,
+      "time": "2026-11-17T01:04:13.244",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 15750,
+      "why": "strong flop wet vs2 outs4 raise for value",
+      "call": 5250,
+      "pot": 15650,
+      "bb": 1000,
+      "board": [
+        "9d",
+        "Ad",
+        "Ts"
+      ],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 81650,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": {
+        "known": true,
+        "upper": 81799,
+        "hole": [
+          "As",
+          "Td"
+        ],
+        "board": [
+          "9d",
+          "Ad",
+          "Ts"
+        ],
+        "opponents": [
+          "BL",
+          "BR"
+        ],
+        "profiles": {
+          "BR": "label:bot420",
+          "BL": "label:bot419"
+        },
+        "source_seq": 36,
+        "through_seq": 38,
+        "frame": 10
+      },
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot420",
+        "reason": "unclassified_statistics",
+        "known_hands": 14,
+        "unknown_hands": 7,
+        "postflop_observed": {
+          "fold": 7,
+          "check": 11,
+          "call": 3,
+          "bet": 5,
+          "raise": 0,
+          "unknown": 2,
+          "rounded": 7
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 42,
+      "frame": 10,
+      "time": "2026-11-17T01:04:14.762",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 43,
+      "frame": 10,
+      "time": "2026-11-17T01:04:16.998",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        2042
+      ],
+      "requested_to": 15750,
+      "actual_to": 15750,
+      "actual_to_exact": false,
+      "max_actual_to": 16130,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 56,
+      "frame": 15,
+      "time": "2026-11-17T01:04:23.350",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "As",
+        "Td"
+      ],
+      "board": [
+        "9d",
+        "Ad",
+        "Ts"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "MP",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "raise",
+              "group": "open"
+            },
+            {
+              "street": "flop",
+              "action": "raise",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.5
+        },
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "SB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "flop",
+              "action": "bet",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.7493489583333334,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.006696279521769194
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 58,
+      "frame": 15,
+      "time": "2026-11-17T01:04:24.078",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "call",
+      "requested_to": null,
+      "why": "strong flop wet vs2 outs4 no repeat raise",
+      "call": 64750,
+      "pot": 186500,
+      "bb": 1000,
+      "board": [
+        "9d",
+        "Ad",
+        "Ts"
+      ],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 81500,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 59,
+      "frame": 15,
+      "time": "2026-11-17T01:04:24.617",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "call",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 74,
+      "frame": 21,
+      "time": "2026-11-17T01:04:32.104",
+      "street": "turn",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "As",
+        "Td"
+      ],
+      "board": [
+        "9d",
+        "Ad",
+        "Ts",
+        "4s"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "MP",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "raise",
+              "group": "open"
+            },
+            {
+              "street": "flop",
+              "action": "raise",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.5
+        },
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "SB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "flop",
+              "action": "bet",
+              "group": "made_or_draw"
+            },
+            {
+              "street": "turn",
+              "action": "bet",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.7989501953125,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.006194837679436885
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 75,
+      "frame": 21,
+      "time": "2026-11-17T01:04:32.108",
+      "street": "turn",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 3510,
+      "why": "strong turn wet vs2 outs4 raise for value",
+      "call": 1170,
+      "pot": 252500,
+      "bb": 1000,
+      "board": [
+        "9d",
+        "Ad",
+        "Ts",
+        "4s"
+      ],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 1165,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot420",
+        "reason": "unclassified_statistics",
+        "known_hands": 14,
+        "unknown_hands": 7,
+        "postflop_observed": {
+          "fold": 7,
+          "check": 11,
+          "call": 3,
+          "bet": 5,
+          "raise": 0,
+          "unknown": 2,
+          "rounded": 7
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 76,
+      "frame": 21,
+      "time": "2026-11-17T01:04:33.609",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 77,
+      "frame": 21,
+      "time": "2026-11-17T01:04:35.494",
+      "street": "turn",
+      "dry_run": false,
+      "type": "panel_ignored",
+      "reason": "raise_panel_unconfirmed",
+      "requested_to": 3510,
+      "allin": false,
+      "max_amount": null,
+      "shot": "/Users/kenzhesan/Desktop/folders/bot/poker-bot/debug/010435-panel-not-opened.png",
+      "opening_input_sent": true,
+      "outcome": "unknown"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 84,
+      "frame": 23,
+      "time": "2026-11-17T01:04:37.502",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "BR",
+      "cards": [
+        "Qd",
+        "6d"
+      ],
+      "name": "Konsta.",
+      "board": [
+        "9d",
+        "Ad",
+        "Ts",
+        "4s",
+        "7d"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 85,
+      "frame": 23,
+      "time": "2026-11-17T01:04:38.605",
+      "street": "river",
+      "dry_run": false,
+      "type": "panel_ignored",
+      "reason": "panel_labels_unconfirmed",
+      "shot": "/Users/kenzhesan/Desktop/folders/bot/poker-bot/debug/010438-panel-unconfirmed.png"
+    },
+    {
+      "schema": 1,
+      "session_id": "0c2c92b4f5be",
+      "hand_id": "0c2c92b4f5be:95",
+      "seq": 89,
+      "frame": 23,
+      "time": "2026-11-17T03:13:10.654",
+      "street": "river",
+      "dry_run": false,
+      "type": "hand_result_missing",
+      "result_hand_id": "0c2c92b4f5be:95",
+      "reason": "table_left",
+      "attributed": false,
+      "hole": [
+        "As",
+        "Td"
+      ],
+      "bb": 1000,
+      "stack_start": 85200,
+      "start_bounds": [
+        85150,
+        85299
+      ],
+      "stack_end": null,
+      "end_bounds": null
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T05:37:31.019",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "Qh",
+        "Jh"
+      ],
+      "bb": 500,
+      "dealer": "ME",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": 28500,
+          "bet": 0,
+          "name": "Алекс..",
+          "label": "Алееюкс-...",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 10000,
+          "bet": 0,
+          "name": "Julia",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 29900,
+          "bet": 0,
+          "name": "Mikonty",
+          "label": "bot439",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 114000,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 6580,
+          "bet": 0,
+          "name": "Нурбек",
+          "label": "bot446",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 10,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 16,
+      "frame": 2,
+      "time": "2026-11-17T05:37:33.928",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 2500,
+      "why": "QJs BTN",
+      "call": 500,
+      "pot": 1245,
+      "bb": 500,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 28450,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": null,
+        "known": 0,
+        "nit": false
+      },
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 17,
+      "frame": 2,
+      "time": "2026-11-17T05:37:35.390",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 18,
+      "frame": 2,
+      "time": "2026-11-17T05:37:37.525",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1979
+      ],
+      "requested_to": 2500,
+      "actual_to": 2500,
+      "actual_to_exact": false,
+      "max_actual_to": 2558,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 41,
+      "frame": 9,
+      "time": "2026-11-17T05:37:51.134",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Qh",
+        "Jh"
+      ],
+      "board": [
+        "6c",
+        "9c",
+        "9s"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "MP",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.44775390625,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007594129653182423
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 44,
+      "frame": 9,
+      "time": "2026-11-17T05:37:51.140",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 2591,
+      "why": "weak flop dry vs1 bluff c-bet",
+      "call": 0,
+      "pot": 5755,
+      "bb": 500,
+      "board": [
+        "6c",
+        "9c",
+        "9s"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 5183,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TR",
+        "profile_id": null,
+        "reason": "label_unread"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 45,
+      "frame": 9,
+      "time": "2026-11-17T05:37:52.627",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 46,
+      "frame": 9,
+      "time": "2026-11-17T05:37:53.737",
+      "street": "flop",
+      "dry_run": false,
+      "type": "slider_skipped",
+      "min": [
+        500,
+        500
+      ],
+      "thumb": [
+        500,
+        500
+      ],
+      "top": [
+        7490,
+        7499
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 47,
+      "frame": 9,
+      "time": "2026-11-17T05:37:54.295",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        709,
+        1729
+      ],
+      "requested_to": 2591,
+      "actual_to": 1000,
+      "actual_to_exact": false,
+      "max_actual_to": 1009,
+      "preset": "plus2"
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 62,
+      "frame": 15,
+      "time": "2026-11-17T05:38:01.843",
+      "street": "turn",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Qh",
+        "Jh"
+      ],
+      "board": [
+        "6c",
+        "9c",
+        "9s",
+        "7s"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "MP",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.33251953125,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.00728679356408645
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 65,
+      "frame": 15,
+      "time": "2026-11-17T05:38:02.625",
+      "street": "turn",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "weak turn dry vs1",
+      "call": 0,
+      "pot": 7755,
+      "bb": 500,
+      "board": [
+        "6c",
+        "9c",
+        "9s",
+        "7s"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 4183,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TR",
+        "profile_id": null,
+        "reason": "label_unread"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 66,
+      "frame": 15,
+      "time": "2026-11-17T05:38:03.458",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 74,
+      "frame": 18,
+      "time": "2026-11-17T05:38:07.828",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Qh",
+        "Jh"
+      ],
+      "board": [
+        "6c",
+        "9c",
+        "9s",
+        "7s",
+        "8s"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "MP",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 990,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "exact",
+      "samples": 990,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.11616161616161616,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 77,
+      "frame": 18,
+      "time": "2026-11-17T05:38:07.829",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 2091,
+      "why": "weak river wet vs1 river bluff",
+      "call": 0,
+      "pot": 7755,
+      "bb": 500,
+      "board": [
+        "6c",
+        "9c",
+        "9s",
+        "7s",
+        "8s"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 4183,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TR",
+        "profile_id": null,
+        "reason": "label_unread"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 78,
+      "frame": 18,
+      "time": "2026-11-17T05:38:09.338",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 79,
+      "frame": 18,
+      "time": "2026-11-17T05:38:10.488",
+      "street": "river",
+      "dry_run": false,
+      "type": "slider_skipped",
+      "min": [
+        500,
+        500
+      ],
+      "thumb": [
+        500,
+        500
+      ],
+      "top": [
+        6490,
+        6499
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 80,
+      "frame": 18,
+      "time": "2026-11-17T05:38:11.032",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        707,
+        1638
+      ],
+      "requested_to": 2091,
+      "actual_to": 1000,
+      "actual_to_exact": false,
+      "max_actual_to": 1009,
+      "preset": "plus2"
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:222",
+      "seq": 95,
+      "frame": 23,
+      "time": "2026-11-17T05:38:17.801",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "TR",
+      "cards": [
+        "4h",
+        "4d"
+      ],
+      "name": "Julia",
+      "board": [
+        "6c",
+        "9c",
+        "9s",
+        "7s",
+        "8s"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "aa04c39ee919",
+      "hand_id": "aa04c39ee919:223",
+      "seq": 12,
+      "frame": 2,
+      "time": "2026-11-17T05:38:25.661",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "aa04c39ee919:222",
+      "quality": "confirmed_display",
+      "stack_start": 114000,
+      "stack_end": 109000,
+      "delta": -5000,
+      "delta_bb": -10.0,
+      "bb": 500,
+      "delta_bounds": [
+        -6499,
+        -3501
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 05:38:25"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T09:56:17.789",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "6s",
+        "2h"
+      ],
+      "bb": 500,
+      "dealer": "TR",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": 18600,
+          "bet": 0,
+          "name": "Vladisey",
+          "label": "bot468",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 63600,
+          "bet": 0,
+          "name": "DAbdur",
+          "label": "bot452",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 15300,
+          "bet": 0,
+          "name": "Tomi l",
+          "label": "bot449",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 98400,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": null,
+          "bet": 0,
+          "name": "Павло..",
+          "label": "bot470",
+          "cards": false,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 26,
+      "frame": 6,
+      "time": "2026-11-17T09:56:23.804",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "62o BB",
+      "call": 0,
+      "pot": 1495,
+      "bb": 500,
+      "board": [],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 63401,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": 0.6036352040816326,
+        "known": 2,
+        "nit": false
+      },
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "card_state_unknown"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 27,
+      "frame": 6,
+      "time": "2026-11-17T09:56:24.413",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 39,
+      "frame": 11,
+      "time": "2026-11-17T09:56:29.615",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "6s",
+        "2h"
+      ],
+      "board": [
+        "4h",
+        "6d",
+        "Qc"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "SB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        },
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "card_state_unknown",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.39282226562499994,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007495206308288211
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 42,
+      "frame": 11,
+      "time": "2026-11-17T09:56:30.333",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "pair_mid flop dry vs2",
+      "call": 0,
+      "pot": 1495,
+      "bb": 500,
+      "board": [
+        "4h",
+        "6d",
+        "Qc"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 63050,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "card_state_unknown",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 43,
+      "frame": 11,
+      "time": "2026-11-17T09:56:30.894",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 52,
+      "frame": 15,
+      "time": "2026-11-17T09:56:37.315",
+      "street": "turn",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "6s",
+        "2h"
+      ],
+      "board": [
+        "4h",
+        "6d",
+        "Qc",
+        "2d"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "SB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.25
+        },
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "card_state_unknown",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.7335611979166666,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.006850342125949694
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 55,
+      "frame": 15,
+      "time": "2026-11-17T09:56:37.319",
+      "street": "turn",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 1495,
+      "why": "strong turn wet vs2 outs4 value",
+      "call": 0,
+      "pot": 1495,
+      "bb": 500,
+      "board": [
+        "4h",
+        "6d",
+        "Qc",
+        "2d"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 63050,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "card_state_unknown",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 56,
+      "frame": 15,
+      "time": "2026-11-17T09:56:38.804",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 57,
+      "frame": 15,
+      "time": "2026-11-17T09:56:40.562",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        716,
+        1372
+      ],
+      "requested_to": 1495,
+      "actual_to": 1500,
+      "actual_to_exact": false,
+      "max_actual_to": 1509,
+      "preset": "pot"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 78,
+      "frame": 23,
+      "time": "2026-11-17T09:56:49.125",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "6s",
+        "2h"
+      ],
+      "board": [
+        "4h",
+        "6d",
+        "Qc",
+        "2d",
+        "7d"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "SB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 990,
+          "tail": 0.25
+        },
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "turn",
+              "action": "call",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 990,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "imprecise_contribution",
+        "missing_street_action",
+        "missing_street_data",
+        "pot_mismatch",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.7091064453125,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007066826921216989
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 81,
+      "frame": 23,
+      "time": "2026-11-17T09:56:49.126",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 4496,
+      "why": "strong river wet vs2 value",
+      "call": 0,
+      "pot": 5995,
+      "bb": 500,
+      "board": [
+        "4h",
+        "6d",
+        "Qc",
+        "2d",
+        "7d"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 61550,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "imprecise_contribution",
+        "missing_street_action",
+        "missing_street_data",
+        "pot_mismatch",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 82,
+      "frame": 23,
+      "time": "2026-11-17T09:56:50.871",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 83,
+      "frame": 23,
+      "time": "2026-11-17T09:56:53.138",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1826
+      ],
+      "requested_to": 4496,
+      "actual_to": 4496,
+      "actual_to_exact": false,
+      "max_actual_to": 4581,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 95,
+      "frame": 27,
+      "time": "2026-11-17T09:56:59.462",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "6s",
+        "2h"
+      ],
+      "board": [
+        "4h",
+        "6d",
+        "Qc",
+        "2d",
+        "7d"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "turn",
+              "action": "call",
+              "group": "made_or_draw"
+            },
+            {
+              "street": "river",
+              "action": "raise",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 990,
+          "tail": 0.5
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "imprecise_contribution",
+        "missing_street_action",
+        "missing_street_data",
+        "pot_mismatch",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "exact",
+      "samples": 990,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.73806275579809,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 97,
+      "frame": 27,
+      "time": "2026-11-17T09:57:00.190",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "call",
+      "requested_to": null,
+      "why": "strong river wet vs1 station",
+      "call": 4295,
+      "pot": 18750,
+      "bb": 500,
+      "board": [
+        "4h",
+        "6d",
+        "Qc",
+        "2d",
+        "7d"
+      ],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 61376,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": "station",
+      "villain_info": {
+        "seat": "TR",
+        "profile_id": "label:bot452",
+        "reason": "classified",
+        "known_hands": 32,
+        "unknown_hands": 9,
+        "postflop_observed": {
+          "fold": 15,
+          "check": 9,
+          "call": 6,
+          "bet": 5,
+          "raise": 2,
+          "unknown": 4,
+          "rounded": 9
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "imprecise_contribution",
+        "missing_street_action",
+        "missing_street_data",
+        "pot_mismatch",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 98,
+      "frame": 27,
+      "time": "2026-11-17T09:57:00.801",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "call",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:137",
+      "seq": 106,
+      "frame": 29,
+      "time": "2026-11-17T09:57:03.840",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "TR",
+      "cards": [
+        "8d",
+        "5s"
+      ],
+      "name": "Abdur...",
+      "board": [
+        "4h",
+        "6d",
+        "Qc",
+        "2d",
+        "7d"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:138",
+      "seq": 14,
+      "frame": 3,
+      "time": "2026-11-17T09:57:13.733",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "bd5319315df5:137",
+      "quality": "confirmed_display",
+      "stack_start": 98400,
+      "stack_end": 87850,
+      "delta": -10550,
+      "delta_bb": -21.1,
+      "bb": 500,
+      "delta_bounds": [
+        -10699,
+        -10401
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 09:57:13"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T12:12:19.875",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "Qs",
+        "Js"
+      ],
+      "bb": 500,
+      "dealer": "BL",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": null,
+          "bet": 0,
+          "name": null,
+          "label": "bot498",
+          "cards": false,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 10300,
+          "bet": 31,
+          "name": "влад б.А",
+          "label": "bot497",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 175400,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 34300,
+          "bet": 0,
+          "name": "DAdilet 9",
+          "label": "bot493",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 17,
+      "frame": 4,
+      "time": "2026-11-17T12:12:24.737",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 2500,
+      "why": "QJs BB",
+      "call": 0,
+      "pot": 1495,
+      "bb": 500,
+      "board": [],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 34101,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": null,
+        "known": 0,
+        "nit": false
+      },
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 18,
+      "frame": 4,
+      "time": "2026-11-17T12:12:26.145",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 19,
+      "frame": 4,
+      "time": "2026-11-17T12:12:28.265",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1991
+      ],
+      "requested_to": 2500,
+      "actual_to": 2500,
+      "actual_to_exact": false,
+      "max_actual_to": 2558,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 40,
+      "frame": 9,
+      "time": "2026-11-17T12:12:35.116",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Qs",
+        "Js"
+      ],
+      "board": [
+        "Kh",
+        "Kd",
+        "3h"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.5362548828125,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007649069551514594
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 43,
+      "frame": 9,
+      "time": "2026-11-17T12:12:35.120",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 4128,
+      "why": "weak flop dry vs1 bluff c-bet",
+      "call": 0,
+      "pot": 5505,
+      "bb": 500,
+      "board": [
+        "Kh",
+        "Kd",
+        "3h"
+      ],
+      "fallback": "check",
+      "eff": 31750,
+      "eff_low": 31750,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "BL",
+        "profile_id": "label:bot493",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 11,
+        "postflop_observed": {
+          "fold": 5,
+          "check": 8,
+          "call": 2,
+          "bet": 1,
+          "raise": 0,
+          "unknown": 0,
+          "rounded": 2
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 3
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 44,
+      "frame": 9,
+      "time": "2026-11-17T12:12:36.514",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 45,
+      "frame": 9,
+      "time": "2026-11-17T12:12:38.697",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1783
+      ],
+      "requested_to": 4128,
+      "actual_to": 4128,
+      "actual_to_exact": false,
+      "max_actual_to": 4198,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 56,
+      "frame": 13,
+      "time": "2026-11-17T12:12:43.794",
+      "street": "turn",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Qs",
+        "Js"
+      ],
+      "board": [
+        "Kh",
+        "Kd",
+        "3h",
+        "6c"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.46923828125,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0077218258477095595
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 59,
+      "frame": 13,
+      "time": "2026-11-17T12:12:44.484",
+      "street": "turn",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "weak turn dry vs1",
+      "call": 0,
+      "pot": 13650,
+      "bb": 500,
+      "board": [
+        "Kh",
+        "Kd",
+        "3h",
+        "6c"
+      ],
+      "fallback": "check",
+      "eff": 27650,
+      "eff_low": 27650,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "BL",
+        "profile_id": "label:bot493",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 11,
+        "postflop_observed": {
+          "fold": 5,
+          "check": 8,
+          "call": 2,
+          "bet": 1,
+          "raise": 0,
+          "unknown": 0,
+          "rounded": 2
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 3
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 60,
+      "frame": 13,
+      "time": "2026-11-17T12:12:45.051",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 67,
+      "frame": 16,
+      "time": "2026-11-17T12:12:48.124",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Qs",
+        "Js"
+      ],
+      "board": [
+        "Kh",
+        "Kd",
+        "3h",
+        "6c",
+        "2h"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 990,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "exact",
+      "samples": 990,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.34949494949494947,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 70,
+      "frame": 16,
+      "time": "2026-11-17T12:12:48.125",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 6825,
+      "why": "weak river wet vs1 river bluff",
+      "call": 0,
+      "pot": 13650,
+      "bb": 500,
+      "board": [
+        "Kh",
+        "Kd",
+        "3h",
+        "6c",
+        "2h"
+      ],
+      "fallback": "check",
+      "eff": 27650,
+      "eff_low": 27650,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "BL",
+        "profile_id": "label:bot493",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 11,
+        "postflop_observed": {
+          "fold": 5,
+          "check": 8,
+          "call": 2,
+          "bet": 1,
+          "raise": 0,
+          "unknown": 0,
+          "rounded": 2
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 3
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 71,
+      "frame": 16,
+      "time": "2026-11-17T12:12:49.615",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 72,
+      "frame": 16,
+      "time": "2026-11-17T12:12:51.294",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        711,
+        1552
+      ],
+      "requested_to": 6825,
+      "actual_to": 6860,
+      "actual_to_exact": false,
+      "max_actual_to": 6869,
+      "preset": "half"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 80,
+      "frame": 19,
+      "time": "2026-11-17T12:12:55.421",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Qs",
+        "Js"
+      ],
+      "board": [
+        "Kh",
+        "Kd",
+        "3h",
+        "6c",
+        "2h"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "river",
+              "action": "raise",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 990,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "exact",
+      "samples": 990,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.13442113442113443,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 82,
+      "frame": 19,
+      "time": "2026-11-17T12:12:56.152",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "fold",
+      "requested_to": null,
+      "why": "weak river wet vs1",
+      "call": 20845,
+      "pot": 48250,
+      "bb": 500,
+      "board": [
+        "Kh",
+        "Kd",
+        "3h",
+        "6c",
+        "2h"
+      ],
+      "fallback": "fold",
+      "eff": null,
+      "eff_low": 27556,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": {
+        "known": true,
+        "upper": 27799,
+        "hole": [
+          "Qs",
+          "Js"
+        ],
+        "board": [
+          "Kh",
+          "Kd",
+          "3h",
+          "6c",
+          "2h"
+        ],
+        "opponents": [
+          "BL"
+        ],
+        "profiles": {
+          "BL": "label:bot493"
+        },
+        "source_seq": 76,
+        "through_seq": 78,
+        "frame": 19
+      },
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "BL",
+        "profile_id": "label:bot493",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 11,
+        "postflop_observed": {
+          "fold": 5,
+          "check": 8,
+          "call": 2,
+          "bet": 1,
+          "raise": 0,
+          "unknown": 0,
+          "rounded": 2
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 3
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:340",
+      "seq": 83,
+      "frame": 19,
+      "time": "2026-11-17T12:12:56.712",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "fold",
+      "coordinates": [
+        179,
+        2106
+      ],
+      "button": "left"
+    },
+    {
+      "schema": 1,
+      "session_id": "bd5319315df5",
+      "hand_id": "bd5319315df5:341",
+      "seq": 11,
+      "frame": 2,
+      "time": "2026-11-17T12:13:08.259",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "bd5319315df5:340",
+      "quality": "confirmed_display",
+      "stack_start": 75400,
+      "stack_end": 61900,
+      "delta": -13500,
+      "delta_bb": -27.0,
+      "bb": 500,
+      "delta_bounds": [
+        -13649,
+        -13351
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 12:13:08"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T15:29:36.707",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "As",
+        "Jc"
+      ],
+      "bb": 500,
+      "dealer": "TL",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": 4000,
+          "bet": 0,
+          "name": "Dsasha..",
+          "label": "bot534",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 10,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 17300,
+          "bet": 0,
+          "name": "Олег",
+          "label": "bot061",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 5600,
+          "bet": 0,
+          "name": "Shen Ka",
+          "label": "bot023",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 10,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 110000,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": null,
+          "bet": 0,
+          "name": "SV136",
+          "label": "bot533",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 15,
+      "frame": 2,
+      "time": "2026-11-17T15:29:39.693",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 1500,
+      "why": "AJo MP",
+      "call": 500,
+      "pot": 750,
+      "bb": 500,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 5595,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": 0.7582417582417582,
+        "known": 1,
+        "nit": false
+      },
+      "villain": "station",
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot023",
+        "reason": "classified",
+        "known_hands": 91,
+        "unknown_hands": 127,
+        "postflop_observed": {
+          "fold": 39,
+          "check": 50,
+          "call": 8,
+          "bet": 22,
+          "raise": 6,
+          "unknown": 20,
+          "rounded": 33
+        },
+        "after_check": {
+          "bet": 1,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "hero_stack_unknown"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 16,
+      "frame": 2,
+      "time": "2026-11-17T15:29:41.098",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 17,
+      "frame": 2,
+      "time": "2026-11-17T15:29:42.841",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        709,
+        1729
+      ],
+      "requested_to": 1500,
+      "actual_to": 1500,
+      "actual_to_exact": false,
+      "max_actual_to": 1509,
+      "preset": "plus2"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 41,
+      "frame": 13,
+      "time": "2026-11-17T15:29:56.397",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "call",
+      "requested_to": null,
+      "why": "AJo MP vs allin price26%",
+      "call": 4105,
+      "pot": 11550,
+      "bb": 500,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 7990,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": "station",
+      "villain_info": {
+        "seat": "BR",
+        "profile_id": "label:bot023",
+        "reason": "classified",
+        "known_hands": 91,
+        "unknown_hands": 127,
+        "postflop_observed": {
+          "fold": 39,
+          "check": 50,
+          "call": 8,
+          "bet": 22,
+          "raise": 6,
+          "unknown": 20,
+          "rounded": 33
+        },
+        "after_check": {
+          "bet": 1,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "pot_mismatch"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 42,
+      "frame": 13,
+      "time": "2026-11-17T15:29:56.994",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "call",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 72,
+      "frame": 20,
+      "time": "2026-11-17T15:30:05.523",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "As",
+        "Jc"
+      ],
+      "board": [
+        "2s",
+        "7s",
+        "Jd"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "CO",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        },
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "raise",
+              "group": "open"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.5
+        },
+        "TL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "imprecise_contribution",
+        "missing_street_action",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.5897216796875,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007588074143646439
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 75,
+      "frame": 20,
+      "time": "2026-11-17T15:30:05.525",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 755,
+      "why": "varied-lines-v1 pot_control one_pair_bounded was[pair_top flop dry vs3 value]",
+      "call": 0,
+      "pot": 22250,
+      "bb": 500,
+      "board": [
+        "2s",
+        "7s",
+        "Jd"
+      ],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 2385,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "imprecise_contribution",
+        "missing_street_action",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 76,
+      "frame": 20,
+      "time": "2026-11-17T15:30:07.025",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 77,
+      "frame": 20,
+      "time": "2026-11-17T15:30:09.245",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1987
+      ],
+      "requested_to": 755,
+      "actual_to": 755,
+      "actual_to_exact": false,
+      "max_actual_to": 768,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 86,
+      "frame": 24,
+      "time": "2026-11-17T15:30:15.900",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "As",
+        "Jc"
+      ],
+      "board": [
+        "2s",
+        "7s",
+        "Jd"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "BL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "CO",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            },
+            {
+              "street": "flop",
+              "action": "raise",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        },
+        "BR": {
+          "model": "soft-actions-v2",
+          "profile": "station",
+          "position": "BB",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "raise",
+              "group": "open"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.5
+        },
+        "TL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "hero_stack_unknown",
+        "imprecise_contribution",
+        "missing_street_action",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.5136311848958334,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007670087462188578
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 87,
+      "frame": 24,
+      "time": "2026-11-17T15:30:16.626",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "fold",
+      "requested_to": null,
+      "why": "pair_top flop dry vs3 too big",
+      "call": 1631,
+      "pot": 25350,
+      "bb": 500,
+      "board": [
+        "2s",
+        "7s",
+        "Jd"
+      ],
+      "fallback": "fold",
+      "eff": null,
+      "eff_low": 1645,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "BL",
+        "profile_id": "label:bot533",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 2,
+        "postflop_observed": {
+          "fold": 1,
+          "check": 1,
+          "call": 0,
+          "bet": 0,
+          "raise": 0,
+          "unknown": 0,
+          "rounded": 0
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "hero_stack_unknown",
+        "imprecise_contribution",
+        "missing_street_action",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 88,
+      "frame": 24,
+      "time": "2026-11-17T15:30:17.220",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "fold",
+      "coordinates": [
+        179,
+        2106
+      ],
+      "button": "left"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 101,
+      "frame": 28,
+      "time": "2026-11-17T15:30:21.439",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "BL",
+      "cards": [
+        "Kh",
+        "5h"
+      ],
+      "name": "svj36**",
+      "board": [
+        "2s",
+        "7s",
+        "Jd",
+        "2d",
+        "Jh"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:149",
+      "seq": 102,
+      "frame": 28,
+      "time": "2026-11-17T15:30:21.439",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "BR",
+      "cards": [
+        "Kd",
+        "Th"
+      ],
+      "name": "Shen Ka",
+      "board": [
+        "2s",
+        "7s",
+        "Jd",
+        "2d",
+        "Jh"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:150",
+      "seq": 12,
+      "frame": 2,
+      "time": "2026-11-17T15:30:39.674",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "570955ff2468:149",
+      "quality": "confirmed_display",
+      "stack_start": 110000,
+      "stack_end": 103500,
+      "delta": -6500,
+      "delta_bb": -13.0,
+      "bb": 500,
+      "delta_bounds": [
+        -7499,
+        -5251
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 15:30:39"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T16:48:42.602",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "Ad",
+        "Qd"
+      ],
+      "bb": 5000,
+      "dealer": "TR",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": 91800,
+          "bet": 0,
+          "name": "Викто",
+          "label": "bot542",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 589000,
+          "bet": 0,
+          "name": "ФАлекср",
+          "label": "bot543",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 1000000,
+          "bet": 2500,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 10,
+          "bet_exact": false,
+          "stack_step": 0,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 4000,
+          "bet": 1250,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 10,
+          "bet_exact": false,
+          "stack_step": 10,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 245000,
+          "bet": 0,
+          "name": "BEBR.",
+          "label": "bot098",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 30,
+      "frame": 14,
+      "time": "2026-11-17T16:49:06.153",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 30000,
+      "why": "AQs BB",
+      "call": 0,
+      "pot": 19950,
+      "bb": 5000,
+      "board": [],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 242987,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": 0.5294117647058824,
+        "known": 1,
+        "nit": false
+      },
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 31,
+      "frame": 14,
+      "time": "2026-11-17T16:49:07.762",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 32,
+      "frame": 14,
+      "time": "2026-11-17T16:49:09.864",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1949
+      ],
+      "requested_to": 30000,
+      "actual_to": 30000,
+      "actual_to_exact": false,
+      "max_actual_to": 30721,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 54,
+      "frame": 21,
+      "time": "2026-11-17T16:49:20.492",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": false,
+      "required": false,
+      "reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed",
+        "participants_unknown"
+      ],
+      "hole": [
+        "Ad",
+        "Qd"
+      ],
+      "board": [
+        "6h",
+        "6c",
+        "4c"
+      ],
+      "call_cost": 0,
+      "assumptions": {},
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed"
+      ],
+      "scope": "pot",
+      "range_version": null,
+      "range_selection": null
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 57,
+      "frame": 21,
+      "time": "2026-11-17T16:49:20.497",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 30875,
+      "why": "weak flop dry vs1 bluff c-bet",
+      "call": 0,
+      "pot": 70050,
+      "bb": 5000,
+      "board": [
+        "6h",
+        "6c",
+        "4c"
+      ],
+      "fallback": "check",
+      "eff": 61750,
+      "eff_low": 61750,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TL",
+        "profile_id": "label:bot542",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 4,
+        "postflop_observed": {
+          "fold": 3,
+          "check": 4,
+          "call": 0,
+          "bet": 1,
+          "raise": 0,
+          "unknown": 1,
+          "rounded": 0
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 58,
+      "frame": 21,
+      "time": "2026-11-17T16:49:22.013",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 59,
+      "frame": 21,
+      "time": "2026-11-17T16:49:23.130",
+      "street": "flop",
+      "dry_run": false,
+      "type": "slider_skipped",
+      "min": [
+        5000,
+        5009
+      ],
+      "thumb": [
+        5000,
+        5009
+      ],
+      "top": [
+        61800,
+        61899
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 60,
+      "frame": 21,
+      "time": "2026-11-17T16:49:23.696",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        708,
+        1638
+      ],
+      "requested_to": 30875,
+      "actual_to": 10000,
+      "actual_to_exact": false,
+      "max_actual_to": 10099,
+      "preset": "plus2"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 70,
+      "frame": 25,
+      "time": "2026-11-17T16:49:30.852",
+      "street": "turn",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": false,
+      "required": false,
+      "reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed",
+        "participants_unknown"
+      ],
+      "hole": [
+        "Ad",
+        "Qd"
+      ],
+      "board": [
+        "6h",
+        "6c",
+        "4c",
+        "4s"
+      ],
+      "call_cost": 0,
+      "assumptions": {},
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed"
+      ],
+      "scope": "pot",
+      "range_version": null,
+      "range_selection": null
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 73,
+      "frame": 25,
+      "time": "2026-11-17T16:49:31.582",
+      "street": "turn",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "weak turn dry vs1",
+      "call": 0,
+      "pot": 90050,
+      "bb": 5000,
+      "board": [
+        "6h",
+        "6c",
+        "4c",
+        "4s"
+      ],
+      "fallback": "check",
+      "eff": 51750,
+      "eff_low": 51750,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TL",
+        "profile_id": "label:bot542",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 4,
+        "postflop_observed": {
+          "fold": 3,
+          "check": 4,
+          "call": 0,
+          "bet": 1,
+          "raise": 0,
+          "unknown": 1,
+          "rounded": 0
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 74,
+      "frame": 25,
+      "time": "2026-11-17T16:49:32.095",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 81,
+      "frame": 28,
+      "time": "2026-11-17T16:49:35.216",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": false,
+      "required": false,
+      "reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed",
+        "participants_unknown"
+      ],
+      "hole": [
+        "Ad",
+        "Qd"
+      ],
+      "board": [
+        "6h",
+        "6c",
+        "4c",
+        "4s",
+        "3h"
+      ],
+      "call_cost": 0,
+      "assumptions": {},
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed"
+      ],
+      "scope": "pot",
+      "range_version": null,
+      "range_selection": null
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 84,
+      "frame": 28,
+      "time": "2026-11-17T16:49:35.957",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "weak river dry vs1",
+      "call": 0,
+      "pot": 90050,
+      "bb": 5000,
+      "board": [
+        "6h",
+        "6c",
+        "4c",
+        "4s",
+        "3h"
+      ],
+      "fallback": "check",
+      "eff": 51750,
+      "eff_low": 51750,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TL",
+        "profile_id": "label:bot542",
+        "reason": "too_few_known_hands",
+        "known_hands": 5,
+        "unknown_hands": 4,
+        "postflop_observed": {
+          "fold": 3,
+          "check": 4,
+          "call": 0,
+          "bet": 1,
+          "raise": 0,
+          "unknown": 1,
+          "rounded": 0
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "player_changed",
+        "round_end_unconfirmed"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 85,
+      "frame": 28,
+      "time": "2026-11-17T16:49:36.456",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:266",
+      "seq": 91,
+      "frame": 30,
+      "time": "2026-11-17T16:49:39.624",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "TL",
+      "cards": [
+        "Ah",
+        "Jh"
+      ],
+      "name": "Викто...",
+      "board": [
+        "6h",
+        "6c",
+        "4c",
+        "4s",
+        "3h"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "570955ff2468",
+      "hand_id": "570955ff2468:267",
+      "seq": 10,
+      "frame": 2,
+      "time": "2026-11-17T16:49:52.474",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "570955ff2468:266",
+      "quality": "confirmed_display",
+      "stack_start": 349000,
+      "stack_end": 352500,
+      "delta": 3500,
+      "delta_bb": 0.7,
+      "bb": 5000,
+      "delta_bounds": [
+        2492,
+        5013
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 16:49:52"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T17:14:45.558",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "Ah",
+        "Kh"
+      ],
+      "bb": 1000,
+      "dealer": "TR",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": 54900,
+          "bet": 0,
+          "name": "MVityy",
+          "label": "mvityy",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 49300,
+          "bet": 0,
+          "name": "DArseniy",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 60000,
+          "bet": 0,
+          "name": "Miquella",
+          "label": "bot345",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 161000,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 22,
+      "frame": 4,
+      "time": "2026-11-17T17:14:50.499",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 6000,
+      "why": "AKs BB",
+      "call": 0,
+      "pot": 3995,
+      "bb": 1000,
+      "board": [],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 58437,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": 0.896551724137931,
+        "known": 1,
+        "nit": false
+      },
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 23,
+      "frame": 4,
+      "time": "2026-11-17T17:14:51.870",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 24,
+      "frame": 4,
+      "time": "2026-11-17T17:14:53.969",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1937
+      ],
+      "requested_to": 6000,
+      "actual_to": 6000,
+      "actual_to_exact": false,
+      "max_actual_to": 6132,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 48,
+      "frame": 9,
+      "time": "2026-11-17T17:15:01.058",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Kh"
+      ],
+      "board": [
+        "8s",
+        "5h",
+        "Qd"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "CO",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        },
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.3517659505208333,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007402130487029877
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 52,
+      "frame": 9,
+      "time": "2026-11-17T17:15:01.718",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "check",
+      "requested_to": null,
+      "why": "weak flop dry vs2",
+      "call": 0,
+      "pot": 18950,
+      "bb": 1000,
+      "board": [
+        "8s",
+        "5h",
+        "Qd"
+      ],
+      "fallback": "check",
+      "eff": 48850,
+      "eff_low": 48850,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 53,
+      "frame": 9,
+      "time": "2026-11-17T17:15:02.271",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "check",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 62,
+      "frame": 13,
+      "time": "2026-11-17T17:15:08.453",
+      "street": "flop",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Kh"
+      ],
+      "board": [
+        "8s",
+        "5h",
+        "Qd"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "CO",
+          "table_size": 5,
+          "actions": [],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        },
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            },
+            {
+              "street": "flop",
+              "action": "bet",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1081,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.30977376302083337,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007182553885221353
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 64,
+      "frame": 13,
+      "time": "2026-11-17T17:15:09.118",
+      "street": "flop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "call",
+      "requested_to": null,
+      "why": "weak flop dry vs2 cheap price4.8%",
+      "call": 1000,
+      "pot": 19950,
+      "bb": 1000,
+      "board": [
+        "8s",
+        "5h",
+        "Qd"
+      ],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 48850,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TR",
+        "profile_id": null,
+        "reason": "label_unread"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "call_mismatch",
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 65,
+      "frame": 13,
+      "time": "2026-11-17T17:15:09.679",
+      "street": "flop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "call",
+      "coordinates": [
+        540,
+        2106
+      ],
+      "button": "mid"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 78,
+      "frame": 17,
+      "time": "2026-11-17T17:15:14.855",
+      "street": "turn",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Kh"
+      ],
+      "board": [
+        "8s",
+        "5h",
+        "Qd",
+        "Kd"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "CO",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "flop",
+              "action": "call",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.25
+        },
+        "TR": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "BTN",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "preflop",
+              "action": "call",
+              "group": "call"
+            },
+            {
+              "street": "flop",
+              "action": "bet",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 1035,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "monte_carlo",
+      "samples": 4096,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.661865234375,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.007360365111795195
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 81,
+      "frame": 17,
+      "time": "2026-11-17T17:15:14.859",
+      "street": "turn",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 15152,
+      "why": "varied-lines-v1 pot_control one_pair_bounded was[pair_top turn wet vs2 value]",
+      "call": 0,
+      "pot": 21950,
+      "bb": 1000,
+      "board": [
+        "8s",
+        "5h",
+        "Qd",
+        "Kd"
+      ],
+      "fallback": "check",
+      "eff": 47850,
+      "eff_low": 47850,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 82,
+      "frame": 17,
+      "time": "2026-11-17T17:15:16.320",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 83,
+      "frame": 17,
+      "time": "2026-11-17T17:15:18.540",
+      "street": "turn",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1620
+      ],
+      "requested_to": 15152,
+      "actual_to": 15152,
+      "actual_to_exact": false,
+      "max_actual_to": 15507,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 102,
+      "frame": 23,
+      "time": "2026-11-17T17:15:27.094",
+      "street": "river",
+      "dry_run": false,
+      "type": "equity_context",
+      "known": true,
+      "required": false,
+      "reasons": [],
+      "hole": [
+        "Ah",
+        "Kh"
+      ],
+      "board": [
+        "8s",
+        "5h",
+        "Qd",
+        "Kd",
+        "2c"
+      ],
+      "call_cost": null,
+      "assumptions": {
+        "TL": {
+          "model": "soft-actions-v2",
+          "profile": "unknown",
+          "position": "CO",
+          "table_size": 5,
+          "actions": [
+            {
+              "street": "flop",
+              "action": "call",
+              "group": "made_or_draw"
+            },
+            {
+              "street": "turn",
+              "action": "call",
+              "group": "made_or_draw"
+            }
+          ],
+          "skipped": [],
+          "combos": 990,
+          "tail": 0.25
+        }
+      },
+      "seed_version": "semantic-state-v1",
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "scope": "showdown",
+      "range_version": "soft-actions-v2",
+      "range_selection": {
+        "version": "range-selection-v1",
+        "selected_version": "soft-actions-v2",
+        "reasons": [
+          "partial_history",
+          "observation_gap",
+          "action_unconfirmed",
+          "street_missing"
+        ]
+      },
+      "method": "exact",
+      "samples": 990,
+      "per_pot": [],
+      "expected_return": null,
+      "eligible_pot_after_call": null,
+      "equity": 0.8463666347483775,
+      "call_ev": null,
+      "stderr_return": null,
+      "pot_odds": null,
+      "stderr_equity": 0.0
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 105,
+      "frame": 23,
+      "time": "2026-11-17T17:15:27.095",
+      "street": "river",
+      "dry_run": false,
+      "type": "decision",
+      "action": "allin",
+      "requested_to": 32850,
+      "why": "pair_top river wet vs1 thin value allin",
+      "call": 0,
+      "pot": 52050,
+      "bb": 1000,
+      "board": [
+        "8s",
+        "5h",
+        "Qd",
+        "Kd",
+        "2c"
+      ],
+      "fallback": "check",
+      "eff": 32850,
+      "eff_low": 32850,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": "TL",
+        "profile_id": "label:mvityy",
+        "reason": "too_few_known_hands",
+        "known_hands": 9,
+        "unknown_hands": 12,
+        "postflop_observed": {
+          "fold": 6,
+          "check": 8,
+          "call": 6,
+          "bet": 0,
+          "raise": 0,
+          "unknown": 2,
+          "rounded": 6
+        },
+        "after_check": {
+          "bet": 0,
+          "check": 0
+        }
+      },
+      "money_known": false,
+      "money_reasons": [
+        "contributions_unknown",
+        "initial_pot_rounded",
+        "missing_street_action",
+        "missing_street_data",
+        "round_end_unconfirmed"
+      ],
+      "range_model": "soft-actions-v2",
+      "range_model_reasons": [
+        "partial_history",
+        "observation_gap",
+        "action_unconfirmed",
+        "street_missing"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 106,
+      "frame": 23,
+      "time": "2026-11-17T17:15:28.592",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 107,
+      "frame": 23,
+      "time": "2026-11-17T17:15:30.290",
+      "street": "river",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "allin",
+      "coordinates": [
+        710,
+        1208
+      ],
+      "requested_to": 32850,
+      "actual_to": 32900,
+      "actual_to_exact": false,
+      "max_actual_to": 32999,
+      "preset": "max"
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:27",
+      "seq": 117,
+      "frame": 26,
+      "time": "2026-11-17T17:15:34.485",
+      "street": "river",
+      "dry_run": false,
+      "type": "shown_cards",
+      "seat": "TL",
+      "cards": [
+        "Kc",
+        "5d"
+      ],
+      "name": "MVityy",
+      "board": [
+        "8s",
+        "5h",
+        "Qd",
+        "Kd",
+        "2c"
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "c43426160aac",
+      "hand_id": "c43426160aac:28",
+      "seq": 10,
+      "frame": 2,
+      "time": "2026-11-17T17:15:43.059",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "c43426160aac:27",
+      "quality": "confirmed_display",
+      "stack_start": 161000,
+      "stack_end": 105500,
+      "delta": -55500,
+      "delta_bb": -55.5,
+      "bb": 1000,
+      "delta_bounds": [
+        -56499,
+        -54001
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 17:15:43"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 1,
+      "frame": 1,
+      "time": "2026-11-17T18:45:24.644",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "hand_start",
+      "hole": [
+        "Ac",
+        "Kc"
+      ],
+      "bb": 500,
+      "dealer": "TR",
+      "table_size": 5,
+      "players": {
+        "TL": {
+          "stack": 29300,
+          "bet": 0,
+          "name": "влади-",
+          "label": "bot374",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "TR": {
+          "stack": 21000,
+          "bet": 0,
+          "name": "Абай*",
+          "label": "bot489",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "BR": {
+          "stack": 19200,
+          "bet": 0,
+          "name": "магом..",
+          "label": "bot554",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        },
+        "ME": {
+          "stack": 136000,
+          "bet": 0,
+          "name": null,
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 1000,
+          "stack_exact": false
+        },
+        "BL": {
+          "stack": 17600,
+          "bet": 0,
+          "name": "gekso.",
+          "label": "bot525",
+          "cards": true,
+          "badge": null,
+          "bet_step": 1,
+          "bet_exact": true,
+          "stack_step": 100,
+          "stack_exact": false
+        }
+      },
+      "partial": true
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 28,
+      "frame": 8,
+      "time": "2026-11-17T18:45:37.850",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 3000,
+      "why": "AKs BB",
+      "call": 0,
+      "pot": 1995,
+      "bb": 500,
+      "board": [],
+      "fallback": "check",
+      "eff": null,
+      "eff_low": 19451,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": {
+        "vpip": 0.8648648648648649,
+        "known": 1,
+        "nit": false
+      },
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "unread_bet"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 29,
+      "frame": 8,
+      "time": "2026-11-17T18:45:39.323",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 30,
+      "frame": 8,
+      "time": "2026-11-17T18:45:41.566",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "raise",
+      "coordinates": [
+        949,
+        2141,
+        949,
+        1906
+      ],
+      "requested_to": 3000,
+      "actual_to": 3000,
+      "actual_to_exact": false,
+      "max_actual_to": 3070,
+      "preset": "slider"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 48,
+      "frame": 15,
+      "time": "2026-11-17T18:45:52.837",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "allin",
+      "requested_to": 18946,
+      "why": "AKs BB 4bet commit",
+      "call": 2505,
+      "pot": 14450,
+      "bb": 500,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 18946,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "hero_stack_unknown",
+        "imprecise_contribution"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 49,
+      "frame": 15,
+      "time": "2026-11-17T18:45:54.275",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 50,
+      "frame": 15,
+      "time": "2026-11-17T18:45:55.941",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "cancel_raise",
+      "coordinates": [
+        712,
+        2076
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 56,
+      "frame": 18,
+      "time": "2026-11-17T18:45:59.015",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "allin",
+      "requested_to": 18946,
+      "why": "AKs BB 4bet commit",
+      "call": 2505,
+      "pot": 14450,
+      "bb": 500,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 18946,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "hero_stack_unknown",
+        "imprecise_contribution"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 57,
+      "frame": 18,
+      "time": "2026-11-17T18:46:00.540",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 58,
+      "frame": 18,
+      "time": "2026-11-17T18:46:02.209",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "cancel_raise",
+      "coordinates": [
+        712,
+        2076
+      ]
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 61,
+      "frame": 19,
+      "time": "2026-11-17T18:46:05.258",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "decision",
+      "action": "raise",
+      "requested_to": 18000,
+      "why": "AKs BB 4bet",
+      "call": 2505,
+      "pot": 14450,
+      "bb": 500,
+      "board": [],
+      "fallback": "call",
+      "eff": null,
+      "eff_low": 18946,
+      "limped_preflop": false,
+      "small_pair_limp": false,
+      "stack_bound": null,
+      "table_read": null,
+      "villain": null,
+      "villain_info": {
+        "seat": null,
+        "profile_id": null,
+        "reason": "ambiguous_opponent"
+      },
+      "money_known": false,
+      "money_reasons": [
+        "hero_stack_unknown",
+        "imprecise_contribution"
+      ],
+      "range_model": null,
+      "range_model_reasons": []
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 62,
+      "frame": 19,
+      "time": "2026-11-17T18:46:06.741",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "input_sent",
+      "action": "open_raise_panel",
+      "coordinates": [
+        899,
+        2106
+      ],
+      "button": "right"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 63,
+      "frame": 19,
+      "time": "2026-11-17T18:46:09.866",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "panel_ignored",
+      "reason": "raise_panel_unconfirmed",
+      "requested_to": 18000,
+      "allin": false,
+      "max_amount": null,
+      "shot": "/Users/kenzhesan/Desktop/folders/bot/poker-bot/debug/184609-panel-not-opened.png",
+      "opening_input_sent": true,
+      "outcome": "unknown"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:35",
+      "seq": 68,
+      "frame": 21,
+      "time": "2026-11-17T18:46:12.957",
+      "street": "flop",
+      "dry_run": false,
+      "type": "panel_ignored",
+      "reason": "panel_labels_unconfirmed",
+      "shot": "/Users/kenzhesan/Desktop/folders/bot/poker-bot/debug/184612-panel-unconfirmed.png"
+    },
+    {
+      "schema": 1,
+      "session_id": "b68514cd70ba",
+      "hand_id": "b68514cd70ba:36",
+      "seq": 11,
+      "frame": 2,
+      "time": "2026-11-17T18:46:32.878",
+      "street": "preflop",
+      "dry_run": false,
+      "type": "unattributed_balance_change",
+      "attributed": false,
+      "attribution_reason": "incomplete_or_gapped_history",
+      "result_hand_id": "b68514cd70ba:35",
+      "quality": "confirmed_display",
+      "stack_start": 136500,
+      "stack_end": 133250,
+      "delta": -3250,
+      "delta_bb": -6.5,
+      "bb": 500,
+      "delta_bounds": [
+        -4249,
+        -1970
+      ],
+      "samples": 2,
+      "csv_time": "2026-11-17 18:46:32"
+    }
+  ]
+}
