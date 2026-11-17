@@ -75,6 +75,41 @@ def _below_minimum(context, result, amount):
     return True
 
 
+def _spr_commit(context, result):
+    """Keep the strategy's one-pair value All-in heads-up when the read depth is no bigger than the
+    pot (agreed with the user 2026-11-17): 7 of these were cut to a third of the depth 13-17 Nov,
+    6 won (+253 BB) and A8 lost to two pair. Not against a nit/regular, never on a lower bound."""
+    original = result["baseline"]
+    opponents = context.get("opponents")
+    effective, pot, bb = context.get("eff"), context.get("pot_low"), context.get("bb")
+    amount, cap = original["amount"], original.get("max_amount")
+    if not (
+        original["action"] == "allin"
+        and isinstance(original.get("reason"), str)
+        and "value" in original["reason"].split()
+        and isinstance(opponents, list)
+        and len(opponents) == 1
+        and not strategy.careful_villain(context.get("villain"))
+        and strategy.valid_amount(effective, positive=True)
+        and strategy.valid_amount(pot, positive=True)
+        and effective <= pot
+        # A depth under the BB keeps the 2026-11-10 below-minimum rules.
+        and strategy.valid_amount(bb, positive=True)
+        and effective >= bb
+        and not (
+            strategy.valid_amount(context.get("eff_low"), positive=True)
+            and context["eff_low"] < bb
+        )
+        and strategy.valid_amount(amount, positive=True)
+        and abs(amount - effective) <= effective * 0.01
+        and (cap is None or strategy.valid_amount(cap) and amount <= cap)
+    ):
+        return False
+    result.update(action="allin", amount=amount, max_amount=cap)
+    result["reasons"].append("spr_commit")
+    return True
+
+
 def _pot_control(context, result):
     result.update(handled=True, line="pot_control")
     hole, board = context["hole"], context["board"]
@@ -89,6 +124,8 @@ def _pot_control(context, result):
         and strategy.weak_top_pair(hole, board)
     ):
         _check(result, "weak_top_pair_multiway_turn")
+        return
+    if _spr_commit(context, result):
         return
     depths = [
         n
@@ -107,12 +144,15 @@ def _pot_control(context, result):
     if not strategy.valid_amount(pot, positive=True):
         _check(result, "pot_lower_unknown")
         return
-    # Unknown depth uses the same one-third share of the absolute one-pair limit.
-    cap = (
-        min(depths) // strategy.UNKNOWN_DEPTH_SHARE
-        if depths
-        else strategy.unknown_depth_cap(bb, own)
-    )
+    villain = context.get("villain")
+    # An unread depth stands in the absolute one-pair limit, min(40 BB, our stack).
+    depth = min(depths) if depths else strategy.one_pair_depth_limit(bb, own)
+    cap = depth // strategy.UNKNOWN_DEPTH_SHARE
+    if not strategy.careful_villain(villain) and (not depths or depth > pot):
+        # A third of the depth shrank bets to 7-30% of a big pot (2026-11-17): half the pot stays
+        # allowed up to half the depth. At a read SPR <= 1 one pair keeps a third unless
+        # _spr_commit shoves: half the stack there would commit without the shove (review).
+        cap = max(cap, min(depth // 2, pot // 2))
     previous_cap = result["max_amount"]
     if strategy.valid_amount(previous_cap):
         cap = min(cap, previous_cap)
@@ -120,8 +160,9 @@ def _pot_control(context, result):
     if not strategy.valid_amount(amount, positive=True):
         _check(result, "amount_unknown")
         return
+    share = strategy.pot_control_share(board, villain)
     # Presets/slider may round up: leave room while binding the executor itself.
-    amount = min(amount, pot // 2, cap * 95 // 100)
+    amount = min(amount, int(pot * share), cap * 95 // 100)
     if amount <= 0:
         _check(result, "amount_zero")
         return

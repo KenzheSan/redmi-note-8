@@ -20,6 +20,9 @@ class TestUnknownDepthPotControl(unittest.TestCase):
             hero_stack_low=53450,
             opponents=["BL", "TL", "TR"],
             history_complete=False,
+            # Since 2026-11-17 the old half-pot, third-of-depth sizing is kept for a nit or
+            # regular; other opponents are covered in test_pot_control_sizing.
+            villain="nit",
         )
         value.update(changes)
         return value

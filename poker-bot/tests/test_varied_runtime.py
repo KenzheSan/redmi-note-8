@@ -29,6 +29,7 @@ class TestVariedRuntime(unittest.TestCase):
     def test_ak_limit_reaches_executor_and_original_shove_is_logged(self):
         rows, bet, tap, session = self.ak(varied_lines=True)
         self.assertIsNotNone(bet.call_args)
+        # Two opponents at SPR <= 1: no SPR commit, the third of the depth stays (2026-11-17).
         self.assertEqual(bet.call_args.kwargs["max_amount"], 53166)
         self.assertFalse(bet.call_args.kwargs["allin"])
         self.assertLess(bet.call_args.args[1], 53166)
@@ -36,6 +37,8 @@ class TestVariedRuntime(unittest.TestCase):
         policy = next(r for r in rows if r["type"] == "varied_policy")
         self.assertEqual(policy["baseline"]["action"], "allin")
         self.assertEqual(policy["line"], "pot_control")
+        # The villain read sizes the bet (2026-11-17); cbet_context.build carries it.
+        self.assertIn("villain", policy["evidence"])
 
     def test_explicit_legacy_mode_preserves_behavior(self):
         rows, bet, _, _ = self.ak()
@@ -65,7 +68,8 @@ class TestVariedRuntime(unittest.TestCase):
                 varied_lines=True, effective_stack=None, depth_low=None
             )
         policy = next(r for r in rows if r["type"] == "varied_policy")
-        cap = ranges.ONE_PAIR_MAX_BB * policy["evidence"]["bb"] // 3
+        # Half of the absolute one-pair limit since 2026-11-17 (was a third).
+        cap = ranges.ONE_PAIR_MAX_BB * policy["evidence"]["bb"] // 2
         self.assertEqual(bet.call_args.args[1], cap * 95 // 100)
         self.assertEqual(bet.call_args.kwargs["max_amount"], cap)
         self.assertFalse(bet.call_args.kwargs["allin"])

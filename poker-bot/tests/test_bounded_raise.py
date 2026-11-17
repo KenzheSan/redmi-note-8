@@ -164,6 +164,7 @@ class TestBoundedRaise(unittest.TestCase):
                 eff_low=159500,
                 opponents=["TR", "BR"],
                 attempted=False,
+                villain="nit",  # the third-of-depth limit stays for a nit/reg (2026-11-17)
             ),
             dict(action="allin", amount=159500, max_amount=None),
         )

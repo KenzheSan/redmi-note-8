@@ -876,6 +876,10 @@ TURN_PROBE = " turn probe semi-bluff"
 # Marks the river bluff (strategy.river_bluff), capped by bluff_limit at the executor as well.
 RIVER_BLUFF = " river bluff"
 RIVER_BLUFF_POT_SHARE = 0.5
+# After we called a preflop raise, a flop hit checks to the raiser who acts after us (agreed with the
+# user 2026-11-17): 13 of 14 such raisers 7-17 Nov bet after our check, and the usual answers to a
+# bet (a value raise with a strong hand, a call with a pair) follow (loop._raiser_to_act).
+CHECK_TO_RAISER = " check to raiser"
 
 
 def paired_hole(hole, board):
@@ -890,11 +894,55 @@ def depth_unknown(eff, eff_low):
     return eff is None and eff_low is None
 
 
-def unknown_depth_cap(bb, own):
-    """A third of min(40 BB, our stack) for a bet into an unknown depth, or None if either is unread."""
+def one_pair_depth_limit(bb, own):
+    """min(40 BB, our stack): the absolute one-pair limit standing in for an unread depth."""
     if not (valid_amount(bb, positive=True) and valid_amount(own, positive=True)):
         return None
-    return min(ranges.ONE_PAIR_MAX_BB * bb, own) // UNKNOWN_DEPTH_SHARE
+    return min(ranges.ONE_PAIR_MAX_BB * bb, own)
+
+
+def unknown_depth_cap(bb, own):
+    """A third of min(40 BB, our stack) for a bet into an unknown depth, or None if either is unread."""
+    limit = one_pair_depth_limit(bb, own)
+    return None if limit is None else limit // UNKNOWN_DEPTH_SHARE
+
+
+# One pair's pot-control bet on the flop/turn (agreed with the user 2026-11-17). 37 shown callers of
+# such bets held a worse pair 65% of the time and, on draw boards, a draw 30%: the pool pays, and
+# small bets gave draws their price (QQ vs AhKh -55.6 BB at 1/2 then 1/3 pot). A draw board or a
+# loose caller gets 3/4, an unknown opponent 2/3; a nit or a regular keeps the old half pot.
+POT_CONTROL_SHARE_LOOSE = 0.75
+POT_CONTROL_SHARE_UNKNOWN = 2 / 3
+POT_CONTROL_SHARE_CAREFUL = 0.5
+
+
+def draw_board(board):
+    """A flop/turn where a flush or straight draw is likely: wet, two cards of one suit, or two
+    ranks at most two apart (9-8-2 rainbow gives T7, JT and 76 a straight draw)."""
+    if texture(board) == "wet":
+        return True
+    if len(board) >= 5:
+        return False
+    vals = {hand_codes.RV[c[0]] for c in board}
+    if hand_codes.RV["A"] in vals:
+        vals.add(1)  # A-3-9 gives 24 and 45 a wheel draw (review 2026-11-17)
+    vals = sorted(vals)
+    connected = any(b - a <= 2 for a, b in zip(vals, vals[1:]))
+    return suits_on(board) == 2 or connected
+
+
+def careful_villain(villain):
+    """Opponents against whom one pair keeps the old half-pot, a-third-of-depth pot control."""
+    return villain in ("nit", "reg")
+
+
+def pot_control_share(board, villain):
+    """The pot share of one pair's flop/turn bet against `villain` (see POT_CONTROL_SHARE_*)."""
+    if careful_villain(villain):
+        return POT_CONTROL_SHARE_CAREFUL
+    if villain in ("station", "maniac") or draw_board(board):
+        return POT_CONTROL_SHARE_LOOSE
+    return POT_CONTROL_SHARE_UNKNOWN
 
 
 def fits_unknown_depth(size, cap):
@@ -1586,6 +1634,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return size
 
     if call == 0:
+        # At SPR <= 1 the agreed one-pair All-in stays: a checked-back raiser would get a free card
+        # with the pot already committed (review 2026-11-17).
+        if ctx.get("raiser_to_act") and street == "flop" and not (eff and eff <= pot):
+            return "check", why + CHECK_TO_RAISER, 0
         if straight and kind != "strong":
             if straight["severe"]:
                 return "check", why, 0

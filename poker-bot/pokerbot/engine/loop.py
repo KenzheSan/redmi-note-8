@@ -261,6 +261,18 @@ def _table_read(session, board, info, seat_info, in_hand):
     return tracking.table_read(session, seat_info, in_hand)
 
 
+def _raiser_to_act(session, history_hand, board, order, dealer, in_hand):
+    """On the flop, after we called a preflop raise, that raiser is still in and acts after us
+    (strategy.CHECK_TO_RAISER, agreed with the user 2026-11-17). Unknown order proves nothing."""
+    if len(board) != 3 or session.hand.aggressor or history_hand is None:
+        return False
+    raiser = history_events.last_preflop_raiser(history_hand.events)
+    if raiser is None or raiser not in in_hand:
+        return False
+    after = opponent_responses.after_hero(order, dealer, {"ME", *in_hand}, "ME")
+    return bool(after) and raiser in after
+
+
 def _earlier_bet_delivered(delivered_board, board, street_actions):
     """True when our last delivered bet was on an earlier street of this board and stood: that
     street ended on our bet, not on a call of a raise over it (review 2026-11-16)."""
@@ -628,6 +640,14 @@ def _turn_step(session, args, templates):
                 or ctx["raised_this_street"],
             )
             ctx["flop_float"] = float_policy
+        ctx["raiser_to_act"] = _raiser_to_act(
+            session,
+            history_hand if history_available else None,
+            board,
+            [n for n, _, _ in seats],
+            policy_dealer,
+            in_hand,
+        )
         action, why, raise_to = timings.call(
             session,
             "strategy",

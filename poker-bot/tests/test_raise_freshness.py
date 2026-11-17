@@ -220,9 +220,10 @@ class TestRecordedAACheck(unittest.TestCase):
             dict(action=rule[0], reason=rule[1], amount=rule[2], max_amount=None),
         )
         self.assertEqual((result["action"], result["line"]), ("raise", "pot_control"))
-        self.assertEqual(result["amount"], 16225)
+        # Two hearts on the flop: a draw board bets 3/4 pot since 2026-11-17 (was 16225, half pot).
+        self.assertEqual(result["amount"], 24337)
         self.assertEqual(result["max_amount"], 40 * 5000 // 3)
-        self.assertLessEqual(result["amount"], 32450 // 2)
+        self.assertLessEqual(result["amount"], 32450 * 3 // 4)
         self.assertLessEqual(result["amount"], result["max_amount"] * 95 // 100)
         self.assertEqual(
             result["reasons"], ["one_pair_bounded", "depth_unknown_absolute_cap"]

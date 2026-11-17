@@ -88,6 +88,7 @@ class TestPotControl(unittest.TestCase):
                 eff_low=164487,
                 bb=5000,
                 opponents=["TR"],
+                villain="nit",  # half pot stays below the BB only for a nit/reg
             ),
             dict(baseline("raise", 7462), reason="pair_top flop wet vs1 value"),
         )
@@ -125,7 +126,8 @@ class TestPotControl(unittest.TestCase):
             (dict(bb=None), "raise"),
             (dict(bb=True), "raise"),
             (dict(bb=0), "raise"),
-            (dict(bb=1511), "raise"),
+            # A read depth over the BB and under the pot: the 2026-11-17 SPR commit.
+            (dict(bb=1511), "allin"),
             (dict(attempted=True), "check"),
             (dict(checked_this_street=True), "check"),
             (dict(blocked=True), "allin"),
@@ -136,7 +138,8 @@ class TestPotControl(unittest.TestCase):
                 self.assertNotIn("below_minimum_value_allin", result["reasons"])
 
     def test_ak_195601_is_a_bounded_bet_instead_of_a_shove(self):
-        result = varied_lines.evaluate(context(), baseline())
+        # The third-of-depth cap stays for a nit/reg (2026-11-17, test_pot_control_sizing).
+        result = varied_lines.evaluate(context(villain="nit"), baseline())
         self.assertEqual(result["action"], "raise")
         self.assertEqual(result["max_amount"], 53166)
         self.assertLess(result["amount"], result["max_amount"])
@@ -164,7 +167,9 @@ class TestPotControl(unittest.TestCase):
                 self.assertEqual((result["action"], result["amount"]), ("check", 0))
 
     def test_lower_depth_alone_caps_but_never_shoves(self):
-        result = varied_lines.evaluate(context(eff=None, eff_low=9000), baseline())
+        result = varied_lines.evaluate(
+            context(eff=None, eff_low=9000, villain="nit"), baseline()
+        )
         self.assertEqual((result["action"], result["max_amount"]), ("raise", 3000))
 
     def test_weak_top_pair_multiway_turn_checks(self):

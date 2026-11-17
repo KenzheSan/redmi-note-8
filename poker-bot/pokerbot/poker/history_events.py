@@ -44,6 +44,33 @@ def preflop_raiser_in_hand(events, seats):
     )
 
 
+# Gaps that can hide a preflop re-raise: after one, the last raiser is unproven (review 2026-11-17).
+RAISE_HIDING_GAPS = frozenset({"unknown_action", "ambiguous_actions", "unread_bet"})
+
+
+def last_preflop_raiser(events):
+    """The opponent who made the last preflop raise, in proven wager order, or None.
+
+    None when we raised last, the last raise was an All-in, or an unclassified contribution,
+    unknown action or raise-hiding gap came after it (review 2026-11-17)."""
+    raiser = None
+    preflop = [e for e in events if e.get("street") in (None, "preflop")]
+    for event in ordered_wagers(preflop):
+        if is_observation_gap(event):
+            if event.get("reason") in RAISE_HIDING_GAPS:
+                raiser = None
+            continue
+        if event.get("type") != "action":
+            continue
+        action = event.get("action")
+        if action in ("bet", "raise"):
+            proven = event.get("certainty") in ("observed", "inferred")
+            raiser = event.get("seat") if proven and not event.get("allin") else None
+        elif action not in ("call", "check", "fold"):
+            raiser = None
+    return None if raiser == "ME" else raiser
+
+
 def ordered_wagers(events):
     """Restore proven same-frame wager order without crossing gaps or inputs."""
     snapshots = {

@@ -137,6 +137,7 @@ class TestUnknownDepthOwnStack(unittest.TestCase):
             eff_low=None,
             opponents=["BL", "TL"],
             history_complete=False,
+            villain="nit",  # the third-of-stack cap stays for a nit/reg (2026-11-17)
         )
         value.update(changes)
         return value
