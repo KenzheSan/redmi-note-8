@@ -490,7 +490,7 @@ class TestUnreadSafety(unittest.TestCase):
         # A right All-in reaches the fresh executor guard instead of a blind loop fallback.
         self.assertEqual(self.turn(pot=40, right=("All-in", 835, 2150)), ([], 1))
         self.assertFalse(self.raise_call.kwargs["allin"])
-        self.assertEqual(self.raise_call.kwargs["minimum_amount"], 10)
+        self.assertEqual(self.raise_call.kwargs["minimum_amount"], 42)
         self.assertEqual(
             self.raise_call.kwargs["expected_cards"],
             (("As", "Ad"), ("Ac", "7d", "2s")),

@@ -62,10 +62,10 @@ CHEAP_CALL_PRICE = 0.05
 # labels keep a caller "live" even after an all-in and a call, and a squeeze costs only this call. 13.11 20:44
 # TsTc folded a 5730 all-in into 95650 (5.7%) on 3-7-8-3-Q, -55.9 BB (agreed with the user 2026-11-16).
 CHEAP_CALL_WIDE_PRICE = 0.08
-# Calling a raise of our delivered bet with one pair and folding later lost 29 of 29 hands 13-16.11
-# (-517 BB). With no more than the pot behind after the call the pot already commits us (SPR guides
-# commit at SPR <= 1), so top pair or an overpair goes All-in instead (agreed with the user 2026-11-16).
-COMMITTED_RERAISE_MAX_SPR = 1.0
+# A tiny lead must not price a flopped straight like a tiny pot (AJ, 17.11 13:24).
+# The raise increment charges 3/4 of the pot after our call; the old 3x floor stays.
+STRONG_VALUE_RAISE_POT_SHARE = 0.75
+STRONG_VALUE_RAISE_FLOOR = " pot floor"
 # Our blind reads as its lower bound (2.50K -> 2495), which adds 5 chips to the price: 11:17 KhQh folded in
 # the SB at 20005 against the 4bb limit. One percent of a big blind absorbs that rounding (agreed 2026-11-07).
 FACING_ROUND_BB = 0.01
@@ -1132,11 +1132,14 @@ def one_card_flush_beaten(hole, board, call, before, opponents, ctx):
 
 
 def own_one_pair(hole, board):
-    """Match the river one-pair window, excluding two own pairs and board-only hands."""
-    if len(board) != 5 or classify(hole, board) not in ("pair_top", "pair_mid"):
+    """A pair involving our cards, excluding two own pairs and board-only hands."""
+    if len(board) not in (3, 4, 5) or classify(hole, board) not in (
+        "pair_top",
+        "pair_mid",
+    ):
         return False
     made = best(hole + board)
-    if made[0] > 2 or made <= best(board):
+    if made[0] > 2 or (len(board) == 5 and made <= best(board)):
         return False
     # classify() can call two own pairs "pair_top" when a lower pair is on the board.
     if made[0] == 2 and set(made[1][:2]) <= {hand_codes.RV[h[0]] for h in hole}:
@@ -1516,44 +1519,6 @@ def turn_probe(board, kind, n_outs, aggressor, opponents, loose, ctx):
     return TURN_PROBE
 
 
-def committed_reraise(hole, board, call, to, pot, kind, opponents, ctx):
-    """All-in with top pair or an overpair whose delivered bet was raised, when calling leaves <= the pot.
-
-    16.11 02:07 ThTc bet 2-4-3, called a raise with 78298 at most behind (SPR 0.88) and folded the turn:
-    -71.1 BB. The depth must be read (eff) or proven by the state-bound upper limit; eff_low only proves
-    a floor. Both count our street bet in, so the raiser's total `to` is what calling leaves us short of.
-    Our bet must be delivered, and the All-in is tried once per street: a cancelled panel falls back to
-    the old rules instead of retrying until the turn timer folds. Stations and regulars were already
-    folded by postflop; one-card straights/flushes are "pair_top" too and stay out (one pair only)."""
-    if (
-        len(board) not in (3, 4)
-        or kind != "pair_top"
-        or opponents != 1
-        or not ctx.get("bet_delivered_this_street")
-        or ctx.get("allin_attempted_this_street")
-        or ctx.get("villain_allin")
-        or ctx.get("villain") == "nit"
-        or best(hole + board)[0] > 2
-        or weak_top_pair(hole, board)
-        or not valid_amount(call, positive=True)
-        or not valid_amount(to, positive=True)
-        or not valid_amount(pot, positive=True)
-    ):
-        return None
-    eff = ctx.get("eff")
-    upper = (
-        eff
-        if valid_amount(eff, positive=True)
-        else _proven_depth_upper(ctx, hole, board, opponents, call)
-    )
-    if upper is None or to >= upper:
-        return None
-    spr = (upper - to) / (pot + call)
-    if spr > COMMITTED_RERAISE_MAX_SPR:
-        return None
-    return f" committed spr{spr:.2f} reraise allin", upper
-
-
 def small_pair_limp_no_set(hole, board, call, ctx):
     """Only new paid 22--66 limps surrender without an own set or a made straight+."""
     if (
@@ -1572,10 +1537,9 @@ def small_pair_limp_no_set(hole, board, call, ctx):
 def check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why):
     """A free flop after we called a preflop raise: check to the raiser acting after us.
 
-    Only the agreed value All-in at SPR <= 1 that varied_lines._spr_commit keeps (heads-up, read
-    depth from the BB to the pot, no nit/regular) is played instead: a checked-back raiser would
-    get a free card into a committed pot. Any other bet the usual rules would make, a capped
-    1/3 pot included, stays a check (review 2026-11-17)."""
+    An independently selected strong value All-in may still play at a read short depth.
+    An ordinary one-pair size is bounded even at low SPR and checks to the raiser.
+    Any other bet the usual rules would make, a capped 1/3 pot included, stays a check."""
     usual = postflop(
         hole, board, 0, pot, aggressor, opponents, dict(ctx, raiser_to_act=False)
     )
@@ -1654,9 +1618,15 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             return "allin", reason + " allin", eff
         return "raise", reason, size
 
-    def one_pair_size(size):
-        """One pair stops at bet()'s All-in threshold unless the stack is already no bigger than the pot."""
-        if cap_eff and cap_eff > pot:
+    def one_pair_size(size, *, bound_low_spr=True):
+        """Ordinary one-pair value never shoves solely because of the remaining SPR."""
+        below_bb = (
+            valid_amount(bb, positive=True)
+            and valid_amount(eff, positive=True)
+            and eff < bb
+        )
+        pair = bound_low_spr and not below_bb and own_one_pair(hole, board)
+        if cap_eff and (cap_eff > pot or pair):
             return min(size, cap_eff // 2)
         return size
 
@@ -1671,11 +1641,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         if kind == "strong":
             # Heads-up flop/turn value need not force a deep stack in immediately (17 Nov).
             # A read SPR <= 1 retains the old push; a lower bound never proves that commitment.
-            # Loose profiles, multiway pots, the river and one-card straights keep their rules.
+            # A preflop loose profile alone does not prove large postflop payments.
+            # Multiway pots, the river and one-card straights keep their separate rules.
             if (
                 opponents == 1
                 and street in ("flop", "turn")
-                and not loose
                 and not straight
                 and not (valid_amount(eff, positive=True) and eff <= pot)
             ):
@@ -1796,12 +1766,15 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                         bb,
                         ctx,
                     )
-                return "raise", why + " c-bet", int(pot / 3)
+                return "raise", why + " c-bet", one_pair_size(int(pot / 3))
             # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
             if tex == "dry" and kind == "pair_mid":
-                return "raise", why + " c-bet", int(pot / 3)
+                return "raise", why + " c-bet", one_pair_size(int(pot / 3))
             if has_something:
-                return bet(why + " c-bet", int(pot * 2 / 3))
+                size = int(pot * 2 / 3)
+                if own_one_pair(hole, board):
+                    size = one_pair_size(size)
+                return bet(why + " c-bet", size)
         bluff = river_bluff(hole, board, kind, opponents, loose, ctx)
         if bluff is not None:
             size = int(pot * RIVER_BLUFF_POT_SHARE)
@@ -1815,7 +1788,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
             # delayed c-bet with middle pair or a draw. Bluffs without equity stay checks.
             if prev in ("raise", "allin") and n_outs >= COMBO_DRAW_OUTS:
-                size = one_pair_size(int(pot * 2 / 3))
+                size = one_pair_size(int(pot * 2 / 3), bound_low_spr=False)
                 # A flop bluff into an unknown depth may be called: the barrel keeps its cap.
                 if depth_unknown(eff, ctx.get("eff_low")) and not fits_unknown_depth(
                     size, unknown_depth_cap(bb, ctx.get("hero_stack_low"))
@@ -1859,7 +1832,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # panel until the turn timer folds (agreed with the user 2026-11-06).
             if ctx.get("raised_this_street"):
                 return "call", why + " no repeat raise", 0
-            return bet(why + " raise for value", 3 * to)
+            size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
+            marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
+            return bet(why + " raise for value" + marker, size)
         # River: amateurs rarely bluff, so raise only with a set or better (two pair just calls), never vs a
         # nit, on a scary board or against a re-raise of our own river raise (agreed with the user). A full
         # house or better is not scared of a paired or flushy board (agreed with the user).
@@ -1956,11 +1931,6 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and ctx.get("bet_delivered_this_street")
     ):
         return "fold", f"{why} raised by {villain}", 0
-    committed_allin = committed_reraise(
-        hole, board, call, to, pot, kind, opponents, ctx
-    )
-    if committed_allin is not None:
-        return "allin", why + committed_allin[0], committed_allin[1]
     if kind == "pair_top" and opponents == 1 and affordable:
         win = range_equity(ctx.get("equity"), hole, board)
         if win is not None and win >= price + RANGE_CALL_MARGIN:

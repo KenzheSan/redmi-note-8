@@ -1,9 +1,7 @@
-"""Two postflop changes agreed with the user on 2026-11-16, each checked on real hands from history.jsonl.
+"""One-pair low-SPR responses and the separate cheap call, checked on real history hands.
 
-All-in when committed: heads-up top pair or an overpair (not a weak kicker) whose delivered flop/turn bet
-was raised goes All-in when calling would leave no more than the pot behind (SPR <= 1) by a read or
-proven depth. 13-16.11 one pair that called and folded later lost 29 hands (-517 BB) and won none;
-SPR guides call SPR <= 1 committed. Cheap wide call: any pair, or before the river a card above the
+17 Nov: low SPR alone no longer turns a one-pair response into a shove. A later fold does not
+prove that the earlier call was bad. Cheap wide call: any pair, or before the river a card above the
 board, calls up to 8% of the final pot (5% stays unconditional) when the bet is not a raise of our bet,
 no nit bet and no range model judges the hand instead."""
 
@@ -31,13 +29,12 @@ TT = dict(pot=62450, call=12550, eff_low=78000, stack_bound=bound(*TT_HAND, 7829
 
 
 class TestCommittedReraise(unittest.TestCase):
-    def test_tt_goes_all_in_instead_of_calling(self):
+    def test_tt_keeps_the_call_at_low_spr(self):
         action, why, size = postflop(*TT_HAND, opponents=1, **TT, **RAISED)
-        self.assertEqual(action, "allin")
-        self.assertIn("committed", why)
-        self.assertEqual(size, 78298)
+        self.assertEqual((action, size), ("call", 0))
+        self.assertNotIn("committed spr", why)
 
-    def test_aa_raised_on_a_king_goes_all_in_instead_of_folding(self):
+    def test_aa_raised_on_a_king_keeps_the_existing_price_limit(self):
         # 15.11 15:01 AhAd bet 2d-4c-Kh, faced 15275 into 30150 with 19099 at most behind and folded.
         hand = (["Ah", "Ad"], ["2d", "4c", "Kh"])
         action, _, size = postflop(
@@ -49,9 +46,9 @@ class TestCommittedReraise(unittest.TestCase):
             stack_bound=bound(*hand, 19099),
             **RAISED,
         )
-        self.assertEqual((action, size), ("allin", 19099))
+        self.assertEqual((action, size), ("fold", 0))
 
-    def test_top_pair_good_kicker_goes_all_in(self):
+    def test_top_pair_good_kicker_keeps_the_call(self):
         # 15.11 06:40 AsKd on Ks-Jh-7c called 3135 into 15550 with 15199 at most behind (+40 BB).
         hand = (["As", "Kd"], ["Ks", "Jh", "7c"])
         action, _, _ = postflop(
@@ -62,13 +59,13 @@ class TestCommittedReraise(unittest.TestCase):
             stack_bound=bound(*hand, 15199),
             **RAISED,
         )
-        self.assertEqual(action, "allin")
+        self.assertEqual(action, "call")
 
-    def test_a_read_effective_stack_proves_the_depth_too(self):
+    def test_a_read_effective_stack_alone_does_not_force_a_shove(self):
         action, _, size = postflop(
             *TT_HAND, pot=62450, call=12550, opponents=1, eff=70000, **RAISED
         )
-        self.assertEqual((action, size), ("allin", 70000))
+        self.assertEqual((action, size), ("call", 0))
 
     def test_the_all_in_is_tried_once_per_street(self):
         # Review 2026-11-16: a cancelled All-in panel must not be retried until the turn timer folds.
@@ -77,7 +74,7 @@ class TestCommittedReraise(unittest.TestCase):
         )
         self.assertEqual(action, "call")
 
-    def test_the_raisers_total_sets_what_is_left(self):
+    def test_the_raisers_total_does_not_force_a_spr_shove(self):
         # Review 2026-11-16: eff counts our 10000 street bet; the raise to 22550 leaves 67450 (SPR 0.90),
         # the increment alone would leave 77450 (1.03) and miss the rule.
         action, why, _ = postflop(
@@ -89,8 +86,8 @@ class TestCommittedReraise(unittest.TestCase):
             shown_call=22550,
             **RAISED,
         )
-        self.assertEqual(action, "allin")
-        self.assertIn("spr0.90", why)
+        self.assertEqual(action, "call")
+        self.assertNotIn("committed spr", why)
 
     def test_a_one_card_flush_is_not_one_pair(self):
         # classify() calls a one-card flush on a four-flush turn "pair_top"; the rule is for pairs.

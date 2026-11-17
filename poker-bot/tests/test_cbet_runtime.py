@@ -484,10 +484,10 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(bet.call_args.args[1], 1000)
         self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
 
-    def test_proven_out_of_position_preserves_legacy_value(self):
+    def test_proven_out_of_position_preserves_value_with_the_pair_cap(self):
         _, bet, _, _ = self.run_turn(["Ad", "Kh"], button="TR")
         self.assertEqual(bet.call_args.args[1], 2250)
-        self.assertNotIn("max_amount", bet.call_args.kwargs)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 5000)
 
     def response_stats(self, rows, response):
         decision = next(r for r in rows if r["type"] == "decision")

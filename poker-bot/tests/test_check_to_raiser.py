@@ -52,12 +52,12 @@ class TestStrategy(unittest.TestCase):
             decide(["9d", "8d"], ["4c", "8h", "2d"], 2000, 7250, 1)[0], "call"
         )
 
-    def test_spr_one_keeps_the_agreed_all_in_only_where_it_shoves(self):
-        # Review 2026-11-17: heads-up with a read 40000 into the 81050 pot the shove stays.
+    def test_spr_one_does_not_override_the_check_to_raiser_with_one_pair(self):
+        # 17 Nov revision: a read 40000 into 81050 no longer forces the KK overpair in.
         hole, board = ["Kh", "Kc"], ["5h", "Tc", "Ts"]
         action, why, _ = decide(hole, board, 0, 81050, 1, eff=40000, raiser_to_act=True)
-        self.assertEqual(action, "allin")
-        self.assertNotIn("check to raiser", why)
+        self.assertEqual(action, "check")
+        self.assertIn("check to raiser", why)
         # Multiway or against a regular varied_lines would not keep the shove: check instead
         # of a small donk bet.
         for opponents, villain in ((3, None), (1, "reg"), (1, "nit")):

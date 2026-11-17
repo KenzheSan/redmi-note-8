@@ -559,7 +559,7 @@ class TestSlider(unittest.TestCase):
                 self.assertEqual(result, "panel no safe preset; cancelled")
                 self.assertEqual(tap.call_args.args[3], "cancel_raise")
 
-    def raise_with(self, presets, target, swipe_result=None):
+    def raise_with(self, presets, target, swipe_result=None, **raise_options):
         with (
             mock.patch.object(
                 actions, "tap", return_value=SimpleNamespace(returncode=0)
@@ -583,7 +583,7 @@ class TestSlider(unittest.TestCase):
             mock.patch.object(loop.time, "sleep"),
         ):
             result = actions.do_raise(
-                self.session, target, expected_cards=(("As", "Ad"), ())
+                self.session, target, expected_cards=(("As", "Ad"), ()), **raise_options
             )
         return result, tap, swipe
 
@@ -606,6 +606,36 @@ class TestSlider(unittest.TestCase):
         tap.assert_not_called()
         self.assertEqual(result, "raised via slider=3000")
         self.assertFalse(self.session.hand.raise_panel_pending)
+
+    def test_value_floor_rejects_the_tiny_preset_when_the_slider_is_unproven(self):
+        # 17.11 AJ's 61212 target must not fall back to the old plus2=15000.
+        panel = labelled(
+            min=exact(10000),
+            plus2=exact(15000, y=1729),
+            pot=exact(79950, y=1371),
+            allin=exact(251500, y=1190),
+        )
+        result, tap, swipe = self.raise_with(panel, 61212, minimum_amount=55090)
+        self.assertEqual(result, "raised via pot=79950")
+        self.assertEqual(tap.call_args.kwargs["actual_to"], 79950)
+        swipe.assert_not_called()
+
+    def test_value_floor_cancels_when_only_tiny_presets_are_available(self):
+        panel = labelled(
+            min=exact(10000),
+            plus2=exact(15000, y=1729),
+            allin=exact(251500, y=1190),
+        )
+        result, tap, swipe = self.raise_with(panel, 61212, minimum_amount=55090)
+        self.assertEqual(result, "panel no safe preset; cancelled")
+        self.assertEqual(tap.call_args.args[3], "cancel_raise")
+        swipe.assert_not_called()
+
+    def test_slider_lower_error_bound_must_cover_the_minimum_too(self):
+        result, tap, swipe = self.raise_with(self.panel(), 3000, minimum_amount=2999)
+        self.assertEqual(result, "panel no safe preset; cancelled")
+        swipe.assert_not_called()
+        self.assertEqual(tap.call_args.args[3], "cancel_raise")
 
     def test_a_skipped_slider_records_the_labels_it_read(self):
         # Live K table: 3-bet to 52.5K went out as Pot 50% (47.5K) with no reason in the log.

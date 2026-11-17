@@ -3,7 +3,8 @@
 37 shown callers of these bets 7-17 Nov held a worse pair 65% of the time and, on draw boards, a draw
 30%. A draw board or a station/maniac gets 3/4 pot, an unknown opponent 2/3, a nit or regular the old
 half pot. Half the pot stays allowed up to half the depth instead of a third of it, so a bet never
-nears a shove. Heads-up at a read depth no bigger than the pot the strategy's value All-in stays. Scenes are the recorded varied_policy evidence of the hands below."""
+nears a shove. Later on 17 Nov the one-pair SPR All-in exception was removed; these bets stay bounded.
+Scenes are the recorded varied_policy evidence of the hands below."""
 
 import unittest
 
@@ -280,12 +281,15 @@ class TestSprCommit(unittest.TestCase):
         )
         return varied_lines.evaluate(scene, original)
 
-    def test_real_low_spr_hands_go_all_in(self):
+    def test_real_low_spr_one_pair_hands_keep_a_bounded_bet(self):
         for when, hole, board, pot, eff, bb in self.HANDS:
             with self.subTest(when=when):
                 result = self.commit(hole, board, pot, eff, bb)
-                self.assertEqual((result["action"], result["amount"]), ("allin", eff))
-                self.assertEqual(result["reasons"], ["spr_commit"])
+                self.assertEqual(result["action"], "raise")
+                self.assertEqual(result["max_amount"], eff // 3)
+                self.assertEqual(result["amount"], (eff // 3) * 95 // 100)
+                self.assertIn("one_pair_bounded", result["reasons"])
+                self.assertNotIn("spr_commit", result["reasons"])
 
     def test_deeper_multiway_careful_or_unproven_keep_the_bounded_bet(self):
         hole, board = ["Qs", "Qh"], ["Jd", "8c", "9s"]

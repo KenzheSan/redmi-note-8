@@ -14,6 +14,53 @@ class TestRaiseFreshness(unittest.TestCase):
     hole = ["Ah", "8d"]
     board = ["Kh", "Qc", "Ks", "Ac", "3h"]
 
+    def test_paid_value_pot_floor_reaches_the_executor_as_a_lower_bound(self):
+        # a9ec636b346b:13: AJ's flopped nuts must not be sent as plus2=15000 again.
+        _, bet, _, _ = scenes.TestCbetRuntime().run_turn(
+            ["As", "Jd"],
+            board_cards=["Th", "Qs", "Kd"],
+            facing_bet=True,
+            effective_stack=251500,
+            pot=69950,
+            bb=5000,
+            opponents=["TL", "TR", "BL"],
+            baseline_decision=(
+                "raise",
+                "strong flop wet vs3 raise for value pot floor",
+                61212,
+            ),
+            analysis_result=dict(known=False, required=False, reasons=["unknown"]),
+        )
+        self.assertEqual(bet.call_args.kwargs["minimum_amount"], 55090)
+
+    def test_one_pair_river_cap_reaches_the_executor_without_optional_lines(self):
+        _, bet, _, _ = scenes.TestCbetRuntime().run_turn(
+            ["Ah", "Kh"],
+            board_cards=["8s", "5h", "Qd", "Kd", "2c"],
+            effective_stack=32850,
+            depth_low=32850,
+            pot=52050,
+            bb=1000,
+            opponents=["TR"],
+            baseline_decision=("raise", "pair_top river wet vs1 thin value", 16425),
+            analysis_result=dict(known=False, required=False, reasons=["unknown"]),
+        )
+        self.assertEqual(bet.call_args.kwargs.get("max_amount"), 16425)
+
+    def test_middle_pair_cbet_cap_reaches_the_executor_without_optional_lines(self):
+        _, bet, _, _ = scenes.TestCbetRuntime().run_turn(
+            ["Jd", "9c"],
+            board_cards=["Ts", "9h", "2d"],
+            effective_stack=6000,
+            depth_low=6000,
+            pot=24000,
+            bb=500,
+            opponents=["TR"],
+            baseline_decision=("raise", "pair_mid flop dry vs1 c-bet", 3000),
+            analysis_result=dict(known=False, required=False, reasons=["unknown"]),
+        )
+        self.assertEqual(bet.call_args.kwargs.get("max_amount"), 3000)
+
     def run_raise(
         self, *, changed=False, inactive=False, dry_run=False, action="raise"
     ):

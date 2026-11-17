@@ -86,38 +86,34 @@ def _careful(context):
     )
 
 
-def _spr_commit(context, result):
-    """Keep the strategy's one-pair value All-in heads-up when the read depth is no bigger than the
-    pot (agreed with the user 2026-11-17): 7 of these were cut to a third of the depth 13-17 Nov,
-    6 won (+253 BB) and A8 lost to two pair. Not against a nit/regular, never on a lower bound."""
+def _keep_two_pair_value_allin(context, result):
+    """Removing the one-pair SPR exception must preserve the prior two-own-pair value shove."""
     original = result["baseline"]
+    eff, pot, bb = context.get("eff"), context.get("pot_low"), context.get("bb")
     opponents = context.get("opponents")
-    effective, pot, bb = context.get("eff"), context.get("pot_low"), context.get("bb")
     amount, cap = original["amount"], original.get("max_amount")
     if not (
-        original["action"] == "allin"
+        not strategy.own_one_pair(context["hole"], context["board"])
+        and original["action"] == "allin"
         and isinstance(original.get("reason"), str)
         and "value" in original["reason"].split()
         and isinstance(opponents, list)
         and len(opponents) == 1
         and not _careful(context)
-        and strategy.valid_amount(effective, positive=True)
+        and strategy.valid_amount(eff, positive=True)
         and strategy.valid_amount(pot, positive=True)
-        and effective <= pot
-        # A depth under the BB keeps the 2026-11-10 below-minimum rules.
         and strategy.valid_amount(bb, positive=True)
-        and effective >= bb
+        and bb <= eff <= pot
         and not (
             strategy.valid_amount(context.get("eff_low"), positive=True)
             and context["eff_low"] < bb
         )
         and strategy.valid_amount(amount, positive=True)
-        and abs(amount - effective) <= effective * 0.01
+        and abs(amount - eff) <= eff * 0.01
         and (cap is None or strategy.valid_amount(cap) and amount <= cap)
     ):
         return False
-    result.update(action="allin", amount=amount, max_amount=cap)
-    result["reasons"].append("spr_commit")
+    result["reasons"].append("two_pair_value_allin")
     return True
 
 
@@ -136,7 +132,7 @@ def _pot_control(context, result):
     ):
         _check(result, "weak_top_pair_multiway_turn")
         return
-    if _spr_commit(context, result):
+    if _keep_two_pair_value_allin(context, result):
         return
     depths = [
         n
@@ -162,7 +158,7 @@ def _pot_control(context, result):
     if not careful and (not depths or depth > pot):
         # A third of the depth shrank bets to 7-30% of a big pot (2026-11-17): half the pot stays
         # allowed up to half the depth. At a read SPR <= 1 one pair keeps a third unless
-        # _spr_commit shoves: half the stack there would commit without the shove (review).
+        # Ordinary low-SPR one-pair bets retain the stricter third-of-depth control.
         cap = max(cap, min(depth // 2, pot // 2))
     previous_cap = result["max_amount"]
     if strategy.valid_amount(previous_cap):

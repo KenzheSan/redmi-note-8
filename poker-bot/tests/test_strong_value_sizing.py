@@ -103,7 +103,7 @@ class TestStrongValueSizing(unittest.TestCase):
         )
         self.assertEqual((action, amount), ("raise", 8962))
 
-    def test_loose_profiles_keep_their_previous_value_push(self):
+    def test_preflop_loose_profiles_do_not_prove_a_larger_value_payment(self):
         for villain in ("station", "maniac"):
             with self.subTest(villain=villain):
                 self.assertEqual(
@@ -114,15 +114,15 @@ class TestStrongValueSizing(unittest.TestCase):
                         11950,
                         ctx=dict(eff=14550, villain=villain),
                     )[::2],
-                    ("allin", 14550),
+                    ("raise", 7275),
                 )
 
-    def test_multiway_and_paid_raises_keep_the_previous_size(self):
+    def test_multiway_free_bet_stays_and_paid_raise_uses_a_pot_floor(self):
         hole, board = ["Js", "Jc"], ["6h", "Jd", "2d"]
         self.assertEqual(
             st.postflop(hole, board, 0, 11950, opponents=2)[::2], ("raise", 11950)
         )
-        self.assertEqual(st.postflop(hole, board, 1000, 11950)[::2], ("raise", 3000))
+        self.assertEqual(st.postflop(hole, board, 1000, 11950)[::2], ("raise", 10712))
 
     def test_river_value_and_one_card_straight_keep_their_rules(self):
         self.assertEqual(

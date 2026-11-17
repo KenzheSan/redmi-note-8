@@ -473,9 +473,6 @@ def _turn_step(session, args, templates):
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
         "checked_this_street": session.hand.street_actions.get(len(board)) == "check",
-        # strategy.committed_reraise tries its All-in once per street (agreed 2026-11-16).
-        "allin_attempted_this_street": bool(board)
-        and session.hand.street_actions.get(len(board)) == "allin",
         "bet_delivered_this_street": bool(board)
         and session.hand.bet_delivered_board == tuple(board),
         "history_events": history_hand.events if history_hand is not None else (),
@@ -917,6 +914,23 @@ def _turn_step(session, args, templates):
     short_check = strategy.sub_bb_check(action, call, eff, bb) if board else None
     if short_check is not None:
         action, why, raise_to = short_check
+    if (
+        board
+        and call == 0
+        and action == "raise"
+        and strategy.SEMI_BLUFF not in why
+        and strategy.own_one_pair(hole, board)
+    ):
+        depth = (
+            eff if strategy.valid_amount(eff, positive=True) else session.hand.depth_low
+        )
+        if strategy.valid_amount(depth, positive=True) and depth >= 2:
+            cap = depth // 2
+            policy_max_amount = (
+                cap if policy_max_amount is None else min(policy_max_amount, cap)
+            )
+            # Policies can also choose a size; the final target and preset uncertainty must fit.
+            raise_to = min(raise_to, policy_max_amount)
     timings.decision(session, action, hole, board)
     # do_raise performs the same turn/cards check plus active-bar/label checks on
     # its own newer frame immediately before input. Do not capture twice for it.
@@ -1055,7 +1069,11 @@ def _turn_step(session, args, templates):
                     if policy_max_amount is not None
                     else {}
                 ),
-                minimum_amount=bb,
+                minimum_amount=(
+                    max(bb or 0, raise_to * actions.VALUE_RAISE_MIN_PERCENT // 100)
+                    if action == "raise" and strategy.STRONG_VALUE_RAISE_FLOOR in why
+                    else bb
+                ),
                 **(
                     {"preset_only": True}
                     if varied_policy is not None

@@ -26,7 +26,7 @@ class TestVariedRuntime(unittest.TestCase):
             ),
         )
 
-    def test_ak_limit_reaches_executor_and_original_shove_is_logged(self):
+    def test_ak_limit_reaches_executor_and_bounded_baseline_is_logged(self):
         rows, bet, tap, session = self.ak(varied_lines=True)
         self.assertIsNotNone(bet.call_args)
         # Two opponents at SPR <= 1: no SPR commit, the third of the depth stays (2026-11-17).
@@ -35,14 +35,16 @@ class TestVariedRuntime(unittest.TestCase):
         self.assertLess(bet.call_args.args[1], 53166)
         tap.assert_not_called()
         policy = next(r for r in rows if r["type"] == "varied_policy")
-        self.assertEqual(policy["baseline"]["action"], "allin")
+        self.assertEqual(policy["baseline"]["action"], "raise")
+        self.assertEqual(policy["baseline"]["amount"], 79750)
         self.assertEqual(policy["line"], "pot_control")
         # The villain read sizes the bet (2026-11-17); cbet_context.build carries it.
         self.assertIn("villain", policy["evidence"])
 
-    def test_explicit_legacy_mode_preserves_behavior(self):
+    def test_disabling_optional_lines_still_keeps_the_strategy_pair_cap(self):
         rows, bet, _, _ = self.ak()
-        self.assertTrue(bet.call_args.kwargs["allin"])
+        self.assertFalse(bet.call_args.kwargs["allin"])
+        self.assertEqual(bet.call_args.args[1], 79750)
         self.assertFalse(any(r["type"] == "varied_policy" for r in rows))
 
     def test_prior_mixed_check_does_not_turn_into_bet_when_identity_is_unread(self):

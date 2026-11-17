@@ -126,8 +126,8 @@ class TestPotControl(unittest.TestCase):
             (dict(bb=None), "raise"),
             (dict(bb=True), "raise"),
             (dict(bb=0), "raise"),
-            # A read depth over the BB and under the pot: the 2026-11-17 SPR commit.
-            (dict(bb=1511), "allin"),
+            # A read depth over the BB keeps a bounded bet; SPR alone no longer commits.
+            (dict(bb=1511), "raise"),
             (dict(attempted=True), "check"),
             (dict(checked_this_street=True), "check"),
             (dict(blocked=True), "allin"),

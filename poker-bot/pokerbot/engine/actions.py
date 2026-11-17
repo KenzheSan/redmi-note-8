@@ -29,6 +29,8 @@ SLIDER_TOP_SHARE = 0.9
 # A push while we are deeper bets the effective stack plus this margin: the depth is the lowest
 # value of a rounded label and the slider lands up to ~1.3% short (agreed 2026-10-26).
 COVER_MARGIN = 0.03
+# Protected value raises may use a nearby preset, never a tiny fallback (AJ, 17.11).
+VALUE_RAISE_MIN_PERCENT = 90
 # The raise panel slides in from the right in ~0.13 s (screen recording 2026-11-14). After this
 # wait a frame is checked for settled preset columns; a moving one gets one more frame.
 PANEL_SLIDE_WAIT = 0.2
@@ -420,6 +422,7 @@ def _raise_from_open_panel(
                 and getattr(v, "max_amount", v[0]) <= limit
             )
         )
+        and (allin or minimum_amount is None or v[0] >= minimum_amount)
     }
     near = any(
         abs(math.log(v[0] / raise_to)) <= math.log(1 + SLIDER_PRESET_TOLERANCE)
@@ -447,6 +450,15 @@ def _raise_from_open_panel(
     if plan is not None and max_amount is not None and plan[1] > max_amount:
         # Releasing the slider sends the bet: even its error bound must fit the cap.
         plan = None
+    if plan is not None and minimum_amount is not None:
+        # A protected value raise may not silently shrink into a cheap preset or swipe.
+        # Lower scale endpoints and downward drift bound the least that can be sent.
+        low, top = _span(presets.get("min")), _span(shove)
+        lower = math.floor(
+            table.slider_amount(plan[0] + 0.5, low[0], top[0]) * (1 - SLIDER_DRIFT)
+        )
+        if lower < minimum_amount:
+            plan = None
     if plan is not None:
         return slide_raise(session, raise_to, *plan)
     if not allin and not near:

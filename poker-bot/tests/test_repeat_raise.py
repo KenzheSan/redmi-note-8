@@ -15,9 +15,9 @@ def strong(hole, board, call, pot, **ctx):
 
 
 class TestRepeatRaise(unittest.TestCase):
-    def test_first_response_to_a_bet_still_raises_three_times(self):
+    def test_first_response_to_a_small_bet_has_a_pot_based_floor(self):
         action, _, size = strong(SET_HOLE, SET_FLOP, 10000, 40000, eff=500000)
-        self.assertEqual((action, size), ("raise", 30000))
+        self.assertEqual((action, size), ("raise", 47500))
 
     def test_flop_after_our_attempt_only_calls(self):
         action, why, size = strong(

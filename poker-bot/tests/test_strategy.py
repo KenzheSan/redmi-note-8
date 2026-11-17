@@ -321,7 +321,7 @@ class TestStackCommitment(unittest.TestCase):
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 300, 600, False, 1, {"eff": None}
         )
-        self.assertEqual((action, size), ("raise", 900))
+        self.assertEqual((action, size), ("raise", 975))
 
     def test_deep_stack_one_pair_capped_at_40bb(self):
         board = [
@@ -664,10 +664,10 @@ class TestVillainTypes(unittest.TestCase):
             st.decide(hole, turn, 0, 60000, 2000, "SB", 5, True, 1, ctx),
             ("raise", "pair_top turn dry vs1 outs4 value", 43100),
         )
-        # Stack no bigger than the pot: we're committed, the general All-in rule applies.
+        # Ordinary one-pair value stays bounded even when the stack is below the pot.
         self.assertEqual(
             st.decide(hole, turn, 0, 60000, 2000, "SB", 5, True, 1, {"eff": 50000})[0],
-            "allin",
+            "raise",
         )
         # A nit keeps 1/2 pot on the flop/turn.
         self.assertEqual(
@@ -765,7 +765,7 @@ class TestLiveHands20261026(unittest.TestCase):
             st.decide(["Ks", "Kh"], [], 6015, 27150, 2000, "CO", 5, True, 1, ctx),
             ("raise", "KK CO 4bet", 48300),
         )
-        # Postflop: our 100 bet raised to 300 (increment 200): a set re-raises to 3x the total.
+        # Our 100 bet raised to 300 (increment 200): max(3x300, 300+3/4*(700+200))=975.
         board = ["7d", "Ks", "2h"]
         self.assertEqual(
             st.decide(
@@ -780,7 +780,7 @@ class TestLiveHands20261026(unittest.TestCase):
                 1,
                 {"shown_call": 300, "eff": 100000},
             )[::2],
-            ("raise", 900),
+            ("raise", 975),
         )
 
     def test_big_blind_defends_wide_at_a_multiway_price(self):
@@ -1100,9 +1100,9 @@ class TestLiveHands20261022(unittest.TestCase):
             "call",
         )
 
-    def test_top_pair_bet_against_a_short_stack_goes_all_in(self):
+    def test_top_pair_value_bet_against_a_short_stack_stays_bounded(self):
         # 15:56:02 QJs SB on Th Qh 8d 2d heads-up: the villain had ~10K behind ('6.13K' after our 4000).
-        # Unknown depth bet a 2bb preset; a known K-table depth turns the 3/4 pot bet into an All-in.
+        # A read short depth no longer turns ordinary pair value into an SPR-only All-in.
         board = ["Th", "Qh", "8d", "2d"]
         self.assertEqual(
             st.decide(
@@ -1117,7 +1117,7 @@ class TestLiveHands20261022(unittest.TestCase):
                 1,
                 ctx={"eff": 10125},
             ),
-            ("allin", "pair_top turn wet vs1 outs12 value allin", 10125),
+            ("raise", "pair_top turn wet vs1 outs12 value", 5062),
         )
 
     """Spots from the 25/50 session on 2026-10-22 (bot.log 14:09-14:24)."""
