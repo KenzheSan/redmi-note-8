@@ -59,28 +59,90 @@ def last_preflop_raiser(events):
     unknown action or raise-hiding gap came after it (review 2026-11-17). An animated re-raise
     can also slip through unrecorded (review 2026-11-17: BL opens 3000, BR 3-bets 5000 unseen,
     we call), so a preflop price above the raise's amount - any displayed bet, or the price our
-    own call matched - leaves it unproven as well."""
-    raiser, raised_to = None, None
+    own call matched - leaves it unproven as well.
+
+    A raise journaled only as an unclassified contribution (live 2026-11-17: BL opens to 3000 at
+    1000, we call 2005 from the BB, twice) counts when it is the first contribution above the BB
+    and above every amount before it, no other seat reached that level in the same frame, and
+    the price our own call matched equals it. A later contribution or gap whose amount does not
+    exceed the raise is a call or a blind, not a hidden re-raise."""
+    raiser, raised_to, by_contribution, frame = None, None, False, None
     preflop = [e for e in events if e.get("street") in (None, "preflop")]
+    bb = _big_blind(preflop)
     for event in ordered_wagers(preflop):
+        amount = event.get("to") if _amount(event.get("to")) else None
+        covered = (
+            amount is not None and _amount(raised_to) and amount <= _upper(raised_to)
+        )
         if is_observation_gap(event):
-            if event.get("reason") in RAISE_HIDING_GAPS:
+            if event.get("reason") in RAISE_HIDING_GAPS and not covered:
                 raiser = None
             continue
         if event.get("type") != "action":
             continue
-        action = event.get("action")
+        action, seat = event.get("action"), event.get("seat")
         if action in ("bet", "raise"):
             proven = event.get("certainty") in ("observed", "inferred")
-            raiser = event.get("seat") if proven and not event.get("allin") else None
-            raised_to = event.get("to")
+            raiser = seat if proven and not event.get("allin") else None
+            raised_to, by_contribution = event.get("to"), False
+        elif action == "contribution" and amount is not None:
+            if covered:
+                if (
+                    by_contribution
+                    and seat != raiser
+                    and event.get("frame") == frame
+                    and amount * (1 + RAISE_PRICE_TOLERANCE) >= raised_to
+                ):
+                    raiser = (
+                        None  # two seats reached the raise in one frame: who raised?
+                    )
+                continue
+            opened = seat not in (None, "ME") and _amount(bb) and amount > _upper(bb)
+            raiser = seat if opened and not event.get("allin") else None
+            raised_to, by_contribution, frame = amount, bool(raiser), event.get("frame")
         elif action not in ("call", "check", "fold"):
             raiser = None
     if raiser in (None, "ME") or not _amount(raised_to):
         return None
-    if _preflop_price(preflop) > raised_to * (1 + RAISE_PRICE_TOLERANCE):
+    if _preflop_price(preflop) > _upper(raised_to):
+        return None
+    # Our call matching less than the raise shows a misread amount (15.11 20:18: TR opened 2250,
+    # BR's call read once as a raise to 25000); a contribution-only raise needs the match.
+    matched = _matched_price(preflop)
+    if matched is not None and matched * (1 + RAISE_PRICE_TOLERANCE) < raised_to:
+        return None
+    if by_contribution and matched is None:
         return None
     return raiser
+
+
+def _upper(amount):
+    return amount * (1 + RAISE_PRICE_TOLERANCE)
+
+
+def _big_blind(events):
+    for event in events:
+        if event.get("type") in ("hand_balance_start", "decision") and _amount(
+            event.get("bb")
+        ):
+            return event["bb"]
+    return None
+
+
+def _matched_price(events):
+    """The price our last preflop call matched: our displayed bet plus the call, or None."""
+    matched, ours = None, 0
+    for event in events:
+        if event.get("type") == "snapshot":
+            mine = (event.get("seats") or {}).get("ME") or {}
+            ours = mine["bet"] if _amount(mine.get("bet")) else 0
+        elif (
+            event.get("type") == "decision"
+            and event.get("action") == "call"
+            and _amount(event.get("call"))
+        ):
+            matched = ours + event["call"]
+    return matched
 
 
 def _amount(value):

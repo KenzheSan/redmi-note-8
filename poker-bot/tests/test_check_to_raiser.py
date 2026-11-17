@@ -91,6 +91,18 @@ class TestStrategy(unittest.TestCase):
         self.assertEqual(action, "check")
         self.assertIn("check to raiser", why)
 
+    def test_a_usual_check_carries_no_label(self):
+        # Live 2026-11-17: A7s on Kd-Tc-9s and KTo on 8s-2s-5h checked anyway; the label made
+        # the audit count them as rule changes.
+        for hole, board, pot in (
+            (["Ad", "7d"], ["Kd", "Tc", "9s"], 5495),
+            (["Kh", "Tc"], ["8s", "2s", "5h"], 4745),
+        ):
+            with self.subTest(hole=hole):
+                action, why, _ = decide(hole, board, 0, pot, 2, raiser_to_act=True)
+                self.assertEqual(action, "check")
+                self.assertNotIn("check to raiser", why)
+
     def test_only_the_flop(self):
         action, why, _ = decide(
             ["Kh", "Kc"], ["5h", "Tc", "Ts", "2c"], 0, 81050, 1, raiser_to_act=True
@@ -213,6 +225,105 @@ class TestRaiserToAct(unittest.TestCase):
             for seat, to in (("BR", 5000), ("BL", 3000))
         ]
         self.assertFalse(self.read([snapshot, *listed]))
+
+    def snap(self, **bets):
+        return dict(
+            type="snapshot",
+            street="preflop",
+            seats={k: dict(bet=v) for k, v in bets.items()},
+        )
+
+    def contribution(self, seat, to, frame=None):
+        event = dict(
+            type="action", street="preflop", seat=seat, action="contribution", to=to
+        )
+        return event if frame is None else dict(event, frame=frame)
+
+    def live_kts(self):
+        # Live 2026-11-17 09:11, 500/1000: KcTc in the BB, BL opens to 3000, journaled only as
+        # an unknown contribution, we call 2005 (09:01 KcQh had the same line).
+        return [
+            dict(type="hand_balance_start", street="preflop", bb=1000),
+            self.contribution("ME", 1000),
+            dict(type="gap", street="preflop", reason="unread_bet", seat="BL"),
+            dict(
+                type="gap",
+                street="preflop",
+                reason="unknown_action",
+                seat="BL",
+                to=3000,
+            ),
+            self.contribution("BL", 3000),
+            dict(
+                type="action",
+                street="preflop",
+                seat="BR",
+                action="fold",
+                certainty="observed",
+            ),
+            self.snap(BR=500, ME=1000, BL=3000),
+            dict(type="decision", street="preflop", action="call", call=2005, bb=1000),
+            dict(
+                type="gap",
+                street="preflop",
+                reason="unknown_action",
+                seat="ME",
+                to=1750,
+            ),
+            self.contribution("ME", 1750),
+        ]
+
+    def test_live_contribution_open_is_the_raiser(self):
+        self.assertTrue(self.read(self.live_kts(), in_hand=["BL"]))
+
+    def test_contribution_raise_needs_proof(self):
+        events = self.live_kts()
+        # Our call matched less than the open, or no call was seen: unproven.
+        short = [dict(e, call=1000) if e["type"] == "decision" else e for e in events]
+        self.assertFalse(self.read(short, in_hand=["BL"]))
+        no_call = [e for e in events if e["type"] != "decision"]
+        self.assertFalse(self.read(no_call, in_hand=["BL"]))
+        # Without the big blind a contribution is not known to raise.
+        no_bb = [dict(e, bb=None) if "bb" in e else e for e in events]
+        self.assertFalse(self.read(no_bb, in_hand=["BL"]))
+        # A later contribution above it is a re-raise nobody proved.
+        more = events + [self.contribution("BR", 9000)]
+        self.assertFalse(self.read(more, in_hand=["BL"]))
+
+    def test_two_seats_reaching_the_open_in_one_frame(self):
+        events = [
+            dict(type="hand_balance_start", street="preflop", bb=1000),
+            self.contribution("BL", 3000, frame=4),
+            self.contribution("TR", 3000, frame=4),
+            self.snap(ME=1000, BL=3000, TR=3000),
+            dict(type="decision", street="preflop", action="call", call=2000),
+        ]
+        self.assertFalse(self.read(events))
+
+    def test_a_misread_raise_above_our_matched_call(self):
+        # 14.11 13:48: TL raised to 2250, we called 1750 from the BB, then BL's call was read as a
+        # raise to 159000 although the flop came. Our matched 2250 disproves it.
+        events = [
+            dict(
+                type="action",
+                street="preflop",
+                seat="TL",
+                action="raise",
+                certainty="inferred",
+                to=2250,
+            ),
+            self.snap(TL=2250, ME=500),
+            dict(type="decision", street="preflop", action="call", call=1750),
+            dict(
+                type="action",
+                street="preflop",
+                seat="BL",
+                action="raise",
+                certainty="inferred",
+                to=159000,
+            ),
+        ]
+        self.assertFalse(self.read(events, in_hand=["BL", "TL"]))
 
     def test_without_history_nothing_is_proven(self):
         session = SimpleNamespace(hand=SimpleNamespace(aggressor=False))

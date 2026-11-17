@@ -1590,7 +1590,10 @@ def check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why):
         and bb <= eff <= pot
         and not (valid_amount(eff_low, positive=True) and eff_low < bb)
     )
-    return usual if kept else ("check", why + CHECK_TO_RAISER, 0)
+    if kept or usual[0] == "check":
+        # A usual check is not the rule's doing: no label, so audits count real changes only.
+        return usual
+    return "check", why + CHECK_TO_RAISER, 0
 
 
 def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
