@@ -331,6 +331,32 @@ def action_summary(record):
     )
 
 
+def bet_response_summary(record):
+    """Diagnostic denominators stay independent of entry width and observed aggression."""
+    rows = record.get("bet_responses", {}).get("responses", {})
+    counts = {
+        name: sum(row.get(name, 0) for row in rows.values())
+        for name in ("opportunities", "fold", "call", "raise", "unknown")
+    }
+    total = counts["opportunities"]
+    limit = "частота блефа и готовность платить с худшей рукой не доказаны"
+    if not total:
+        return "Диагностика ответов на ставки: наблюдений пока нет; " + limit + "."
+    known = counts["fold"] + counts["call"] + counts["raise"]
+    unsized = sum(
+        row.get("opportunities", 0)
+        for key, row in rows.items()
+        if "|unknown_size|" in key
+    )
+    return (
+        "Диагностика ответов на доказанные ставки (видимая выборка): "
+        f"фолд={counts['fold']}/{known}; колл={counts['call']}/{known}; "
+        f"рейз={counts['raise']}/{known}; известно={known}/{total}; "
+        f"неизвестно={counts['unknown']}; без доказанного размера={unsized}/{total}; "
+        "частота блефа неизвестна; готовность платить с худшей рукой не доказана."
+    )
+
+
 def summary(db):
     rows = sorted(db.items(), key=lambda kv: -kv[1].get("hands", 0))
     out = []
@@ -356,4 +382,5 @@ def summary(db):
             f"{name:12} hands={h:4}  {vpip}  seen={seen:4}  {push}  {fold}  aggr={aggr}/calls={calls}  {tag}"
         )
         out.append("  " + action_summary(p))
+        out.append("  " + bet_response_summary(p))
     return "\n".join(out)

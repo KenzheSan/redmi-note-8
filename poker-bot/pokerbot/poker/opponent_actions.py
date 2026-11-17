@@ -31,7 +31,7 @@ def _same_board(before, after):
     )
 
 
-def _count_frame(profiles, before, after, actions, shared, blocked, hero):
+def _count_frame(profiles, before, after, actions, shared, blocked, hero, details=None):
     evidence = {}
     if not before or not _same_board(before, after):
         return evidence
@@ -46,9 +46,38 @@ def _count_frame(profiles, before, after, actions, shared, blocked, hero):
     ]
     wagers = [e for e in actions if e.get("action") not in ("fold", "check")]
     ordered = len(wagers) <= 1 or all(e.get("sequence") is True for e in wagers)
+    stable = {
+        seat: identity
+        for seat, identity in current.items()
+        if previous.get(seat) == identity and seat not in blocked
+    }
+    if details is not None:
+        details["frames"][after["seq"]] = {
+            "before": before,
+            "after": after,
+            "identities": stable,
+        }
     for event in actions:
         seat, action = event.get("seat"), event.get("action")
         identity = current.get(seat)
+        trusted = (
+            action in COUNTERS[:5]
+            and event.get("certainty") in ("observed", "inferred")
+            and (action in ("fold", "check") or ordered)
+        )
+        if details is not None and (
+            seat in stable
+            or (
+                seat == hero
+                and seat in before.get("seats", {})
+                and seat in after.get("seats", {})
+            )
+        ):
+            details["actions"][event["seq"]] = {
+                "identity": hero if seat == hero else stable[seat],
+                "trusted": trusted,
+                "frame": details["frames"][after["seq"]],
+            }
         if (
             seat == hero
             or seat in blocked
@@ -58,11 +87,6 @@ def _count_frame(profiles, before, after, actions, shared, blocked, hero):
             continue
         profile = profiles.setdefault(identity, {"hands": 1, "streets": {}})
         row = profile["streets"].setdefault(after["street"], dict.fromkeys(COUNTERS, 0))
-        trusted = (
-            action in COUNTERS[:5]
-            and event.get("certainty") in ("observed", "inferred")
-            and (action in ("fold", "check") or ordered)
-        )
         row[action if trusted else "unknown"] += 1
         if trusted:
             evidence[event["seq"]] = identity
@@ -77,7 +101,7 @@ def _count_frame(profiles, before, after, actions, shared, blocked, hero):
     return evidence
 
 
-def _collect(events, hero="ME"):
+def _collect(events, hero="ME", details=None):
     """Collect one finished hand, binding actions to adjacent labelled snapshots.
 
     Missing actions are never invented. Unknown counts describe recorded but
@@ -104,6 +128,14 @@ def _collect(events, hero="ME"):
         or len(hand_ids) > 1
     ):
         return {}, {}
+    if details is not None:
+        details.update(
+            events=[
+                e for e in ordered if starts[0]["seq"] <= e["seq"] <= ends[0]["seq"]
+            ],
+            frames={},
+            actions={},
+        )
     profiles, previous, pending = {}, None, []
     evidence = {}
     labels, shared, blocked = {}, set(), set()
@@ -137,10 +169,23 @@ def _collect(events, hero="ME"):
             pending.append(event)
         elif kind == "snapshot":
             evidence.update(
-                _count_frame(profiles, previous, event, pending, shared, blocked, hero)
+                _count_frame(
+                    profiles, previous, event, pending, shared, blocked, hero, details
+                )
             )
             previous, pending = event, []
     return profiles, evidence
+
+
+def adjacent_evidence(events, hero="ME"):
+    """Local action/frame proofs, reusing finished-hand and stable-label validation.
+
+    Returned references live only for this collection pass. They are never saved
+    in a player profile. Hero actions have the same adjacency/type/order checks.
+    """
+    details = {}
+    _collect(events, hero, details)
+    return details
 
 
 def merge(previous, sample):
