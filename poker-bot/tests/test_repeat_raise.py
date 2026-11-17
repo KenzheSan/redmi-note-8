@@ -53,7 +53,9 @@ class TestRepeatRaise(unittest.TestCase):
         action, _, size = strong(
             SET_HOLE, SET_FLOP, 0, 40000, eff=500000, raised_this_street=True
         )
-        self.assertEqual((action, size), ("raise", 40000))
+        self.assertEqual(
+            (action, size), ("raise", 30000)
+        )  # HU draw-board value: 3/4 pot
 
 
 class TestRaisedByOpponent(unittest.TestCase):

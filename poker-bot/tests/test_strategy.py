@@ -311,7 +311,7 @@ class TestStackCommitment(unittest.TestCase):
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 0, 200, False, 1, {"eff": 1000}
         )
-        self.assertEqual((action, size), ("raise", 200))
+        self.assertEqual((action, size), ("raise", 100))  # deep HU dry value: half pot
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 300, 600, False, 1, {"eff": 1000}
         )

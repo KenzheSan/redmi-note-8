@@ -1669,6 +1669,21 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             frac = 0.5 if straight["top"] or straight["threat"] == "none" else 0.4
             return bet(why + " value", one_pair_size(int(pot * frac)))
         if kind == "strong":
+            # Heads-up flop/turn value need not force a deep stack in immediately (17 Nov).
+            # A read SPR <= 1 retains the old push; a lower bound never proves that commitment.
+            # Loose profiles, multiway pots, the river and one-card straights keep their rules.
+            if (
+                opponents == 1
+                and street in ("flop", "turn")
+                and not loose
+                and not straight
+                and not (valid_amount(eff, positive=True) and eff <= pot)
+            ):
+                frac = 0.75 if draw_board(board) else 0.5
+                size = int(pot * frac)
+                if valid_amount(eff, positive=True):
+                    size = min(size, eff // 2)
+                return bet(why + " value sized", size)
             # Loose callers pay a pot-sized bet as often as 3/4; a station gets a 1.25 pot river overbet.
             # Scary boards keep 3/4: there mostly better hands call (agreed with the user).
             if scary(board):

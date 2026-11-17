@@ -1,0 +1,148 @@
+{
+  "scope": "pure postflop on saved pre-decision prefixes; not a full engine replay or EV estimate",
+  "checked": 777,
+  "changes": [
+    {
+      "hand_id": "fdfb872fd707:59",
+      "seq": 79,
+      "time": "2026-11-17T12:56:42.755",
+      "hole": [
+        "4s",
+        "2s"
+      ],
+      "board": [
+        "Qd",
+        "2c",
+        "2h",
+        "3s"
+      ],
+      "pot": 5995,
+      "eff": null,
+      "eff_low": null,
+      "villain": null,
+      "before": [
+        "raise",
+        "strong turn dry vs1 outs10 value",
+        5995
+      ],
+      "after": [
+        "raise",
+        "strong turn dry vs1 outs10 value sized",
+        4496
+      ]
+    },
+    {
+      "hand_id": "570955ff2468:145",
+      "seq": 70,
+      "time": "2026-11-17T15:27:46.401",
+      "hole": [
+        "Th",
+        "8h"
+      ],
+      "board": [
+        "Tc",
+        "Qd",
+        "8s",
+        "6s"
+      ],
+      "pot": 5995,
+      "eff": null,
+      "eff_low": null,
+      "villain": null,
+      "before": [
+        "raise",
+        "strong turn wet vs1 outs4 value",
+        5995
+      ],
+      "after": [
+        "raise",
+        "strong turn wet vs1 outs4 value sized",
+        4496
+      ]
+    },
+    {
+      "hand_id": "c43426160aac:13",
+      "seq": 57,
+      "time": "2026-11-17T17:04:52.819",
+      "hole": [
+        "Js",
+        "Jc"
+      ],
+      "board": [
+        "6h",
+        "Jd",
+        "2d"
+      ],
+      "pot": 11950,
+      "eff": 14550,
+      "eff_low": 14550,
+      "villain": null,
+      "before": [
+        "allin",
+        "strong flop dry vs1 outs7 value allin",
+        14550
+      ],
+      "after": [
+        "raise",
+        "strong flop dry vs1 outs7 value sized",
+        7275
+      ]
+    },
+    {
+      "hand_id": "b68514cd70ba:63",
+      "seq": 62,
+      "time": "2026-11-17T19:03:30.860",
+      "hole": [
+        "Ac",
+        "Ks"
+      ],
+      "board": [
+        "As",
+        "9s",
+        "Ad"
+      ],
+      "pot": 7995,
+      "eff": 14450,
+      "eff_low": 14450,
+      "villain": null,
+      "before": [
+        "allin",
+        "strong flop dry vs1 outs7 value allin",
+        14450
+      ],
+      "after": [
+        "raise",
+        "strong flop dry vs1 outs7 value sized",
+        5996
+      ]
+    },
+    {
+      "hand_id": "3c088bac3846:2",
+      "seq": 47,
+      "time": "2026-11-17T21:07:18.269",
+      "hole": [
+        "Ac",
+        "Kd"
+      ],
+      "board": [
+        "6d",
+        "Ks",
+        "As"
+      ],
+      "pot": 32450,
+      "eff": null,
+      "eff_low": null,
+      "villain": null,
+      "before": [
+        "raise",
+        "strong flop wet vs1 outs4 value",
+        32450
+      ],
+      "after": [
+        "raise",
+        "strong flop wet vs1 outs4 value sized",
+        24337
+      ]
+    }
+  ]
+}
