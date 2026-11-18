@@ -60,6 +60,14 @@ PAIR_TOP_MAX_POT_SHARE = 1.05
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
 # Bluffs and semi-bluffs bet this share of the pot: see the c-bet branch of postflop and cbet_policy.
 BLUFF_POT_SHARE = 0.75
+# One heads-up flop/turn bet size per board, whatever the hand (agreed 2026-11-18): strong hands
+# bet 1/2, top pair 2/3 and bluffs 3/4 on dry boards, so the size showed the hand backwards. A
+# draw board keeps 3/4 for all of them (strong, pot-control top pair, bluffs).
+DRY_BOARD_BET_SHARE = 2 / 3
+# The heads-up river value bet matches top pair's thin value and the river bluff (agreed
+# 2026-11-18): 13-18.11 the pool folded 14 of 16 strong 56-80% river bets and called or raised 8
+# of 12 top-pair half-pot bets. A station/maniac keeps its 1.25 pot overbet: it pays and does not read.
+RIVER_HU_VALUE_SHARE = 0.5
 # Marks the decision for the executor, whose rounding must respect bluff_limit too. Opponent statistics
 # recognize flop c-bets by the "c-bet" part.
 BLUFF_CBET = " bluff c-bet"
@@ -1504,6 +1512,50 @@ def flop_draw_call(street, n_outs, price, opponents, villain, ctx):
     return f" flop draw{n_outs} price{price:.0%}" if price <= limit else None
 
 
+SEMI_BLUFF_CHECK_RAISE = " semi-bluff check-raise"
+SEMI_BLUFF_RAISE_MULTIPLE = 3
+SEMI_BLUFF_EXCLUDED = ("station", "nit", "reg")
+
+
+def semi_bluff_check_raise(street, kind, n_outs, call, before, opponents, villain, ctx):
+    """Raise-to size when a heads-up flop combo draw raises a bet after our own check, else None.
+
+    Agreed with the user 2026-11-18: 13-18.11 both such draws (12 outs) were folded, and our
+    check-raises held only sets, so a check-raise was always the nuts. The bet must be at most the
+    pot (5% tolerance); three times the bet must fit bluff_limit (an unknown depth: the whole raise inside the
+    unknown-depth cap). Not against a station (calls), a nit or a regular (their bet is strength),
+    not against an all-in, and once per street."""
+    if (
+        street != "flop"
+        or opponents != 1
+        or kind != "draw"
+        or n_outs < COMBO_DRAW_OUTS
+        or villain in SEMI_BLUFF_EXCLUDED
+        or not ctx.get("checked_this_street")
+        or ctx.get("raised_this_street")
+        or ctx.get("bet_delivered_this_street")
+        or ctx.get("villain_allin")
+        or not valid_amount(call, positive=True)
+        or not valid_amount(before, positive=True)
+        # "Up to the pot" with the pair_top tolerance: 17.11 00:50 bet 3000 into 2995.
+        or call > before * PAIR_TOP_MAX_POT_SHARE
+    ):
+        return None
+    size = call * SEMI_BLUFF_RAISE_MULTIPLE
+    eff, eff_low = ctx.get("eff"), ctx.get("eff_low")
+    limit = bluff_limit(eff, eff_low, ctx.get("bb"), ctx.get("hero_stack_low"))
+    if not limit or size > limit:
+        return None
+    if depth_unknown(eff, eff_low) and not fits_unknown_depth(size, limit):
+        return None
+    return size
+
+
+def hu_bet_share(board):
+    """3/4 pot on a draw board, DRY_BOARD_BET_SHARE otherwise: one size for value and bluffs."""
+    return BLUFF_POT_SHARE if draw_board(board) else DRY_BOARD_BET_SHARE
+
+
 def bounded_bluff(why, size, marker, refusal, eff, bb, ctx):
     """A bluff of `size` within bluff_limit, or a check: never cut down into a called small bet.
 
@@ -1750,6 +1802,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # Heads-up flop/turn value need not force a deep stack in immediately (17 Nov).
             # A read SPR <= 1 retains the old push; a lower bound never proves that commitment.
             # A preflop loose profile alone does not prove large postflop payments.
+            # One size with top pair and bluffs: hu_bet_share (2/3 dry, 3/4 draw board; 18 Nov).
             # Multiway pots, the river and one-card straights keep their separate rules.
             if (
                 opponents == 1
@@ -1757,8 +1810,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 and not straight
                 and not (valid_amount(eff, positive=True) and eff <= pot)
             ):
-                frac = 0.75 if draw_board(board) else 0.5
-                size = int(pot * frac)
+                size = int(pot * hu_bet_share(board))
                 if valid_amount(eff, positive=True):
                     size = min(size, eff // 2)
                 return bet(why + " value sized", size)
@@ -1768,7 +1820,18 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # shows a set (agreed 2026-11-18; the pool folds 75% to bets above 80% pot, 50% at
             # 56-80%). A read eff below two pots keeps the pot-sized bet, which bet() turns into
             # the old All-in (review 2026-11-18: 3/4 there left a 0.25-0.5 SPR behind).
-            if scary(board):
+            # Heads-up the river bets RIVER_HU_VALUE_SHARE like top pair and the bluff, a scary
+            # board included (agreed 2026-11-18); a station/maniac keeps the old sizes below. A
+            # read eff below two pots keeps the old bet, which bet() turns into the All-in
+            # (review 2026-11-18: half pot there left SPR 0.5 behind with the nuts).
+            if (
+                street == "river"
+                and opponents == 1
+                and not loose
+                and not (valid_amount(eff, positive=True) and eff < 2 * pot)
+            ):
+                frac = RIVER_HU_VALUE_SHARE
+            elif scary(board):
                 frac = 0.75
             elif street == "river" and loose:
                 frac = 1.25
@@ -1878,7 +1941,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                         return "check", why + " bluff after attempt", 0
                     return bounded_bluff(
                         why,
-                        int(pot * BLUFF_POT_SHARE),
+                        int(pot * hu_bet_share(board)),
                         BLUFF_CBET,
                         " bluff",
                         eff,
@@ -1900,7 +1963,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             return bounded_bluff(why, size, bluff, bluff, eff, bb, ctx)
         probe = turn_probe(board, kind, n_outs, aggressor, opponents, loose, ctx)
         if probe is not None:
-            size = int(pot * BLUFF_POT_SHARE)
+            size = int(pot * hu_bet_share(board))
             return bounded_bluff(why, size, probe, probe, eff, bb, ctx)
         prev = ctx.get("prev_street_action")
         if aggressor and street == "turn" and opponents == 1:
@@ -1918,7 +1981,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
             barrel = turn_barrel(board, kind, n_outs, prev, loose, ctx)
             if barrel is not None:
-                size = int(pot * BLUFF_POT_SHARE)
+                size = int(pot * hu_bet_share(board))
                 return bounded_bluff(why, size, barrel, barrel, eff, bb, ctx)
         return "check", why, 0
 
@@ -2128,6 +2191,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and "A" in (hole[0][0], hole[1][0])
     ):
         return "call", why + " ace-high float", 0
+    semi_bluff = semi_bluff_check_raise(
+        street, kind, n_outs, call, before, opponents, villain, ctx
+    )
+    if semi_bluff is not None:
+        return "raise", why + f" outs{n_outs}{SEMI_BLUFF_CHECK_RAISE}", semi_bluff
     # Rule of 2 one card at a time; calling all-in on the flop sees both turn and river.
     all_in_call = eff is not None and call >= eff
     cards_to_come = 2 if all_in_call and street == "flop" else 1

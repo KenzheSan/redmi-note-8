@@ -44,7 +44,8 @@ class TestStrongValueSizing(unittest.TestCase):
             0,
             1995,
         )
-        self.assertEqual((action, amount), ("raise", 997))
+        # One size per board since 2026-11-18: 2/3 on a dry board, as top pair and bluffs.
+        self.assertEqual((action, amount), ("raise", 1330))
 
     def test_two_pair_turn_charges_draws_without_shoving_a_deep_stack(self):
         # 570955ff2468:145, 15:27:46; recorded depth unread, then test both read-SPR bounds.
@@ -65,8 +66,9 @@ class TestStrongValueSizing(unittest.TestCase):
         hole, board = ["4s", "2s"], ["Qd", "2c", "2h", "8s"]
         self.assertFalse(st.draw_board(board))
         for eff, expected in (
-            (None, ("raise", 2997)),
-            (6000, ("raise", 2997)),
+            # 2/3 since 2026-11-18 (was 1/2); half of eff=6000 caps it at 3000.
+            (None, ("raise", 3996)),
+            (6000, ("raise", 3000)),
             (5995, ("allin", 5995)),
         ):
             with self.subTest(eff=eff):
@@ -128,8 +130,9 @@ class TestStrongValueSizing(unittest.TestCase):
 
     def test_river_value_and_one_card_straight_keep_their_rules(self):
         self.assertEqual(
+            # Heads-up river value bets 1/2 like top pair and the bluff since 2026-11-18.
             st.postflop(["Js", "Jc"], ["6h", "Jd", "2d", "Kh", "3c"], 0, 11950)[::2],
-            ("raise", 11950),
+            ("raise", 5975),
         )
         self.assertEqual(
             st.postflop(["As", "Jd"], ["Th", "Qs", "Kd", "Js"], 0, 99500)[::2],

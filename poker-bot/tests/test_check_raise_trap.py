@@ -1,7 +1,8 @@
 """Agreed 2026-11-18: a check no longer means a weak hand.
 
 13-18.11 we folded 88% of flop bets after our check and never check-raised: every set and two pair
-was bet. Now a set or two own pairs, acting first on a dry unpaired rainbow flop, checks one time in
+was bet. Now a set or two own pairs, acting first on an unpaired flop without three of a suit (two-tone
+and connected flops added the same day), checks one time in
 three (deterministic per hand); the bet that follows meets the existing value raise. Multiway flop
 and turn value bets are 3/4 pot instead of the pot (strategy.STRONG_MULTIWAY_BET_SHARE)."""
 
@@ -76,18 +77,29 @@ class TestCheckRaiseTrap(unittest.TestCase):
         self.assertEqual(real, varied_lines.evaluate(scene(), bet()))
 
     def test_sets_mix_multiway_too(self):
-        # 16.11 04:49 7h4c on As-7s-4h is two-tone: out. The same two pair on a rainbow board mixes.
         results = choices(
             hole=["7h", "4c"], board=["Ad", "7s", "4h"], opponents=["TL", "TR", "BL"]
         )
         self.assertEqual({r["action"] for r in results}, {"check", "raise"})
 
+    def test_two_tone_and_connected_flops_mix_since_the_widening(self):
+        # 13-18.11 first-to-act sets/two pair: 8 of 9 were on such flops and all were bet.
+        for hole, board, opponents in (
+            (["7h", "4c"], ["As", "7s", "4h"], ["TL", "TR", "BL"]),  # 16.11 04:49
+            (["Th", "8h"], ["Tc", "Qd", "8s"], ["TL", "TR"]),  # 17.11 15:27
+            (["Jh", "Jd"], ["8c", "Jc", "6d"], ["BL"]),  # 16.11 12:14
+            (["9d", "4d"], ["4s", "6h", "9h"], ["TL", "TR"]),  # 14.11 11:14
+        ):
+            with self.subTest(hole=hole, board=board):
+                results = choices(hole=hole, board=board, opponents=opponents)
+                checks = sum(r["action"] == "check" for r in results)
+                self.assertTrue(80 <= checks <= 120, checks)
+                self.assertEqual(results[0]["mix"]["window"], "check_raise_trap")
+
     def test_outside_the_window_the_bet_stays(self):
         for changes in (
-            dict(board=["As", "7s", "4h"], hole=["7h", "4c"]),  # two-tone (16.11 04:49)
-            dict(
-                board=["Tc", "Qd", "8s"], hole=["Th", "8h"]
-            ),  # straight cards (17.11 15:27)
+            # 17.11 05:34 QhJd on Qc-Jc-6c: a flush on the board.
+            dict(board=["Qc", "Jc", "6c"], hole=["Qh", "Jd"]),
             dict(board=["Ks", "Kh", "5c"], hole=["Ad", "5d"]),  # paired board
             dict(
                 hero_first=False

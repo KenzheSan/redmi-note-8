@@ -46,7 +46,8 @@ class TestBluffLimitWithUnknownDepth(unittest.TestCase):
                 self.assertEqual(action, "raise")
                 self.assertIn(st.BLUFF_CBET, why)
                 cap = 40 * bb // 3
-                self.assertEqual(size, min(int(pot * st.BLUFF_POT_SHARE), cap))
+                # One size per board since 2026-11-18: 2/3 on a dry board, 3/4 on a draw board.
+                self.assertEqual(size, min(int(pot * st.hu_bet_share(board)), cap))
                 self.assertLessEqual(size, cap)
 
     def test_a_bluff_that_does_not_fit_the_cap_checks_instead_of_shrinking(self):

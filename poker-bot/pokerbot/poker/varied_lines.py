@@ -9,11 +9,18 @@ VERSION = "varied-lines-v1"
 CHECK_FREQUENCY = 0.2
 STAB_CHECK_FREQUENCY = 0.5
 STAB_MIN_OPPORTUNITIES = 5
-# Agreed 2026-11-18: a set or two own pairs checks one flop in three on a dry unpaired board when we
-# act first, so a check stops meaning a weak hand; the bet that follows meets the existing value
+# Agreed 2026-11-18: a set or two own pairs checks one flop in three on an unpaired board without
+# three of a suit when we act first, so a check stops meaning a weak hand; the bet that follows meets the existing value
 # raise. The pool bets 59% after our check (251/426), so no per-player proof is required.
 CHECK_RAISE_FREQUENCY = 1 / 3
 TRAP_MIN_BB = 40
+# Agreed 2026-11-18: a good one pair checks half of its free turns/rivers heads-up against an
+# aggressive player so that he bets into it. 13-18.11 we bet all 47 such spots; players aggressive
+# after the flop bet 8 of 9 times after our check. The existing pair_top answer calls up to the pot.
+INDUCE_CHECK_FREQUENCY = 0.5
+INDUCE_AGGRESSION_MIN = 0.45
+INDUCE_MIN_ACTIONS = 8
+INDUCE_EXCLUDED = ("station", "nit", "reg")
 
 
 def _lower(bounds):
@@ -280,8 +287,7 @@ def _mixed_window(context, result, category, kind):
     ):
         return
     hole, board = context["hole"], context["board"]
-    dry = strategy.suits_on(board) < 2 and not strategy.straighty(board, 3)
-    if not dry:
+    if not _dry_flop_turn(board):
         return
     if (
         category >= 3
@@ -422,7 +428,7 @@ def _stab_trap(context, result, category, kind):
 
 
 def _check_raise_trap(context, result, category, kind):
-    """Check a dry-flop set/two pair one time in three when we act first (agreed 2026-11-18)."""
+    """Check a flop set/two pair one time in three when we act first (agreed 2026-11-18)."""
     board = context["board"]
     if (
         result["handled"]
@@ -436,8 +442,9 @@ def _check_raise_trap(context, result, category, kind):
         or category not in (2, 3)
         or category <= strategy.board_category(board)
         or strategy.paired(board)
-        or strategy.suits_on(board) >= 2
-        or strategy.straighty(board, 3)
+        # Widened 2026-11-18 to two-tone and connected flops: 8 of 9 first-to-act sets/two pair
+        # 13-18.11 were there and all were bet. A flush on the board stays out.
+        or strategy.suits_on(board) >= 3
         or context.get("hero_first") is not True
         or context.get("trap_possible_all_in", context.get("possible_all_in"))
         is not False
@@ -461,6 +468,73 @@ def _check_raise_trap(context, result, category, kind):
     _mix(context, result, "check_raise_trap", CHECK_RAISE_FREQUENCY)
 
 
+def aggressive_postflop(observed):
+    """Bets/raises are at least 45% of 8+ known flop-turn-river actions (players.postflop_counts)."""
+    if not isinstance(observed, dict):
+        return False
+    counts = [observed.get(k, 0) for k in ("bet", "raise", "check", "call")]
+    if not all(strategy.valid_amount(n) for n in counts):
+        return False
+    known = sum(counts)
+    return known >= INDUCE_MIN_ACTIONS and (
+        counts[0] + counts[1] >= INDUCE_AGGRESSION_MIN * known
+    )
+
+
+def _dry_flop_turn(board):
+    """No flush draw (fewer than two cards of a suit) and no three cards to a straight."""
+    return strategy.suits_on(board) < 2 and not strategy.straighty(board, 3)
+
+
+def _induce_dry(board):
+    """The turn has no flush or straight draw; the river is not scary (3+ of a suit, four to a
+    straight, a paired river). Missed river draws are the bluffs this check wants; five cards
+    almost always hold three ranks inside one straight window, so that is not a river test."""
+    if strategy.scary(board):
+        return False
+    if len(board) == 5:
+        return True
+    return _dry_flop_turn(board)
+
+
+def _induce_check(context, result, category, kind):
+    """Check a good one pair half the time on a dry turn/river against an aggressive player."""
+    hole, board = context["hole"], context["board"]
+    opponents = context.get("opponents")
+    if (
+        result["action"] != "raise"
+        or result["baseline"]["action"] not in ("raise", "allin")
+        or not isinstance(context.get("hand_id"), str)
+        or not context["hand_id"]
+        or len(board) not in (4, 5)
+        or kind != "pair_top"
+        or category >= 3
+        or not strategy.own_one_pair(hole, board)
+        or strategy.weak_top_pair(hole, board)
+        or not _induce_dry(board)
+        or not isinstance(opponents, list)
+        or len(opponents) != 1
+        or context.get("attempted") is not False
+        or context.get("trap_possible_all_in", context.get("possible_all_in"))
+        is not False
+    ):
+        return
+    data = context.get("opponent_kinds")
+    data = data if isinstance(data, dict) else {}
+    record = data.get(opponents[0])
+    kinds = {
+        context.get("villain"),
+        record.get("kind") if isinstance(record, dict) else record,
+    }
+    if kinds & set(INDUCE_EXCLUDED):
+        return
+    if context.get("villain") != "maniac" and not aggressive_postflop(
+        context.get("villain_postflop")
+    ):
+        return
+    _mix(context, result, "induce_check", INDUCE_CHECK_FREQUENCY)
+
+
 def evaluate(context, baseline):
     """Return an explicit override or preserve the existing decision."""
     result = dict(
@@ -479,7 +553,7 @@ def evaluate(context, baseline):
         not isinstance(hole, list)
         or not isinstance(board, list)
         or not strategy.valid_cards(hole, board)
-        or len(board) not in (3, 4)
+        or len(board) not in (3, 4, 5)
         or context.get("free_action_known", context.get("call_known")) is not True
         or type(context.get("call")) is not int
         or context["call"] != 0
@@ -487,6 +561,18 @@ def evaluate(context, baseline):
         or baseline["action"] not in ("check", "raise", "allin")
     ):
         result["reasons"].append("outside_window_or_prior_refusal")
+        return result
+    if len(board) == 5:
+        # The river has only the induce window; every other window and guard stays flop/turn.
+        if context.get("checked_this_street") is not True:
+            _induce_check(
+                context,
+                result,
+                strategy.best(hole + board)[0],
+                strategy.classify(hole, board),
+            )
+        if not result["handled"]:
+            result["reasons"].append("outside_varied_windows")
         return result
     if context.get("checked_this_street") is True:
         result.update(handled=True, line="check_guard")
@@ -526,6 +612,8 @@ def evaluate(context, baseline):
         _pot_control(context, result)
     if heads_up:
         _mixed_window(context, result, category, kind)
+        if result["mix"] is None:
+            _induce_check(context, result, category, kind)
     _stab_trap(context, result, category, kind)
     _check_raise_trap(context, result, category, kind)
     if not result["handled"]:

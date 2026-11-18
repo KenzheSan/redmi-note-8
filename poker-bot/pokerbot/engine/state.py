@@ -84,6 +84,9 @@ class SessionState:
     action_ready_at: float = 0.0
     # Optional recorder owned by the current turn_step only; never used for game rules.
     timings: Optional[object] = None
+    # random.Random seeded and logged by main: a passive one-tap action waits like a bet.
+    # None (tests, offline tools) sends input without the pause.
+    pause_rng: Optional[object] = None
     players: dict = field(default_factory=dict)
     # Long-term profiles stay in players; visits contain only the current seat context.
     opponent_seats: dict = field(default_factory=dict)

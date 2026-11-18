@@ -178,6 +178,34 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
     # atomic with the game's transition (TT, 2026-10-23 11:03:45). The ordinary turn path checks for free.
 
 
+# Pause before a one-tap Check/Call (agreed 2026-11-18). Measured bot.log --timings: frame to
+# last input fold 1.72 s, check 2.24 s, call 2.13 s, raise 4.75 s (p10-p90 4.36-5.13). A fast
+# passive tap against a slow bet told opponents our strength; with the pause and the fresh
+# frame after it a check/call lands at about 4-6 s, like a bet.
+THINK_PAUSE_MIN = 1.0
+THINK_PAUSE_MAX = 3.0
+THINK_PAUSE_ACTIONS = ("check", "call")
+
+
+def think_pause_seconds(rng) -> float:
+    return rng.uniform(THINK_PAUSE_MIN, THINK_PAUSE_MAX)
+
+
+def think_pause(session, templates, hole, board) -> bool:
+    """Wait a random time, then confirm our turn and cards on a fresh frame before the tap."""
+    seconds = think_pause_seconds(session.pause_rng)
+    timings.call(session, "think_pause", time.sleep, seconds)
+    return timings.call(
+        session,
+        "freshness_total",
+        decision_still_current,
+        session,
+        templates,
+        hole,
+        board,
+    )
+
+
 def decision_still_current(session, templates, hole, board):
     """Equity adds computation time; confirm our turn and cards before sending input."""
     fresh = timings.capture(session)
@@ -738,6 +766,7 @@ def _turn_step(session, args, templates):
             or strategy.TURN_BARREL in why
             or strategy.TURN_PROBE in why
             or strategy.RIVER_BLUFF in why
+            or strategy.SEMI_BLUFF_CHECK_RAISE in why
             or (depth_unknown and strategy.SEMI_BLUFF in why)
         ):
             # A preset may round up by half: the bluff's stack limit must bind the executor as well.
@@ -826,6 +855,8 @@ def _turn_step(session, args, templates):
                 rule_action=rule[0],
                 opponent_kinds=tracking.trap_opponents(session, seat_info, in_hand),
                 after_check=villain_info.get("after_check", {}),
+                # Known postflop actions of the profile (varied_lines.aggressive_postflop).
+                villain_postflop=villain_info.get("postflop_observed"),
                 stab_identity_confirmed=bool(villain_info.get("profile_id")),
                 free_action_known=not call_unread,
                 pot_low=info["pot"],
@@ -953,8 +984,24 @@ def _turn_step(session, args, templates):
         and action in ("raise", "allin")
         and strategy.valid_amount(raise_to, positive=True)
     )
-    if (
+    # A one-tap Check/Call waits, then its fresh frame replaces the post-equity check (review
+    # 2026-11-18): one capture, and a stale pause leaves no policy events behind.
+    _, planned = actions.button_for(action, info)
+    pause = (
         not args.dry_run
+        and session.pause_rng is not None
+        and planned in THINK_PAUSE_ACTIONS
+        and not (action in ("raise", "allin") and raise_to)
+    )
+    if pause and not think_pause(session, templates, hole, board):
+        events.emit_history(session, "gap", reason="decision_stale_after_pause")
+        logger.log(
+            "pause: turn/cards changed before input; waiting for a fresh decision"
+        )
+        return False
+    if (
+        not pause
+        and not args.dry_run
         and equity_result is not None
         and not raise_checks_freshness
         and not timings.call(

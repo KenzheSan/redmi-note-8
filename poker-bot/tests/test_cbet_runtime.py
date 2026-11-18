@@ -54,6 +54,7 @@ class TestCbetRuntime(unittest.TestCase):
         raise_handler=None,
         expected_captures=None,
         expected_acted=True,
+        pause_rng=None,
     ):
         hole = hole or ["Ah", "Qh"]
         hand = current_hand()
@@ -124,6 +125,7 @@ class TestCbetRuntime(unittest.TestCase):
                 dealer_confirmed=True,
                 depth_low=depth_low,
             ),
+            pause_rng=pause_rng,
         )
         if unread_chip:
             hand.previous["dealer"] = None
@@ -530,10 +532,11 @@ class TestCbetRuntime(unittest.TestCase):
         return next(r for r in rows if r["type"] == "bluff_fallback")
 
     def test_unproven_check_keeps_a_bounded_bluff_cbet(self):
-        # Agreed 2026-11-15: the window refused only for proofs, so the strategy's 3/4 bluff returns
-        # under bluff_limit (half the 10000 stack), as a regular raise without our All-in.
+        # Agreed 2026-11-15: the window refused only for proofs, so the strategy's bluff returns
+        # under bluff_limit (half the 10000 stack), as a regular raise without our All-in. Its size
+        # is 2/3 on this dry board since 2026-11-18 (one size per board; was 3/4).
         rows, bet, tap, _ = self.run_turn(checked=False)
-        self.assertEqual(bet.call_args.args[1], 2250)
+        self.assertEqual(bet.call_args.args[1], 2000)
         self.assertEqual(bet.call_args.kwargs["max_amount"], 5000)
         self.assertFalse(bet.call_args.kwargs["allin"])
         tap.assert_not_called()

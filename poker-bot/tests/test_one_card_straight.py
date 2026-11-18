@@ -25,7 +25,8 @@ class TestOneCardStraight(unittest.TestCase):
 
     def test_top_without_threat_uses_strong(self):
         result = self.decide("Ac 2d", "Td Ks 5h Js Qc")
-        self.assertEqual((result[0], result[2]), ("raise", 7500))
+        # Heads-up river strong bets 1/2 since 2026-11-18 (was 3/4 on this scary board).
+        self.assertEqual((result[0], result[2]), ("raise", 5000))
         self.assertIn("strong", result[1])
         self.assertEqual(self.decide("Ac 2d", "Td Ks 5h Js Qc", 6000)[0], "raise")
         self.assertEqual(

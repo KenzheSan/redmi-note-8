@@ -5,13 +5,14 @@ from itertools import groupby
 
 from pokerbot.poker import amounts
 
+# Diagnostics that abandon our own decision without losing a game observation: the retired range
+# diagnostic and the think pause (its next frame is observed as usual; review 2026-11-18).
+NEUTRAL_GAPS = ("decision_stale_after_ranges", "decision_stale_after_pause")
+
 
 def is_observation_gap(event):
-    """Only the retired range diagnostic is known not to lose game observations."""
-    return (
-        event.get("type") == "gap"
-        and event.get("reason") != "decision_stale_after_ranges"
-    )
+    """Only these diagnostics are known not to lose game observations."""
+    return event.get("type") == "gap" and event.get("reason") not in NEUTRAL_GAPS
 
 
 def decision_observations(events):

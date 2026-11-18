@@ -312,7 +312,7 @@ class TestStackCommitment(unittest.TestCase):
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 0, 200, False, 1, {"eff": 1000}
         )
-        self.assertEqual((action, size), ("raise", 100))  # deep HU dry value: half pot
+        self.assertEqual((action, size), ("raise", 133))  # HU dry value: 2/3 (18.11)
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 300, 600, False, 1, {"eff": 1000}
         )
@@ -415,7 +415,7 @@ class TestTexture(unittest.TestCase):
         _, _, size = st.postflop(
             ["Ah", "Qd"], ["Ks", "7d", "2c"], 0, 90, True, 1, {"eff": 1000}
         )
-        self.assertEqual(size, 67)  # dry air: 3/4 pot (agreed 2026-11-07)
+        self.assertEqual(size, 60)  # dry air: 2/3 pot, one size per board (18.11)
         self.assertEqual(
             st.postflop(["As", "Qd"], ["9h", "8h", "6c"], 0, 90, True, 1)[0], "check"
         )  # wet, air
@@ -434,7 +434,7 @@ class TestTexture(unittest.TestCase):
                 ("raise", f"{kind} c-bet", size),
             )
         # Low dry boards hit loose callers: air checks, middle pair (A5 on 8-5-2, since 2026-10-26)
-        # bets 1/3 and a draw bets 3/4 (since 2026-11-07).
+        # bets 1/3 and a draw bets 3/4 (since 2026-11-07), 2/3 on a dry board since 2026-11-18.
         self.assertEqual(
             st.postflop(["Ks", "Jc"], ["8c", "4h", "2s"], 0, 90, True, 1)[0], "check"
         )
@@ -443,7 +443,7 @@ class TestTexture(unittest.TestCase):
         action, _, size = st.postflop(
             ["7s", "6d"], ["8c", "5h", "2s"], 0, 90, True, 1, {"eff": 1000}
         )
-        self.assertEqual((action, size), ("raise", 67))
+        self.assertEqual((action, size), ("raise", 60))
 
     def test_air_cbets_paired_low_boards(self):
         # Real hand 15:55 KhTh CO opened 6000 and checked 2d-7d-2c heads-up on flop and turn (pot
@@ -481,12 +481,13 @@ class TestTexture(unittest.TestCase):
                 )
 
     def test_ace_with_two_overcards_cbets_low_dry_boards(self):
-        # Real hand 09:57 AhKd SB 3-bet, heads-up on 9h-9c-3s: c-bet 3/4 instead of checking.
+        # Real hand 09:57 AhKd SB 3-bet, heads-up on 9h-9c-3s: c-bet instead of checking, 2/3 on
+        # this dry board since 2026-11-18 (one size per board; was 3/4).
         self.assertEqual(
             st.postflop(
                 ["Ah", "Kd"], ["9h", "9c", "3s"], 0, 11950, True, 1, {"eff": 30000}
             ),
-            ("raise", "weak flop dry vs1 bluff c-bet", 8962),
+            ("raise", "weak flop dry vs1 bluff c-bet", 7966),
         )
         self.assertEqual(
             st.postflop(
@@ -578,9 +579,10 @@ class TestVillainTypes(unittest.TestCase):
         self.assertEqual(
             st.decide(hole, paired, 0, 20000, 2000, "BB", 5, False, 1, deep)[2], 15000
         )
-        # A set on a plain river: pot vs unknown and nit, 1.25 pot overbet vs a station.
+        # A set on a plain river: 1/2 pot heads-up vs unknown and nit like top pair and the bluff
+        # (agreed 2026-11-18, was the pot), 1.25 pot overbet vs a station.
         hole, river = ["7c", "7s"], ["7d", "Ks", "8h", "2c", "3d"]
-        for villain, size in ((None, 20000), ("nit", 20000), ("station", 25000)):
+        for villain, size in ((None, 10000), ("nit", 10000), ("station", 25000)):
             self.assertEqual(
                 st.decide(
                     hole,

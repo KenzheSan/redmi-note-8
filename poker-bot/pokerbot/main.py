@@ -1,5 +1,6 @@
 """Compose a fresh session and restore Android settings on exit."""
 
+import random
 import sys
 import time
 
@@ -20,7 +21,10 @@ def main() -> int:
 
 
 def _run(args) -> int:
+    # The think-pause seed is logged so a run's pauses can be reproduced (ruls.md 8).
+    pause_seed = random.SystemRandom().randrange(2**32)
     session = SessionState()
+    session.pause_rng = random.Random(pause_seed)
     saved_settings = []
     mutations_started = False
     exit_code = 0
@@ -54,6 +58,8 @@ def _run(args) -> int:
             + (" auto-notes=on" if args.auto_notes and not args.collect else "")
             + (" timings=on" if args.timings and not args.collect else "")
         )
+        if not args.collect and not args.dry_run:
+            logger.safe_log(f"think pause seed={pause_seed}")
         if not args.collect:
             session.history = journal.Journal(
                 journal.DRY_PATH if args.dry_run else journal.PATH,
