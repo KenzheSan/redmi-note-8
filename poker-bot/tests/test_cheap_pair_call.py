@@ -35,6 +35,38 @@ class CheapPairCallTest(unittest.TestCase):
         dear = decide(["Jd", "9d"], ["2d", "2s", "7h", "Jc", "Ks"], 700, 4995, 2)
         self.assertEqual(dear[0], "fold")  # 12.3%
 
+    def test_second_middle_pair_call_on_a_scary_turn_keeps_folding(self):
+        # Review 2026-11-18: Jd9c called the flop on Ks-Jc-2s; the 7s turn makes pair_mid weak.
+        action, why, _ = decide(
+            ["Jd", "9c"],
+            ["Ks", "Jc", "2s", "7s"],
+            500,
+            4995,
+            2,
+            prev_street_action="call",
+        )
+        self.assertEqual(action, "fold", why)
+        # The first call on that turn is still cheap.
+        self.assertEqual(
+            decide(["Jd", "9c"], ["Ks", "Jc", "2s", "7s"], 500, 4995, 2)[0], "call"
+        )
+
+    def test_a_proven_money_ev_keeps_priority(self):
+        # A proven negative closing-call EV is stronger evidence than the price rule.
+        board = ["2d", "2s", "7h", "Jc", "Ks"]
+        equity = {
+            "required": True,
+            "known": True,
+            "call_ev": -100.0,
+            "stderr_return": 1.0,
+            "call_cost": 500,
+            "hole": ["Jd", "9d"],
+            "board": board,
+        }
+        action, why, _ = decide(["Jd", "9d"], board, 500, 4995, 2, equity=equity)
+        self.assertEqual(action, "fold")
+        self.assertIn("equity EV", why)
+
     def test_nit_and_a_raise_of_our_bet_keep_folding(self):
         hand = (["Jd", "9d"], ["2d", "2s", "7h", "Jc", "Ks"], 500, 4995, 2)
         self.assertEqual(decide(*hand, villain="nit")[0], "fold")

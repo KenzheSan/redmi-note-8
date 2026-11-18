@@ -2440,11 +2440,19 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     ):
         return "call", why + f" cheap wide price{price:.1%}", 0
     # After the older cheap calls, which keep their reasons; the 2026-11-09 second middle-pair call
-    # protection stays.
+    # protection stays, judged by the unmodified class: a scary board turns pair_mid into weak
+    # (review 2026-11-18: JdTc on Ks-Jc-2s-7s after a flop call).
+    second_middle_pair = (
+        classify(hole, board) == "pair_mid"
+        and street == "turn"
+        and villain != "maniac"
+        and ctx.get("prev_street_action") == "call"
+    )
     if (
         price <= CHEAP_PAIR_CALL_PRICE
         and affordable
         and not second_middle_barrel
+        and not second_middle_pair
         and own_pair_card(hole, board)
         and villain != "nit"
         and not ctx.get("bet_delivered_this_street")
