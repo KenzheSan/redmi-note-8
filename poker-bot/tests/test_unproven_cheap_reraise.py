@@ -31,6 +31,31 @@ KJ_EVENTS = journal(
     ("BL", "contribution", 2180),
     ("BL", "raise", 7250),
 )
+KJ_EVENTS.append(
+    {
+        "type": "snapshot",
+        "street": "preflop",
+        "seats": {
+            "TL": {"bet": 500, "cards": False, "badge": "fold"},
+            "ME": {"bet": 4010, "cards": True, "badge": None},
+            "BL": {"bet": 7250, "cards": True, "badge": None},
+        },
+    }
+)
+
+
+def snapshot(**bets):
+    """A last frame: seat -> bet of a player still holding cards."""
+    return {
+        "type": "snapshot",
+        "street": "preflop",
+        "seats": {
+            seat: {"bet": bet, "cards": True, "badge": None}
+            for seat, bet in bets.items()
+        },
+    }
+
+
 KJ = dict(
     aggressor=True,
     villain="station",
@@ -122,6 +147,7 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
         ctx = dict(KJ, history_events=events, shown_call=9000)
         self.assertIsNone(strategy.unproven_cheap_reraise_call(7500, 40000, 500, ctx))
         # The same journal facing just the 3-bet (4500 over 1500, 3x) is called.
+        events = events + [snapshot(ME=1500, TL=4500)]
         ctx = dict(KJ, history_events=events, shown_call=4500)
         self.assertIsNotNone(
             strategy.unproven_cheap_reraise_call(3000, 15000, 500, ctx)
@@ -164,6 +190,7 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
 
     def test_a_lone_re_raise_shown_as_contribution_stays_heads_up(self):
         events = journal(("ME", "raise", 1500), ("TL", "contribution", 2570))
+        events.append(snapshot(ME=1500, TL=2570))
         ctx = dict(KJ, history_events=events, shown_call=2575)
         self.assertIsNotNone(
             strategy.unproven_cheap_reraise_call(1075, 7000, 500, ctx, "KJs")
@@ -187,6 +214,26 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
         )
         ctx = dict(KJ, history_events=events, shown_call=9000)
         self.assertIsNone(strategy.unproven_cheap_reraise_call(4500, 30000, 500, ctx))
+
+    def test_a_caller_missing_from_the_journal_shows_on_the_frame(self):
+        # Review 2026-11-18: 1500 -> 3000, a second opponent also shows 3000 on the frame.
+        events = journal(("ME", "raise", 1500), ("TL", "raise", 3000))
+        hu = events + [snapshot(ME=1500, TL=3000, BL=500)]
+        multi = events + [snapshot(ME=1500, TL=3000, BL=3000)]
+        unread = events + [snapshot(ME=1500, TL=3000, BL=None)]
+        for frame, code, expected in (
+            (hu, "A4s", True),
+            (multi, "A4s", False),
+            (multi, "JJ", True),
+            (unread, "A4s", False),
+            (events, "A4s", False),  # no frame at all
+        ):
+            with self.subTest(code=code, seats=str(frame[-1].get("seats"))):
+                ctx = dict(KJ, history_events=frame, shown_call=3000)
+                result = strategy.unproven_cheap_reraise_call(
+                    1500, 9000, 500, ctx, code
+                )
+                self.assertEqual(result is not None, expected)
 
     def test_our_later_call_makes_the_next_raise_a_four_bet(self):
         # Review 2026-11-18: the journal missed the 3-bet but saw our call of it.

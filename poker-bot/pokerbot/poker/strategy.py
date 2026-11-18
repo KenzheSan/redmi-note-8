@@ -664,6 +664,10 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
         if valid_amount(hero_bet, positive=True)
         else None
     )
+    # The journal can miss a caller the frame still shows (review 2026-11-18): heads-up needs
+    # exactly one opponent on the last snapshot who matches our bet; anything else is multiway.
+    if pot_kind == "heads-up" and _opponents_matching(events, hero_bet) != 1:
+        pot_kind = "multiway"
     if (
         ctx.get("villain_allin")
         # A visible badge or a ledger hint, even with the bet unread (review 2026-11-18).
@@ -696,6 +700,22 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     if price > UNPROVEN_RERAISE_MAX_PRICE:
         return None
     return f" vs cheap unproven reraise price{price:.0%}"
+
+
+def _opponents_matching(events, hero_bet):
+    """Opponents on the last snapshot still holding cards (or unread) whose bet reaches our own
+    bet or is unread; None without a snapshot."""
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    if not snapshots:
+        return None
+    count = 0
+    for seat, rec in (snapshots[-1].get("seats") or {}).items():
+        if seat == "ME" or rec.get("cards") is False or rec.get("badge") == "fold":
+            continue
+        bet = rec.get("bet")
+        if not valid_amount(bet) or bet >= hero_bet * 0.99:
+            count += 1
+    return count
 
 
 def _unproven_reraise_pot(events, bb, hero_bet):
