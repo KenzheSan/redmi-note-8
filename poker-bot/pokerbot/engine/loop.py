@@ -45,9 +45,13 @@ INPUT_BLOCK_MAX = 60.0
 
 
 def recover_input_timeout(session, exc, board=None):
-    """Keep running after one timed-out game input; re-raise when the bot must stop."""
-    if exc.action is None or exc.action.startswith("note_"):
+    """Keep running after one timed-out input; re-raise when the bot must stop.
+
+    A note tap is not a game action: 18.11 four note timeouts in 20 min stopped the bot. It
+    ends the note attempt and auto notes for the session; the same settle and limit apply."""
+    if exc.action is None:
         raise exc
+    note = exc.action.startswith("note_")
     now = time.monotonic()
     recent = [t for t in session.input_timeouts if now - t < INPUT_TIMEOUT_WINDOW]
     session.input_timeouts = recent + [now]
@@ -61,7 +65,17 @@ def recover_input_timeout(session, exc, board=None):
         "action": exc.action,
         "hand": session.hand.history_id,
         "board": None if board is None else len(board),
+        "note": note,
     }
+    if note:
+        player_notes.recover_timeout(session)
+        events.emit_history(
+            session, "decision_wait", reason="input_timeout", action=exc.action
+        )
+        logger.safe_log(
+            f"{exc}; no retry, auto notes off for this session, play continues"
+        )
+        return
     if exc.action == "open_raise_panel":
         # A late-opened panel must be handled as ours, never as an unknown overlay.
         session.hand.raise_panel_pending = True
@@ -89,6 +103,18 @@ def _input_blocked(session, info, board):
         return False
     if _input_settling(session):
         return True
+    if block.get("note"):
+        # A note tap is not our game action: after the settle, close_stray and window_suspect
+        # keep game input away from a window that may still cover the table.
+        session.input_block = None
+        events.emit_history(
+            session,
+            "decision_wait",
+            reason="input_timeout_cleared",
+            action=block["action"],
+        )
+        logger.safe_log(f"{block['action']} timeout cleared: note input settled")
+        return False
     passed = (
         session.hand.history_id != block["hand"]
         or (block["board"] is not None and len(board) != block["board"])

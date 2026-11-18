@@ -70,11 +70,35 @@ class TestRecovery(unittest.TestCase):
         loop.recover_input_timeout(self.session, timed_out("fold"))
         self.assertEqual(len(self.session.input_timeouts), 1)
 
-    def test_note_input_timeout_still_stops(self):
-        # Note taps keep the old rule: the note window state after a lost tap is unknown.
-        with self.assertRaises(actions.InputTimedOut):
+    def test_note_input_timeout_ends_the_note_attempt_and_keeps_playing(self):
+        # 18.11 14:45-15:05: four note taps timed out and each stopped the bot.
+        self.session.player_notes["attempt"] = {
+            "seat": "TL",
+            "name": "alex",
+            "started": 990.0,
+            "stage": "uncertain",
+        }
+        with mock.patch.object(loop.player_notes.logger, "safe_log"):
             loop.recover_input_timeout(self.session, timed_out("note_save"))
-        self.assertIsNone(self.session.input_block)
+        notes = self.session.player_notes
+        self.assertNotIn("attempt", notes)
+        self.assertTrue(notes["disabled"])
+        self.assertEqual(notes["window_suspect"], 1000.0)
+        self.assertTrue(self.session.input_block["note"])
+        statuses = [c.kwargs.get("status") for c in self.emit.call_args_list]
+        self.assertIn("window_unverified", statuses)
+
+    def test_note_timeout_counts_toward_the_stop_limit(self):
+        loop.recover_input_timeout(self.session, timed_out("note_close"))
+        self.clock.return_value = 1000.0 + 60
+        with self.assertRaises(actions.InputUncertain):
+            loop.recover_input_timeout(self.session, timed_out("fold"))
+
+    def test_action_less_timeout_still_stops(self):
+        with self.assertRaises(actions.InputTimedOut):
+            loop.recover_input_timeout(
+                self.session, actions.InputTimedOut("input timed out")
+            )
 
 
 class TestBlockedTurn(unittest.TestCase):
@@ -135,6 +159,15 @@ class TestBlockedTurn(unittest.TestCase):
         }
         self.session.hand.history_id = 48
         self.assertFalse(self.blocked())
+
+    def test_note_block_settles_then_clears_without_a_passed_turn(self):
+        self.session.input_block["note"] = True
+        self.state.return_value = "active"
+        self.clock.return_value = 1001.0
+        self.assertTrue(self.blocked())
+        self.clock.return_value = 1000.0 + loop.INPUT_TIMEOUT_SETTLE
+        self.assertFalse(self.blocked())
+        self.assertIsNone(self.session.input_block)
 
     def test_same_turn_active_for_a_minute_stops(self):
         self.clock.return_value = 1061.0
@@ -226,10 +259,12 @@ class TestMainKeepsRunning(unittest.TestCase):
         self.assertEqual(self.h.turn.call_count, 3)
         self.assertEqual(self.h.session.input_block["action"], "fold")
 
-    def test_note_timeout_still_ends_with_code_one(self):
-        self.h.turn.side_effect = [timed_out("note_save")]
+    def test_note_timeout_does_not_end_the_session(self):
+        self.h.turn.side_effect = [timed_out("note_save"), False, KeyboardInterrupt]
         with mock.patch.object(events, "emit_history"):
-            self.assertEqual(main.main(), 1)
+            self.assertEqual(main.main(), 0)
+        self.assertEqual(self.h.turn.call_count, 3)
+        self.assertTrue(self.h.session.player_notes["disabled"])
 
 
 if __name__ == "__main__":

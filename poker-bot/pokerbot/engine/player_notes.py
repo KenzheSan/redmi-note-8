@@ -548,6 +548,19 @@ def close_stray(session, args, s, items):
     return True
 
 
+def recover_timeout(session):
+    """A timed-out note tap: end the attempt without retry and no more notes this session.
+
+    The window may stay open: game input waits for a clear table frame (close_stray)."""
+    state = session.player_notes
+    attempt = state.get("attempt")
+    if attempt is not None:
+        attempt["reason"] = "input_timeout"
+        _finish(session, attempt, "window_unverified")
+    state["disabled"] = True
+    state["window_suspect"] = time.monotonic()
+
+
 def _suspect_blocks(state):
     """Hold game input while a window we could not verify closed may still cover the table."""
     since = state.get("window_suspect")
