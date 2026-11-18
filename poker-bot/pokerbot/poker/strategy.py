@@ -2422,9 +2422,18 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "call", why + flop_draw, 0
     if price <= CHEAP_CALL_PRICE and affordable and has_cheap_call_hand(hole, board):
         return "call", why + f" cheap price{price:.1%}", 0
+    # The 2026-11-09 second middle-pair call protection, judged by the unmodified class: a scary
+    # board turns pair_mid into weak (review 2026-11-18: Jd9c on Ks-Jc-2s-7s after a flop call).
+    # It guards every cheap call below, which the cheap eff_low cap can now reach.
+    second_middle_pair = second_middle_barrel or (
+        classify(hole, board) == "pair_mid"
+        and street == "turn"
+        and villain != "maniac"
+        and ctx.get("prev_street_action") == "call"
+    )
     cheap_equity = (
         cheap_equity_call(hole, board, price, opponents, ctx)
-        if affordable and not second_middle_barrel
+        if affordable and not second_middle_pair
         else None
     )
     if cheap_equity is not None:
@@ -2432,29 +2441,26 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if (
         price <= CHEAP_CALL_WIDE_PRICE
         and affordable
-        and not second_middle_barrel
+        and not second_middle_pair
         and has_cheap_call_hand(hole, board)
         and not ctx.get("bet_delivered_this_street")
         and villain != "nit"
         and not (ctx.get("equity") or {}).get("known")
     ):
         return "call", why + f" cheap wide price{price:.1%}", 0
-    # After the older cheap calls, which keep their reasons; the 2026-11-09 second middle-pair call
-    # protection stays, judged by the unmodified class: a scary board turns pair_mid into weak
-    # (review 2026-11-18: JdTc on Ks-Jc-2s-7s after a flop call).
-    second_middle_pair = (
-        classify(hole, board) == "pair_mid"
-        and street == "turn"
-        and villain != "maniac"
-        and ctx.get("prev_street_action") == "call"
+    # After the older cheap calls, which keep their reasons. A nit among the model's opponent
+    # profiles also refuses: multiway a tied bettor leaves villain None (review 2026-11-18).
+    assumptions = (ctx.get("equity") or {}).get("assumptions") or {}
+    nit_in_hand = any(
+        isinstance(a, dict) and a.get("profile") == "nit" for a in assumptions.values()
     )
     if (
         price <= CHEAP_PAIR_CALL_PRICE
         and affordable
-        and not second_middle_barrel
         and not second_middle_pair
         and own_pair_card(hole, board)
         and villain != "nit"
+        and not nit_in_hand
         and not ctx.get("bet_delivered_this_street")
     ):
         return "call", why + f" cheap pair price{price:.1%}", 0

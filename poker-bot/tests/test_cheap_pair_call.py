@@ -51,6 +51,31 @@ class CheapPairCallTest(unittest.TestCase):
             decide(["Jd", "9c"], ["Ks", "Jc", "2s", "7s"], 500, 4995, 2)[0], "call"
         )
 
+    def test_the_lifted_eff_low_cap_keeps_the_second_call_guard(self):
+        # Review 2026-11-18: eff_low 600, 500 into 7495 (6.3%), unknown equity: the 8% wide call
+        # was reachable once the cap no longer blocked it.
+        action, why, _ = strategy.decide(
+            ["Jd", "9c"],
+            ["Ks", "Jc", "2s", "7s"],
+            500,
+            7495,
+            500,
+            "BB",
+            5,
+            False,
+            2,
+            {"eff_low": 600, "prev_street_action": "call"},
+        )
+        self.assertEqual(action, "fold", why)
+
+    def test_a_nit_among_the_model_profiles_folds(self):
+        # Review 2026-11-18: multiway a tied bettor leaves villain None.
+        equity = {"known": True, "assumptions": {"TL": {"profile": "nit"}, "TR": {}}}
+        action, _, _ = decide(
+            ["Jd", "9d"], ["2d", "2s", "7h", "Jc", "Ks"], 500, 4995, 2, equity=equity
+        )
+        self.assertEqual(action, "fold")
+
     def test_a_proven_money_ev_keeps_priority(self):
         # A proven negative closing-call EV is stronger evidence than the price rule.
         board = ["2d", "2s", "7h", "Jc", "Ks"]
