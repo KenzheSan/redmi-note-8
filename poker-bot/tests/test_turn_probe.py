@@ -178,11 +178,15 @@ class TestTurnProbe(unittest.TestCase):
             self.assertEqual(probe(hand)[0], "check")
 
     def test_known_and_remembered_depth_cap_without_allin(self):
-        for eff, eff_low in ((16000, None), (None, 16000)):
-            with self.subTest(eff=eff, eff_low=eff_low):
-                action, why, size = probe(eff=eff, eff_low=eff_low)
-                self.assertEqual((action, size), ("raise", 8000))
-                self.assertIn(MARKER, why)
+        action, why, size = probe(eff=16000, eff_low=None)
+        self.assertEqual((action, size), ("raise", 8000))
+        self.assertIn(MARKER, why)
+        # 2026-11-18: half of eff_low 16000 is below the unknown-depth cap, which applies instead:
+        # the same bet as with the depth unread.
+        self.assertEqual(
+            probe(eff=None, eff_low=16000)[::2], probe(eff=None, eff_low=None)[::2]
+        )
+        self.assertEqual(probe(eff=None, eff_low=16000)[0], "raise")
 
     def test_unknown_depth_checks_instead_of_shrinking(self):
         # Same real draw, with depth unread and a larger pot: 6750 cannot fit 95% of 6666.

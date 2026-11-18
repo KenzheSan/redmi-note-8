@@ -256,10 +256,10 @@ class HandHistory:
         identity_changes = self._identity_changes(
             snapshot.get("seats", {}), monetary=not deferred
         )
-        for change in identity_changes.values():
+        for seat, change in identity_changes.items():
             if change["money_reason"]:
                 # Identity evidence must revoke anchors even on a deferred frame.
-                self.pot_ledger.invalidate(change["money_reason"])
+                self.pot_ledger.invalidate(change["money_reason"], seat)
         if deferred:
             replaced = (
                 self._identities(snapshot, identity_changes, changed_only=True)

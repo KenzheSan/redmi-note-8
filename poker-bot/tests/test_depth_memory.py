@@ -201,6 +201,153 @@ class TestLedgerCountsParticipantResets(unittest.TestCase):
         self.assertEqual(ledger.participant_resets, 3)
 
 
+class TestResetsForgetOnlyTheirSeats(unittest.TestCase):
+    """18.11: a missed call or a replaced player cleared every remembered opponent. Seats that
+    matched the closing bet lost exactly our drop, so only the named seats are forgotten."""
+
+    def test_a_missed_closing_call_names_the_short_seat(self):
+        from tests.test_pots import snapshot
+
+        ledger = pots.PotLedger()
+        ledger.observe(snapshot({"ME": 100, "A": 100, "B": 50}))
+        ledger.observe(
+            snapshot({"ME": 0, "A": 0, "B": 0}, board=["3c", "3h", "Kd"], pot=300)
+        )
+        self.assertEqual(ledger.reset_seats, [frozenset({"B"})])
+
+    def test_a_player_change_names_its_seat(self):
+        ledger = pots.PotLedger()
+        ledger.invalidate("player_changed", "TR")
+        ledger.invalidate("seat_changed")
+        self.assertEqual(ledger.reset_seats, [frozenset({"TR"}), None])
+
+    def test_only_the_named_seat_is_forgotten(self):
+        reads = {"TR": "tr", "BR": "br"}
+        tracking.forget_reset_seats(reads, [frozenset({"TR"})], 0, 1)
+        self.assertEqual(reads, {"BR": "br"})
+
+    def test_a_reset_without_seats_clears_everything(self):
+        reads = {"TR": "tr", "BR": "br"}
+        tracking.forget_reset_seats(reads, [frozenset({"TR"}), None], 0, 2)
+        self.assertEqual(reads, {})
+
+    def test_a_reset_naming_us_clears_everything(self):
+        reads = {"TR": "tr", "BR": "br"}
+        tracking.forget_reset_seats(reads, [frozenset({"ME"})], 0, 1)
+        self.assertEqual(reads, {})
+
+    def test_a_ledger_without_seat_lists_clears_everything(self):
+        # Test doubles and older ledgers only count resets.
+        reads = {"TR": "tr"}
+        tracking.forget_reset_seats(reads, None, 0, 1)
+        self.assertEqual(reads, {})
+
+    def test_already_applied_resets_are_skipped(self):
+        reads = {"TR": "tr", "BR": "br"}
+        tracking.forget_reset_seats(reads, [None, frozenset({"BR"})], 1, 2)
+        self.assertEqual(reads, {"TR": "tr"})
+
+
+class TestDepthFromEveryFrame(unittest.TestCase):
+    """13-18.11 eff_low was unknown in 511 of 2799 postflop decisions: depth was read only on our
+    turn, when the opponent who just acted hides under his badge. The journal reads the seats on
+    every frame; a replay of those frames leaves 145."""
+
+    def setUp(self):
+        self.session = SessionState(hand=HandState(hole=("Ac", "Qd"), history_id=66))
+        self.ledger = pots.PotLedger()
+        self.session.history = SimpleNamespace(
+            key=66,
+            hand=SimpleNamespace(pot_ledger=self.ledger),
+            event=lambda *args, **fields: None,
+        )
+
+    def frame(self, raw):
+        """A frame the journal accepted: its resolved snapshot is what observe_depth reads."""
+        self.ledger.resolved = {"seats": raw}
+        frame = SimpleNamespace(
+            _bot_amounts={
+                "hand": self.session.history.hand,
+                "history_id": 66,
+                "snapshot": self.ledger.resolved,
+            }
+        )
+        tracking.observe_depth(self.session, frame)
+
+    def context(self, raw, in_hand):
+        with (
+            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
+            mock.patch.object(table, "read_seats", return_value=raw),
+            mock.patch.object(table, "in_hand_seats", return_value=in_hand),
+        ):
+            return tracking.table_context(self.session, SimpleNamespace(), [])
+
+    def test_a_read_between_our_turns_bounds_the_decision(self):
+        # TR's stack is visible while others act, then hides under his call badge on our turn.
+        self.frame({"ME": seat(95000), "TR": seat(55000)})
+        self.context({"ME": seat(95000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
+        self.assertEqual(self.session.hand.depth_low, 55000)
+
+    def test_our_drop_after_the_frame_is_subtracted(self):
+        self.frame({"ME": seat(95000), "TR": seat(55000)})
+        self.context({"ME": seat(90000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
+        self.assertEqual(self.session.hand.depth_low, 50000)
+
+    def test_a_rounded_label_counts_at_its_lowest_value(self):
+        self.frame({"ME": seat(1100000), "TR": seat(577000, 1000)})
+        self.context(
+            {"ME": seat(1100000), "TR": seat(0, 0, badge="check_call")}, ["TR"]
+        )
+        self.assertEqual(self.session.hand.depth_low, 576500)
+
+    def test_an_all_in_frame_forgets_the_villain(self):
+        self.frame({"ME": seat(95000), "TR": seat(55000)})
+        self.frame({"ME": seat(95000), "TR": seat(0, 0, badge="allin")})
+        self.context({"ME": seat(95000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
+        self.assertIsNone(self.session.hand.depth_low)
+
+    def test_a_frame_without_our_total_reads_nothing(self):
+        self.frame({"ME": seat(0, 0), "TR": seat(55000)})
+        self.assertEqual(self.session.hand.depth_reads, {})
+
+    def test_a_frame_of_another_hand_reads_nothing(self):
+        self.session.history.key = 65
+        self.frame({"ME": seat(95000), "TR": seat(55000)})
+        self.assertEqual(self.session.hand.depth_reads, {})
+
+    def test_a_frame_the_journal_skipped_reads_nothing(self):
+        tracking.observe_depth(self.session, SimpleNamespace())
+        self.assertEqual(self.session.hand.depth_reads, {})
+
+    def test_a_deferred_frame_reads_nothing(self):
+        # Review 2026-11-18: our 7000 bet still counting up (2620 shown) understates our total.
+        self.ledger.resolved = None
+        frame = SimpleNamespace(
+            _bot_amounts={
+                "hand": self.session.history.hand,
+                "history_id": 66,
+                "snapshot": {"seats": {"ME": seat(88000, bet=2620), "TR": seat(55000)}},
+            }
+        )
+        tracking.observe_depth(self.session, frame)
+        self.assertEqual(self.session.hand.depth_reads, {})
+
+    def test_an_impossible_own_stack_reads_nothing(self):
+        # 13.11 11:41: our 114K read as '4' would make every later drop zero.
+        self.session.hand.hero_stack_floor = 114000
+        self.frame({"ME": seat(4), "TR": seat(55000)})
+        self.assertEqual(self.session.hand.depth_reads, {})
+        self.frame({"ME": seat(114000), "TR": seat(55000)})
+        self.assertIn("TR", self.session.hand.depth_reads)
+
+    def test_a_reset_seen_on_a_frame_forgets_its_seat_first(self):
+        self.frame({"ME": seat(95000), "TR": seat(55000), "BR": seat(70000)})
+        self.ledger.invalidate("player_changed", "BR")
+        self.frame({"ME": seat(95000), "TR": seat(0, 0), "BR": seat(0, 0)})
+        self.assertEqual(set(self.session.hand.depth_reads), {"TR"})
+        self.assertEqual(self.session.hand.depth_resets_seen, 1)
+
+
 class TestOnePairCapsUseTheLowerBound(unittest.TestCase):
     board = ["Qc", "Th", "6s", "2d"]
 

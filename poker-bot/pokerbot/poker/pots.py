@@ -115,6 +115,9 @@ class PotLedger:
         self.last_good_raw = None
         self.permanent, self.errors, self.returns = set(), set(), []
         self.participant_resets = 0
+        # Seats each reset concerns, in order (None: the whole table). A missed call or fold of
+        # one seat says nothing about the stacks of seats that matched the closing bet.
+        self.reset_seats: list = []
         self.initialized, self.required = False, False
         self.awaiting_close = False
         self.amounts = AmountTracker()
@@ -146,15 +149,16 @@ class PotLedger:
             for n, b in (self.bets if bets is None else bets).items()
         }
 
-    def _mark(self, reason):
+    def _mark(self, reason, seats=None):
         """The only write of a permanent reason, so the reset counter cannot be bypassed."""
         self.permanent.add(reason)
         if reason in PARTICIPANT_RESET_REASONS:
             self.participant_resets += 1
+            self.reset_seats.append(None if seats is None else frozenset(seats))
 
-    def invalidate(self, reason):
+    def invalidate(self, reason, seat=None):
         """An externally confirmed participant change cannot inherit the previous player's money."""
-        self._mark(reason)
+        self._mark(reason, None if seat is None else {seat})
         self.amounts.clear()
 
     @staticmethod
@@ -322,7 +326,7 @@ class PotLedger:
             }
             self.all_in_closures.update(short & self.all_in)
             if short - self.all_in:
-                self._mark("missing_street_action")
+                self._mark("missing_street_action", short - self.all_in)
             if not self.initialized:
                 self._mark("missing_street_data")
             if len(board) - len(self.board) != (3 if not self.board else 1):
@@ -341,7 +345,7 @@ class PotLedger:
         for n in seats.keys() - self.bets.keys():
             # Someone sitting down without cards or chips in front takes no part in this hand.
             if seats[n].get("cards") is not False or (seats[n].get("bet") or 0) > 0:
-                self._mark("seat_changed")
+                self._mark("seat_changed", {n})
             self.prior[n], self.bets[n], self.precise[n] = 0, 0, True
         for n in self.bets.keys() - seats.keys():
             if n not in self.folded:

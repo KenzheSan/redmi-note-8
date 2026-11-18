@@ -35,7 +35,10 @@ class TestBluffLimitWithUnknownDepth(unittest.TestCase):
         self.assertEqual(st.bluff_limit(None, None, bb=500, own=6000), 2000)
         # A known depth keeps half of it; without bb or own stack the depth stays unknown.
         self.assertEqual(st.bluff_limit(10000, None, bb=500, own=OWN), 5000)
-        self.assertEqual(st.bluff_limit(None, 8000, bb=500, own=OWN), 4000)
+        # A lower bound counts only where half of it is above the unknown-depth cap (2026-11-18).
+        self.assertEqual(st.bluff_limit(None, 8000, bb=500, own=OWN), 40 * 500 // 3)
+        self.assertEqual(st.bluff_limit(None, 16000, bb=500, own=OWN), 8000)
+        self.assertEqual(st.bluff_limit(None, 8000, bb=None, own=None), 4000)
         self.assertIsNone(st.bluff_limit(None, None, bb=None, own=OWN))
         self.assertIsNone(st.bluff_limit(None, None, bb=500, own=None))
 

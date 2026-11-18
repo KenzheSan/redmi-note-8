@@ -72,11 +72,16 @@ class TestSemiBluffCheckRaise(unittest.TestCase):
             dict(opponents=2),
             dict(board=["As", "Ts", "Js", "2d"]),  # flop only
             dict(hole=["9c", "2h"], board=["As", "Ts", "3d"]),  # no draw
-            dict(context=dict(eff_low=12000)),  # 9000 > half the depth
         ):
             with self.subTest(changes=changes):
                 _, why, _ = self.decide(**changes)
                 self.assertNotIn(strategy.SEMI_BLUFF_CHECK_RAISE, why)
+
+    def test_a_short_lower_bound_counts_as_an_unknown_depth(self):
+        # 2026-11-18: half of eff_low 12000 (6000) is below the unknown-depth cap, so that cap
+        # applies and the 9000 raise fits it, as with eff_low unread.
+        action, why, size = self.decide(context=dict(eff_low=12000))
+        self.assertEqual((action, size), ("raise", 9000), why)
 
     def test_a_maniac_is_raised(self):
         action, why, _ = self.decide(context=dict(villain="maniac"))

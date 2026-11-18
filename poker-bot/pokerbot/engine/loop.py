@@ -449,6 +449,7 @@ def _turn_step(session, args, templates):
         info=info,
         force=table.button_state(info) == "active",
     )
+    tracking.observe_depth(session, s)
     observations.observe_shown(session, s, templates, board)
     pre_step(session, s, args, templates, hole=hole, board=board, info=info)
     if _input_blocked(session, info, board):
@@ -804,7 +805,9 @@ def _turn_step(session, args, templates):
                 if action == "raise" and len(board) == 3 and session.hand.aggressor:
                     # Existing opponent statistics recognize flop c-bets by this marker.
                     why += " c-bet"
-        depth_unknown = strategy.depth_unknown(ctx["eff"], ctx["eff_low"])
+        depth_unknown = strategy.depth_unknown(
+            ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
+        )
         if action == "raise" and (
             strategy.BLUFF_CBET in why
             or strategy.TURN_BARREL in why
@@ -955,7 +958,14 @@ def _turn_step(session, args, templates):
                 call=call,
                 opponents=len(in_hand),
                 pot_low=info["pot"],
-                depths=(eff, session.hand.depth_low),
+                depths=(
+                    eff,
+                    session.hand.depth_low
+                    if strategy.valid_amount(eff, positive=True)
+                    else strategy.limit_depth(
+                        None, session.hand.depth_low, bb, ctx["hero_stack_low"]
+                    ),
+                ),
                 bb=bb,
                 attempted=ctx["raised_this_street"],
                 checked=session.hand.street_actions.get(len(board)) == "check",
@@ -1008,11 +1018,10 @@ def _turn_step(session, args, templates):
         and strategy.SEMI_BLUFF not in why
         and strategy.own_one_pair(hole, board)
     ):
-        depth = (
-            eff if strategy.valid_amount(eff, positive=True) else session.hand.depth_low
+        cap = strategy.own_pair_bet_cap(
+            eff, session.hand.depth_low, bb, ctx["hero_stack_low"]
         )
-        if strategy.valid_amount(depth, positive=True) and depth >= 2:
-            cap = depth // 2
+        if cap is not None:
             policy_max_amount = (
                 cap if policy_max_amount is None else min(policy_max_amount, cap)
             )

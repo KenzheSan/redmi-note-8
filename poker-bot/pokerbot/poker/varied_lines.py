@@ -177,17 +177,22 @@ def _pot_control(context, result):
         return
     if _keep_two_pair_value_allin(context, result):
         return
-    depths = [
-        n
-        for n in (context.get("eff"), context.get("eff_low"))
-        if strategy.valid_amount(n, positive=True)
-    ]
+    eff, eff_low = context.get("eff"), context.get("eff_low")
     bb, own = context.get("bb"), context.get("hero_stack_low")
+    read, lower = strategy.valid_amount(eff, positive=True), None
+    if read:
+        depth = min(
+            n for n in (eff, eff_low) if strategy.valid_amount(n, positive=True)
+        )
+    else:
+        # An unread depth stands in the absolute one-pair limit, min(40 BB, our stack); eff_low
+        # only says "at least" and may raise it, never lower it (2026-11-18: 1385 into 112500).
+        lower = strategy.limit_depth(None, eff_low, bb, own)
+        if not strategy.valid_amount(lower, positive=True):
+            lower = None
+        depth = lower if lower is not None else strategy.one_pair_depth_limit(bb, own)
     # Unknown depth may only fall back to the absolute cap when our own stack bounds it.
-    if not depths and not (
-        strategy.valid_amount(bb, positive=True)
-        and strategy.valid_amount(own, positive=True)
-    ):
+    if depth is None:
         _check(result, "effective_lower_unknown")
         return
     pot = context.get("pot_low")
@@ -195,10 +200,8 @@ def _pot_control(context, result):
         _check(result, "pot_lower_unknown")
         return
     villain, careful = context.get("villain"), _careful(context)
-    # An unread depth stands in the absolute one-pair limit, min(40 BB, our stack).
-    depth = min(depths) if depths else strategy.one_pair_depth_limit(bb, own)
     cap = depth // strategy.UNKNOWN_DEPTH_SHARE
-    if not careful and (not depths or depth > pot):
+    if not careful and (not read or depth > pot):
         # A third of the depth shrank bets to 7-30% of a big pot (2026-11-17): half the pot stays
         # allowed up to half the depth. At a read SPR <= 1 one pair keeps a third unless
         # Ordinary low-SPR one-pair bets retain the stricter third-of-depth control.
@@ -224,8 +227,10 @@ def _pot_control(context, result):
         return
     result.update(action="raise", amount=amount, max_amount=cap)
     result["reasons"].append("one_pair_bounded")
-    if not depths:
+    if not read and lower is None:
         result["reasons"].append("depth_unknown_absolute_cap")
+    elif not read:
+        result["reasons"].append("depth_lower_bound")
 
 
 def _delayed(context, result):

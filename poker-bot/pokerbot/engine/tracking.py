@@ -489,13 +489,9 @@ def table_context(session, s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
     seats = table.table_layout(s)
     info = table.read_seats(items, seats, s, precision=True)
-    for rec in info.values():
-        # Display-rounded chips (three significant digits) for results and balance checks: a K/M stack is
-        # never exact, and requiring it recorded no hand at all on K tables. Badge-covered stays None.
-        rec["shown_stack"], rec["shown_bet"] = rec["stack"], rec["bet"]
-        for field in ("bet", "stack"):
-            if not rec.get(field + "_exact", True):
-                rec[field] = None
+    # Display-rounded chips (three significant digits) for results and balance checks: a K/M stack is
+    # never exact, and requiring it recorded no hand at all on K tables. Badge-covered stays None.
+    info = {seat: _depth_view(rec) for seat, rec in info.items()}
     captured = observations.current_amounts(session, s)
     if captured is not None and isinstance(captured["snapshot"], dict):
         for seat, raw in captured["snapshot"].get("seats", {}).items():
@@ -523,10 +519,7 @@ def table_context(session, s, items):
         cache.clear()
     # The remembered lower bound subtracts our own drop, so reads taken after the event stay valid:
     # each new event clears it once. Clearing on every later frame lost 80 of 100 depths on 14.11.
-    resets = ledger.participant_resets if ledger is not None else 0
-    if resets > session.hand.depth_resets_seen:
-        session.hand.depth_reads.clear()
-        session.hand.depth_resets_seen = resets
+    _apply_depth_resets(session, ledger)
     depth_info = {seat: dict(rec) for seat, rec in info.items()}
     for seat, rec in info.items():
         if strategy.valid_amount(rec["stack"]) and strategy.valid_amount(
@@ -570,16 +563,80 @@ def _total_bounds(rec):
     return tuple(total)
 
 
-def remembered_depth_low(reads, info, in_hand):
-    """Lower bound of the effective stack while action badges hide opponents' stacks.
+def _apply_depth_resets(session, ledger):
+    """Apply the ledger's new participant resets to the remembered depth reads, once each."""
+    resets = ledger.participant_resets if ledger is not None else 0
+    if resets > session.hand.depth_resets_seen:
+        forget_reset_seats(
+            session.hand.depth_reads,
+            getattr(ledger, "reset_seats", None),
+            session.hand.depth_resets_seen,
+            resets,
+        )
+        session.hand.depth_resets_seen = resets
 
-    Within a street stack + bet stays constant. When a street closes, everyone still in the hand
-    matched the same final bet as we did, so a remembered total drops by at most our own drop since
-    that frame. An all-in opponent could not match it and is forgotten. Updates `reads` in place."""
+
+def observe_depth(session, s):
+    """Remember opponents' depth from every journaled frame, not only from our decision frames.
+
+    On our turn the opponent who just acted is usually covered by his Check/Call badge: 13-18.11
+    eff_low was unknown in 511 of 2799 postflop decisions, and a replay of the journal's own frames
+    leaves 145. Only the journal's accepted amounts of this frame count, the same source
+    table_context uses (review 2026-11-18: a deferred frame of a bet still counting up understated
+    our total), and an own total below the floor is OCR noise (13.11 11:41 114K read as '4')."""
+    captured = observations.current_amounts(session, s)
+    if captured is None:
+        return
+    _apply_depth_resets(session, captured["hand"].pot_ledger)
+    view = {
+        seat: _depth_view(rec)
+        for seat, rec in captured["snapshot"].get("seats", {}).items()
+        if isinstance(rec, dict)
+    }
+    ours = _total_bounds(view.get("ME", {}))
+    floor = session.hand.hero_stack_floor
+    if ours is not None and floor is not None and ours[1] < floor:
+        return
+    remember_reads(session.hand.depth_reads, view)
+
+
+def _depth_view(rec):
+    """A journal seat in table_context's form: inexact amounts only as shown_* with their step."""
+    view = dict(rec)
+    for field in ("stack", "bet"):
+        view["shown_" + field] = rec.get(field)
+        if not rec.get(field + "_exact", True):
+            view[field] = None
+    return view
+
+
+def forget_reset_seats(reads, reset_seats, seen, resets):
+    """Drop the remembered reads that the new ledger resets concern.
+
+    A seat that missed the closing bet may have gone all-in short or been replaced; seats that
+    matched it lost exactly our drop, so their reads stay (13-18.11: the whole memory was cleared
+    in most of 721 postflop decisions without eff_low). An event without seats clears everything."""
+    events = list(reset_seats or ())[seen:resets]
+    # Our own drop measures everyone else's: a reset naming us clears the whole memory.
+    if len(events) < resets - seen or any(
+        seats is None or "ME" in seats for seats in events
+    ):
+        reads.clear()
+        return
+    for seats in events:
+        for seat in seats:
+            reads.pop(seat, None)
+
+
+def remember_reads(reads, info):
+    """Store each readable opponent total with our own total on the same frame.
+
+    Returns (our total bounds, seats read now); (None, empty) when our own total is unread, as a
+    read without it cannot be carried to a later frame. An all-in opponent is forgotten."""
     ours = _total_bounds(info.get("ME", {}))
     if ours is None:
-        return None
-    lows, fresh = [], set()
+        return None, set()
+    fresh = set()
     for seat, rec in info.items():
         if seat == "ME":
             continue
@@ -590,6 +647,19 @@ def remembered_depth_low(reads, info, in_hand):
         if total is not None:
             reads[seat] = (total, ours)
             fresh.add(seat)
+    return ours, fresh
+
+
+def remembered_depth_low(reads, info, in_hand):
+    """Lower bound of the effective stack while action badges hide opponents' stacks.
+
+    Within a street stack + bet stays constant. When a street closes, everyone still in the hand
+    matched the same final bet as we did, so a remembered total drops by at most our own drop since
+    that frame. An all-in opponent could not match it and is forgotten. Updates `reads` in place."""
+    ours, fresh = remember_reads(reads, info)
+    if ours is None:
+        return None
+    lows = []
     for seat in in_hand:
         if seat not in reads:
             continue  # an unknown opponent may only be deeper: the bound stays valid without it

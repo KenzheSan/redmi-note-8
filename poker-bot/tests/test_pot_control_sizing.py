@@ -156,7 +156,8 @@ class TestShares(unittest.TestCase):
 
     def test_default_path_keeps_the_minimum_and_lower_bound_guards(self):
         # Review 2026-11-17: the unknown-opponent path still checks below the BB and caps a
-        # lower bound alone without shoving.
+        # lower bound without shoving. With our stack unread there is no absolute limit, so eff_low
+        # alone bounds the bet; since 2026-11-18 an unread eff gets half of it like an unknown depth.
         action, _, _ = bet(
             ["Kc", "Td"], ["Kd", "7c", "2s"], 1400, 1050, bb=1000, eff_low=164487
         )
@@ -164,8 +165,8 @@ class TestShares(unittest.TestCase):
         action, amount, cap = bet(
             ["Ac", "Kd"], ["6h", "Ah", "2d"], 30000, 22500, eff_low=9000
         )
-        self.assertEqual((action, cap), ("raise", 3000))
-        self.assertLessEqual(amount, 3000)
+        self.assertEqual((action, cap), ("raise", 4500))
+        self.assertLessEqual(amount, 4500)
 
     def test_a_regular_among_several_opponents_keeps_the_half_pot(self):
         # Review 2026-11-17: AA on K-7-2, pot 12000, two opponents and no single villain; a

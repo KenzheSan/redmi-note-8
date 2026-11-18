@@ -3,7 +3,7 @@
 import unittest
 from copy import deepcopy
 
-from pokerbot.poker import ranges, varied_lines
+from pokerbot.poker import ranges, strategy, varied_lines
 from tests.test_varied_lines import baseline, context
 
 
@@ -70,7 +70,6 @@ class TestUnknownDepthPotControl(unittest.TestCase):
 
     def test_read_lower_depth_preserves_previous_cap_and_reason(self):
         for changes in (
-            {"eff_low": 1500},
             {"eff": 1500},
             {"eff": 2000, "eff_low": 1500},
         ):
@@ -81,9 +80,33 @@ class TestUnknownDepthPotControl(unittest.TestCase):
                     ("raise", 475, 500),
                 )
                 self.assertEqual(result["reasons"], ["one_pair_bounded"])
+
+    def test_a_short_lower_bound_does_not_shrink_the_absolute_cap(self):
+        # 2026-11-18: eff_low only says "at least"; 13 of 17 such top-pair bets on 13-18.11 went
+        # below 30% of the pot (1385 into 112500). 1500 here gave 475 into 4025.
+        result = self.evaluate(eff_low=1500)
+        self.assertEqual(
+            (result["action"], result["amount"], result["max_amount"]),
+            ("raise", 2012, 2666),
+        )
+        self.assertEqual(
+            result["reasons"], ["one_pair_bounded", "depth_unknown_absolute_cap"]
+        )
+
+    def test_a_deep_lower_bound_still_raises_the_absolute_limit(self):
         result = self.evaluate(eff_low=90000)
-        self.assertEqual((result["amount"], result["max_amount"]), (2012, 30000))
-        self.assertEqual(result["reasons"], ["one_pair_bounded"])
+        self.assertEqual(result["max_amount"], 30000)
+        self.assertEqual(result["reasons"], ["one_pair_bounded", "depth_lower_bound"])
+
+    def test_limit_depth(self):
+        # A read eff wins; a bound at or below min(40 BB, our stack) counts as unknown; with that
+        # limit unread the bound alone still counts.
+        self.assertEqual(strategy.limit_depth(5000, 90000, 200, 53450), 5000)
+        self.assertIsNone(strategy.limit_depth(None, 1500, 200, 53450))
+        self.assertIsNone(strategy.limit_depth(None, 8000, 200, 53450))
+        self.assertEqual(strategy.limit_depth(None, 90000, 200, 53450), 90000)
+        self.assertEqual(strategy.limit_depth(None, 1500, None, None), 1500)
+        self.assertIsNone(strategy.limit_depth(None, None, 200, 53450))
 
     def test_invalid_depths_use_absolute_cap_when_bb_is_valid(self):
         for changes in (

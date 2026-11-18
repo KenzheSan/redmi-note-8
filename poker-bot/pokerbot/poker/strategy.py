@@ -1130,9 +1130,17 @@ def paired_hole(hole, board):
     )
 
 
-def depth_unknown(eff, eff_low):
-    """Neither a read depth nor a remembered lower bound; a proven 0 is known (and empty)."""
-    return eff is None and eff_low is None
+def depth_unknown(eff, eff_low, bb=None, own=None):
+    """The bluff limit comes from the unknown-depth cap: no read eff, and no lower bound whose
+    half is above that cap (bluff_limit). Without bb/own the bound alone counts as known."""
+    if eff is not None:
+        return False
+    if eff_low is None:
+        return True
+    cap = unknown_depth_cap(bb, own)
+    return (
+        cap is not None and valid_amount(eff_low, positive=True) and eff_low // 2 <= cap
+    )
 
 
 def one_pair_depth_limit(bb, own):
@@ -1140,6 +1148,36 @@ def one_pair_depth_limit(bb, own):
     if not (valid_amount(bb, positive=True) and valid_amount(own, positive=True)):
         return None
     return min(ranges.ONE_PAIR_MAX_BB * bb, own)
+
+
+def limit_depth(eff, eff_low, bb=None, own=None):
+    """The depth a limit may use: the read eff, else eff_low only above the absolute limit.
+
+    eff_low only says "at least": 13-18.11 a short lower bound shrank 13 of 17 top-pair bets below
+    30% of the pot (1385 into 112500), and with depth read from every frame it would check value
+    bets and fold cheap calls. A bound at or below min(40 BB, our stack) counts as an unknown depth,
+    so no limit is tighter than the unknown-depth one (agreed 2026-11-18). With that limit unread
+    the bound alone still counts. A read eff, even an invalid one, is never replaced."""
+    if eff is not None:
+        return eff
+    if eff_low is None:
+        return None
+    limit = one_pair_depth_limit(bb, own)
+    if limit is not None and valid_amount(eff_low, positive=True) and eff_low <= limit:
+        return None
+    return eff_low
+
+
+def own_pair_bet_cap(eff, eff_low, bb, own):
+    """The executor's final cap for a bet with our own one pair: half of limit_depth, or None.
+
+    17.11 17:13 AsKh on Kd-2s-4c bet 1385 into 112500 to half of a remembered 4375 (2026-11-18)."""
+    depth = limit_depth(
+        eff if valid_amount(eff, positive=True) else None, eff_low, bb, own
+    )
+    if valid_amount(depth, positive=True) and depth >= 2:
+        return depth // 2
+    return None
 
 
 def unknown_depth_cap(bb, own):
@@ -1192,10 +1230,11 @@ def fits_unknown_depth(size, cap):
 
 
 def bluff_limit(eff, eff_low, bb=None, own=None):
-    """A bluff risks at most half the known stack, a remembered lower bound counting as known. With
-    the depth unknown, the unknown-depth cap applies (agreed 2026-11-14: six heads-up bluff c-bets
-    checked on 13-14 Nov only for an unknown depth; the pool folded 4 of 7 to the 3/4-pot bluff)."""
-    if depth_unknown(eff, eff_low):
+    """A bluff risks at most half the known stack. With the depth unknown, the unknown-depth cap
+    applies (agreed 2026-11-14: six heads-up bluff c-bets checked on 13-14 Nov only for an unknown
+    depth; the pool folded 4 of 7 to the 3/4-pot bluff). A remembered lower bound only says "at
+    least": half of it counts only above that cap, so it never makes the limit tighter (2026-11-18)."""
+    if depth_unknown(eff, eff_low, bb, own):
         return unknown_depth_cap(bb, own)
     known = eff if eff is not None else eff_low
     return known // 2 if valid_amount(known, positive=True) else None
@@ -1735,7 +1774,9 @@ def semi_bluff_check_raise(street, kind, n_outs, call, before, opponents, villai
     limit = bluff_limit(eff, eff_low, ctx.get("bb"), ctx.get("hero_stack_low"))
     if not limit or size > limit:
         return None
-    if depth_unknown(eff, eff_low) and not fits_unknown_depth(size, limit):
+    if depth_unknown(
+        eff, eff_low, ctx.get("bb"), ctx.get("hero_stack_low")
+    ) and not fits_unknown_depth(size, limit):
         return None
     return size
 
@@ -1754,7 +1795,9 @@ def bounded_bluff(why, size, marker, refusal, eff, bb, ctx):
     limit = bluff_limit(eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low"))
     if not limit:
         return "check", why + refusal + " stack limit unknown", 0
-    if depth_unknown(eff, ctx.get("eff_low")) and not fits_unknown_depth(size, limit):
+    if depth_unknown(
+        eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+    ) and not fits_unknown_depth(size, limit):
         return "check", why + refusal + " over unknown-depth cap", 0
     return "raise", why + marker, min(size, limit)
 
@@ -1934,6 +1977,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
     # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
     cap_eff = eff if eff else ctx.get("eff_low")
+    # Our own pair is bounded by limit_depth: a short lower bound counts as an unknown depth
+    # (2026-11-18). Other bets keep cap_eff.
+    pair_depth = limit_depth(
+        eff if eff else None, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+    )
     kind = classify(hole, board)
     street = {3: "flop", 4: "turn", 5: "river"}.get(len(board), "?")
     tex = texture(board)
@@ -1989,8 +2037,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             and eff < bb
         )
         pair = bound_low_spr and not below_bb and own_one_pair(hole, board)
-        if cap_eff and (cap_eff > pot or pair):
-            return min(size, cap_eff // 2)
+        depth = pair_depth if pair else cap_eff
+        if depth and (depth > pot or pair):
+            return min(size, depth // 2)
         return size
 
     if call == 0:
@@ -2175,7 +2224,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             if prev in ("raise", "allin") and n_outs >= COMBO_DRAW_OUTS:
                 size = one_pair_size(int(pot * 2 / 3), bound_low_spr=False)
                 # A flop bluff into an unknown depth may be called: the barrel keeps its cap.
-                if depth_unknown(eff, ctx.get("eff_low")) and not fits_unknown_depth(
+                if depth_unknown(
+                    eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+                ) and not fits_unknown_depth(
                     size, unknown_depth_cap(bb, ctx.get("hero_stack_low"))
                 ):
                     return "check", why + SEMI_BLUFF + " over unknown-depth cap", 0

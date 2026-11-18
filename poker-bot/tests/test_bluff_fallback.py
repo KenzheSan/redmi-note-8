@@ -37,13 +37,14 @@ SPOT = dict(
 
 class TestBluffFallback(unittest.TestCase):
     def test_real_refused_window_restores_the_strategy_bluff(self):
-        # Half the remembered 2836 bounds the bluff, as out of position.
+        # Half the remembered 2836 (1418) is below the unknown-depth cap 6666, so since
+        # 2026-11-18 that cap binds the executor; the strategy's own size stays 1418.
         self.assertEqual(RULE[0], "raise")
         self.assertIn(strategy.BLUFF_CBET, RULE[1])
         result = bluff_fallback.evaluate(RULE, **SPOT)
         self.assertEqual(
             (result["action"], result["amount"], result["max_amount"]),
-            ("raise", 1418, 1418),
+            ("raise", 1418, 6666),
         )
         self.assertEqual(result["reasons"], ["money_unproven_bluff"])
 
