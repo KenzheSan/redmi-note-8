@@ -42,6 +42,7 @@ def scene(**changes):
         trap_money_conflicts=["pot_mismatch"],
         villain=None,
         villain_postflop=dict(AGGRESSIVE),
+        hero_first=True,
     )
     value.update(changes)
     return value
@@ -124,6 +125,15 @@ class TestInduceCheck(unittest.TestCase):
         few = {"check": 3, "call": 0, "bet": 4, "raise": 0}
         self.assertEqual(checks(villain_postflop=few), 0)  # 4 of 7 known actions
         self.assertEqual(checks(villain_postflop=None), 0)
+
+    def test_last_to_act_keeps_the_bet(self):
+        # Review 2026-11-18: after the opponent's check a check of ours ends the street (on the
+        # river: showdown) and induces nothing.
+        self.assertEqual(checks(hero_first=False), 0)
+        self.assertEqual(checks(hero_first=None), 0)
+        self.assertEqual(
+            checks(hero_first=False, board=["Ad", "2h", "6c", "Ts", "3s"]), 0
+        )
 
     def test_multiway_and_all_in_keep_the_bet(self):
         self.assertEqual(checks(opponents=["BL", "TR"]), 0)

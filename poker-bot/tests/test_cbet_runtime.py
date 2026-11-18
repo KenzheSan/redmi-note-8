@@ -272,8 +272,9 @@ class TestCbetRuntime(unittest.TestCase):
         return rows, raise_bet, tap, session
 
     def test_value_and_bluff_reach_executor_with_their_target_and_one_cap(self):
+        # The bluff bets 2/3 on this dry flop since 2026-11-18 (one size per board; was 3/4).
         for hole, line, target in (
-            (["Ah", "Qh"], "cbet_bluff", 2250),
+            (["Ah", "Qh"], "cbet_bluff", 2000),
             (["Ad", "Kh"], "cbet_value", 1000),
         ):
             rows, bet, tap, session = self.run_turn(hole)

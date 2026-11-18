@@ -310,9 +310,10 @@ snapshot не подменяет это доказательство. Если �
   action, why, size = strategy.decide(...)
   после equity проверить свежие карты и наш ход перед реальным вводом
   range_request = range_diagnostics.prepare(...)  # только короткие поля и граница журнала
-  Check/Call одним нажатием: пауза 1–3 с (session.pause_rng, seed в bot.log), затем свежий кадр —
-    он заменяет проверку после equity и идёт до событий политик; ход или карты изменились →
-    нейтральный gap decision_stale_after_pause (history_events.NEUTRAL_GAPS), без нажатия (18.11)
+  Check/Call одним нажатием (кроме безопасного unsure): пауза 1–3 с (session.pause_rng, seed в
+    bot.log), затем свежий кадр — он заменяет проверку после equity и идёт до событий политик; ход,
+    карты или подпись средней кнопки (Check → Call, другая цена) изменились → gap
+    decision_stale_after_pause (обычный пропуск наблюдений: во время паузы кадры не читались), без нажатия
   actions.tap(session, ...) / actions.do_raise(session, ...)
   запрет повторных игровых нажатий на 2.5 с; наблюдение продолжается
   range_diagnostics.record(session, range_request)  # сводка, хеш модели и JSON после ввода

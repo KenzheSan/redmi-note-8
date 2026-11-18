@@ -191,37 +191,51 @@ def think_pause_seconds(rng) -> float:
     return rng.uniform(THINK_PAUSE_MIN, THINK_PAUSE_MAX)
 
 
-def think_pause(session, templates, hole, board) -> bool:
-    """Wait a random time, then confirm our turn and cards on a fresh frame before the tap."""
+def think_pause(session, templates, hole, board, info) -> bool:
+    """Wait a random time, then confirm on a fresh frame our turn, cards and the same middle
+    button: a turn that timed out and came back after a bet shows the same cards but turns
+    Check into Call or raises the price (review 2026-11-18)."""
     seconds = think_pause_seconds(session.pause_rng)
     timings.call(session, "think_pause", time.sleep, seconds)
-    return timings.call(
+    fresh = timings.call(
         session,
         "freshness_total",
-        decision_still_current,
+        _fresh_decision_frame,
         session,
         templates,
         hole,
         board,
     )
+    if fresh is None:
+        return False
+    return table.mid_button_text(
+        observations.read_frame_table(fresh)
+    ) == table.mid_button_text(info)
 
 
-def decision_still_current(session, templates, hole, board):
-    """Equity adds computation time; confirm our turn and cards before sending input."""
+def _fresh_decision_frame(session, templates, hole, board):
+    """A new frame with our turn and the same proven cards, or None."""
     fresh = timings.capture(session)
     if not table.our_turn(fresh):
         info = observations.read_frame_table(fresh)
         if table.screen_kind(info) != "table" or table.button_state(info) != "active":
-            return False
+            return None
     new_hole, new_board, unknown = timings.call(
         session, "cards", cards.read_cards, fresh, templates
     )
-    return (
+    if (
         not unknown
         and strategy.valid_cards(new_hole, new_board)
         and new_hole == hole
         and new_board == board
-    )
+    ):
+        return fresh
+    return None
+
+
+def decision_still_current(session, templates, hole, board):
+    """Equity adds computation time; confirm our turn and cards before sending input."""
+    return _fresh_decision_frame(session, templates, hole, board) is not None
 
 
 def _all_in_signal(history_hand, seat_info, in_hand):
@@ -987,16 +1001,18 @@ def _turn_step(session, args, templates):
     # A one-tap Check/Call waits, then its fresh frame replaces the post-equity check (review
     # 2026-11-18): one capture, and a stale pause leaves no policy events behind.
     _, planned = actions.button_for(action, info)
+    # The unsure safe check needs no pause and cannot pass its card check (review 2026-11-18).
     pause = (
         not args.dry_run
         and session.pause_rng is not None
+        and why != "unsure"
         and planned in THINK_PAUSE_ACTIONS
         and not (action in ("raise", "allin") and raise_to)
     )
-    if pause and not think_pause(session, templates, hole, board):
+    if pause and not think_pause(session, templates, hole, board, info):
         events.emit_history(session, "gap", reason="decision_stale_after_pause")
         logger.log(
-            "pause: turn/cards changed before input; waiting for a fresh decision"
+            "pause: turn/cards/button changed before input; waiting for a fresh decision"
         )
         return False
     if (

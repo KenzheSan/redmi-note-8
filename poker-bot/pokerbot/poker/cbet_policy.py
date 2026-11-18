@@ -48,8 +48,10 @@ def _proof_reasons(context, result):
     if pot is None:
         reasons.append("pot_bounds_unknown")
     else:
+        # Bluffs bet one size per board like value outside the window (agreed 2026-11-18: 2/3 on
+        # a dry board, 3/4 on a draw board); value lines keep their third (not agreed to change).
         result["amount"] = (
-            int(pot[0] * strategy.BLUFF_POT_SHARE)
+            int(pot[0] * strategy.hu_bet_share(context["board"]))
             if result["line"] in BLUFF_LINES
             else pot[0] // 3
         )

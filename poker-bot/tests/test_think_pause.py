@@ -2,6 +2,7 @@
 
 import random
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from pokerbot.engine import loop
@@ -15,11 +16,11 @@ class TestThinkPause(unittest.TestCase):
             mock.patch.object(loop.table, "our_turn", return_value=True),
             mock.patch.object(
                 loop,
-                "decision_still_current",
+                "_fresh_decision_frame",
                 **(
                     dict(side_effect=fresh)
                     if fresh is not None
-                    else dict(wraps=loop.decision_still_current)
+                    else dict(wraps=loop._fresh_decision_frame)
                 ),
             ) as current,
         ):
@@ -71,7 +72,7 @@ class TestThinkPause(unittest.TestCase):
         rows, _, tap, session, sleep, _ = self.run_turn(
             ("check", "weak flop dry vs1", 0),
             pause_rng=random.Random(1),
-            fresh=[False],
+            fresh=[None],
             expected_acted=False,
         )
         sleep.assert_called_once()
@@ -112,19 +113,51 @@ class TestThinkPause(unittest.TestCase):
                 )
                 sleep.assert_not_called()
 
-    def test_a_stale_pause_is_a_neutral_gap(self):
+    def test_a_stale_pause_is_an_observation_gap(self):
+        # Review 2026-11-18: no frame was observed while the pause slept.
         from pokerbot.poker import history_events
 
-        self.assertFalse(
+        self.assertTrue(
             history_events.is_observation_gap(
                 {"type": "gap", "reason": "decision_stale_after_pause"}
             )
         )
-        self.assertTrue(
-            history_events.is_observation_gap(
-                {"type": "gap", "reason": "decision_stale_after_equity"}
+
+    def test_a_changed_button_after_the_pause_sends_no_input(self):
+        # A turn that timed out and came back after a bet keeps the cards but shows Call.
+        old = {"buttons": [("Fold", 140, 2150), ("Check", 500, 2140)]}
+        new = {"buttons": [("Fold", 140, 2150), ("Call 3000", 500, 2140)]}
+        session = SimpleNamespace(pause_rng=random.Random(5), timings=None)
+        with (
+            mock.patch.object(loop.time, "sleep"),
+            mock.patch.object(loop, "_fresh_decision_frame", return_value=object()),
+            mock.patch.object(
+                loop.observations, "read_frame_table", side_effect=[new, old]
+            ),
+        ):
+            self.assertFalse(loop.think_pause(session, [], [], [], old))
+            self.assertTrue(loop.think_pause(session, [], [], [], old))
+
+    def test_unsure_safe_check_is_not_paused(self):
+        # Review 2026-11-18: unread cards can never pass the pause's card check, so the safe check
+        # of the real unsure branch taps at once (here the unread pot of 18.11 10:17's UNSURE).
+        with (
+            mock.patch.object(loop.time, "sleep") as sleep,
+            mock.patch.object(loop.table, "our_turn", return_value=True),
+            mock.patch.object(loop.storage, "keep_debug", return_value="offline.png"),
+        ):
+            _, _, tap, _ = scenes.TestCbetRuntime().run_turn(
+                ["7h", "2d"],
+                board_cards=["Kd", "9h", "4c"],
+                pot=None,
+                aggressor=False,
+                pause_rng=random.Random(6),
+                expected_captures=2,  # the old post-equity check, no pause
+                analysis_result=dict(known=False, required=False, reasons=["unknown"]),
             )
-        )
+        sleep.assert_not_called()
+        tap.assert_called_once()
+        self.assertEqual(tap.call_args.kwargs["action"], "check")
 
 
 if __name__ == "__main__":

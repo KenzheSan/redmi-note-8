@@ -38,12 +38,13 @@ class TestCbetPolicy(unittest.TestCase):
         return evaluate(value)
 
     def test_value_bets_small_and_backdoor_bluff_bets_big(self):
-        # This pool calls small bets and folds to big ones (agreed 2026-11-07).
+        # This pool calls small bets and folds to big ones (agreed 2026-11-07). The bluff bets
+        # the board's one size since 2026-11-18: 2/3 on this dry flop (was 3/4).
         for hole, line, amount in (
             (["Ad", "Kh"], "cbet_value", 100),
             (["Kc", "Ks"], "cbet_value", 100),
             (["7c", "As"], "cbet_value", 100),
-            (["Ah", "Qh"], "cbet_bluff", 225),
+            (["Ah", "Qh"], "cbet_bluff", 200),
         ):
             with self.subTest(hole=hole):
                 result = self.evaluate(context(hole=hole))
@@ -135,14 +136,15 @@ class TestCbetPolicy(unittest.TestCase):
     def test_target_exceeding_cap_is_not_shrunk_or_shoved(self):
         result = self.evaluate(context(pot_bounds=[1200, 1299]))
         self.assertEqual(result["action"], "check")
-        self.assertEqual((result["amount"], result["max_amount"]), (900, 333))
+        self.assertEqual((result["amount"], result["max_amount"]), (800, 333))
         self.assertIn("amount_exceeds_cap", result["reasons"])
         self.assertEqual(self.evaluate(context(pot_bounds=[1, 1]))["action"], "check")
+        # 2/3 of 500 is 333, of 501 is 334 (the cap): the 2/3 dry-board bluff since 2026-11-18.
         self.assertEqual(
-            self.evaluate(context(pot_bounds=[445, 445]))["action"], "raise"
+            self.evaluate(context(pot_bounds=[500, 500]))["action"], "raise"
         )
         self.assertEqual(
-            self.evaluate(context(pot_bounds=[446, 446]))["action"], "check"
+            self.evaluate(context(pot_bounds=[501, 501]))["action"], "check"
         )
 
     def test_non_aggressor_nut_flush_and_combo_draw_probe(self):

@@ -514,6 +514,8 @@ def _induce_check(context, result, category, kind):
         or not _induce_dry(board)
         or not isinstance(opponents, list)
         or len(opponents) != 1
+        # Last to act a check ends the street (on the river: showdown) and induces nothing.
+        or context.get("hero_first") is not True
         or context.get("attempted") is not False
         or context.get("trap_possible_all_in", context.get("possible_all_in"))
         is not False
