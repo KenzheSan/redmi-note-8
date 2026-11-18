@@ -35,13 +35,13 @@ class TestThinkPause(unittest.TestCase):
             )
         return rows, bet, tap, session, sleep, current
 
-    def test_seconds_stay_between_one_and_three(self):
+    def test_seconds_stay_between_one_and_two(self):
         rng = random.Random(7)
         values = [loop.think_pause_seconds(rng) for _ in range(500)]
         self.assertGreaterEqual(min(values), loop.THINK_PAUSE_MIN)
         self.assertLessEqual(max(values), loop.THINK_PAUSE_MAX)
-        self.assertEqual((loop.THINK_PAUSE_MIN, loop.THINK_PAUSE_MAX), (1.0, 3.0))
-        self.assertGreater(max(values) - min(values), 1.5)
+        self.assertEqual((loop.THINK_PAUSE_MIN, loop.THINK_PAUSE_MAX), (1.0, 2.0))
+        self.assertGreater(max(values) - min(values), 0.8)
 
     def test_check_waits_then_confirms_a_fresh_frame_before_the_tap(self):
         _, _, tap, session, sleep, current = self.run_turn(
