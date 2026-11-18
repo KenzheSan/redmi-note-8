@@ -125,6 +125,15 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
                 3245, 12650, 500, dict(KJ, history_events=events)
             )
         )
+        # Review 2026-11-18: a call above the known 3-bet proves a missed 4-bet.
+        hidden = journal(
+            ("ME", "raise", 1500), ("TL", "raise", 4500), ("TR", "call", 9000)
+        )
+        self.assertIsNone(
+            strategy.unproven_cheap_reraise_call(
+                3245, 12650, 500, dict(KJ, history_events=hidden)
+            )
+        )
         # A call of the 3-bet is not a second raise.
         called = journal(
             ("ME", "raise", 1500), ("TL", "raise", 4500), ("TR", "call", 4500)

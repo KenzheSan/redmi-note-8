@@ -683,29 +683,33 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
 def _only_raise_is_ours(events, bb):
     """The preflop journal shows our single raise, before it nobody raising or reaching more than
     the big blind (a call above it proves an earlier raise too), and after it at most one seat
-    raising or reaching more than our raise (a second one is a cold 4-bet); gaps elsewhere are
-    allowed (review 2026-11-18)."""
-    ours, our_to, raisers = 0, None, set()
+    raising: a second raiser, or a call above the highest known raise (it proves a raise the
+    journal missed), is a cold 4-bet. Unknown amounts after our raise refuse; folds are skipped
+    and gaps elsewhere allowed (review 2026-11-18)."""
+    ours, level, raisers = 0, None, set()
     for event in events:
         if event.get("street") not in (None, "preflop"):
             break
-        if event.get("type") != "action":
+        if event.get("type") != "action" or event.get("action") == "fold":
             continue
         action, to, seat = event.get("action"), event.get("to"), event.get("seat")
-        if seat == "ME":
-            if action in ("raise", "bet", "allin"):
-                ours += 1
-                our_to = to
-            continue
-        if action == "fold":
-            continue
         raised = action in ("raise", "bet", "allin")
+        if seat == "ME":
+            if raised:
+                ours += 1
+                level = to
+            continue
         if not ours:
             if raised or not valid_amount(to) or to > bb:
                 return False
-        elif raised or not valid_amount(to) or not valid_amount(our_to) or to > our_to:
-            if action != "call":
-                raisers.add(seat)
+            continue
+        if not valid_amount(to) or not valid_amount(level):
+            return False
+        if raised or to > level:
+            if action == "call":
+                return False
+            raisers.add(seat)
+            level = max(level, to)
     return ours == 1 and len(raisers) <= 1
 
 
