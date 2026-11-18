@@ -37,6 +37,24 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
             )
         )
 
+    def test_an_unread_all_in_badge_folds(self):
+        # Review 2026-11-18: a badge with an unread bet leaves villain_allin False.
+        action, _, _ = strategy.preflop(
+            ["Ks", "Js"], 3245, 500, "SB", 5, 12650, dict(KJ, all_in_signal=True)
+        )
+        self.assertEqual(action, "fold")
+
+    def test_the_engine_passes_a_badge_with_an_unread_bet(self):
+        from pokerbot.engine import loop, tracking
+
+        raw = {
+            "ME": {"stack": 100000, "stack_step": 1, "bet": 4000, "cards": True},
+            "BL": {"stack": None, "bet": None, "cards": True, "badge": "allin"},
+        }
+        self.assertFalse(tracking.allin_call_values(raw, 3245, 500)["villain_allin"])
+        self.assertEqual(tracking.allin_call_values(raw, 3245, 500)["live_behind"], 0)
+        self.assertTrue(loop._all_in_signal(None, raw, ["BL"]))
+
     def test_a_nit_still_folds(self):
         action, _, _ = strategy.preflop(
             ["Ks", "Js"], 3245, 500, "SB", 5, 12650, dict(KJ, villain="nit")

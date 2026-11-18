@@ -644,11 +644,13 @@ UNPROVEN_RERAISE_MAX_BB = 10
 def unproven_cheap_reraise_call(call, pot, bb, ctx):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
     UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
-    all-in, nobody known to act behind, and only when four_bet.preflop_context proves nothing; a read
+    all-in (villain_allin or the engine's all_in_signal), nobody known to act behind, and only when four_bet.preflop_context proves nothing; a read
     depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded before)."""
     behind = ctx.get("live_behind")
     if (
         ctx.get("villain_allin")
+        # A visible badge or a ledger hint, even with the bet unread (review 2026-11-18).
+        or ctx.get("all_in_signal")
         or not valid_amount(call, positive=True)
         or not valid_amount(pot, positive=True)
         or not valid_amount(bb, positive=True)
