@@ -68,7 +68,34 @@ class BoardBeatsStrongTest(unittest.TestCase):
             ["Qs", "4c"], QS4C_RIVER, 2000, 30000, 500, "SB", 5, False, 1, ctx
         )
         self.assertEqual(action, "fold")
-        self.assertIn("board beats strong raised", why)
+        self.assertIn("board beats strong raised", why)  # the decide() veto
+
+    def test_the_raise_veto_comes_before_the_equity_call(self):
+        # Review 2026-11-18: a known required equity result returned a call before the veto.
+        ctx = {
+            "eff_low": 55250,
+            "bet_delivered_this_street": True,
+            "equity": {
+                "required": True,
+                "known": True,
+                "call_ev": 5000.0,
+                "stderr_return": 10.0,
+                "call_cost": 2000,
+                "hole": ["Qs", "4c"],
+                "board": QS4C_RIVER,
+            },
+        }
+        action, why, _ = strategy.decide(
+            ["Qs", "4c"], QS4C_RIVER, 2000, 30000, 500, "SB", 5, False, 1, ctx
+        )
+        self.assertEqual(action, "fold", why)
+        ctx.pop("bet_delivered_this_street")
+        self.assertEqual(
+            strategy.decide(
+                ["Qs", "4c"], QS4C_RIVER, 2000, 30000, 500, "SB", 5, False, 1, ctx
+            )[0],
+            "call",
+        )
 
     def test_dry_river_set_still_bets(self):
         action, _, _ = strategy.decide(

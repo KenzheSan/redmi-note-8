@@ -169,6 +169,25 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
             strategy.unproven_cheap_reraise_call(1075, 7000, 500, ctx, "KJs")
         )
 
+    def test_our_unclassified_call_after_the_raise_refuses(self):
+        # Review 2026-11-18: our 1500, our contribution to 3000 (a missed call of a 3-bet),
+        # then a raise to 4500.
+        events = journal(
+            ("ME", "raise", 1500), ("ME", "contribution", 3000), ("TL", "raise", 4500)
+        )
+        ctx = dict(KJ, history_events=events, shown_call=4500)
+        self.assertIsNone(strategy.unproven_cheap_reraise_call(1500, 12000, 500, ctx))
+        # No contribution recorded, but our bet on the frame (3000) is above our raise.
+        events = journal(("ME", "raise", 1500), ("TL", "raise", 4500))
+        ctx = dict(KJ, history_events=events, shown_call=4500)
+        self.assertIsNone(strategy.unproven_cheap_reraise_call(1500, 12000, 500, ctx))
+        # Before our raise only the blind: a contribution of ours above it is a call.
+        events = journal(
+            ("ME", "contribution", 1500), ("ME", "raise", 4500), ("TL", "raise", 9000)
+        )
+        ctx = dict(KJ, history_events=events, shown_call=9000)
+        self.assertIsNone(strategy.unproven_cheap_reraise_call(4500, 30000, 500, ctx))
+
     def test_our_later_call_makes_the_next_raise_a_four_bet(self):
         # Review 2026-11-18: the journal missed the 3-bet but saw our call of it.
         events = [

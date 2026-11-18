@@ -702,13 +702,14 @@ def _unproven_reraise_pot(events, bb, hero_bet):
     """'heads-up' or 'multiway' when the preflop journal shows our raise (its sent input and/or its
     action, once each), before it nobody raising or reaching more than the big blind (a call above
     it proves an earlier raise too), no later input or call of ours (the next raise would be at
-    least a 4-bet) and after it at most one raising seat (a recorded second raise is a 4-bet);
+    least a 4-bet; a contribution of ours above the blind before it, above our raise after it, or
+    our current bet above our raise is such a call) and after it at most one raising seat (a recorded second raise is a 4-bet);
     else None. A contribution above the highest known total counts as that seat's raise.
     Multiway: another opponent called after our raise, by a call or by a contribution reaching our
     bet but not above the known total (or unread). Raises the journal missed are bounded by the shown size; our
     blind and partial contributions, folds and gaps are allowed (review 2026-11-18)."""
     ours, inputs, actions, raisers, callers = False, 0, 0, set(), set()
-    level = hero_bet
+    level, our_to = hero_bet, None
     for event in events:
         if event.get("street") not in (None, "preflop"):
             break
@@ -720,14 +721,21 @@ def _unproven_reraise_pot(events, bb, hero_bet):
             if action != "raise":
                 return None
             inputs += 1
+            our_to = our_to or event.get("actual_to") or event.get("requested_to")
         elif kind != "action" or action == "fold":
             continue
         elif seat == "ME":
             if action == "contribution":
+                # Our blind is allowed; more than it before our raise, or more than our raise
+                # after it, is a call the journal did not classify (review 2026-11-18).
+                limit = our_to if ours else bb
+                if valid_amount(to) and valid_amount(limit) and to > limit * 1.01:
+                    return None
                 continue
             if action not in ("raise", "bet", "allin"):
                 return None
             actions += 1
+            our_to = to if valid_amount(to, positive=True) else our_to
         else:
             raised = action in ("raise", "bet", "allin")
             if not ours:
@@ -747,7 +755,8 @@ def _unproven_reraise_pot(events, bb, hero_bet):
         if inputs > 1 or actions > 1:
             return None
         ours = True
-    if not ours:
+    # Our bet on the current frame above our recorded raise: chips we added later (a call).
+    if not ours or (valid_amount(our_to, positive=True) and hero_bet > our_to * 1.01):
         return None
     return "multiway" if callers - raisers else "heads-up"
 
@@ -1362,6 +1371,22 @@ def own_one_pair(hole, board):
     return hole[0][0] == hole[1][0] or any(h[0] == b[0] for h in hole for b in board)
 
 
+def river_raise_board_beats_fold(hole, board, call, ctx):
+    """A strong hand downgraded on a four-flush/four-straight river (board_beats_made) folds to any
+    raise of our delivered bet, whoever raises and at any price (agreed 2026-11-18). It runs with
+    the other river vetoes, before the equity call and the all-in equity fallback (review)."""
+    if (
+        len(board) != 5
+        or call <= 0
+        or not ctx.get("bet_delivered_this_street")
+        or classify(hole, board) != "strong"
+        or not board_beats_made(hole, board)
+        or unbeatable(hole, board)
+    ):
+        return None
+    return "fold", "strong river board beats strong raised", 0
+
+
 def river_raise_one_pair_fold(hole, board, call, pot, ctx):
     """Veto expensive river raise calls with a pair made using our own cards."""
     if (
@@ -1872,6 +1897,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     veto = river_overcall_one_pair_fold(hole, board, call, pot, ctx)
     if veto is not None:
         return veto
+    veto = river_raise_board_beats_fold(hole, board, call, ctx)
+    if veto is not None:
+        return veto
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
     # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
     cap_eff = eff if eff else ctx.get("eff_low")
@@ -2152,10 +2180,6 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     board_top = max(hand_codes.RV[c[0]] for c in board)
     overpair = hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > board_top
     pair_affordable = affordable or (overpair and call <= before)
-    # A strong hand downgraded on such a river folds to any raise of our delivered bet, whoever
-    # raises and at any price (agreed 2026-11-18; review: pair_scary alone calls a small raise).
-    if board_beats and ctx.get("bet_delivered_this_street"):
-        return "fold", why + " raised", 0
     if kind == "strong":
         if street != "river":
             # One attempt per street: a repeat would escalate to All-in by itself or retry a failed
@@ -2472,6 +2496,9 @@ def decide(
     if veto is not None:
         return veto
     veto = river_overcall_one_pair_fold(hole, board, call, pot, ctx)
+    if veto is not None:
+        return veto
+    veto = river_raise_board_beats_fold(hole, board, call, ctx)
     if veto is not None:
         return veto
     equity = ctx.get("equity")
