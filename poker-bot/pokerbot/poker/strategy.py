@@ -105,6 +105,10 @@ RANGE_CALL_MARGIN = 0.10
 # 6 of 9 when the turn checked through. Shown flop+turn bettors held two pair or better 55% of the time.
 # Only a bet up to this price is still paid: 13.11 19:59 JdTc paid 29 BB at 34% and folded the river.
 SECOND_BARREL_MAX_PRICE = 0.20
+# A station's or a regular's raise of our one-pair bet still folds above this price; a min-raise is paid
+# (agreed 2026-11-18: 13:15 KsKh folded 2475 into 22450, a 10% price at 79% range equity). A raise to
+# twice our half-pot bet costs 16.7% and keeps folding (16.11 02:07 ThTc paid that and lost 71 BB).
+STATION_RAISE_CALL_MAX_PRICE = 0.15
 # Top pair with a flush draw (9) or an open-ended straight draw (8) keeps its old calls (review 2026-11-15).
 SECOND_BARREL_DRAW_OUTS = 8
 # A river flush made with one card on a four-flush board calls a bet up to the pot when at most this many
@@ -447,6 +451,8 @@ def _preflop_5max(
         return "fold", tag + " vs nit", 0
     if aggressor:
         reason = cheap_reraise_call(code, call, pot, bb, ctx)
+        if reason is None:
+            reason = unproven_cheap_reraise_call(call, pot, bb, ctx)
         if reason is not None:
             return "call", tag + reason, 0
     if facing > (4 + FACING_ROUND_BB) * bb:
@@ -625,6 +631,45 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
     if light_reraise(code, price, reraise["in_position"], bb, ctx):
         return f" vs light reraise price{price:.0%}"
     return None
+
+
+# A re-raise of our raise that the journal cannot prove (gaps, unknown actions: 15 of 22 cheap folds
+# 13-18.11) is still called when it is this cheap and small (agreed 2026-11-18: 18.11 15:03 KsJs folded
+# 3245 into 12650, 20.4%; TT 9%, JJ 11%, KQo 13% folded the same way). 21%, not 20%: the price is
+# measured from rounded labels and KsJs was 20.4%. The chip cap bounds the risk of an unknown depth.
+UNPROVEN_RERAISE_MAX_PRICE = 0.21
+UNPROVEN_RERAISE_MAX_BB = 10
+
+
+def unproven_cheap_reraise_call(call, pot, bb, ctx):
+    """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
+    UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
+    all-in, nobody known to act behind, and only when four_bet.preflop_context proves nothing; a read
+    depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded before)."""
+    behind = ctx.get("live_behind")
+    if (
+        ctx.get("villain_allin")
+        or not valid_amount(call, positive=True)
+        or not valid_amount(pot, positive=True)
+        or not valid_amount(bb, positive=True)
+        or call > UNPROVEN_RERAISE_MAX_BB * bb
+        # Only where the journal proves nothing: a proven short or all-in re-raiser, a 4-bet and
+        # players still to act keep cheap_reraise_call's answers; so does an invalid read depth.
+        or four_bet.preflop_context(ctx.get("history_events", ()), bb) is not None
+        or (isinstance(behind, int) and behind > 0)
+        or (
+            ctx.get("eff") is not None
+            and not valid_amount(ctx.get("eff"), positive=True)
+        )
+    ):
+        return None
+    depth = known_depth(ctx)
+    if depth is not None and depth < ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call:
+        return None
+    price = call / (pot + call)
+    if price > UNPROVEN_RERAISE_MAX_PRICE:
+        return None
+    return f" vs cheap unproven reraise price{price:.0%}"
 
 
 def light_reraise(code, price, in_position, bb, ctx):
@@ -1140,6 +1185,14 @@ def scary(board):
     vals = [c[0] for c in board]
     paired_river = len(board) == 5 and len(set(vals)) < 5
     return suits_on(board) >= 3 or straighty(board, 4) or paired_river
+
+
+def board_beats_made(hole, board):
+    """Four of a suit without our flush, or four to a straight without our straight: one card in
+    the opponent's hand beats our set or two pair (agreed 2026-11-18: 14:09 Qs4c bet trips 3/4 on
+    4h-5h-4d-3h-7h into two players, was raised and lost 131 BB)."""
+    made = best(hole + board)[0]
+    return (suits_on(board) >= 4 and made < 5) or (straighty(board, 4) and made < 4)
 
 
 def top_straight(hole, board):
@@ -1757,10 +1810,21 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             if straight["top"] and straight["threat"] == "none"
             else "pair_scary"
         )
+    # On such a river a strong hand plays like a scary-board pair: check, a bet up to half the
+    # pot is paid, a raise folds (agreed 2026-11-18). Full houses and better are not affected.
+    board_beats = (
+        street == "river"
+        and kind == "strong"
+        and not unbeatable(hole, board)
+        and board_beats_made(hole, board)
+    )
+    if board_beats:
+        kind = "pair_scary"
     why = (
         f"{kind} {street} {tex} vs{opponents}"
         + (f" outs{n_outs}" if n_outs else "")
         + (f" {villain}" if villain else "")
+        + (" board beats strong" if board_beats else "")
     )
     if straight:
         level = "top" if straight["top"] else "low"
@@ -2124,10 +2188,12 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     # A station that raises our bet almost always has two pair or better: one pair gives up (agreed with the user).
     # So does a strong regular (agreed with the user 2026-10-26). After a cancelled panel their bet is
     # not a raise of ours, so only a delivered bet counts (agreed with the user 2026-11-06).
+    # A cheap raise of top pair/overpair is paid by the ordinary pair_top calls below (2026-11-18).
     if (
         kind in ("pair_top", "pair_scary")
         and villain in ("station", "reg")
         and ctx.get("bet_delivered_this_street")
+        and (kind == "pair_scary" or price > STATION_RAISE_CALL_MAX_PRICE)
     ):
         return "fold", f"{why} raised by {villain}", 0
     if kind == "pair_top" and opponents == 1 and affordable:

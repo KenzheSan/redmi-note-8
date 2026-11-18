@@ -181,10 +181,10 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
 # Pause before a one-tap Check/Call (agreed 2026-11-18). Measured bot.log --timings: frame to
 # last input fold 1.72 s, check 2.24 s, call 2.13 s, raise 4.75 s (p10-p90 4.36-5.13). A fast
 # passive tap against a slow bet told opponents our strength; with the pause and the fresh
-# frame after it a check/call lands at about 4-5 s, like a bet. The user set 1-2 s the same day
-# (was 1-3 s).
-THINK_PAUSE_MIN = 1.0
-THINK_PAUSE_MAX = 2.0
+# frame after it a check/call lands at about 3-4 s, a bit faster than a bet. The user set 1-2 s
+# the same day (was 1-3 s), then 0-1 s: 2 s felt too long.
+THINK_PAUSE_MIN = 0.0
+THINK_PAUSE_MAX = 1.0
 THINK_PAUSE_ACTIONS = ("check", "call")
 
 
