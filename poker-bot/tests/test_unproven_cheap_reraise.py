@@ -104,6 +104,37 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
             )
         )
 
+    def test_a_call_above_the_big_blind_before_us_proves_a_raise(self):
+        # Review 2026-11-18: the journal missed the open but saw its call at 1500.
+        events = journal(
+            ("TL", "call", 1500), ("ME", "raise", 4500), ("TL", "raise", 9000)
+        )
+        self.assertIsNone(
+            strategy.unproven_cheap_reraise_call(
+                3245, 12650, 500, dict(KJ, history_events=events)
+            )
+        )
+
+    def test_a_cold_four_bet_after_another_three_bet_folds(self):
+        # Review 2026-11-18: one opponent 3-bet our raise, another 4-bet.
+        events = journal(
+            ("ME", "raise", 1500), ("TL", "raise", 4500), ("TR", "raise", 9000)
+        )
+        self.assertIsNone(
+            strategy.unproven_cheap_reraise_call(
+                3245, 12650, 500, dict(KJ, history_events=events)
+            )
+        )
+        # A call of the 3-bet is not a second raise.
+        called = journal(
+            ("ME", "raise", 1500), ("TL", "raise", 4500), ("TR", "call", 4500)
+        )
+        self.assertIsNotNone(
+            strategy.unproven_cheap_reraise_call(
+                3245, 12650, 500, dict(KJ, history_events=called)
+            )
+        )
+
     def test_unknown_behind_conflict_and_stale_frame_fold(self):
         for extra in (
             dict(live_behind=None),

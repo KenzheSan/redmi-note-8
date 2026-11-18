@@ -681,23 +681,32 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
 
 
 def _only_raise_is_ours(events, bb):
-    """The preflop journal shows our raise, no second one of ours, and before it nobody raising
-    or putting in more than the big blind; gaps elsewhere are allowed."""
-    ours = 0
+    """The preflop journal shows our single raise, before it nobody raising or reaching more than
+    the big blind (a call above it proves an earlier raise too), and after it at most one seat
+    raising or reaching more than our raise (a second one is a cold 4-bet); gaps elsewhere are
+    allowed (review 2026-11-18)."""
+    ours, our_to, raisers = 0, None, set()
     for event in events:
         if event.get("street") not in (None, "preflop"):
             break
         if event.get("type") != "action":
             continue
-        action, to = event.get("action"), event.get("to")
-        if event.get("seat") == "ME":
-            ours += action in ("raise", "bet", "allin")
-        elif not ours and (
-            action in ("raise", "bet", "allin")
-            or (action == "contribution" and (not valid_amount(to) or to > bb))
-        ):
-            return False
-    return ours == 1
+        action, to, seat = event.get("action"), event.get("to"), event.get("seat")
+        if seat == "ME":
+            if action in ("raise", "bet", "allin"):
+                ours += 1
+                our_to = to
+            continue
+        if action == "fold":
+            continue
+        raised = action in ("raise", "bet", "allin")
+        if not ours:
+            if raised or not valid_amount(to) or to > bb:
+                return False
+        elif raised or not valid_amount(to) or not valid_amount(our_to) or to > our_to:
+            if action != "call":
+                raisers.add(seat)
+    return ours == 1 and len(raisers) <= 1
 
 
 def light_reraise(code, price, in_position, bb, ctx):
