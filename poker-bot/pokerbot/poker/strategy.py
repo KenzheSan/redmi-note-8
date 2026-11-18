@@ -639,17 +639,25 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
 # measured from rounded labels and KsJs was 20.4%. The chip cap bounds the risk of an unknown depth.
 UNPROVEN_RERAISE_MAX_PRICE = 0.21
 UNPROVEN_RERAISE_MAX_BB = 10
+# The opponent's total on the Call button over our own bet on the same frame: one re-raise of the pool
+# stays under it (KsJs: 7250 over 4005, 1.8x), a 4-bet on top of a 3-bet is far above (9000 over 1500,
+# 6x). This proves a single re-raise from the screen where the journal misses raises (review 2026-11-18).
+UNPROVEN_RERAISE_MAX_MULTIPLE = 3.5
 
 
 def unproven_cheap_reraise_call(call, pot, bb, ctx):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
     UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
     all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0, and only when
-    four_bet.preflop_context proves nothing. Review 2026-11-18: our raise must be the hand's only
-    one with no raise before it (a 4-bet of our 3-bet is not this rule), a money conflict or a
-    stale frame refuses as in the proven branch, and a read depth must still keep
-    VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded before)."""
+    four_bet.preflop_context proves nothing. Review 2026-11-18: the shown total is at most
+    UNPROVEN_RERAISE_MAX_MULTIPLE times our own bet on this frame (one re-raise, not a 4-bet), the
+    journal shows our single raise with no raise before it and no later input of ours
+    (_only_raise_is_ours), a money conflict or a stale frame refuses as in the proven branch, and a
+    read depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded
+    before)."""
     events = ctx.get("history_events", ())
+    shown = ctx.get("shown_call")
+    hero_bet = shown - call if valid_amount(shown, positive=True) else None
     if (
         ctx.get("villain_allin")
         # A visible badge or a ledger hint, even with the bet unread (review 2026-11-18).
@@ -658,6 +666,9 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
         or not valid_amount(pot, positive=True)
         or not valid_amount(bb, positive=True)
         or call > UNPROVEN_RERAISE_MAX_BB * bb
+        or hero_bet is None
+        or hero_bet <= bb
+        or shown > UNPROVEN_RERAISE_MAX_MULTIPLE * hero_bet
         # Only where the journal proves nothing: a proven short or all-in re-raiser, a 4-bet and
         # players still to act keep cheap_reraise_call's answers; so does an invalid read depth.
         or four_bet.preflop_context(events, bb) is not None
@@ -681,36 +692,40 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
 
 
 def _only_raise_is_ours(events, bb):
-    """The preflop journal shows our single raise, before it nobody raising or reaching more than
-    the big blind (a call above it proves an earlier raise too), and after it at most one seat
-    raising: a second raiser, or a call above the highest known raise (it proves a raise the
-    journal missed), is a cold 4-bet. Unknown amounts after our raise refuse; folds are skipped
-    and gaps elsewhere allowed (review 2026-11-18)."""
-    ours, level, raisers = 0, None, set()
+    """The preflop journal shows our raise (its sent input and/or its action, once each); before
+    it nobody raised or reached more than the big blind (a call above it proves an earlier raise
+    too), and we sent or made no other input such as a call (the next raise would be at least a
+    4-bet). Our blind and partial contributions, folds and gaps are allowed; how many raises
+    followed ours is bounded by the shown size instead (review 2026-11-18)."""
+    ours, inputs, actions = False, 0, 0
     for event in events:
         if event.get("street") not in (None, "preflop"):
             break
-        if event.get("type") != "action" or event.get("action") == "fold":
+        kind, action, to = event.get("type"), event.get("action"), event.get("to")
+        if kind == "input_sent":
+            if action == "open_raise_panel":
+                continue
+            if action != "raise":
+                return False
+            inputs += 1
+        elif kind != "action" or action == "fold":
             continue
-        action, to, seat = event.get("action"), event.get("to"), event.get("seat")
-        raised = action in ("raise", "bet", "allin")
-        if seat == "ME":
-            if raised:
-                ours += 1
-                level = to
-            continue
-        if not ours:
-            if raised or not valid_amount(to) or to > bb:
+        elif event.get("seat") == "ME":
+            if action == "contribution":
+                continue
+            if action not in ("raise", "bet", "allin"):
+                return False
+            actions += 1
+        else:
+            if not ours and (
+                action in ("raise", "bet", "allin") or not valid_amount(to) or to > bb
+            ):
                 return False
             continue
-        if not valid_amount(to) or not valid_amount(level):
+        if inputs > 1 or actions > 1:
             return False
-        if raised or to > level:
-            if action == "call":
-                return False
-            raisers.add(seat)
-            level = max(level, to)
-    return ours == 1 and len(raisers) <= 1
+        ours = True
+    return ours
 
 
 def light_reraise(code, price, in_position, bb, ctx):

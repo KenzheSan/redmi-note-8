@@ -115,34 +115,37 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
             )
         )
 
-    def test_a_cold_four_bet_after_another_three_bet_folds(self):
-        # Review 2026-11-18: one opponent 3-bet our raise, another 4-bet.
-        events = journal(
-            ("ME", "raise", 1500), ("TL", "raise", 4500), ("TR", "raise", 9000)
-        )
-        self.assertIsNone(
-            strategy.unproven_cheap_reraise_call(
-                3245, 12650, 500, dict(KJ, history_events=events)
-            )
-        )
-        # Review 2026-11-18: a call above the known 3-bet proves a missed 4-bet.
-        hidden = journal(
-            ("ME", "raise", 1500), ("TL", "raise", 4500), ("TR", "call", 9000)
-        )
-        self.assertIsNone(
-            strategy.unproven_cheap_reraise_call(
-                3245, 12650, 500, dict(KJ, history_events=hidden)
-            )
-        )
-        # A call of the 3-bet is not a second raise.
-        called = journal(
-            ("ME", "raise", 1500), ("TL", "raise", 4500), ("TR", "call", 4500)
-        )
+    def test_a_missed_four_bet_is_bounded_by_the_shown_size(self):
+        # Review 2026-11-18: our 1500, a 3-bet to 4500 and a cold 4-bet to 9000 the journal
+        # missed; the Call button shows 9000 over our 1500 (6x), so the rule stays off.
+        events = journal(("ME", "raise", 1500), ("TL", "raise", 4500))
+        ctx = dict(KJ, history_events=events, shown_call=9000)
+        self.assertIsNone(strategy.unproven_cheap_reraise_call(7500, 40000, 500, ctx))
+        # The same journal facing just the 3-bet (4500 over 1500, 3x) is called.
+        ctx = dict(KJ, history_events=events, shown_call=4500)
         self.assertIsNotNone(
-            strategy.unproven_cheap_reraise_call(
-                3245, 12650, 500, dict(KJ, history_events=called)
-            )
+            strategy.unproven_cheap_reraise_call(3000, 15000, 500, ctx)
         )
+
+    def test_our_later_call_makes_the_next_raise_a_four_bet(self):
+        # Review 2026-11-18: the journal missed the 3-bet but saw our call of it.
+        events = [
+            {"type": "input_sent", "street": "preflop", "action": "open_raise_panel"},
+            {"type": "input_sent", "street": "preflop", "action": "raise"},
+            {
+                "type": "action",
+                "street": "preflop",
+                "seat": "ME",
+                "action": "raise",
+                "to": 1500,
+            },
+            {"type": "input_sent", "street": "preflop", "action": "call"},
+        ]
+        ctx = dict(KJ, history_events=events, shown_call=4500)
+        self.assertIsNone(strategy.unproven_cheap_reraise_call(3000, 15000, 500, ctx))
+        called = journal(("ME", "raise", 1500), ("ME", "call", 4500))
+        ctx = dict(KJ, history_events=called, shown_call=4500)
+        self.assertIsNone(strategy.unproven_cheap_reraise_call(3000, 15000, 500, ctx))
 
     def test_unknown_behind_conflict_and_stale_frame_fold(self):
         for extra in (
