@@ -61,6 +61,15 @@ class BoardBeatsStrongTest(unittest.TestCase):
         )
         self.assertEqual(action, "fold")
 
+    def test_a_cheap_raise_by_an_unknown_player_folds(self):
+        # Review 2026-11-18: pair_scary alone called a 2000 raise into 30000.
+        ctx = {"eff_low": 55250, "bet_delivered_this_street": True}
+        action, why, _ = strategy.decide(
+            ["Qs", "4c"], QS4C_RIVER, 2000, 30000, 500, "SB", 5, False, 1, ctx
+        )
+        self.assertEqual(action, "fold")
+        self.assertIn("board beats strong raised", why)
+
     def test_dry_river_set_still_bets(self):
         action, _, _ = strategy.decide(
             ["Qs", "Qc"],

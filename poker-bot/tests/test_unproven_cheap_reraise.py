@@ -127,6 +127,48 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
             strategy.unproven_cheap_reraise_call(3000, 15000, 500, ctx)
         )
 
+    def test_a_recorded_second_raise_or_a_caller_refuses(self):
+        # Review 2026-11-18: 1500 -> 3000 -> 4500 passes 3.5x but is a recorded 4-bet.
+        four = journal(
+            ("ME", "raise", 1500), ("TL", "raise", 3000), ("TR", "raise", 4500)
+        )
+        ctx = dict(KJ, history_events=four, shown_call=4500)
+        self.assertIsNone(strategy.unproven_cheap_reraise_call(3000, 15000, 500, ctx))
+
+    def test_a_caller_in_the_pot_leaves_only_strong_hands(self):
+        # Agreed 2026-11-18 (variant B): 17.11 20:21 KQo, BL called our 3020 and TL re-raised.
+        events = journal(
+            ("ME", "raise", 3020), ("BL", "call", 3020), ("TL", "raise", 5540)
+        )
+        ctx = dict(KJ, history_events=events, shown_call=5545)
+        self.assertIsNone(
+            strategy.unproven_cheap_reraise_call(2525, 12500, 500, ctx, "KQo")
+        )
+        self.assertIsNotNone(
+            strategy.unproven_cheap_reraise_call(2525, 12500, 500, ctx, "JJ")
+        )
+        # 17.11 05:20 JJ: the callers show only as contributions reaching our bet.
+        events = journal(
+            ("ME", "raise", 3010),
+            ("BL", "contribution", 4850),
+            ("BL", "contribution", 5540),
+            ("TL", "contribution", 5540),
+        )
+        ctx = dict(KJ, history_events=events, shown_call=5545)
+        for code, expected in (("JJ", True), ("KJs", False)):
+            with self.subTest(code=code):
+                result = strategy.unproven_cheap_reraise_call(
+                    2535, 20000, 500, ctx, code
+                )
+                self.assertEqual(result is not None, expected)
+
+    def test_a_lone_re_raise_shown_as_contribution_stays_heads_up(self):
+        events = journal(("ME", "raise", 1500), ("TL", "contribution", 2570))
+        ctx = dict(KJ, history_events=events, shown_call=2575)
+        self.assertIsNotNone(
+            strategy.unproven_cheap_reraise_call(1075, 7000, 500, ctx, "KJs")
+        )
+
     def test_our_later_call_makes_the_next_raise_a_four_bet(self):
         # Review 2026-11-18: the journal missed the 3-bet but saw our call of it.
         events = [

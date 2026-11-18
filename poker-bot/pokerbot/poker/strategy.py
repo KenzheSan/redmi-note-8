@@ -452,7 +452,7 @@ def _preflop_5max(
     if aggressor:
         reason = cheap_reraise_call(code, call, pot, bb, ctx)
         if reason is None:
-            reason = unproven_cheap_reraise_call(call, pot, bb, ctx)
+            reason = unproven_cheap_reraise_call(call, pot, bb, ctx, code)
         if reason is not None:
             return "call", tag + reason, 0
     if facing > (4 + FACING_ROUND_BB) * bb:
@@ -645,19 +645,25 @@ UNPROVEN_RERAISE_MAX_BB = 10
 UNPROVEN_RERAISE_MAX_MULTIPLE = 3.5
 
 
-def unproven_cheap_reraise_call(call, pot, bb, ctx):
+def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
     UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
     all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0, and only when
     four_bet.preflop_context proves nothing. Review 2026-11-18: the shown total is at most
     UNPROVEN_RERAISE_MAX_MULTIPLE times our own bet on this frame (one re-raise, not a 4-bet), the
     journal shows our single raise with no raise before it and no later input of ours
-    (_only_raise_is_ours), a money conflict or a stale frame refuses as in the proven branch, and a
+    (_unproven_reraise_pot; with another caller in the pot only VS_CHEAP_RERAISE_STRONG hands,
+    agreed 2026-11-18), a money conflict or a stale frame refuses as in the proven branch, and a
     read depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded
     before)."""
     events = ctx.get("history_events", ())
     shown = ctx.get("shown_call")
     hero_bet = shown - call if valid_amount(shown, positive=True) else None
+    pot_kind = (
+        _unproven_reraise_pot(events, bb, hero_bet)
+        if valid_amount(hero_bet, positive=True)
+        else None
+    )
     if (
         ctx.get("villain_allin")
         # A visible badge or a ledger hint, even with the bet unread (review 2026-11-18).
@@ -675,7 +681,8 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
         or ctx.get("live_behind") != 0
         or not ctx.get("four_bet_current", True)
         or four_bet.PREFLOP_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ()))
-        or not _only_raise_is_ours(events, bb)
+        or pot_kind is None
+        or (pot_kind == "multiway" and code not in ranges.VS_CHEAP_RERAISE_STRONG)
         or (
             ctx.get("eff") is not None
             and not valid_amount(ctx.get("eff"), positive=True)
@@ -691,41 +698,58 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
     return f" vs cheap unproven reraise price{price:.0%}"
 
 
-def _only_raise_is_ours(events, bb):
-    """The preflop journal shows our raise (its sent input and/or its action, once each); before
-    it nobody raised or reached more than the big blind (a call above it proves an earlier raise
-    too), and we sent or made no other input such as a call (the next raise would be at least a
-    4-bet). Our blind and partial contributions, folds and gaps are allowed; how many raises
-    followed ours is bounded by the shown size instead (review 2026-11-18)."""
-    ours, inputs, actions = False, 0, 0
+def _unproven_reraise_pot(events, bb, hero_bet):
+    """'heads-up' or 'multiway' when the preflop journal shows our raise (its sent input and/or its
+    action, once each), before it nobody raising or reaching more than the big blind (a call above
+    it proves an earlier raise too), no later input or call of ours (the next raise would be at
+    least a 4-bet) and after it at most one raising seat (a recorded second raise is a 4-bet);
+    else None. A contribution above the highest known total counts as that seat's raise.
+    Multiway: another opponent called after our raise, by a call or by a contribution reaching our
+    bet but not above the known total (or unread). Raises the journal missed are bounded by the shown size; our
+    blind and partial contributions, folds and gaps are allowed (review 2026-11-18)."""
+    ours, inputs, actions, raisers, callers = False, 0, 0, set(), set()
+    level = hero_bet
     for event in events:
         if event.get("street") not in (None, "preflop"):
             break
         kind, action, to = event.get("type"), event.get("action"), event.get("to")
+        seat = event.get("seat")
         if kind == "input_sent":
             if action == "open_raise_panel":
                 continue
             if action != "raise":
-                return False
+                return None
             inputs += 1
         elif kind != "action" or action == "fold":
             continue
-        elif event.get("seat") == "ME":
+        elif seat == "ME":
             if action == "contribution":
                 continue
             if action not in ("raise", "bet", "allin"):
-                return False
+                return None
             actions += 1
         else:
-            if not ours and (
-                action in ("raise", "bet", "allin") or not valid_amount(to) or to > bb
-            ):
-                return False
+            raised = action in ("raise", "bet", "allin")
+            if not ours:
+                if raised or not valid_amount(to) or to > bb:
+                    return None
+            elif raised or (valid_amount(to) and to > level):
+                # A contribution above the highest known total is a raise the journal did not
+                # classify (17.11 05:20: BL 4850 then 5540 over our 3010).
+                raisers.add(seat)
+                if len(raisers) > 1:
+                    return None
+                if valid_amount(to):
+                    level = max(level, to)
+            elif action == "call" or not valid_amount(to) or to >= hero_bet:
+                callers.add(seat)
             continue
         if inputs > 1 or actions > 1:
-            return False
+            return None
         ours = True
-    return ours
+    if not ours:
+        return None
+    return "multiway" if callers - raisers else "heads-up"
 
 
 def light_reraise(code, price, in_position, bb, ctx):
@@ -2128,6 +2152,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     board_top = max(hand_codes.RV[c[0]] for c in board)
     overpair = hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > board_top
     pair_affordable = affordable or (overpair and call <= before)
+    # A strong hand downgraded on such a river folds to any raise of our delivered bet, whoever
+    # raises and at any price (agreed 2026-11-18; review: pair_scary alone calls a small raise).
+    if board_beats and ctx.get("bet_delivered_this_street"):
+        return "fold", why + " raised", 0
     if kind == "strong":
         if street != "river":
             # One attempt per street: a repeat would escalate to All-in by itself or retry a failed
