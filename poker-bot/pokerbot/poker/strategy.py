@@ -2203,7 +2203,12 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     # One pair / draws: at most 1/3 of the stack and never more than ONE_PAIR_MAX_BB (deep stacks). If the
     # stack didn't read, only the absolute cap applies - be careful rather than unlimited.
     limit_chips = ranges.ONE_PAIR_MAX_BB * bb if bb else float("inf")
-    if cap_eff:
+    # Up to CHEAP_PAIR_CALL_PRICE a third of a remembered lower bound does not block the call: the
+    # price itself bounds the risk, the absolute cap stays, and a read eff keeps its third (agreed
+    # 2026-11-18: 17.11 15:30 AsJc folded top pair, 1631 into 25350 (6%), to a 548 cap from eff_low
+    # 1645). The 2026-11-09 rule stands: eff_low never lifts the cap of a dearer call.
+    cheap_low = not eff and price <= CHEAP_PAIR_CALL_PRICE
+    if cap_eff and not cheap_low:
         limit_chips = min(limit_chips, cap_eff / 3)
     affordable = call <= limit_chips or committed
     # An overpair defends a pot already bigger than the one-pair cap; top pair keeps the cap:

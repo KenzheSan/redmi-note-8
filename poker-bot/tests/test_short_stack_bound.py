@@ -38,12 +38,12 @@ def bound(hand, **changes):
     return call_bounds.effective_stack_upper(hand, **args)
 
 
-def real_decision(**context):
+def real_decision(pot=170500, **context):
     return strategy.decide(
         ["Qd", "Tc"],
         ["Qh", "5h", "2s", "8d"],
         9810,
-        170500,
+        pot,
         5000,
         "BTN",
         5,
@@ -304,8 +304,18 @@ class TestShortStackCallPolicy(unittest.TestCase):
         self.assertEqual(action, "call")
         self.assertIn("upper", why)
 
+    # Since 2026-11-18 a call up to 10% is not capped by a third of eff_low
+    # (strategy.CHEAP_PAIR_CALL_PRICE): the real 5.4% call goes through without the proof. The proof
+    # tests use a pot of 80000 (10.9%), where only the proof can lift the cap.
+    DEAR = 80000
+
+    def test_the_real_cheap_call_needs_no_proof_since_18_11(self):
+        action, why, _ = real_decision()
+        self.assertEqual(action, "call", why)
+        self.assertNotIn("upper", why)
+
     def test_lower_bound_alone_does_not_prove_short_depth(self):
-        self.assertEqual(real_decision()[0], "fold")
+        self.assertEqual(real_decision(pot=self.DEAR)[0], "fold")
 
     def test_invalid_or_mismatched_proof_keeps_the_old_limit(self):
         for changes in (
@@ -321,7 +331,10 @@ class TestShortStackCallPolicy(unittest.TestCase):
         ):
             with self.subTest(changes=changes):
                 self.assertEqual(
-                    real_decision(stack_bound=dict(valid_proof(), **changes))[0], "fold"
+                    real_decision(
+                        pot=self.DEAR, stack_bound=dict(valid_proof(), **changes)
+                    )[0],
+                    "fold",
                 )
 
     def test_upper_bound_does_not_authorize_an_aggressive_allin(self):
