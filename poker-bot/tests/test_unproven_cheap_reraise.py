@@ -2,9 +2,42 @@
 
 import unittest
 
-from pokerbot.poker import strategy
+from pokerbot.poker import four_bet, strategy
 
-KJ = dict(aggressor=True, villain="station", shown_call=7250)
+
+def journal(*actions):
+    """Preflop actions with a gap, as in 18.11 15:03 (ambiguous_actions before our raise)."""
+    events = [{"type": "gap", "street": "preflop", "reason": "ambiguous_actions"}]
+    for seat, action, to in actions:
+        events.append(
+            {
+                "type": "action",
+                "street": "preflop",
+                "seat": seat,
+                "action": action,
+                "to": to,
+            }
+        )
+    return events
+
+
+KJ_EVENTS = journal(
+    ("ME", "contribution", 250),
+    ("BL", "contribution", 500),
+    ("TL", "contribution", 500),
+    ("TR", "call", 500),
+    ("BR", "call", 500),
+    ("ME", "raise", 4010),
+    ("BL", "contribution", 2180),
+    ("BL", "raise", 7250),
+)
+KJ = dict(
+    aggressor=True,
+    villain="station",
+    shown_call=7250,
+    live_behind=0,
+    history_events=KJ_EVENTS,
+)
 
 
 class UnprovenCheapReraiseTest(unittest.TestCase):
@@ -16,7 +49,7 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
 
     def test_tt_calls_at_nine_percent(self):
         # 14.11 13:09 TT in the SB folded 2.5 BB at 9% with gaps in the journal.
-        ctx = dict(aggressor=True, shown_call=4000)
+        ctx = dict(KJ, villain=None, shown_call=4000)
         action, _, _ = strategy.preflop(["Ts", "Tc"], 1250, 500, "SB", 5, 12650, ctx)
         self.assertEqual(action, "call")
 
@@ -54,6 +87,36 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
         self.assertFalse(tracking.allin_call_values(raw, 3245, 500)["villain_allin"])
         self.assertEqual(tracking.allin_call_values(raw, 3245, 500)["live_behind"], 0)
         self.assertTrue(loop._all_in_signal(None, raw, ["BL"]))
+
+    def test_a_four_bet_of_our_three_bet_is_not_this_rule(self):
+        # Review 2026-11-18: an opponent raised before us, so our raise was a 3-bet.
+        events = journal(
+            ("TR", "raise", 1500), ("ME", "raise", 4500), ("TR", "raise", 9000)
+        )
+        action, _, _ = strategy.preflop(
+            ["As", "Qs"], 4500, 500, "BTN", 5, 24000, dict(KJ, history_events=events)
+        )
+        self.assertEqual(action, "fold")
+        twice = KJ_EVENTS + journal(("ME", "raise", 20000))[1:]
+        self.assertIsNone(
+            strategy.unproven_cheap_reraise_call(
+                3245, 12650, 500, dict(KJ, history_events=twice)
+            )
+        )
+
+    def test_unknown_behind_conflict_and_stale_frame_fold(self):
+        for extra in (
+            dict(live_behind=None),
+            dict(live_behind=1),
+            dict(four_bet_current=False),
+            dict(pots={"reasons": sorted(four_bet.PREFLOP_CONFLICTS)[:1]}),
+        ):
+            with self.subTest(**{k: str(v) for k, v in extra.items()}):
+                self.assertIsNone(
+                    strategy.unproven_cheap_reraise_call(
+                        3245, 12650, 500, dict(KJ, **extra)
+                    )
+                )
 
     def test_a_nit_still_folds(self):
         action, _, _ = strategy.preflop(

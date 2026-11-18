@@ -644,9 +644,12 @@ UNPROVEN_RERAISE_MAX_BB = 10
 def unproven_cheap_reraise_call(call, pot, bb, ctx):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
     UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
-    all-in (villain_allin or the engine's all_in_signal), nobody known to act behind, and only when four_bet.preflop_context proves nothing; a read
-    depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded before)."""
-    behind = ctx.get("live_behind")
+    all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0, and only when
+    four_bet.preflop_context proves nothing. Review 2026-11-18: our raise must be the hand's only
+    one with no raise before it (a 4-bet of our 3-bet is not this rule), a money conflict or a
+    stale frame refuses as in the proven branch, and a read depth must still keep
+    VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded before)."""
+    events = ctx.get("history_events", ())
     if (
         ctx.get("villain_allin")
         # A visible badge or a ledger hint, even with the bet unread (review 2026-11-18).
@@ -657,8 +660,11 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
         or call > UNPROVEN_RERAISE_MAX_BB * bb
         # Only where the journal proves nothing: a proven short or all-in re-raiser, a 4-bet and
         # players still to act keep cheap_reraise_call's answers; so does an invalid read depth.
-        or four_bet.preflop_context(ctx.get("history_events", ()), bb) is not None
-        or (isinstance(behind, int) and behind > 0)
+        or four_bet.preflop_context(events, bb) is not None
+        or ctx.get("live_behind") != 0
+        or not ctx.get("four_bet_current", True)
+        or four_bet.PREFLOP_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ()))
+        or not _only_raise_is_ours(events, bb)
         or (
             ctx.get("eff") is not None
             and not valid_amount(ctx.get("eff"), positive=True)
@@ -672,6 +678,26 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx):
     if price > UNPROVEN_RERAISE_MAX_PRICE:
         return None
     return f" vs cheap unproven reraise price{price:.0%}"
+
+
+def _only_raise_is_ours(events, bb):
+    """The preflop journal shows our raise, no second one of ours, and before it nobody raising
+    or putting in more than the big blind; gaps elsewhere are allowed."""
+    ours = 0
+    for event in events:
+        if event.get("street") not in (None, "preflop"):
+            break
+        if event.get("type") != "action":
+            continue
+        action, to = event.get("action"), event.get("to")
+        if event.get("seat") == "ME":
+            ours += action in ("raise", "bet", "allin")
+        elif not ours and (
+            action in ("raise", "bet", "allin")
+            or (action == "contribution" and (not valid_amount(to) or to > bb))
+        ):
+            return False
+    return ours == 1
 
 
 def light_reraise(code, price, in_position, bb, ctx):
@@ -1817,8 +1843,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     board_beats = (
         street == "river"
         and kind == "strong"
-        and not unbeatable(hole, board)
         and board_beats_made(hole, board)
+        and not unbeatable(hole, board)
     )
     if board_beats:
         kind = "pair_scary"
@@ -2190,12 +2216,17 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     # A station that raises our bet almost always has two pair or better: one pair gives up (agreed with the user).
     # So does a strong regular (agreed with the user 2026-10-26). After a cancelled panel their bet is
     # not a raise of ours, so only a delivered bet counts (agreed with the user 2026-11-06).
-    # A cheap raise of top pair/overpair is paid by the ordinary pair_top calls below (2026-11-18).
+    # A cheap raise of an overpair or a good-kicker top pair is paid by the ordinary pair_top calls
+    # below (2026-11-18); a weak kicker keeps the fold (review 2026-11-18).
     if (
         kind in ("pair_top", "pair_scary")
         and villain in ("station", "reg")
         and ctx.get("bet_delivered_this_street")
-        and (kind == "pair_scary" or price > STATION_RAISE_CALL_MAX_PRICE)
+        and (
+            kind == "pair_scary"
+            or price > STATION_RAISE_CALL_MAX_PRICE
+            or (not overpair and weak_top_pair(hole, board))
+        )
     ):
         return "fold", f"{why} raised by {villain}", 0
     if kind == "pair_top" and opponents == 1 and affordable:

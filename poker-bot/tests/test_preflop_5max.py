@@ -305,10 +305,9 @@ class TestCheapReraise(unittest.TestCase):
         self.assertEqual(self.reraise(*live, eff=None, eff_low=20000)[0], "call")
         self.assertEqual(self.reraise(*live, eff=0, eff_low=20000)[0], "fold")
         self.assertEqual(self.reraise(*live, villain="nit")[0], "fold")
-        # No journal evidence: since 2026-11-18 a cheap small re-raise (13%, 0.2 BB here) is called
-        # (unproven_cheap_reraise_call), unless someone is known to act behind us.
-        self.assertEqual(self.reraise(*live, events=())[0], "call")
-        self.assertEqual(self.reraise(*live, events=(), live_behind=1)[0], "fold")
+        # No journal at all: not even our own raise is shown, so the 2026-11-18 unproven call
+        # (unproven_cheap_reraise_call) does not apply either.
+        self.assertEqual(self.reraise(*live, events=())[0], "fold")
 
     def test_raiser_stack_hidden_after_the_raise_uses_the_last_read(self):
         # 11.11 10:27 JJ: TL read 185000 before raising to 25000, step 0 afterwards.

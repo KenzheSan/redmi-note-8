@@ -103,6 +103,24 @@ class StationMinRaiseTest(unittest.TestCase):
         )
         self.assertEqual((action, why.endswith("raised by station")), ("fold", True))
 
+    def test_weak_kicker_still_folds_a_cheap_raise(self):
+        # Review 2026-11-18: 'weak kicker raised on turn' covers only unknown villains.
+        for villain in ("station", "reg"):
+            with self.subTest(villain=villain):
+                action, _, _ = strategy.decide(
+                    ["Kd", "6h"],
+                    ["Ks", "2h", "Jd", "8c"],
+                    2475,
+                    22450,
+                    500,
+                    "BTN",
+                    5,
+                    True,
+                    1,
+                    dict(self.CTX, villain=villain),
+                )
+                self.assertEqual(action, "fold")
+
     def test_scary_board_pair_still_folds_to_any_station_raise(self):
         action, _, _ = strategy.decide(
             ["Ks", "Kh"],
