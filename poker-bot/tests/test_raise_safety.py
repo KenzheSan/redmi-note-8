@@ -707,7 +707,7 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(tap.call_args.args[1:4], (712, 1190, "allin"))
         self.assertEqual(result, "raised via max=6130")
 
-    def cover(self, panel, target=67050):
+    def cover(self, panel, target=67050, lower_bound_push=False):
         with (
             mock.patch.object(
                 actions, "tap", return_value=SimpleNamespace(returncode=0)
@@ -728,7 +728,11 @@ class TestSlider(unittest.TestCase):
             mock.patch.object(loop.time, "sleep"),
         ):
             result = actions.do_raise(
-                self.session, target, allin=True, expected_cards=(("As", "Ad"), ())
+                self.session,
+                target,
+                allin=True,
+                expected_cards=(("As", "Ad"), ()),
+                lower_bound_push=lower_bound_push,
             )
         return result, tap, swipe
 
@@ -787,16 +791,50 @@ class TestSlider(unittest.TestCase):
                 self.assertEqual(tap.call_args.kwargs["max_actual_to"], 113999)
                 swipe.assert_not_called()
 
-    def test_push_does_not_accept_a_coarse_or_mismatched_top_label(self):
-        for amount, upper in ((113000, 114999), (114000, 114999)):
-            with self.subTest(amount=amount, upper=upper):
+    def test_push_does_not_accept_a_coarse_top_label(self):
+        for key in ("max", "allin"):
+            with self.subTest(key=key):
                 panel = self.deep_panel()
                 panel.pop("allin")
-                panel["max"] = table_vision.PanelPreset(amount, 712, 1190, upper)
+                panel[key] = table_vision.PanelPreset(113000, 712, 1190, 114999)
                 result, tap, swipe = self.cover(panel, target=112500)
                 self.assertEqual(result, "panel no safe preset; cancelled")
                 self.assertEqual(tap.call_args.args[3], "cancel_raise")
                 swipe.assert_not_called()
+
+    def test_push_does_not_press_our_own_all_in_above_the_target(self):
+        panel = self.deep_panel()
+        panel.pop("allin")
+        panel["allin"] = table_vision.PanelPreset(114000, 712, 1190, 114999)
+        panel.pop("slider")
+        result, tap, _ = self.cover(panel, target=112500)
+        self.assertNotIn("allin", result)
+        self.assertNotEqual(tap.call_args.args[1:3], (712, 1190))
+
+    def test_live_aa_push_presses_max_above_a_lower_bound_target(self):
+        # Live AsAh MP 2026-11-18 00:01: 4-bet commit by eff_low=46646 against a 3-bet to 10.5K.
+        # The panel read Max 48.2K (the villain's whole stack), Pot 33K, Pot 50% 25.5K, Min 18K;
+        # Max was 3.3% above the target, the panel was cancelled and the hand later folded.
+        panel = labelled(
+            max=table_vision.PanelPreset(48200, 712, 1240, 48299),
+            pot=table_vision.PanelPreset(33000, 712, 1480, 33099),
+            half=table_vision.PanelPreset(25500, 712, 1700, 25599),
+            min=table_vision.PanelPreset(18000, 712, 1910, 18099),
+            slider=table_vision.PanelPreset(18000, 949, 1187, 18099),
+        )
+        result, tap, swipe = self.cover(panel, target=46646, lower_bound_push=True)
+        swipe.assert_not_called()
+        self.assertEqual(result, "raised via max=48200")
+        self.assertEqual(tap.call_args.args[1:4], (712, 1240, "allin"))
+
+    def test_review_read_short_target_does_not_press_a_far_bigger_max(self):
+        # Review 2026-11-18 (P1): a push sized by a read eff (here a misread 11400) must not press
+        # "Max 114K": only a lower-bound eff_low target may go above. The cover raise stays.
+        panel = self.deep_panel()
+        panel.pop("allin")
+        panel["max"] = table_vision.PanelPreset(114000, 712, 1190, 114999)
+        result, _, _ = self.cover(panel, target=11400)
+        self.assertNotEqual(result, "raised via max=114000")
 
     def test_a_bet_at_least_max_presses_max(self):
         # Live 02:17:28: 82125 into a villain with 12.5K behind went out as +2BB (10K).

@@ -9,6 +9,10 @@ VERSION = "varied-lines-v1"
 CHECK_FREQUENCY = 0.2
 STAB_CHECK_FREQUENCY = 0.5
 STAB_MIN_OPPORTUNITIES = 5
+# Agreed 2026-11-18: a set or two own pairs checks one flop in three on a dry unpaired board when we
+# act first, so a check stops meaning a weak hand; the bet that follows meets the existing value
+# raise. The pool bets 59% after our check (251/426), so no per-player proof is required.
+CHECK_RAISE_FREQUENCY = 1 / 3
 TRAP_MIN_BB = 40
 
 
@@ -114,6 +118,38 @@ def _keep_two_pair_value_allin(context, result):
     ):
         return False
     result["reasons"].append("two_pair_value_allin")
+    return True
+
+
+def _spr_commit(context, result):
+    """Keep strategy.spr_commit_allin (agreed 2026-11-18): the one-pair shove at a read SPR <= 1
+    heads-up is not cut back to a bounded bet. The same proofs as the strategy rule."""
+    original = result["baseline"]
+    opponents = context.get("opponents")
+    effective, pot, bb = context.get("eff"), context.get("pot_low"), context.get("bb")
+    amount, cap = original["amount"], original.get("max_amount")
+    if not (
+        original["action"] == "allin"
+        and isinstance(original.get("reason"), str)
+        and strategy.SPR_COMMIT in original["reason"]
+        and isinstance(opponents, list)
+        and len(opponents) == 1
+        and not _careful(context)
+        and strategy.valid_amount(effective, positive=True)
+        and strategy.valid_amount(pot, positive=True)
+        and strategy.valid_amount(bb, positive=True)
+        and bb <= effective <= pot
+        and not (
+            strategy.valid_amount(context.get("eff_low"), positive=True)
+            and context["eff_low"] < bb
+        )
+        and strategy.valid_amount(amount, positive=True)
+        and abs(amount - effective) <= effective * 0.01
+        and (cap is None or strategy.valid_amount(cap) and amount <= cap)
+    ):
+        return False
+    result.update(action="allin", amount=amount, max_amount=cap)
+    result["reasons"].append("spr_commit")
     return True
 
 
@@ -385,6 +421,46 @@ def _stab_trap(context, result, category, kind):
     _mix(context, result, "check_trap_stab", STAB_CHECK_FREQUENCY)
 
 
+def _check_raise_trap(context, result, category, kind):
+    """Check a dry-flop set/two pair one time in three when we act first (agreed 2026-11-18)."""
+    board = context["board"]
+    if (
+        result["handled"]
+        or result["action"] != "raise"
+        or result["baseline"]["action"] != "raise"
+        or context.get("rule_action", result["baseline"]["action"]) != "raise"
+        or not isinstance(context.get("hand_id"), str)
+        or not context["hand_id"]
+        or len(board) != 3
+        or kind != "strong"
+        or category not in (2, 3)
+        or category <= strategy.board_category(board)
+        or strategy.paired(board)
+        or strategy.suits_on(board) >= 2
+        or strategy.straighty(board, 3)
+        or context.get("hero_first") is not True
+        or context.get("trap_possible_all_in", context.get("possible_all_in"))
+        is not False
+        or context.get("money_conflicts") != []
+        or context.get("trap_money_conflicts", []) != []
+        or context.get("attempted") is not False
+    ):
+        return
+    opponents = context.get("opponents")
+    if not isinstance(opponents, list) or not opponents:
+        return
+    # A station or a nit rarely bets after a check: the bet itself is worth more there.
+    data = context.get("opponent_kinds")
+    data = data if isinstance(data, dict) else {}
+    kinds = {context.get("villain")} | {
+        data[n].get("kind") if isinstance(data.get(n), dict) else data.get(n)
+        for n in opponents
+    }
+    if kinds & {"station", "nit"}:
+        return
+    _mix(context, result, "check_raise_trap", CHECK_RAISE_FREQUENCY)
+
+
 def evaluate(context, baseline):
     """Return an explicit override or preserve the existing decision."""
     result = dict(
@@ -428,6 +504,11 @@ def evaluate(context, baseline):
         and len(opponents) == 1
         and isinstance(opponents[0], str)
     )
+    # The agreed one-pair shove at a read SPR <= 1 precedes the delayed and pot-control windows,
+    # which would otherwise check or bound it (review 2026-11-18).
+    if baseline["action"] == "allin" and _spr_commit(context, result):
+        result.update(handled=True, line="spr_commit")
+        return result
     delayed = (
         len(board) == 4
         and context.get("aggressor") is True
@@ -446,6 +527,7 @@ def evaluate(context, baseline):
     if heads_up:
         _mixed_window(context, result, category, kind)
     _stab_trap(context, result, category, kind)
+    _check_raise_trap(context, result, category, kind)
     if not result["handled"]:
         result["reasons"].append("outside_varied_windows")
     return result

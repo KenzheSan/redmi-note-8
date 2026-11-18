@@ -72,10 +72,14 @@ class TestVsRaise(unittest.TestCase):
         # A 3bb open: BTN calls 30 and 3-bets x3; the blinds (posted 5 / 10) 3-bet x4.
         self.assertEqual(act(["Qh", "Qd"], 30, "BTN", 45), ("raise", "QQ BTN 3bet", 90))
         self.assertEqual(act(["Ah", "Kd"], 25, "SB", 45), ("raise", "AKo SB 3bet", 120))
-        self.assertEqual(act(["Jh", "Jd"], 20, "BB", 45), ("raise", "JJ BB 3bet", 120))
+        # TT/JJ call a raise since 2026-11-18 (the pool shoves over our 3-bet).
+        self.assertEqual(act(["Jh", "Jd"], 20, "BB", 45), ("call", "JJ BB", 0))
         self.assertEqual(act(["Ah", "Qh"], 30, "BTN", 45)[0], "raise")
         # Against an unknown raiser CO 3-bets them for value too (agreed 2026-11-07); a regular gets a call.
-        self.assertEqual(act(["Jh", "Jd"], 30, "CO", 45)[0], "raise")
+        # JJ calls since 2026-11-18, except against a maniac.
+        self.assertEqual(act(["Jh", "Jd"], 30, "CO", 45)[0], "call")
+        maniac = st.preflop(["Jh", "Jd"], 30, 10, "CO", 5, 45, {"villain": "maniac"})
+        self.assertEqual(maniac[:2], ("raise", "JJ CO 3bet vs maniac"))
         self.assertEqual(act(["Ah", "Qh"], 30, "CO", 45)[0], "raise")
         reg = st.preflop(["Jh", "Jd"], 30, 10, "CO", 5, 45, {"villain": "reg"})
         self.assertEqual(reg[0], "call")
@@ -91,9 +95,9 @@ class TestVsRaise(unittest.TestCase):
                 self.assertEqual(act(hole, 30, "BTN", 45)[0], expected)
 
     def test_small_blind_calls_tight(self):
-        # TT and AJs 3-bet an unknown raiser since 2026-11-07, and still call a regular.
-        for hole in (["Th", "Td"], ["Ah", "Jh"]):
-            self.assertEqual(act(hole, 25, "SB", 45)[0], "raise")
+        # TT and AJs call an unknown raiser since 2026-11-18 (AJs 3-bet 2026-11-07..18), and a regular.
+        for hole, expected in ((["Th", "Td"], "call"), (["Ah", "Jh"], "call")):
+            self.assertEqual(act(hole, 25, "SB", 45)[0], expected)
             self.assertEqual(
                 st.preflop(hole, 25, 10, "SB", 5, 45, {"villain": "reg"})[0], "call"
             )
@@ -319,8 +323,13 @@ class TestCheapReraise(unittest.TestCase):
         )
 
     def test_premiums_still_four_bet(self):
+        # AA/KK shove a re-raise since 2026-11-18; QQ/AK keep the 4-bet.
         self.assertEqual(
             self.reraise(["Ah", "Ad"], "MP", [("ME", 300), ("BL", 500)], 200, 1300)[0],
+            "allin",
+        )
+        self.assertEqual(
+            self.reraise(["Qh", "Qd"], "MP", [("ME", 300), ("BL", 500)], 200, 1300)[0],
             "raise",
         )
 

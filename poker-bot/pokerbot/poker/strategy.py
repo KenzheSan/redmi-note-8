@@ -40,9 +40,18 @@ EXCLUDED_SMALL_PAIRS = hand_codes.expand("66-22")
 # Opponent range model only; our bounded limps use ranges.LIMP_COMPLETE_SB independently.
 LIMP_CALL = hand_codes.expand("22+, 54s, 65s, 76s, 87s, 98s, T9s, JTs, QJs, KQs")
 VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
+# Agreed 2026-11-18: re-raised after our own raise, AA/KK go all-in at once instead of a 4-bet or
+# a call of a big 3-bet (the pool 3-bets junk and calls almost any size). QQ/AK keep VS_BIG_RAISE.
+SHOVE_VS_RERAISE = hand_codes.expand("AA, KK")
 PREMIUM_CALL_ABOVE_BB = 15
 # Half the pot plus 5%: "Pot: 15K" reads as its lower bound, so an exact half-pot bet must still fit.
 PAIR_MID_MAX_POT_SHARE = 0.55
+# Three-way a middle pair calls only a third of the pot plus 5% (agreed 2026-11-18): 13-18.11 its
+# multiway calls of half-pot bets won 0 of 6 hands (-39 BB).
+PAIR_MID_MULTIWAY_MAX_POT_SHARE = 0.35
+# A raise after our multiway call folds one pair only above this price: a min-raise or a short
+# all-in a few chips over keeps the usual cheap-call rules (review 2026-11-18).
+MULTIWAY_RAISE_FOLD_MIN_PRICE = 0.15
 # Top pair calls up to a pot-sized bet plus 5%: 09:54 AdJh on 9s-Jc-4c folded to 5500 into a pot read as 5450
 # (agreed with the user).
 PAIR_TOP_MAX_POT_SHARE = 1.05
@@ -65,10 +74,13 @@ CHEAP_CALL_WIDE_PRICE = 0.08
 # A tiny lead must not price a flopped straight like a tiny pot (AJ, 17.11 13:24).
 # The raise increment charges 3/4 of the pot after our call; the old 3x floor stays.
 STRONG_VALUE_RAISE_POT_SHARE = 0.75
+STRONG_MULTIWAY_BET_SHARE = 0.75
 STRONG_VALUE_RAISE_FLOOR = " pot floor"
 # Our blind reads as its lower bound (2.50K -> 2495), which adds 5 chips to the price: 11:17 KhQh folded in
 # the SB at 20005 against the 4bb limit. One percent of a big blind absorbs that rounding (agreed 2026-11-07).
 FACING_ROUND_BB = 0.01
+# The slider may send up to this much above its target (actions.SLIDER_MAX_ERROR).
+OPEN_SLIDER_ERROR = 0.05
 # A turn draw this strong (flush plus straight draw) keeps betting after our flop c-bet.
 COMBO_DRAW_OUTS = 12
 # Heads-up flop draws call a cheap bet by two-card equity (~32-35% for 8-9 outs, ~45% for 12+, less
@@ -127,9 +139,24 @@ def table_raise_size(iso_to, bb, pos, pot, limpers, ctx):
     TABLE_READ_MIN_PLAYERS profiles, no nit) gets a pot-sized 3.5bb open from MP/CO/BTN, exactly the
     panel's Pot preset (review 2026-11-16: 4bb and 2.5bb have no preset and are too short for the
     slider, so a tighter-table size was dropped), and one big blind more over limpers, which the
-    slider sends. An unread pot proves no limper count and keeps the size."""
+    slider sends. An unread pot proves no limper count and keeps the size. Before that, an unopened
+    pot with read["loose"] >= OPEN_LOOSE_BEHIND_MIN players left to act and no nit/reg among the
+    profiled ones gets a 5bb open from MP/CO/BTN (agreed 2026-11-18), sent by the slider like the 5bb
+    isolation."""
     read = ctx.get("table_read") or {}
     vpip, known = read.get("vpip"), read.get("known", 0)
+    # Unopened pot: every opponent still holding cards acts after our open (agreed 2026-11-18).
+    loose = read.get("loose", 0)
+    if (
+        pot
+        and not limpers
+        and pos in ("MP", "CO", "BTN")
+        and isinstance(loose, int)
+        and loose >= ranges.OPEN_LOOSE_BEHIND_MIN
+        and not read.get("nit")
+        and not read.get("reg")
+    ):
+        return ranges.OPEN_LOOSE_BEHIND_BB * bb, LOOSE_CALLERS
     if (
         not pot
         or not isinstance(vpip, (int, float))
@@ -146,15 +173,28 @@ def table_raise_size(iso_to, bb, pos, pot, limpers, ctx):
     return iso_to, ""
 
 
-def open_scale(facing, call, bb):
+def sized_open(why, raise_to, bb):
+    """Our open above 3bb sized by the table read (3.5bb loose table, 5bb loose callers), not an
+    isolation over limpers: only such an open scales the later 3-bet answer (open_scale)."""
+    if not valid_amount(bb, positive=True) or not valid_amount(raise_to, positive=True):
+        return False
+    return LOOSE_CALLERS in why or (LOOSE_TABLE in why and raise_to < 4 * bb)
+
+
+def open_scale(facing, call, bb, open_to=None):
     """How much bigger our loose-table open was than 3bb, to keep the 3-bet answer unchanged.
 
-    The 3-bet call limits were set against a 3bb open. Only our 3.5bb loose-table open scales them:
-    after our own 3-bet (a 4-bet to answer) or when an all-in caps our call cost (facing - call is
-    then not our bet), the limits stay as before (reviews 2026-11-16)."""
+    The 3-bet call limits were set against a 3bb open. Our 3.5bb loose-table open scales them; since
+    2026-11-18 the delivered open target open_to (HandState.open_to: 3.5bb or the 5bb loose-callers
+    open) does too, with room for the slider's overshoot. An isolation is never an open_to, so its
+    answer stays as before. After our own 3-bet (a 4-bet to answer) or when an all-in caps our call
+    cost (facing - call is then not our bet), the limits stay as before (reviews 2026-11-16)."""
     ours = facing - call
     base, loose = 3 * bb, 3 * bb + bb // 2
-    if base < ours <= loose + FACING_ROUND_BB * bb:
+    top = loose + FACING_ROUND_BB * bb
+    if valid_amount(open_to, positive=True):
+        top = max(top, open_to * (1 + OPEN_SLIDER_ERROR) + FACING_ROUND_BB * bb)
+    if base < ours <= top:
         return ours / base
     return 1.0
 
@@ -371,6 +411,10 @@ def _preflop_5max(
     if eff and three_bet > eff / 2:
         three_bet = max(base, int(eff // 2))
     if code in VS_BIG_RAISE:
+        if aggressor and code in SHOVE_VS_RERAISE:
+            shove = _reraise_shove(tag, ctx)
+            if shove is not None:
+                return shove
         if facing > PREMIUM_CALL_ABOVE_BB * bb:
             return "call", tag + " vs big raise", 0
         if aggressor:
@@ -398,7 +442,9 @@ def _preflop_5max(
         if reason is not None:
             return "call", tag + reason, 0
     if facing > (4 + FACING_ROUND_BB) * bb:
-        scale = open_scale(facing, call, bb) if aggressor else 1.0
+        scale = (
+            open_scale(facing, call, bb, ctx.get("hero_open_to")) if aggressor else 1.0
+        )
         if (
             aggressor
             and in_position
@@ -421,11 +467,18 @@ def _preflop_5max(
     # A station calls 3-bets with worse, so more hands 3-bet for value against it (agreed 2026-10-26).
     # A maniac opens so wide that the same hands are ahead of his range (agreed with the user 2026-10-26).
     # An unknown player on these tables does too: 11:06 Ks2s paid a 3-bet to 157000 (agreed 2026-11-07).
+    # Against an unknown player only AQs is left (agreed 2026-11-18): see ranges.THREE_BET_VS_UNKNOWN.
     villain = ctx.get("villain")
+    value_3bets = (
+        ranges.THREE_BET_VS_UNKNOWN if villain is None else ranges.THREE_BET_VS_STATION
+    )
     if (
         not aggressor
         and villain in ("station", "maniac", None)
-        and code in ranges.THREE_BET_VS_STATION
+        and (
+            code in value_3bets
+            or (villain == "maniac" and code in ranges.THREE_BET_VS_MANIAC_PAIRS)
+        )
     ):
         return "raise", f"{tag} 3bet vs {villain or 'unknown'}", three_bet
     if pos == "BB":
@@ -627,6 +680,23 @@ def _opened_unlimped(events, bb):
                 if bet is None or bet[1] > posted.get(seat, 0):
                     return False
     return False
+
+
+def _reraise_shove(tag, ctx):
+    """AA/KK re-raised after our raise: All-in at the known depth, on the 4-bet branch's proof.
+
+    The read eff, else the remembered eff_low (the agreed premium 4-bet exception); an unread
+    depth, a stale frame or a money conflict keeps the old 4-bet/call, and so does a villain
+    already all-in (his shove is only called)."""
+    depth = known_depth(ctx)
+    if (
+        depth is None
+        or ctx.get("villain_allin")
+        or not ctx.get("four_bet_current", True)
+        or four_bet.PREFLOP_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ()))
+    ):
+        return None
+    return "allin", tag + " vs reraise shove", depth
 
 
 def _four_bet_size(tag, target, ctx):
@@ -870,6 +940,10 @@ UNKNOWN_DEPTH_HEADROOM = 0.95
 SEMI_BLUFF = " semi-bluff"
 # Marks an open/isolation sized up for a loose table (strategy.table_raise_size).
 LOOSE_TABLE = " loose table"
+# Marks a 5bb open against two or more loose players left to act (strategy.table_raise_size).
+LOOSE_CALLERS = " loose callers"
+# Marks the one-pair All-in at a read SPR <= 1 (strategy.spr_commit_allin); policies keep it.
+SPR_COMMIT = " spr commit"
 # Marks the turn second barrel: the executor applies bluff_limit to its rounding (loop).
 TURN_BARREL = " turn barrel"
 TURN_PROBE = " turn probe semi-bluff"
@@ -1547,6 +1621,9 @@ def check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why):
     kept = (
         usual[0] == "allin"
         and "value" in usual[1].split()
+        # One pair still checks to the raiser at a low SPR (17.11); the 18.11 one-pair shove waits
+        # for his bet, which 13 of 14 raisers made.
+        and SPR_COMMIT not in usual[1]
         and opponents == 1
         and not careful_villain(ctx.get("villain"))
         and valid_amount(bb, positive=True)
@@ -1558,6 +1635,37 @@ def check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why):
         # A usual check is not the rule's doing: no label, so audits count real changes only.
         return usual
     return "check", why + CHECK_TO_RAISER, 0
+
+
+def spr_commit_allin(hole, board, pot, opponents, kind, ctx):
+    """Heads-up top pair with a good kicker or an overpair at a read SPR <= 1 shoves (agreed
+    2026-11-18). 13-18.11 one pair bet at SPR <= 2 on the flop/turn won 12 of 12 (+348 BB) while
+    capped at half the stack; the 18.11 user hand AA on J-5-4 shoved 78 BB and got Jx and Q4 to call.
+    The flop and turn need only the free action; the river finishes the plan after our delivered
+    turn bet (turn_bet_delivered), since a half-pot bet at SPR 1-2 leaves SPR <= 1 behind.
+    Never on the eff_low lower bound, below a big blind, or against a nit/regular."""
+    eff, bb, eff_low = ctx.get("eff"), ctx.get("bb"), ctx.get("eff_low")
+    if not (
+        kind == "pair_top"
+        and opponents == 1
+        and own_one_pair(hole, board)
+        and not weak_top_pair(hole, board)
+        and not careful_villain(ctx.get("villain"))
+        and valid_amount(pot, positive=True)
+        and valid_amount(bb, positive=True)
+        and valid_amount(eff, positive=True)
+        and bb <= eff <= pot
+        and not (valid_amount(eff_low, positive=True) and eff_low < bb)
+        # One attempt per street: the loop skips the c-bet/varied windows for this shove, so
+        # their repeat guard does not apply (review 2026-11-18).
+        and not ctx.get("raised_this_street")
+    ):
+        return None
+    # The river needs our turn bet delivered and standing, not just attempted (review 2026-11-18).
+    if len(board) == 5 and not ctx.get("turn_bet_delivered"):
+        return None
+    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
+    return "allin", f"pair_top {street} vs1{SPR_COMMIT} value allin", eff
 
 
 def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
@@ -1656,13 +1764,24 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 return bet(why + " value sized", size)
             # Loose callers pay a pot-sized bet as often as 3/4; a station gets a 1.25 pot river overbet.
             # Scary boards keep 3/4: there mostly better hands call (agreed with the user).
+            # Multiway flop/turn value bets 3/4 like top pair and bluffs, so a pot-sized bet no longer
+            # shows a set (agreed 2026-11-18; the pool folds 75% to bets above 80% pot, 50% at
+            # 56-80%). A read eff below two pots keeps the pot-sized bet, which bet() turns into
+            # the old All-in (review 2026-11-18: 3/4 there left a 0.25-0.5 SPR behind).
             if scary(board):
                 frac = 0.75
             elif street == "river" and loose:
                 frac = 1.25
+            elif street in ("flop", "turn") and not (
+                valid_amount(eff, positive=True) and eff < 2 * pot
+            ):
+                frac = STRONG_MULTIWAY_BET_SHARE
             else:
                 frac = 1.0
             return bet(why + " value", int(pot * frac))
+        commit = spr_commit_allin(hole, board, pot, opponents, kind, ctx)
+        if commit is not None:
+            return commit
         # The preflop raiser's calls soon mean a better kicker, and worse hands stop paying: 23:25 AdTs
         # bet 3/4 twice into AcQc on A-9-2-3 from the big blind (agreed with the user 2026-11-06).
         if (
@@ -1911,6 +2030,23 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and price > SECOND_BARREL_MAX_PRICE
     ):
         return "fold", why + f" second barrel after flop call price{price:.0%}", 0
+    # Multiway, a raise after our proven call on the same street shows two pair or better: one pair
+    # folds (agreed 2026-11-18; 18.11 02:23 KcJc on Ks-4d-Ac paid 16305 more and lost to KK and AQ).
+    # called_this_street: our sent Call reached its whole total on the table (tracking). Only own
+    # one pair (no straight/flush), above a cheap price, not committed and not against an all-in;
+    # a maniac keeps the old answers (review 2026-11-18).
+    if (
+        kind in ("pair_top", "pair_mid", "pair_scary")
+        and opponents >= 2
+        and villain != "maniac"
+        and ctx.get("called_this_street")
+        and own_one_pair(hole, board)
+        and not straight
+        and not committed
+        and not ctx.get("villain_allin")
+        and price > MULTIWAY_RAISE_FOLD_MIN_PRICE
+    ):
+        return "fold", why + " raised after our multiway call", 0
     # 18:54 KdTh on Ks-2h-Jd-8c paid a turn raise with only a weak top pair. The broad range model's
     # showdown equity is not a reason to stack off here (agreed with the user 2026-11-07).
     # A proven profitable closing call already took priority in decide().
@@ -1953,13 +2089,16 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and villain != "maniac"
         and ctx.get("prev_street_action") == "call"
     )
-    # A first middle-pair call may pay up to half the pot plus K/M rounding, heads-up or three-way.
+    # A first middle-pair call may pay up to half the pot plus K/M rounding heads-up, a third three-way.
     # A sufficient independent draw is evaluated below even after a previous middle-pair call.
+    pair_mid_share = (
+        PAIR_MID_MAX_POT_SHARE if opponents == 1 else PAIR_MID_MULTIWAY_MAX_POT_SHARE
+    )
     if (
         kind == "pair_mid"
         and street != "river"
         and opponents <= 2
-        and call <= before * PAIR_MID_MAX_POT_SHARE
+        and call <= before * pair_mid_share
         and affordable
         and not second_middle_barrel
     ):

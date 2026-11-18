@@ -489,6 +489,12 @@ def _turn_step(session, args, templates):
         and history_events.preflop_raiser_in_hand(history_hand.events, in_hand),
         "flop_bet_delivered": bool(board)
         and session.hand.bet_delivered_board == tuple(board[:3]),
+        # Our turn bet left the panel and the turn ended on it (strategy.spr_commit_allin river).
+        "turn_bet_delivered": len(board) == 5
+        and _earlier_bet_delivered(
+            session.hand.bet_delivered_board, board, session.hand.street_actions
+        )
+        and session.hand.bet_delivered_board == tuple(board[:4]),
         # One of our bets on an earlier postflop street was delivered (strategy.river_bluff).
         "earlier_bet_delivered": _earlier_bet_delivered(
             session.hand.bet_delivered_board, board, session.hand.street_actions
@@ -503,6 +509,10 @@ def _turn_step(session, args, templates):
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
     ctx.update(tracking.allin_call_context(session, s, call, bb))
     ctx["shown_call"] = info["call"]
+    ctx["hero_open_to"] = session.hand.open_to
+    ctx["called_this_street"] = tracking.called_this_street(
+        session.hand.called_to, board, call, info["call"]
+    )
     money_note = f" shown_call={info['call']}" if call != info["call"] else ""
     equity_result = None
     profiles = {}
@@ -671,6 +681,8 @@ def _turn_step(session, args, templates):
             bool(float_policy and float_policy["action"] == "check")
             or limp_veto is not None
             or why.startswith(("sub_bb_opponent check", "4bet flop commit"))
+            # The agreed one-pair SPR <= 1 shove is not replaced by the c-bet window (18.11 review).
+            or strategy.SPR_COMMIT in why
         )
         if board and call == 0 and not float_guard:
             bet_evidence = timings.call(
@@ -1036,6 +1048,8 @@ def _turn_step(session, args, templates):
         # Marked on the attempt, even if cancelled: facing a re-raise afterwards we only call, never re-raise.
         session.hand.raised_board = tuple(board)
     session.hand.street_actions[len(board)] = action if aggressive else final
+    if board and final == "call":
+        session.hand.called_to = (tuple(board), info["call"])
     if float_applied and float_policy["line"] == "entry" and final == "call":
         # Consume the opportunity on attempt, including a rejected/uncertain input and dry-run.
         session.hand.flop_float = {
@@ -1064,6 +1078,10 @@ def _turn_step(session, args, templates):
                 allin=action == "allin",
                 expected_cards=(tuple(hole), tuple(board)),
                 templates=templates,
+                # Only a push sized from the remembered eff_low may press "Max" above it.
+                lower_bound_push=action == "allin"
+                and not strategy.valid_amount(eff, positive=True)
+                and raise_to == session.hand.depth_low,
                 **(
                     {"max_amount": policy_max_amount}
                     if policy_max_amount is not None
@@ -1110,6 +1128,11 @@ def _turn_step(session, args, templates):
                     session.hand.aggressor = False
         if not board and result.startswith("raised"):
             session.hand.aggressor = True
+            session.hand.open_to = (
+                raise_to
+                if call <= (bb or 0) and strategy.sized_open(why, raise_to, bb)
+                else None
+            )
         # Only these results follow the amount's own input; every other result, "raise state changed"
         # included, stops before the amount is pressed.
         delivered = result.startswith(("raised via", "raise input unconfirmed"))

@@ -193,7 +193,8 @@ class TestPostflop(unittest.TestCase):
         action, _, size = st.postflop(
             ["5h", "5d"], ["5c", "Kd", "2s"], 0, 200, False, 3
         )
-        self.assertEqual((action, size), ("raise", 200))  # strong: pot-sized
+        # strong multiway: 3/4 since 2026-11-18 (pot-sized before), the same size as top pair
+        self.assertEqual((action, size), ("raise", 150))
         action, _, size = st.postflop(
             ["Ah", "7h"], ["Ad", "9c", "4d"], 0, 200, False, 2
         )
@@ -553,7 +554,8 @@ class TestVillainTypes(unittest.TestCase):
         self.assertEqual(size, 150)
 
     def test_strong_pot_sized_value(self):
-        # Real hand from bot.log: trips with T kicker on K-8-7-7, BB, two opponents -> pot (was 3/4 = 12375).
+        # Real hand from bot.log: trips with T kicker on K-8-7-7, BB, two opponents: pot (16500) from
+        # 2026-10-26, back to 3/4 = 12375 on 2026-11-18 so a pot-sized bet no longer shows a monster.
         hole = ["Tc", "7s"]
         self.assertEqual(
             st.decide(
@@ -568,7 +570,7 @@ class TestVillainTypes(unittest.TestCase):
                 2,
                 {"eff": 82500},
             ),
-            ("raise", "strong turn dry vs2 outs10 value", 16500),
+            ("raise", "strong turn dry vs2 outs10 value", 12375),
         )
         # Same hand on the paired river: scary board keeps 3/4 pot, even vs a station.
         paired = ["7d", "Ks", "8s", "7h", "3c"]
@@ -1010,12 +1012,11 @@ class TestAgreedAdjustments20261026(unittest.TestCase):
         )
 
     def test_station_raiser_meets_more_value_3bets(self):
-        # TT, AQo, AJs and KQs 3-bet a station's 3bb open and, since 2026-11-07, an unknown player's;
-        # a regular still gets a call.
+        # AQo, AJs and KQs 3-bet a station's 3bb open; against an unknown player only AQs still does
+        # (2026-11-07, narrowed 2026-11-18: test_unknown_3bet_multiway_pairs); a regular gets a call.
+        # TT/JJ call since 2026-11-18 (test_tt_jj_call_a_raise).
         # No real hand yet: a station's open never met these hands in the journal (2026-10-26).
         for hole in (
-            ["Jh", "Jd"],
-            ["Th", "Td"],
             ["Ah", "Qh"],
             ["Ah", "Qd"],
             ["Ah", "Jh"],
@@ -1028,7 +1029,8 @@ class TestAgreedAdjustments20261026(unittest.TestCase):
                 self.assertEqual((action, size), ("raise", 18000))
                 self.assertIn("3bet vs station", why)
                 self.assertEqual(
-                    st.preflop(hole, 6000, 2000, "CO", 5, 9000)[:1], ("raise",)
+                    st.preflop(hole, 6000, 2000, "CO", 5, 9000)[:1],
+                    ("raise",) if hole == ["Ah", "Qh"] else ("call",),
                 )
                 self.assertEqual(
                     st.preflop(hole, 6000, 2000, "CO", 5, 9000, {"villain": "reg"})[0],
@@ -1191,11 +1193,19 @@ class TestLiveHands20261022(unittest.TestCase):
 
 
 class TestAggression20261107(unittest.TestCase):
-    def test_aqo_3bets_an_unknown_raiser_from_the_sb(self):
-        # 23:28:55 AcQh folded 12505 to a 15000 raise (pot 22450).
-        action, why, _ = st.decide(["Ac", "Qh"], [], 12505, 22450, 5000, "SB", 5)
+    def test_aqo_no_longer_3bets_an_unknown_raiser(self):
+        # 23:28:55 AcQh SB faced a 15000 raise (pot 22450): 3-bet since 2026-11-07, but AQo vs an
+        # unknown raiser lost 142 BB in 11 known 3-bets 13-18.11, so it is back on the SB call chart
+        # (agreed 2026-11-18). A station still gets the value 3-bet.
+        self.assertEqual(
+            st.decide(["Ac", "Qh"], [], 12505, 22450, 5000, "SB", 5)[0], "fold"
+        )
+        station = {"villain": "station"}
+        action, why, _ = st.decide(
+            ["Ac", "Qh"], [], 12505, 22450, 5000, "SB", 5, ctx=station
+        )
         self.assertEqual(action, "raise")
-        self.assertIn("3bet vs unknown", why)
+        self.assertIn("3bet vs station", why)
 
     def test_3bet_stays_off_against_nit_and_above_the_limit(self):
         nit = {"villain": "nit"}
@@ -1533,6 +1543,114 @@ class TestLiveHands20261113(unittest.TestCase):
             )[0],
             "raise",
         )
+
+
+class TestReraiseShoveAndPairCalls20261118(unittest.TestCase):
+    """Agreed 2026-11-18: re-raised AA/KK shove; TT/JJ call a raise except a maniac's."""
+
+    def live(self, hole, pos, call, pot, bb, **ctx):
+        context = dict(aggressor=True, eff=None, live_behind=0, opponents=1)
+        context.update(ctx)
+        return st.preflop(hole, call, bb, pos, 5, pot, context)
+
+    def test_live_aces_shove_instead_of_4bet_or_call(self):
+        # 18.11 00:01 AsAh MP: 4bet commit by eff_low, then a 34500 4-bet attempt and a fold.
+        self.assertEqual(
+            self.live(
+                ["As", "Ah"], "MP", 7505, 14950, 1000, eff_low=46646, shown_call=10500
+            ),
+            ("allin", "AA MP vs reraise shove", 46646),
+        )
+        # 16:30 AsAd CO: 4-bet to 34500 with 206495 behind.
+        self.assertEqual(
+            self.live(
+                ["As", "Ad"], "CO", 7505, 14950, 1000, eff_low=206495, shown_call=10500
+            )[:1],
+            ("allin",),
+        )
+        # 03:31 AhAc MP against a station: 4-bet to 19440 with a read eff.
+        self.assertEqual(
+            self.live(
+                ["Ah", "Ac"],
+                "MP",
+                4485,
+                9475,
+                500,
+                eff=92745,
+                villain="station",
+                shown_call=5980,
+            ),
+            ("allin", "AA MP vs reraise shove", 92745),
+        )
+        # 04:16 AdAc CO: a 3-bet above 15 BB was only called.
+        self.assertEqual(
+            self.live(
+                ["Ad", "Ac"],
+                "CO",
+                6415,
+                12350,
+                500,
+                eff_low=66945,
+                villain="station",
+                opponents=3,
+            )[:1],
+            ("allin",),
+        )
+        self.assertEqual(
+            self.live(["Kh", "Kd"], "CO", 6415, 12350, 500, eff_low=66945)[0], "allin"
+        )
+
+    def test_shove_keeps_the_old_line_without_proof(self):
+        aces = (["As", "Ah"], "MP", 7505, 14950, 1000)
+        for ctx in (
+            dict(),  # no depth read at all
+            dict(eff_low=46646, villain_allin=True),
+            dict(eff_low=46646, four_bet_current=False),
+            dict(eff_low=46646, pots={"reasons": ["pot_mismatch"]}),
+        ):
+            with self.subTest(ctx=ctx):
+                self.assertNotIn("shove", self.live(*aces, **ctx)[1])
+
+    def test_queens_and_ace_king_keep_the_4bet(self):
+        for hole in (["Qs", "Qh"], ["Ah", "Kd"], ["Ah", "Kh"]):
+            with self.subTest(hole=hole):
+                action, why, _ = self.live(
+                    hole, "MP", 7505, 14950, 1000, eff_low=206495
+                )
+                self.assertEqual((action, why.split()[-1]), ("raise", "4bet"))
+
+    def test_an_unraised_first_raise_is_still_a_3bet(self):
+        self.assertEqual(
+            st.preflop(["As", "Ah"], 2005, 1000, "BB", 5, 3995, {"eff_low": 197495})[0],
+            "raise",
+        )
+
+    def test_tt_jj_call_a_raise(self):
+        # 17.11 23:43 TdTc BB against a station's 3K open: 3-bet to 12020, now a call.
+        live = st.preflop(
+            ["Td", "Tc"],
+            2005,
+            1000,
+            "BB",
+            5,
+            3995,
+            {"villain": "station", "eff_low": 197495, "shown_call": 3000},
+        )
+        self.assertEqual(live[0], "call")
+        for hole in (["Jh", "Jd"], ["Th", "Td"]):
+            for pos in ("MP", "CO", "BTN", "SB", "BB"):
+                for villain in (None, "station"):
+                    with self.subTest(hole=hole, pos=pos, villain=villain):
+                        action = st.preflop(
+                            hole, 6000, 2000, pos, 5, 9000, {"villain": villain}
+                        )[0]
+                        self.assertEqual(action, "call")
+                with self.subTest(hole=hole, pos=pos, villain="maniac"):
+                    action, why, _ = st.preflop(
+                        hole, 6000, 2000, pos, 5, 9000, {"villain": "maniac"}
+                    )
+                    self.assertEqual(action, "raise")
+                    self.assertIn("3bet vs maniac", why)
 
 
 if __name__ == "__main__":

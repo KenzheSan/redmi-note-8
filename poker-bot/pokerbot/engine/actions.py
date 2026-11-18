@@ -179,8 +179,13 @@ def do_raise(
     templates: Sequence[dict] = (),
     preset_only: bool = False,
     minimum_amount: Optional[int] = None,
+    lower_bound_push: bool = False,
 ) -> str:
-    """Select a proven size; an optional hard cap includes all amount uncertainty."""
+    """Select a proven size; an optional hard cap includes all amount uncertainty.
+
+    lower_bound_push: an All-in whose target is only the remembered eff_low (no read eff); only
+    then may "Max" be pressed above the target (agreed 2026-11-18, review: a read eff keeps the
+    1% tolerance and the cover raise)."""
     if (
         not strategy.valid_amount(raise_to, positive=True)
         or (
@@ -218,7 +223,11 @@ def do_raise(
     )
     if not state_changed:
         info = observations.read_frame_table(before) if info is None else info
-        state_changed = table.button_state(info) != "active"
+        # An open panel hides the right button: its unread label must not redirect to Fold
+        # (live AA 2026-11-18 00:01:23). The loop cancels the panel on a later frame.
+        state_changed = table.button_state(info) != "active" or _panel_covers_controls(
+            info
+        )
     if state_changed:
         # Keep the frame: a lost turn ring after a fresh decision needs evidence, not a guess.
         timings.call(session, "png", image.png_from, before)
@@ -259,6 +268,7 @@ def do_raise(
             templates,
             preset_only,
             minimum_amount,
+            lower_bound_push,
         )
         raise_watch.start(session, result, raise_to, expected_cards[1])
         return result
@@ -266,6 +276,12 @@ def do_raise(
         raise InputUncertain(
             "raise panel input sent but follow-up failed; stopping without retry"
         ) from exc
+
+
+def _panel_covers_controls(info) -> bool:
+    """Read panel labels in the frame: the same partial-panel test as handle_open_panel."""
+    presets = table.panel_from_items(info.get("items", []))
+    return "cancel" in presets or len(presets) >= 2
 
 
 def _settled_panel(session):
@@ -301,6 +317,7 @@ def _raise_from_open_panel(
     templates,
     preset_only,
     minimum_amount,
+    lower_bound_push=False,
 ):
     """After the opening input, every I/O failure is an uncertain delivered action."""
     logger.safe_log(
@@ -402,7 +419,11 @@ def _raise_from_open_panel(
         # uncertainty to the already lowered effective stack rejects 113K/112.5K.
         # Regular raises still include every chip of uncertainty in their cap.
         and (
-            v[0] <= limit
+            # "Max" is the shorter villain's whole stack, never ours: pressing it is the push
+            # itself above a lower-bound target (eff_low). Live AA 2026-11-18 00:01: target
+            # 46646, Max 48.2K was rejected, the panel cancelled and the hand folded. A target
+            # from a read eff keeps the tolerance: a misread short stack must not push 10x.
+            (v[0] <= limit or (k == "max" and lower_bound_push and not preset_only))
             and getattr(v, "max_amount", v[0]) <= v[0] * (1 + ALLIN_DISPLAY_ERROR)
             if allin
             else getattr(v, "max_amount", v[0]) <= limit

@@ -120,7 +120,9 @@ class TestStrongValueSizing(unittest.TestCase):
     def test_multiway_free_bet_stays_and_paid_raise_uses_a_pot_floor(self):
         hole, board = ["Js", "Jc"], ["6h", "Jd", "2d"]
         self.assertEqual(
-            st.postflop(hole, board, 0, 11950, opponents=2)[::2], ("raise", 11950)
+            # Multiway 3/4 since 2026-11-18 (pot-sized before).
+            st.postflop(hole, board, 0, 11950, opponents=2)[::2],
+            ("raise", 8962),
         )
         self.assertEqual(st.postflop(hole, board, 1000, 11950)[::2], ("raise", 10712))
 

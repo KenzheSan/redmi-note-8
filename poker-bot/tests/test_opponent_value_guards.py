@@ -24,22 +24,30 @@ class TestOnePairGuards(unittest.TestCase):
     def test_tt_raised_flop_uses_the_existing_call_not_a_spr_shove(self):
         self.assertEqual(postflop(*TT_HAND, opponents=1, **TT, **RAISED)[0], "call")
 
-    def test_free_ak_turn_has_a_bounded_value_bet_at_low_spr(self):
-        # 570955ff2468:21, 17.11 14:06:30; former spr_commit kept an All-in.
-        hole, board = ["Ad", "Ks"], ["4c", "Ad", "3d", "6c"]
+    def test_free_ak_turn_shoves_at_low_spr_again(self):
+        # 570955ff2468:21, 17.11 14:06:30: the 17.11 spr_commit shove won +35.6 BB; bounded to
+        # 2822 from 17.11, the shove is back since 2026-11-18 (strategy.spr_commit_allin).
+        # The recorded board repeats our Ad; Ah keeps the same top pair with a valid deck.
+        hole, board = ["Ah", "Ks"], ["4c", "Ad", "3d", "6c"]
         action, why, amount = st.postflop(
             hole, board, 0, 23350, ctx=dict(bb=500, eff=5645, eff_low=5645)
         )
-        self.assertEqual((action, amount), ("raise", 2822))
+        self.assertEqual((action, amount), ("allin", 5645))
+        self.assertIn("spr commit", why)
         scene = context(
-            hole=hole, board=board, pot_low=23350, eff=5645, eff_low=5645, bb=500
+            hole=hole,
+            board=board,
+            pot_low=23350,
+            eff=5645,
+            eff_low=5645,
+            bb=500,
+            opponents=["TR"],
         )
         result = varied_lines.evaluate(
             scene, dict(baseline(action, amount), reason=why)
         )
-        self.assertEqual(result["action"], "raise")
-        self.assertLessEqual(result["amount"], 2822)
-        self.assertNotIn("spr_commit", result["reasons"])
+        self.assertEqual((result["action"], result["amount"]), ("allin", 5645))
+        self.assertIn("spr_commit", result["reasons"])
 
     def test_a_short_read_strong_hand_still_shoves(self):
         self.assertEqual(

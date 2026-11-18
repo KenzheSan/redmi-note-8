@@ -294,6 +294,8 @@ def _decision_reason(event):
         return "сравнение ожидаемой выгоды колла по модели"
     if "loose table" in why:
         return "опен или изоляция крупнее за лузовым столом"
+    if "loose callers" in why:
+        return "опен 5 ББ: после нас двое и больше лузовых игроков"
     if "light reraise" in why:
         return "колл лёгкого 3-бета нашего открытия"
     if "cheap reraise" in why:

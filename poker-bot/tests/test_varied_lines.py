@@ -317,8 +317,12 @@ class TestMixedChecks(unittest.TestCase):
                 result = varied_lines.evaluate(
                     self.trap(**changes), baseline("raise", 2000, 3333)
                 )
-                self.assertEqual(result["action"], "raise")
-                self.assertIsNone(result["mix"])
+                # The maniac window stays shut; since 2026-11-18 the separate dry-flop
+                # check_raise_trap may still mix the same set (test_check_raise_trap).
+                if result["mix"] is not None:
+                    self.assertEqual(result["mix"]["window"], "check_raise_trap")
+                else:
+                    self.assertEqual(result["action"], "raise")
 
     def test_good_top_pair_mixes_only_after_pot_control(self):
         scene = context(
@@ -351,7 +355,7 @@ class TestMixedChecks(unittest.TestCase):
         result = varied_lines.evaluate(
             self.trap(effective_bounds=None), baseline("raise", 2000)
         )
-        self.assertIsNone(result["mix"])
+        self.assertNotEqual((result["mix"] or {}).get("window"), "check_trap")
 
     def test_strong_bet_attempt_cannot_be_repeated_after_evidence_is_lost(self):
         result = varied_lines.evaluate(

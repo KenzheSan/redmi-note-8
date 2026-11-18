@@ -155,6 +155,18 @@ class TestRaiseButtonGuard(unittest.TestCase):
             self.event.call_args.kwargs["reason"], "right_button_unreadable"
         )
 
+    def test_open_panel_hiding_the_right_button_never_redirects_to_fold(self):
+        # Live AsAh 2026-11-18 00:01:23: a raise panel still covered the right button, its
+        # label read None and the 4-bet attempt tapped Fold. No input until the panel is gone.
+        self.info = controls("???", "Call 10.5K", call=7505, step=0)
+        with mock.patch.object(
+            table, "panel_from_items", return_value=labelled(max=(48200, 712, 1240))
+        ):
+            result = self.raise_now(34500)
+        self.assertTrue(result.startswith("raise state changed; waiting;"))
+        self.tap.assert_not_called()
+        self.panel.assert_not_called()
+
     def test_unread_right_label_never_authorizes_direct_allin(self):
         self.info = controls("???", "Call 126K", call=126000, step=1000)
         self.raise_now(378000, allin=True)

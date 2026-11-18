@@ -56,10 +56,15 @@ class AllinCallTests(unittest.TestCase):
                         result = self.pre(hole, 20000, 80000, **ctx)
                         self.assertEqual(result[0], "raise")
                         self.assertIn("4bet" if aggressor else "3bet", result[1])
-                        self.assertEqual(
-                            result,
-                            self.pre(hole, 20000, 80000, villain_allin=False, **ctx),
+                        not_allin = self.pre(
+                            hole, 20000, 80000, villain_allin=False, **ctx
                         )
+                        # Agreed 2026-11-18: re-raised AA/KK shove unless the villain is all-in.
+                        if aggressor and hole[0][0] == hole[1][0] in "AK":
+                            self.assertEqual(not_allin[0], "allin")
+                            self.assertIn("vs reraise shove", not_allin[1])
+                        else:
+                            self.assertEqual(result, not_allin)
 
     def test_premium_calls_by_allin_price_without_live_players_behind(self):
         result = self.pre(("Ah", "Ad"), 20000, 80000, live_behind=0, eff=300000)

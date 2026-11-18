@@ -73,10 +73,16 @@ LIMP_COMPLETE_SB = expand(
 # aces stay out (A2-A9 lost 228 BB postflop 13-16.11).
 OVERLIMP_SUITED = expand("54s, 65s, 76s, 87s, 64s, 75s, 86s, 97s, T8s, J9s, Q9s, K9s")
 LIMP_SET_MINE_DEPTH_MULTIPLE = 20
-THREE_BET_LATE = expand("JJ, AQs")  # value 3-bets added on the BTN and in the blinds
+THREE_BET_LATE = expand("AQs")  # value 3-bets added on the BTN and in the blinds
 THREE_BET_VS_STATION = expand(
-    "JJ, TT, AQs, AQo, AJs, KQs"
-)  # value 3-bets against a station raiser on any seat (JJ/AQs too: stronger hands never just call)
+    "AQs, AQo, AJs, KQs"
+)  # value 3-bets against a station raiser on any seat (AQs too: stronger hands never just call)
+# Agreed 2026-11-18: against an unknown raiser only AQs keeps the 3-bet; AQo, AJs and KQs use the
+# usual call charts (11 known 3-bets 13-18.11 lost 142 BB, 2 won: the pool calls, we miss and give up).
+THREE_BET_VS_UNKNOWN = expand("AQs")
+# Agreed 2026-11-18: TT/JJ call a raise instead of 3-betting (the pool shoves over our 3-bet);
+# only a maniac's wide raise is still 3-bet with them.
+THREE_BET_VS_MANIAC_PAIRS = expand("TT, JJ")
 CALL_IP_5MAX = expand(
     "JJ-22, ATs, AJs, AQs, KJs+, QJs, JTs, T9s, AJo, AQo, KQo"
 )  # CO / BTN vs <= 4bb
@@ -135,6 +141,13 @@ def iso_size(bb, limpers):
 # chances lower nothing here, they only make the loose read rarer.
 TABLE_LOOSE_VPIP = 0.70
 TABLE_READ_MIN_PLAYERS = 2
+# Agreed 2026-11-18: an unopened pot with two or more loose players left to act (VPIP >= 50% over
+# players.MIN_HANDS known hands), no nit or regular among them, gets a 5bb open from MP/CO/BTN. Our
+# 3bb opens 13-18.11 went multiway 27% with no such player behind (+1.4 BB per open) and 60% with two
+# or more (139 opens, +4.4 BB per open); the pool calls any size, so a bigger open takes more from it.
+OPEN_LOOSE_BEHIND_VPIP = 0.50
+OPEN_LOOSE_BEHIND_MIN = 2
+OPEN_LOOSE_BEHIND_BB = 5
 
 
 # Short stack (effective <= SHORT_BB big blinds): push/fold. Pushes and re-shoves are All-in.

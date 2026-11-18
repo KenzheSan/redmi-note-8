@@ -14,6 +14,7 @@ from pokerbot.poker import (
     opponent_samples,
     players,
     pots,
+    ranges,
     strategy,
 )
 
@@ -463,6 +464,25 @@ def call_increment(shown, me):
     if not strategy.valid_amount(shown, positive=True) or not own or own >= shown:
         return shown
     return shown - own
+
+
+def called_this_street(called_to, board, call, shown_call):
+    """Our Call on this street reached the table and someone raised after it.
+
+    called_to = (board, shown total) of the Call we sent. Our chips in front (shown total less the
+    increment) must reach that whole total, so a lost Call that leaves only an earlier bet of ours
+    proves nothing (review 2026-11-18), and the shown total must now be higher."""
+    if not called_to or not board or tuple(called_to[0]) != tuple(board):
+        return False
+    paid = called_to[1]
+    if not (
+        strategy.valid_amount(paid, positive=True)
+        and strategy.valid_amount(call, positive=True)
+        and strategy.valid_amount(shown_call, positive=True)
+        and call < shown_call
+    ):
+        return False
+    return shown_call - call >= paid and shown_call > paid
 
 
 def table_context(session, s, items):
@@ -1145,19 +1165,25 @@ def table_read(session, info, in_hand):
     """Average VPIP of the opponents still in the hand with enough known hands (agreed 2026-11-16).
 
     Only confirmed current labels count, as for villain_kind; the result sizes our preflop raise."""
-    rates, nit = [], False
+    rates, kinds = [], set()
     for seat in in_hand:
         identity = current_identity(session, info, seat)
         if not identity:
             continue
+        # A note read ("reg") holds whatever the hand count (review 2026-11-18).
+        kinds.add(seat_kind(session, info, seat, identity))
         profile = session.players.get(players.resolve(session.players, identity)) or {}
         known = players.sample_count(profile, "vpip")
         if known < players.MIN_HANDS:
             continue
         rates.append(profile.get("vpip", 0) / known)
-        nit = nit or seat_kind(session, info, seat, identity) == "nit"
     return dict(
-        vpip=sum(rates) / len(rates) if rates else None, known=len(rates), nit=nit
+        vpip=sum(rates) / len(rates) if rates else None,
+        known=len(rates),
+        nit="nit" in kinds,
+        # Loose players still in the hand and a regular among them size the 5bb open (2026-11-18).
+        loose=sum(rate >= ranges.OPEN_LOOSE_BEHIND_VPIP for rate in rates),
+        reg="reg" in kinds,
     )
 
 

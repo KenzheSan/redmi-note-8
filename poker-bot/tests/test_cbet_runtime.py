@@ -281,6 +281,7 @@ class TestCbetRuntime(unittest.TestCase):
                 allin=False,
                 expected_cards=(tuple(hole), ("Kd", "7h", "2c")),
                 templates=[],
+                lower_bound_push=False,
                 max_amount=3333,
                 minimum_amount=10,
             )

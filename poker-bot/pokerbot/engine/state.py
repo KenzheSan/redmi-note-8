@@ -58,6 +58,11 @@ class HandState:
     raised_board: Optional[Tuple[str, ...]] = None
     # Board of the last postflop street where our bet or raise left the panel.
     bet_delivered_board: Optional[Tuple[str, ...]] = None
+    # Target of our delivered bigger-than-3bb preflop open (loose table/callers), else None:
+    # strategy.open_scale scales the 3-bet answer only for that open (review 2026-11-18).
+    open_to: Optional[int] = None
+    # (board, shown total) of our last attempted postflop Call: tracking.called_this_street.
+    called_to: Optional[Tuple[Tuple[str, ...], int]] = None
     # Face-up opponent cards already journaled this hand, per seat.
     shown: dict = field(default_factory=dict)
     # Dealer of the previous hand and when this one was first seen: the button chip can still be on its old

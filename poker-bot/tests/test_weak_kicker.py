@@ -78,7 +78,8 @@ class TestUnchanged(unittest.TestCase):
         self.assertEqual(free(HOLE, FLOP, villain_raised_preflop=False)[2], 33712)
 
     def test_two_pair_keeps_its_rule(self):
-        self.assertEqual(free(["Ad", "9s"], FLOP)[2], 44950)
+        # Two pair multiway: 3/4 since 2026-11-18 (the pot, 44950, before).
+        self.assertEqual(free(["Ad", "9s"], FLOP)[2], 33712)
 
     def test_paid_decision_keeps_the_price_rule(self):
         ctx = dict(bb=BB, eff=250000, villain_raised_preflop=True)
