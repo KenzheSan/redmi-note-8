@@ -183,14 +183,22 @@ class TestCheapCall(unittest.TestCase):
         for extra in (
             dict(villain="nit"),
             dict(bet_delivered_this_street=True),
-            # A known range model decides instead (cheap_equity_call, 2026-11-14/15).
-            dict(equity=dict(known=True, equity=0.05)),
         ):
             with self.subTest(**{k: str(v) for k, v in extra.items()}):
                 action, _, _ = postflop(
                     *hand, pot=95650, call=5730, opponents=2, **extra
                 )
                 self.assertEqual(action, "fold")
+        # A known range model no longer folds a pair of ours at 5.7% (2026-11-18).
+        action, why, _ = postflop(
+            *hand,
+            pot=95650,
+            call=5730,
+            opponents=2,
+            equity=dict(known=True, equity=0.05),
+        )
+        self.assertEqual(action, "call")
+        self.assertIn("cheap pair", why)
 
     def test_five_percent_and_below_keeps_the_old_rule(self):
         # The 2026-11-07 rule is unchanged: 2.4% calls even against a nit.
@@ -218,9 +226,10 @@ class TestCheapCall(unittest.TestCase):
         )
         self.assertEqual(action, "call")
 
-    def test_above_eight_percent_still_folds(self):
-        # 15.11 13:07 9s9d on Qc-4c-Ks-8h-6h folded 4480 into 48050 (8.5%).
-        action, _, _ = postflop(
+    def test_a_pair_calls_up_to_ten_percent(self):
+        # 15.11 13:07 9s9d on Qc-4c-Ks-8h-6h folded 4480 into 48050 (8.5%); since 2026-11-18 a
+        # pair of ours calls up to 10% (it lost to QsTh: the audit counts such losses too).
+        action, why, _ = postflop(
             ["9s", "9d"],
             ["Qc", "4c", "Ks", "8h", "6h"],
             pot=48050,
@@ -228,7 +237,19 @@ class TestCheapCall(unittest.TestCase):
             opponents=2,
             eff_low=47150,
         )
-        self.assertEqual(action, "fold")
+        self.assertEqual(action, "call")
+        self.assertIn("cheap pair", why)
+
+    def test_above_ten_percent_still_folds(self):
+        action, _, _ = postflop(
+            ["9s", "9d"],
+            ["Qc", "4c", "Ks", "8h", "6h"],
+            pot=48050,
+            call=5500,
+            opponents=2,
+            eff_low=47150,
+        )
+        self.assertEqual(action, "fold")  # 10.3%
 
 
 if __name__ == "__main__":

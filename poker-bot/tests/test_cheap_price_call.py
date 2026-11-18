@@ -293,9 +293,21 @@ class TestCheapPriceCall(unittest.TestCase):
         cases["model without the river bet"] = decide(
             TT, TT_BOARD, 14750, 1000, 2, 0.42, True, equity=silent
         )
-        for name, (action, _, _) in cases.items():
+        # Since 2026-11-18 a pair of ours calls up to 10% whatever the model says
+        # (CHEAP_PAIR_CALL_PRICE): these cases keep the model's limits but no longer fold.
+        paired = (
+            "below one and a half prices",
+            "player behind",
+            "model without the river bet",
+        )
+        for name, (action, why, _) in cases.items():
             with self.subTest(case=name):
-                self.assertEqual(action, "fold")
+                if name in paired:
+                    self.assertEqual(action, "call")
+                    self.assertIn("cheap pair", why)
+                    self.assertNotIn("cheap equity", why)
+                else:
+                    self.assertEqual(action, "fold")
 
     def test_full_decide_path_calls_the_real_hand(self):
         action, why, _ = st.decide(

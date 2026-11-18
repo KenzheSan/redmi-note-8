@@ -79,6 +79,11 @@ CHEAP_CALL_PRICE = 0.05
 # labels keep a caller "live" even after an all-in and a call, and a squeeze costs only this call. 13.11 20:44
 # TsTc folded a 5730 all-in into 95650 (5.7%) on 3-7-8-3-Q, -55.9 BB (agreed with the user 2026-11-16).
 CHEAP_CALL_WIDE_PRICE = 0.08
+# A pair with one of our cards calls up to this price on any street, whether or not the range model knows
+# the hand (agreed 2026-11-18, rule coverage audit: of showdown folds at most 10% a pair of ours would
+# have won 5 of 7, no pair 0 of 9; under the current rules Td9h 16.11 and Jd9d 18.11 won, 99 and 86 lost).
+# Not against a nit, not when the bet raises our own delivered bet, not as a second middle-pair call.
+CHEAP_PAIR_CALL_PRICE = 0.10
 # A tiny lead must not price a flopped straight like a tiny pot (AJ, 17.11 13:24).
 # The raise increment charges 3/4 of the pot after our call; the old 3x floor stays.
 STRONG_VALUE_RAISE_POT_SHARE = 0.75
@@ -1194,6 +1199,12 @@ def bluff_limit(eff, eff_low, bb=None, own=None):
         return unknown_depth_cap(bb, own)
     known = eff if eff is not None else eff_low
     return known // 2 if valid_amount(known, positive=True) else None
+
+
+def own_pair_card(hole, board):
+    """A pocket pair, or one of our cards paired with the board."""
+    ranks = [c[0] for c in hole]
+    return ranks[0] == ranks[1] or any(r in {c[0] for c in board} for r in ranks)
 
 
 def has_cheap_call_hand(hole, board):
@@ -2423,6 +2434,17 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         and not (ctx.get("equity") or {}).get("known")
     ):
         return "call", why + f" cheap wide price{price:.1%}", 0
+    # After the older cheap calls, which keep their reasons; the 2026-11-09 second middle-pair call
+    # protection stays.
+    if (
+        price <= CHEAP_PAIR_CALL_PRICE
+        and affordable
+        and not second_middle_barrel
+        and own_pair_card(hole, board)
+        and villain != "nit"
+        and not ctx.get("bet_delivered_this_street")
+    ):
+        return "call", why + f" cheap pair price{price:.1%}", 0
     return (
         "fold",
         why + (" second barrel after flop call" if second_middle_barrel else ""),
