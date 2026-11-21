@@ -1111,6 +1111,20 @@ class TestSequencedActions(unittest.TestCase):
         hand = history.HandHistory("s:1", ["Qd", "Td"])
         seats = {n: dict(seat(400000, 0), name=n) for n in self.ORDER}
         s = frame(seats=seats, pot=0, bb=2000, seat_order=self.ORDER, actor=None)
+        # Since 2026-11-22 the frame before the blinds is skipped (history.pre_blind): the blinds
+        # open the journal in hand_start, never as a call or raise.
+        self.assertEqual(hand.observe(s), [])
+        acts = self.act(hand, s, {"TR": 1000, "BR": 2000}, "ME")
+        self.assertEqual(acts, {})
+        start = hand.events[0]
+        self.assertEqual(start["type"], "hand_start")
+        self.assertEqual(
+            (start["players"]["TR"]["bet"], start["players"]["BR"]["bet"]), (1000, 2000)
+        )
+        # Blinds appearing after an action already started the journal stay unknown.
+        hand = history.HandHistory("s:2", ["Qd", "Td"])
+        seats["BL"]["cards"] = False
+        s = frame(seats=seats, pot=0, bb=2000, seat_order=self.ORDER, actor=None)
         hand.observe(s)
         acts = self.act(hand, s, {"TR": 1000, "BR": 2000}, "ME")
         self.assertEqual({e["action"] for e in acts.values()}, {"contribution"})

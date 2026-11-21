@@ -3,9 +3,50 @@
 import json
 from copy import deepcopy
 
-from pokerbot.poker import action_sizing, amounts, history_events, players, pots
+from pokerbot.poker import (
+    action_sizing,
+    amounts,
+    forced_bets,
+    history_events,
+    players,
+    pots,
+)
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
+# The first frame of a hand often comes before the blinds are posted (18-21.11: 2923 of 2937
+# hands, bets 0 or mid-animation); such frames are skipped so the hand starts on the blinds.
+# A short blind that never completes holds the journal back at most this many frames.
+PRE_BLIND_MAX_FRAMES = 2
+
+
+def pre_blind(snapshot):
+    """Nothing has happened yet except blinds being posted.
+
+    Preflop, every seat dealt in without a badge, every bet read and no seat above its own blind
+    (others at zero), the total below the posted 1.5 BB: no action can hide in such a frame.
+    Blind seats come from the explicit seat order and dealer only."""
+    if not isinstance(snapshot, dict) or snapshot.get("board") != []:
+        return False
+    bb = snapshot.get("bb")
+    if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
+        return False
+    positions = forced_bets.blind_seats(snapshot)
+    if positions is None:
+        return False
+    posted = {positions[0]: bb // 2, positions[1]: bb}
+    total = 0
+    for seat, record in snapshot["seats"].items():
+        bet = record.get("bet")
+        if (
+            record.get("cards") is not True
+            or record.get("badge") is not None
+            or not isinstance(bet, int)
+            or isinstance(bet, bool)
+            or not 0 <= bet <= posted.get(seat, 0)
+        ):
+            return False
+        total += bet
+    return total < bb + bb // 2
 
 
 def _amount(value):
@@ -142,6 +183,7 @@ class HandHistory:
         self.decision_ranges = None
         self.range_request_key = None
         self.fingerprint, self.invalid = None, None
+        self.pre_blind_skipped = 0
 
     def record(self, kind, time, **fields):
         event = {
@@ -165,6 +207,14 @@ class HandHistory:
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
     def observe(self, snapshot):
+        if (
+            not self.events
+            and self.previous is None
+            and self.pre_blind_skipped < PRE_BLIND_MAX_FRAMES
+            and pre_blind(snapshot)
+        ):
+            self.pre_blind_skipped += 1
+            return []
         start = len(self.events)
         pending = self.pending_pot_snapshot
         board = snapshot.get("board", [])

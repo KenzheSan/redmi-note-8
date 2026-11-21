@@ -92,6 +92,11 @@ def button_from_blinds(snapshot, dealt):
     return small[0] if len(deal) == 2 else deal[i - 1]
 
 
+def blind_seats(snapshot):
+    """(small blind, big blind) seats by the explicit seat order and dealer, or None."""
+    return _blind_seats(snapshot)
+
+
 def _proved(snapshot, small, big, bb):
     posted = {small: bb // 2, big: bb}
     next_action = {small: bb, big: 2 * bb}
