@@ -141,6 +141,33 @@ class CheapPriceTests(unittest.TestCase):
         )
         self.assertEqual(result[0], "fold")
 
+    def test_amount_conflict_keeps_the_fold(self):
+        # Review 9: our 1500 bet read as 5900 turns a 35% call into ~1%.
+        result = decide(
+            ("7h", "2c"),
+            100,
+            9000,
+            500,
+            "BB",
+            shown_call=6000,
+            eff_low=60000,
+            amount_conflict=True,
+        )
+        self.assertEqual(result[0], "fold")
+        # The ledger's own eligible pot may still price it.
+        pots = dict(known=True, call_cost=100, eligible_pot_before_call=9000)
+        result = decide(
+            ("7h", "2c"),
+            100,
+            9000,
+            500,
+            "BB",
+            shown_call=6000,
+            amount_conflict=True,
+            pots=pots,
+        )
+        self.assertEqual(result[0], "call")
+
     def test_ledger_owed_detects_the_raise(self):
         # Review 6: the ledger proves 550 owed although only the capped 55 is shown.
         pots = dict(
@@ -220,6 +247,12 @@ class ShortAllinTests(unittest.TestCase):
     def test_rounded_tie_via_villain_allin_does_not_call(self):
         # Review 3: villain_allin compares displayed 2.75K bets; only the badge proof counts.
         self.assertEqual(self.act(villain_allin=True)[0], "fold")
+
+    def test_amount_conflict_blocks_the_short_allin_call(self):
+        # Review 9: our 2500 stack read as 15.2K gives a depth the call cannot rest on.
+        self.assertEqual(
+            self.act(allin_badge_max=True, amount_conflict=True)[0], "fold"
+        )
 
     def test_short_or_unknown_depth_keeps_push_fold(self):
         # Review: our short stack keeps the re-shove chart; an unknown depth proves no cover.
@@ -476,6 +509,33 @@ class BigRaisePairTests(unittest.TestCase):
             ("Th", "Tc"), 4500, 6000, 500, "CO", top_bet_high=4500, single_raise=True
         )
         self.assertEqual(result[0], "fold")
+
+    def test_amount_conflict_blocks_tt_jj(self):
+        result = decide(
+            ("Th", "Tc"),
+            4500,
+            6000,
+            500,
+            "CO",
+            top_bet_high=4500,
+            other_bets_low=750,
+            single_raise=True,
+            amount_conflict=True,
+        )
+        self.assertEqual(result[0], "fold")
+
+    def test_rounded_blind_may_hide_a_short_allin(self):
+        # Review 9: a 2503 all-in reads 2.50K at a 2500 blind, then a raise to 15000.
+        raw = {
+            "ME": dict(cards=True, bet=0),
+            "SB": dict(cards=True, badge="allin", stack=0, bet=2500, bet_step=10),
+            "CO": dict(cards=True, bet=15000),
+        }
+        self.assertFalse(tracking.allin_call_values(raw, 15000, 2500)["single_raise"])
+        raw["SB"]["badge"] = (
+            None  # a rounded blind without the badge is still the blind
+        )
+        self.assertTrue(tracking.allin_call_values(raw, 15000, 2500)["single_raise"])
 
     def test_call_over_a_third_of_depth_folds(self):
         # Review: JJ facing 10bb with 14bb deep is an All-in decision, not a flat call.

@@ -1420,7 +1420,18 @@ def allin_call_values(raw, call, bb):
         (rec["bet"] for rec in raw.values() if strategy.valid_amount(rec.get("bet"))),
         default=0,
     )
-    result["single_raise"] = price_known and single_raise_level(bets, bb)
+    # Between one and two blinds only an all-in can bet (a raise is at least 2bb): an All-in
+    # badge on an interval that also holds the blind (2.50K for a 2503 shove at 2500) may be a
+    # first raise level, so one raise is not proven (review 2026-11-21).
+    hidden_short_raise = any(
+        rec.get("badge") == "allin"
+        and bets.get(seat) is not None
+        and bets[seat][0] <= bb < bets[seat][1]
+        for seat, rec in raw.items()
+    )
+    result["single_raise"] = (
+        price_known and not hidden_short_raise and single_raise_level(bets, bb)
+    )
     # The most we can owe on this frame, uncapped by our stack: the highest bet's upper bound
     # less our own bet's lower bound (review 2026-11-21: a capped Call hides a bigger shove).
     if price_known and bets.get("ME") is not None:
@@ -1518,6 +1529,9 @@ def allin_call_context(session, s, call, bb):
         ):
             result["allin_badge_max"] = False
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
+    # Any amount conflict on this frame (stack, bet, pot) keeps the 2026-11-21 preflop calls off,
+    # except a cheap call priced by the ledger's own eligible pot (strategy.preflop_fold_rescue).
+    result["amount_conflict"] = bool(conflicts)
     # Our stack read conflicts (stack, or stack plus bet): no cover proof from it or its depth.
     result["hero_stack_conflict"] = any(
         str(reason).startswith("ME:stack") for reason in conflicts

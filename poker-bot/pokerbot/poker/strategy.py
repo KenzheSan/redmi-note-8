@@ -294,6 +294,8 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
         depth is not None
         and depth > ranges.SHORT_BB * bb
         and ctx.get("villain") != "nit"
+        # eff/eff_low may rest on a conflicting stack read (review 2026-11-21).
+        and not ctx.get("amount_conflict")
         and ctx.get("allin_badge_max") is True
         and valid_amount(owed, positive=True)
         # A Call above what the read bets can explain means a bet was missed.
@@ -323,7 +325,9 @@ def cheap_call_price(call, pot, ctx):
         and valid_amount(eligible, positive=True)
     ):
         return cost / (eligible + cost)
-    if ctx.get("hero_stack_conflict"):
+    # Conflicting amounts (our stack, a bet, the pot) may understate the price: only the ledger's
+    # own eligible pot above can price the call then (review 2026-11-21).
+    if ctx.get("hero_stack_conflict") or ctx.get("amount_conflict"):
         return None
     depth, shown = known_depth(ctx), ctx.get("shown_call")
     total = shown if valid_amount(shown, positive=True) and shown > call else call
@@ -638,6 +642,7 @@ def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):
         code not in ranges.BIG_RAISE_CALL_PAIRS
         or not valid_amount(pot, positive=True)
         or ctx.get("single_raise") is not True
+        or ctx.get("amount_conflict")
     ):
         return False
     # The total is the frame's highest bet: a Call capped by our stack hides the full raise, and a

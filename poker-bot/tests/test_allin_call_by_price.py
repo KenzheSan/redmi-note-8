@@ -156,6 +156,7 @@ class AllinCallTests(unittest.TestCase):
                 top_bet_high=46900,
                 other_bets_low=0,
                 hero_stack_conflict=False,
+                amount_conflict=False,
             ),
         )
         self.assertFalse(
