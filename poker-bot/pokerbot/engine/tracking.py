@@ -1518,12 +1518,16 @@ def allin_call_context(session, s, call, bb):
         ):
             result["allin_badge_max"] = False
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
-    if any(str(reason).startswith("ME:stack") for reason in conflicts):
+    # Our stack read conflicts (stack, or stack plus bet): no cover proof from it or its depth.
+    result["hero_stack_conflict"] = any(
+        str(reason).startswith("ME:stack") for reason in conflicts
+    )
+    if result["hero_stack_conflict"]:
         result["hero_covers"] = False
-    # A bet read that conflicts with the ledger voids every proof built from the frame's bets
-    # (review 2026-11-21: our 1500 misread as 4500 hid a 12bb debt). A positive stack read under
-    # the All-in badge is no bet conflict and keeps the badge proof.
-    if any(":bet:" in str(reason) for reason in conflicts):
+    # Any conflict involving a bet (a bet read, or a stack-plus-bet total that cannot tell which
+    # is wrong) voids every proof built from the frame's bets (review 2026-11-21: our 1500 misread
+    # as 4500 hid a 12bb debt). A positive stack read under the All-in badge keeps the badge proof.
+    if any("bet" in str(reason) for reason in conflicts):
         result.update(
             allin_badge_max=False,
             single_raise=False,

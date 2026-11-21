@@ -49,6 +49,8 @@ PREMIUM_CALL_ABOVE_BB = 15
 PREFLOP_CHEAP_CALL_PRICE = 0.08
 # K/M labels print three significant digits: a shown Call may understate the payment by 1%.
 CALL_LABEL_MAX_ERROR = 0.01
+# Without the eligible pot a cheap preflop call needs this many Call totals behind (2026-11-21).
+CHEAP_CALL_COVER_MULTIPLE = 2
 # Half the pot plus 5%: "Pot: 15K" reads as its lower bound, so an exact half-pot bet must still fit.
 PAIR_MID_MAX_POT_SHARE = 0.55
 # Three-way a middle pair calls only a third of the pot plus 5% (agreed 2026-11-18): 13-18.11 its
@@ -308,9 +310,11 @@ def cheap_call_price(call, pot, ctx):
 
     A call that may use our whole stack wins only the eligible pot (review 2026-11-21: 72o in the
     BB with 2bb left against a 20bb raise and two callers is 16%, not 3% of the whole pot). The
-    ledger's eligible pot prices it when known; otherwise our stack behind (or the effective depth
-    less our chips already in front, review 2026-11-21) must cover the call, or the cheap call
-    does not apply."""
+    ledger's eligible pot prices it when known. Otherwise our chips behind (our stack, or the
+    effective depth less our chips already in front) must be at least CHEAP_CALL_COVER_MULTIPLE
+    times the Call total's upper bound (label +1%, or owed_high when larger): the margin absorbs
+    every K/M rounding of the total and of the chips in front (reviews 2026-11-21; the logged
+    cheap calls had 17-60 times cover). A conflicting read of our stack proves no cover."""
     money = ctx.get("pots") or {}
     cost, eligible = money.get("call_cost"), money.get("eligible_pot_before_call")
     if (
@@ -319,18 +323,20 @@ def cheap_call_price(call, pot, ctx):
         and valid_amount(eligible, positive=True)
     ):
         return cost / (eligible + cost)
+    if ctx.get("hero_stack_conflict"):
+        return None
     depth, shown = known_depth(ctx), ctx.get("shown_call")
-    in_front = (
-        shown - call if valid_amount(shown, positive=True) and shown > call else 0
-    )
+    total = shown if valid_amount(shown, positive=True) and shown > call else call
+    in_front = total - call
     behind = depth - in_front if depth is not None else None
-    # Cover the payment's upper bound: a K/M label can understate it by up to 1% (100K shown for
-    # 100,200, review 2026-11-21), and the frame's bets bound the debt from above.
-    payment = call * (1 + CALL_LABEL_MAX_ERROR)
+    payment = total * (1 + CALL_LABEL_MAX_ERROR)
     if valid_amount(ctx.get("owed_high"), positive=True):
         payment = max(payment, ctx["owed_high"])
     covers = (ctx.get("hero_stack_low"), behind)
-    if not any(valid_amount(v, positive=True) and v > payment for v in covers):
+    if not any(
+        valid_amount(v, positive=True) and v >= CHEAP_CALL_COVER_MULTIPLE * payment
+        for v in covers
+    ):
         return None
     return call / (pot + call)
 

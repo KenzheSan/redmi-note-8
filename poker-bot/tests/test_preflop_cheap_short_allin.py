@@ -119,6 +119,28 @@ class CheapPriceTests(unittest.TestCase):
         )
         self.assertEqual(result[0], "fold")
 
+    def test_rounded_total_before_chips_in_front(self):
+        # Review 8: 500 posted, 507 behind, Call 1K may be a capped 1,007 total; opponents' bets
+        # unread, so no owed_high.
+        result = decide(
+            ("7h", "2c"), 500, 11500, 500, "BB", shown_call=1000, eff_low=1007
+        )
+        self.assertEqual(result[0], "fold")
+
+    def test_conflicting_stack_read_proves_no_cover(self):
+        # Review 8: 1,000 behind read as 15.2K (ME:stack:display_mismatch).
+        result = decide(
+            ("7h", "2c"),
+            1000,
+            31500,
+            500,
+            "BB",
+            shown_call=1500,
+            hero_stack_low=15200,
+            hero_stack_conflict=True,
+        )
+        self.assertEqual(result[0], "fold")
+
     def test_ledger_owed_detects_the_raise(self):
         # Review 6: the ledger proves 550 owed although only the capped 55 is shown.
         pots = dict(
@@ -287,6 +309,11 @@ class AllinBadgeTests(unittest.TestCase):
             self.assertFalse(ctx[key])
         for key in ("owed_high", "top_bet_high", "other_bets_low"):
             self.assertIsNone(ctx[key])
+        # A stack-plus-bet total conflict cannot tell which read is wrong: no proofs either.
+        frame._bot_call_conflicts = ["ME:stack_bet_total_mismatch"]
+        ctx = tracking.allin_call_context(SessionState(), frame, 3000, 500)
+        self.assertFalse(ctx["allin_badge_max"])
+        self.assertTrue(ctx["hero_stack_conflict"])
         # A stack conflict alone keeps the badge proof.
         frame._bot_call_conflicts = ["BR:stack:display_mismatch"]
         ctx = tracking.allin_call_context(SessionState(), frame, 3000, 500)
