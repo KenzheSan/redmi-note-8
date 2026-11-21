@@ -97,7 +97,18 @@ class TestPreflopAllinCallHeadsUp(unittest.TestCase):
         # a 6bb shove is called by the short all-in chart (agreed 2026-11-21).
         self.assertEqual(decide(("7h", "7c"), 60000, 140000, 5000, 3, 2)[0], "fold")
         self.assertEqual(
-            decide(("7h", "7c"), 30000, 70000, 5000, 3, 2, eff_low=500000)[0], "call"
+            decide(
+                ("7h", "7c"),
+                30000,
+                70000,
+                5000,
+                3,
+                2,
+                eff_low=500000,
+                allin_badge_max=True,
+                owed_high=30000,
+            )[0],
+            "call",
         )
 
     def test_short_stack_with_one_behind_keeps_the_reshove(self):

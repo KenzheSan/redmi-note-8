@@ -1370,10 +1370,16 @@ def single_raise_level(bets, bb):
     Every bet above a big blind must overlap every other (callers match the raise; rounding of one
     amount is no second level). A cold 3-bet over an open, or our own call re-raised, leaves two
     disjoint levels (review 2026-11-21: a 2bb open and a 6bb 3-bet passed the pot bound)."""
+    # The 1% tolerance absorbs K/M rounding of the blind only: an exact 505 over a 500 blind
+    # is a level of its own (review 2026-11-21).
     above = [
         interval
         for interval in bets.values()
-        if interval is not None and interval[0] > bb * (1 + strategy.FACING_ROUND_BB)
+        if interval is not None
+        and (
+            interval[0] > bb * (1 + strategy.FACING_ROUND_BB)
+            or (interval[0] == interval[1] and interval[0] > bb)
+        )
     ]
     return bool(above) and max(low for low, _ in above) <= min(
         high for _, high in above
@@ -1388,6 +1394,7 @@ def allin_call_values(raw, call, bb):
         hero_covers=False,
         allin_badge_max=False,
         single_raise=False,
+        owed_high=None,
     )
     if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
         bb, positive=True
@@ -1416,6 +1423,11 @@ def allin_call_values(raw, call, bb):
         default=0,
     )
     result["single_raise"] = price_known and single_raise_level(bets, bb)
+    # The most we can owe on this frame, uncapped by our stack: the highest bet's upper bound
+    # less our own bet's lower bound (review 2026-11-21: a capped Call hides a bigger shove).
+    if price_known and bets.get("ME") is not None:
+        top = max(interval[1] for interval in bets.values() if interval is not None)
+        result["owed_high"] = max(0, top - bets["ME"][0])
     for seat, rec in raw.items():
         if seat == "ME" or not rec.get("cards") or rec.get("badge") == "fold":
             continue

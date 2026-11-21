@@ -83,7 +83,7 @@ class CheapPriceTests(unittest.TestCase):
 
 
 class ShortAllinTests(unittest.TestCase):
-    BASE = dict(call=2740, pot=3485, bb=500, pos="BTN", eff_low=35300)
+    BASE = dict(call=2740, pot=3485, bb=500, pos="BTN", eff_low=35300, owed_high=2749)
 
     def act(self, hole=("8d", "8c"), **changes):
         args = dict(self.BASE, **changes)
@@ -101,7 +101,8 @@ class ShortAllinTests(unittest.TestCase):
         self.assertEqual(
             self.act()[0], "fold"
         )  # no all-in sign: 88 folds a 5.5bb raise
-        self.assertEqual(self.act(allin_badge_max=True, call=5100, pot=6000)[0], "fold")
+        result = self.act(allin_badge_max=True, call=5100, pot=6000, owed_high=5100)
+        self.assertEqual(result[0], "fold")
         for hole in (("6d", "6c"), ("Ad", "Tc")):
             self.assertEqual(self.act(hole, allin_badge_max=True)[0], "fold")
         for hole in (("7d", "7c"), ("Ad", "Jc"), ("Kd", "Qd")):
@@ -109,10 +110,14 @@ class ShortAllinTests(unittest.TestCase):
 
     def test_limit_uses_the_uncapped_amount_owed(self):
         # Review 2: the side-pot ledger caps call at our last 8bb, but we owe 12bb.
-        result = self.act(
-            ("Ad", "Jc"), allin_badge_max=True, call=4000, street_call=6000
-        )
+        result = self.act(("Ad", "Jc"), allin_badge_max=True, call=4000, owed_high=6000)
         self.assertEqual(result[0], "fold")
+        # Review 3: without the frame's proof the rule does not apply.
+        self.assertEqual(self.act(allin_badge_max=True, owed_high=None)[0], "fold")
+
+    def test_rounded_tie_via_villain_allin_does_not_call(self):
+        # Review 3: villain_allin compares displayed 2.75K bets; only the badge proof counts.
+        self.assertEqual(self.act(villain_allin=True)[0], "fold")
 
     def test_short_or_unknown_depth_keeps_push_fold(self):
         # Review: our short stack keeps the re-shove chart; an unknown depth proves no cover.
@@ -134,6 +139,7 @@ class AllinBadgeTests(unittest.TestCase):
         raw = self.raw()
         result = tracking.allin_call_values(raw, 2740, 500)
         self.assertTrue(result["allin_badge_max"])
+        self.assertEqual(result["owed_high"], 2740)  # exact 2740 shove, our bet 0
         self.assertFalse(result["villain_allin"])
         raw["BR"]["bet"] = 400  # the badge is not on the biggest bet
         self.assertFalse(tracking.allin_call_values(raw, 2740, 500)["allin_badge_max"])
@@ -218,6 +224,14 @@ class BigRaisePairTests(unittest.TestCase):
             "ME": (500, 500),
         }
         self.assertFalse(tracking.single_raise_level(bets, 500))
+        # Review 3: an exact 505 all-in under a 3000 raise is a level of its own.
+        self.assertFalse(
+            tracking.single_raise_level({"SB": (505, 505), "CO": (3000, 3000)}, 500)
+        )
+        # A rounded blind (2.50K read as 2495-2504) is still the blind.
+        self.assertTrue(
+            tracking.single_raise_level({"BB": (2495, 2504), "CO": (9000, 9000)}, 2500)
+        )
         result = decide(("Th", "Tc"), 2500, 4750, 500, "BB", opponents=3)
         self.assertEqual(result[0], "fold")
         # The 19.11 16:20 frame: three limps and one 2750 raise.

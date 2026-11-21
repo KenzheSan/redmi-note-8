@@ -254,7 +254,8 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
 
     Facing a raise, any hand calls at most PREFLOP_CHEAP_CALL_PRICE of the final pot: 19.11 15:19
     KsQc folded 485 into 10450 to a short re-shove the bot did not read as all-in. A short all-in
-    (the badge on the biggest bet) of at most ranges.SHORT_ALLIN_CALL_MAX_BB is called with
+    (the badge on the proven biggest bet, owed amount from the frame's bets, tracking
+    allin_call_values) of at most ranges.SHORT_ALLIN_CALL_MAX_BB is called with
     ranges.CALL_VS_SHORT_ALLIN whoever is behind, except against a nit and only with a known depth
     above the short-stack push/fold. Only folds change: raises and pushes keep priority; 22-66 stay
     out of paid pots and an unraised pot (an SB complete) keeps its chart (review 2026-11-21)."""
@@ -270,14 +271,16 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     if price <= PREFLOP_CHEAP_CALL_PRICE:
         return f" cheap price{price:.0%}"
     depth = known_depth(ctx)
-    # The limit is on what we owe: a side-pot ledger caps call at our remaining stack.
-    owed = ctx.get("street_call", call)
-    owed = max(call, owed) if valid_amount(owed, positive=True) else call
+    # The limit is on what we owe, proven by the frame's bets: a capped Call (our stack, or a
+    # side-pot ledger) hides a bigger shove. Only the badge on the proven biggest bet counts:
+    # villain_allin compares displayed amounts, so a rounded tie passes it (review 2026-11-21).
+    owed = ctx.get("owed_high")
     if (
         depth is not None
         and depth > ranges.SHORT_BB * bb
         and ctx.get("villain") != "nit"
-        and (ctx.get("villain_allin") or ctx.get("allin_badge_max"))
+        and ctx.get("allin_badge_max") is True
+        and valid_amount(owed, positive=True)
         and owed <= (ranges.SHORT_ALLIN_CALL_MAX_BB + FACING_ROUND_BB) * bb
         and code in ranges.CALL_VS_SHORT_ALLIN
     ):
