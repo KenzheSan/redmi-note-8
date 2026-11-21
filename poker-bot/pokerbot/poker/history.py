@@ -51,7 +51,14 @@ def blinds_unpriced(snapshot):
     stack_unread = any(
         record.get("stack") is None for record in snapshot["seats"].values()
     )
-    return pot_unread or stack_unread
+    return (pot_unread or stack_unread) and _pot_within_blinds(snapshot, bb)
+
+
+def _pot_within_blinds(snapshot, bb):
+    """An unread pot, or a read one whose lower bound is at most the posted 1.5 BB: the pot may
+    lead the counting bet labels, but more than the blinds means someone acted (review 2026-11-22)."""
+    pot = amounts.bounds(snapshot.get("pot"), snapshot.get("pot_step", 1))
+    return pot is None or pot[0] <= bb + bb // 2
 
 
 def pre_blind(snapshot):
@@ -81,7 +88,7 @@ def pre_blind(snapshot):
         ):
             return False
         total += bet
-    return total < bb + bb // 2
+    return total < bb + bb // 2 and _pot_within_blinds(snapshot, bb)
 
 
 def _amount(value):
@@ -339,6 +346,10 @@ class HandHistory:
                 # Identity evidence must revoke anchors even on a deferred frame.
                 self.pot_ledger.invalidate(change["money_reason"], seat)
         if deferred:
+            if self.awaiting_blinds and _table_key(snapshot) != self.start_table:
+                # The dealer, seat order or blind changed on a held-back frame: positions in
+                # hand_start are no longer proven (review 2026-11-22).
+                self.awaiting_blinds = False
             replaced = (
                 self._identities(snapshot, identity_changes, changed_only=True)
                 if identity_changes
@@ -553,6 +564,8 @@ class HandHistory:
             not disturbed
             and self.street == "preflop"
             and _table_key(raw) == self.start_table
+            # PotLedger rejected an amount on this frame (review 2026-11-22).
+            and not (s.get("amount_recovery") or {}).get("conflicts")
             and set(seats) == set(self.bets)
             and all(
                 seats[n]["bet"] is not None

@@ -183,6 +183,48 @@ class ReviewTests(unittest.TestCase):
         ]
         self.assertEqual(labels, [("BL", "open"), ("TL", "3bet")])
 
+    def test_readable_pot_above_the_blinds_ends_the_wait(self):
+        # Review: a 4500 pot with SB/BB visible and a stack unread is no blind animation.
+        unpriced = frame("t2", 4500, 1, False, TR=500, BR=1000)
+        unpriced["seats"]["ME"]["stack"] = None
+        counting = frame("t2", 4500, 1, False, TR=125, BR=62)
+        for second in (unpriced, counting):
+            with self.subTest(pot=second["seats"]["TR"]["bet"]):
+                hand = observe(PRE_BLIND, second, BLINDS)
+                self.assertEqual(kinds(hand, "blinds_posted"), [])
+                self.assertFalse(history_events.start_complete(hand.events))
+        # A pot leading the counters within the blinds keeps waiting.
+        leading = frame("t2", 1500, 1, False, TR=125, BR=62)
+        hand = observe(PRE_BLIND, leading, BLINDS)
+        self.assertTrue(history_events.start_complete(hand.events))
+
+    def test_ledger_conflict_blocks_blinds_posted(self):
+        hand = history.HandHistory("s:7", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        second = deepcopy(BLINDS)
+        original = hand.pot_ledger.observe
+
+        def conflicting(snapshot):
+            result = original(snapshot)
+            result["amount_recovery"] = {"conflicts": ["TR:stack:display_mismatch"]}
+            return result
+
+        hand.pot_ledger.observe = conflicting
+        hand.observe(second)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_deferred_frame_with_another_dealer_ends_the_wait(self):
+        hand = history.HandHistory("s:8", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        moved = frame("t2", None, 0, False, TR=125, BR=62)
+        moved["dealer"] = "BL"
+        hand._counting_up = lambda snapshot: True
+        hand.observe(moved)
+        del hand._counting_up
+        hand.observe(deepcopy(BLINDS))
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+
     def test_cli_shows_a_completed_start(self):
         hand = observe(PRE_BLIND, BLINDS)
         text = history_cli.render(hand.events)

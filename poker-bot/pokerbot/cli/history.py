@@ -24,6 +24,9 @@ def render(rows):
         "allin": "олл-ин",
     }
     lines = []
+    by_hand = {}
+    for row in rows:
+        by_hand.setdefault(row.get("hand_id"), []).append(row)
     for e in rows:
         kind = e["type"]
         if kind == "hand_start":
@@ -32,9 +35,7 @@ def render(rows):
                 f"Раздача {e['hand_id']} | {' '.join(e.get('hole', []))} | {mode}"
                 + (
                     " | начало неполное"
-                    if not history_events.start_complete(
-                        [r for r in rows if r.get("hand_id") == e.get("hand_id")]
-                    )
+                    if not history_events.start_complete(by_hand[e.get("hand_id")])
                     else ""
                 )
             )
