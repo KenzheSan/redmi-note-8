@@ -14,9 +14,44 @@ from pokerbot.poker import (
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
 # The first frame of a hand often comes before the blinds are posted (18-21.11: 2923 of 2937
-# hands, bets 0 or mid-animation); such frames are skipped so the hand starts on the blinds.
-# A short blind that never completes holds the journal back at most this many frames.
-PRE_BLIND_MAX_FRAMES = 2
+# hands, bets 0 or mid-animation). The journal still starts on it, marked awaiting_blinds; frames
+# of the posting animation only move the baseline, and the frame where forced_bets proves the
+# blinds (and nothing else) completes the start with a blinds_posted event.
+
+
+def _table_key(snapshot):
+    return (
+        snapshot.get("dealer"),
+        tuple(snapshot.get("seat_order") or ()),
+        snapshot.get("bb"),
+    )
+
+
+def blinds_unpriced(snapshot):
+    """Exactly the blinds on the table, nothing else, but the pot or a stack still unread: the
+    proof may come on the next frame (review 2026-11-22: a lagging pot ended the wait)."""
+    if not isinstance(snapshot, dict) or snapshot.get("board") != []:
+        return False
+    bb = snapshot.get("bb")
+    if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
+        return False
+    positions = forced_bets.blind_seats(snapshot)
+    if positions is None:
+        return False
+    posted = {positions[0]: bb // 2, positions[1]: bb}
+    for seat, record in snapshot["seats"].items():
+        if (
+            record.get("cards") is not True
+            or record.get("badge") is not None
+            or record.get("bet") != posted.get(seat, 0)
+            or record.get("bet_step", 1) != 1
+        ):
+            return False
+    pot_unread = snapshot.get("pot") is None or snapshot.get("pot_step", 1) == 0
+    stack_unread = any(
+        record.get("stack") is None for record in snapshot["seats"].values()
+    )
+    return pot_unread or stack_unread
 
 
 def pre_blind(snapshot):
@@ -183,7 +218,8 @@ class HandHistory:
         self.decision_ranges = None
         self.range_request_key = None
         self.fingerprint, self.invalid = None, None
-        self.pre_blind_skipped = 0
+        self.awaiting_blinds = False
+        self.start_table = None
 
     def record(self, kind, time, **fields):
         event = {
@@ -207,14 +243,6 @@ class HandHistory:
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
     def observe(self, snapshot):
-        if (
-            not self.events
-            and self.previous is None
-            and self.pre_blind_skipped < PRE_BLIND_MAX_FRAMES
-            and pre_blind(snapshot)
-        ):
-            self.pre_blind_skipped += 1
-            return []
         start = len(self.events)
         pending = self.pending_pot_snapshot
         board = snapshot.get("board", [])
@@ -386,6 +414,11 @@ class HandHistory:
                 or not s.get("at_start", False)
                 or any(history_events.is_observation_gap(e) for e in self.events)
             )
+            self.awaiting_blinds = (
+                self.partial
+                and not any(history_events.is_observation_gap(e) for e in self.events)
+                and pre_blind(snapshot)
+            )
             self.record(
                 "hand_start",
                 now,
@@ -395,7 +428,9 @@ class HandHistory:
                 table_size=s.get("table_size"),
                 players=seats,
                 partial=self.partial,
+                **({"awaiting_blinds": True} if self.awaiting_blinds else {}),
             )
+            self.start_table = _table_key(snapshot)
             self.names = {
                 n: rec.get("name") for n, rec in seats.items() if rec.get("name")
             }
@@ -440,7 +475,7 @@ class HandHistory:
                     self.folded.add(n)
             if not first and any((rec["bet"] or 0) > 0 for rec in seats.values()):
                 self._gap(now, "street_started_before_capture")
-        else:
+        elif not self._blinds_progress(snapshot, s, replaced or refunds):
             self._changes(
                 s,
                 replaced | {r["seat"] for r in refunds},
@@ -500,6 +535,60 @@ class HandHistory:
         self.pending_pot_snapshot = None
         self.pending_pot_seats = set()
         return self.events[start:]
+
+    def _blinds_progress(self, raw, s, disturbed):
+        """Handle a frame while the journal awaits the blinds; False lets _changes classify it.
+
+        A posting-animation frame (pre_blind, no bet going down) only moves the baseline. The frame
+        where forced_bets proves the blinds (bounds, pot, stacks, no badges, others at zero) records
+        blinds_posted and completes the start when no observation gap came before. Anything else
+        (a voluntary bet, a badge, a pot that contradicts the blinds, an identity change or a
+        refund) ends the wait and goes through the ordinary classification and its gaps."""
+        if not self.awaiting_blinds:
+            return False
+        seats = s["seats"]
+        # The button may still move after the first frame (DEALER_SETTLE_SECONDS): positions in
+        # hand_start come from its dealer, so a moved dealer, seat order or blind ends the wait.
+        settled = (
+            not disturbed
+            and self.street == "preflop"
+            and _table_key(raw) == self.start_table
+            and set(seats) == set(self.bets)
+            and all(
+                seats[n]["bet"] is not None
+                and (self.bets[n] is None or seats[n]["bet"] >= self.bets[n])
+                for n in seats
+            )
+        )
+        if settled and (pre_blind(raw) or blinds_unpriced(raw)):
+            self._move_baseline(seats)
+            return True
+        self.awaiting_blinds = False
+        if not settled or not forced_bets.proves_blinds(raw):
+            return False
+        small, big = forced_bets.blind_seats(raw)
+        self.record(
+            "blinds_posted",
+            s["time"],
+            small=small,
+            big=big,
+            bets={small: seats[small]["bet"], big: seats[big]["bet"]},
+            certainty="observed",
+            source="forced_bets",
+        )
+        self._move_baseline(seats)
+        if not any(history_events.is_observation_gap(e) for e in self.events):
+            self.partial = False
+        return True
+
+    def _move_baseline(self, seats):
+        for n, rec in seats.items():
+            self.bets[n] = rec["bet"]
+            self.bounds[n] = _bet_bounds(rec)
+            if rec.get("bet_exact", True):
+                self.uncertain.discard(n)
+            else:
+                self.uncertain.add(n)
 
     def _deferred_folds(self, snapshot, replaced):
         """A fold badge is independent of the deferred monetary fields."""

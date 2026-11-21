@@ -6,7 +6,7 @@ from itertools import combinations
 
 from pokerbot.poker import hand_codes, opponent_ranges, range_sizing, strategy
 from pokerbot.poker import ranges as preflop_ranges
-from pokerbot.poker.history_events import is_observation_gap
+from pokerbot.poker.history_events import is_observation_gap, start_complete
 
 VERSION = "sequential-actions-v2"
 SIZED_VERSION = "sequential-actions-v3"
@@ -116,7 +116,8 @@ def _lines(events, current_street):
         if isinstance(frame, (int, float)):
             last_frame = max(frame, last_frame or 0)
         if kind == "hand_start":
-            order_known = event.get("partial") is False and seq in (None, 1)
+            # A start awaiting the blinds counts once blinds_posted completes it (2026-11-22).
+            order_known = start_complete(events) and seq in (None, 1)
             if street in streets:
                 last_street = streets.index(street)
             continue

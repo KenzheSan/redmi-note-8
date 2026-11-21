@@ -1,13 +1,15 @@
-"""A hand captured before its blinds are posted starts on the first frame with the blinds.
+"""A hand captured before its blinds are posted starts complete once the blinds are proven.
 
 Journal 18-21.11: 2923 of 2937 hands started partial because the first frame came before the
 blinds (bets 0, or 125/62 mid-animation), then SB and BB appeared together as ambiguous_actions.
+The journal still starts on the first frame (awaiting_blinds); blinds_posted completes it.
 """
 
 import unittest
 from copy import deepcopy
 
-from pokerbot.poker import history
+from pokerbot.cli import history as history_cli
+from pokerbot.poker import history, history_events, range_lines
 
 ORDER = ["TL", "TR", "BR", "ME", "BL"]
 
@@ -49,59 +51,156 @@ PRE_BLIND = frame("2026-11-18T23:30:56.039", None, 0, False)
 BLINDS = frame("2026-11-18T23:30:57.327", 1500, 1, True, TR=500, BR=1000)
 
 
-def gaps(hand):
-    return [e.get("reason") for e in hand.events if e["type"] == "gap"]
+def kinds(hand, kind):
+    return [e for e in hand.events if e["type"] == kind]
+
+
+def gap_reasons(hand):
+    return [e.get("reason") for e in kinds(hand, "gap")]
+
+
+def observe(*frames):
+    hand = history.HandHistory("2960df39872b:1", ["Kd", "6d"])
+    for f in frames:
+        hand.observe(deepcopy(f))
+    return hand
 
 
 class PreBlindStartTests(unittest.TestCase):
-    def test_real_hand_starts_complete_on_the_blinds_frame(self):
-        hand = history.HandHistory("2960df39872b:1", ["Kd", "6d"])
-        self.assertEqual(hand.observe(deepcopy(PRE_BLIND)), [])
-        hand.observe(deepcopy(BLINDS))
+    def test_real_hand_starts_complete_once_the_blinds_are_posted(self):
+        hand = observe(PRE_BLIND, BLINDS)
         start = hand.events[0]
         self.assertEqual(start["type"], "hand_start")
-        self.assertIs(start["partial"], False)
+        self.assertTrue(start["awaiting_blinds"])
+        posted = kinds(hand, "blinds_posted")
+        self.assertEqual(len(posted), 1)
+        self.assertEqual((posted[0]["small"], posted[0]["big"]), ("TR", "BR"))
         self.assertIs(hand.partial, False)
-        self.assertNotIn("ambiguous_actions", gaps(hand))
+        self.assertTrue(history_events.start_complete(hand.events))
+        self.assertEqual(gap_reasons(hand), [])
+        self.assertEqual(kinds(hand, "action"), [])
 
-    def test_blinds_mid_animation_are_skipped_too(self):
-        hand = history.HandHistory("2960df39872b:2", ["Kd", "6d"])
-        self.assertEqual(hand.observe(frame("t1", None, 0, False, TR=125, BR=62)), [])
-        hand.observe(deepcopy(BLINDS))
-        self.assertIs(hand.events[0]["partial"], False)
+    def test_posting_animation_frames_only_move_the_baseline(self):
+        hand = observe(PRE_BLIND, frame("t2", None, 0, False, TR=125, BR=62), BLINDS)
+        self.assertTrue(history_events.start_complete(hand.events))
+        self.assertEqual(gap_reasons(hand), [])
 
-    def test_an_action_before_the_first_frame_keeps_the_hand_partial(self):
-        # A limp already on the table: the first frame is no pre-blind frame.
-        hand = history.HandHistory("s:3", ["Kd", "6d"])
-        hand.observe(frame("t1", 2500, 1, False, TR=500, BR=1000, BL=1000))
-        self.assertIs(hand.events[0]["partial"], True)
+    def test_an_open_seen_with_the_blinds_stays_an_action(self):
+        # Review: the open must keep its contribution event (last_preflop_raiser needs it).
+        opened = frame("t2", 4500, 1, False, TR=500, BR=1000, BL=3000)
+        hand = observe(PRE_BLIND, opened)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertIn("BL", {e["seat"] for e in kinds(hand, "action")})
+        self.assertIn("ambiguous_actions", gap_reasons(hand))
+        self.assertFalse(history_events.start_complete(hand.events))
+        self.assertIs(hand.partial, True)
 
-    def test_fold_badge_or_missing_cards_is_no_pre_blind_frame(self):
+    def test_badge_or_pot_contradiction_keeps_the_start_partial(self):
+        # Review: 5c6d8dd1a1c5:13 showed the blind sum with a check_call badge and pot 1250.
+        badged = deepcopy(BLINDS)
+        badged["seats"]["BL"]["badge"] = "check_call"
+        wrong_pot = frame("t2", 2500, 1, True, TR=500, BR=1000)
+        for second in (badged, wrong_pot):
+            with self.subTest(second=second["time"]):
+                hand = observe(PRE_BLIND, second)
+                self.assertEqual(kinds(hand, "blinds_posted"), [])
+                self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_label_change_between_frames_ends_the_wait(self):
+        # Review: a different full label on the zero frame and on the blinds frame.
+        first, second = deepcopy(PRE_BLIND), deepcopy(BLINDS)
+        first["seats"]["BL"].update(name="Alpha Player", label="bot101")
+        second["seats"]["BL"].update(name="Omega Gamer", label="bot202")
+        hand = observe(first, second)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_first_frame_with_an_action_or_badge_does_not_wait(self):
+        limp = frame("t1", 2500, 1, False, TR=500, BR=1000, BL=1000)
+        cases = [limp]
         for change in ({"cards": False}, {"badge": "fold"}, {"badge": "allin"}):
-            with self.subTest(change=change):
-                hand = history.HandHistory("s:4", ["Kd", "6d"])
-                first = frame("t1", None, 0, False)
-                first["seats"]["BL"].update(change)
-                hand.observe(first)
-                self.assertIs(hand.events[0]["partial"], True)
+            first = deepcopy(PRE_BLIND)
+            first["seats"]["BL"].update(change)
+            cases.append(first)
+        no_dealer = deepcopy(PRE_BLIND)
+        no_dealer["dealer"] = None
+        cases.append(no_dealer)
+        for first in cases:
+            with self.subTest(first=first["seats"]["BL"]):
+                hand = observe(first)
+                self.assertNotIn("awaiting_blinds", hand.events[0])
+                self.assertFalse(history_events.start_complete(hand.events))
 
-    def test_unknown_blind_seats_are_no_pre_blind_frame(self):
-        hand = history.HandHistory("s:5", ["Kd", "6d"])
-        first = frame("t1", None, 0, False)
-        first["dealer"] = None
-        hand.observe(first)
+    def test_journal_starts_on_the_first_frame(self):
+        # Review: nothing is skipped, so service events never precede hand_start.
+        hand = observe(PRE_BLIND)
         self.assertEqual(hand.events[0]["type"], "hand_start")
+        self.assertEqual(hand.events[0]["frame"], 1)
 
-    def test_at_most_two_frames_are_skipped(self):
-        # A short blind that never completes must not hold the journal back.
-        hand = history.HandHistory("s:6", ["Kd", "6d"])
-        for n in range(history.PRE_BLIND_MAX_FRAMES):
-            self.assertEqual(
-                hand.observe(frame(f"t{n}", None, 0, False, BR=300 + n)), []
-            )
-        hand.observe(frame("t9", None, 0, False, BR=400))
-        self.assertEqual(hand.events[0]["type"], "hand_start")
-        self.assertIs(hand.events[0]["partial"], True)
+    def test_a_clean_first_frame_is_complete_as_before(self):
+        hand = observe(BLINDS)
+        self.assertIs(hand.events[0]["partial"], False)
+        self.assertNotIn("awaiting_blinds", hand.events[0])
+        self.assertTrue(history_events.start_complete(hand.events))
+
+    def test_a_short_blind_that_never_completes_stays_partial(self):
+        hand = observe(
+            PRE_BLIND,
+            frame("t2", None, 0, False, BR=300),
+            frame("t3", None, 0, False, BR=300, TR=500),
+        )
+        self.assertFalse(history_events.start_complete(hand.events))
+
+
+class ReviewTests(unittest.TestCase):
+    def test_moved_dealer_ends_the_wait(self):
+        # Review: the button still on BL in the zero frame, on TL once the blinds are up.
+        first = deepcopy(PRE_BLIND)
+        first["dealer"] = "BL"
+        hand = observe(first, BLINDS)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_lagging_pot_keeps_waiting(self):
+        # Review: both blinds visible but the pot still unread, then the proof.
+        unpriced = frame("t2", None, 0, False, TR=500, BR=1000)
+        hand = observe(PRE_BLIND, unpriced, BLINDS)
+        self.assertEqual(len(kinds(hand, "blinds_posted")), 1)
+        self.assertTrue(history_events.start_complete(hand.events))
+        self.assertEqual(gap_reasons(hand), [])
+
+    def test_raise_levels_known_after_blinds_posted(self):
+        # Review: range_lines labelled the open and the 3-bet raise_order_unknown.
+        opened = frame("t3", 4500, 1, False, TR=500, BR=1000, BL=3000)
+        opened["actor"] = "TL"
+        threebet = frame("t4", 13500, 1, False, TR=500, BR=1000, BL=3000, TL=9000)
+        threebet["actor"] = "TR"
+        hand = observe(PRE_BLIND, BLINDS, opened, threebet)
+        labels = [
+            (event.get("seat"), label)
+            for event, label, _ in range_lines._lines(hand.events, "preflop")
+            if label
+        ]
+        self.assertEqual(labels, [("BL", "open"), ("TL", "3bet")])
+
+    def test_cli_shows_a_completed_start(self):
+        hand = observe(PRE_BLIND, BLINDS)
+        text = history_cli.render(hand.events)
+        self.assertNotIn("начало неполное", text)
+        self.assertIn("блайнды выставлены: SB TR, BB BR", text)
+        self.assertIn("начало неполное", history_cli.render(observe(PRE_BLIND).events))
+
+
+class StartCompleteTests(unittest.TestCase):
+    def test_gap_before_blinds_posted_keeps_it_partial(self):
+        events = [
+            {"type": "hand_start", "partial": True, "awaiting_blinds": True},
+            {"type": "gap", "reason": "unread_bet"},
+            {"type": "blinds_posted"},
+        ]
+        self.assertFalse(history_events.start_complete(events))
+        self.assertTrue(history_events.start_complete([events[0], events[2]]))
+        self.assertFalse(history_events.start_complete([{"type": "snapshot"}]))
 
 
 if __name__ == "__main__":

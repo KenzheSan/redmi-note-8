@@ -97,6 +97,21 @@ def blind_seats(snapshot):
     return _blind_seats(snapshot)
 
 
+def proves_blinds(snapshot):
+    """The frame shows the posted blinds and nothing else, by the same proof as recover()."""
+    if (
+        not isinstance(snapshot, dict)
+        or snapshot.get("board") != []
+        or snapshot.get("side_pots")
+    ):
+        return False
+    bb = snapshot.get("bb")
+    if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
+        return False
+    positions = _blind_seats(snapshot)
+    return positions is not None and _proved(snapshot, *positions, bb)
+
+
 def _proved(snapshot, small, big, bb):
     posted = {small: bb // 2, big: bb}
     next_action = {small: bb, big: 2 * bb}

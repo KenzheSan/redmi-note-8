@@ -9,7 +9,7 @@ import argparse
 
 from pokerbot.adapters import journal
 from pokerbot.cli import bluffs, hand_value, ranges
-from pokerbot.poker import bluff_audit, hand_value_audit
+from pokerbot.poker import bluff_audit, hand_value_audit, history_events
 
 
 def render(rows):
@@ -30,7 +30,17 @@ def render(rows):
             mode = "dry-run" if e.get("dry_run") else "игра"
             lines.append(
                 f"Раздача {e['hand_id']} | {' '.join(e.get('hole', []))} | {mode}"
-                + (" | начало неполное" if e.get("partial") else "")
+                + (
+                    " | начало неполное"
+                    if not history_events.start_complete(
+                        [r for r in rows if r.get("hand_id") == e.get("hand_id")]
+                    )
+                    else ""
+                )
+            )
+        elif kind == "blinds_posted":
+            lines.append(
+                f"  блайнды выставлены: SB {e.get('small')}, BB {e.get('big')}"
             )
         elif kind == "street":
             lines.append(

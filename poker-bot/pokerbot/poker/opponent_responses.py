@@ -15,7 +15,7 @@ def complete(events):
     ends = [e for e in events if e.get("type") == "hand_end"]
     return (
         len(starts) == 1
-        and starts[0].get("partial") is False
+        and history_events.start_complete(events)
         and len(ends) == 1
         and ends[0].get("finished") is True
         and ends[0].get("partial") is False

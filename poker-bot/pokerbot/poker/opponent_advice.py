@@ -71,7 +71,7 @@ def suggest(event, prefix, profiles):
     safe = strategy.valid_cards(hole, board) and _safe_board(board)
     strong = safe and strategy.classify(hole, board) == "strong"
     uncertain = (
-        start.get("partial") is not False
+        not history_events.start_complete(prefix)
         or snapshot.get("board") != board
         or (
             "frame" in snapshot

@@ -88,7 +88,9 @@ def evaluate(hand, hole, board, opponents, positions, observed_at):
     start = events[0]
     if start.get("type") != "hand_start" or start.get("hole") != list(hole):
         reasons.append("hand_start_unknown")
-    if getattr(hand, "partial", True) is not False or start.get("partial") is not False:
+    if getattr(hand, "partial", True) is not False or not history_events.start_complete(
+        events
+    ):
         reasons.append("partial_history")
     snapshot = getattr(hand, "previous", None)
     if (

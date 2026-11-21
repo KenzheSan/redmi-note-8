@@ -78,7 +78,7 @@ def _history(events, order, posted):
             continue
         kind = event.get("type")
         if kind == "hand_start":
-            complete = event.get("partial") is False
+            complete = history_events.start_complete(events)
             for state in evidence.values():
                 state["complete"] = complete
             _cards(evidence, event.get("players"))

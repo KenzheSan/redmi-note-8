@@ -486,11 +486,8 @@ def render(
     }
     partial = sum(
         not any(e.get("type") == "hand_end" for e in events)
-        or any(
-            e.get("partial")
-            for e in events
-            if e.get("type") in ("hand_start", "hand_end")
-        )
+        or not history_events.start_complete(events)
+        or any(e.get("partial") for e in events if e.get("type") == "hand_end")
         for events in hands.values()
     )
     lines.append(f"Записано раздач: {len(hands)}; с неполной историей: {partial}.")

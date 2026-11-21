@@ -353,3 +353,21 @@ def bet_call_before_hero(events, street):
             elif seat in callers:
                 callers.remove(seat)
     return (bettor, callers[0]) if bettor and callers else None
+
+
+def start_complete(events):
+    """The hand's journal starts complete: hand_start said so, or it awaited the blinds and
+    blinds_posted came before any observation gap (2026-11-22, history.pre_blind)."""
+    start = next((e for e in events if e.get("type") == "hand_start"), None)
+    if start is None:
+        return False
+    if start.get("partial") is False:
+        return True
+    if not start.get("awaiting_blinds"):
+        return False
+    for event in events[events.index(start) + 1 :]:
+        if is_observation_gap(event):
+            return False
+        if event.get("type") == "blinds_posted":
+            return True
+    return False
