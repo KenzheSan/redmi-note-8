@@ -1391,6 +1391,7 @@ def allin_call_values(raw, call, bb):
         allin_badge_max=False,
         single_raise=False,
         owed_high=None,
+        owed_low=None,
         top_bet_high=None,
         other_bets_low=None,
     )
@@ -1437,6 +1438,9 @@ def allin_call_values(raw, call, bb):
     if price_known and bets.get("ME") is not None:
         top = max(interval[1] for interval in bets.values() if interval is not None)
         result["owed_high"] = max(0, top - bets["ME"][0])
+        # And the least: the highest lower bound less our bet's upper bound.
+        top_low = max(interval[0] for interval in bets.values() if interval is not None)
+        result["owed_low"] = max(0, top_low - bets["ME"][1])
         # The full raise, which a Call capped by our stack does not show (TT/JJ rule), and the
         # chips everybody else has in front of them besides the top bet and us.
         result["top_bet_high"] = top
@@ -1546,6 +1550,7 @@ def allin_call_context(session, s, call, bb):
             allin_badge_max=False,
             single_raise=False,
             owed_high=None,
+            owed_low=None,
             top_bet_high=None,
             other_bets_low=None,
         )

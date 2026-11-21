@@ -168,6 +168,34 @@ class CheapPriceTests(unittest.TestCase):
         )
         self.assertEqual(result[0], "call")
 
+    def test_call_mismatch_needs_the_frame_debt(self):
+        # Review 10: the SB's 450 debt misread as 100 (ledger call_mismatch).
+        pots = dict(known=False, reasons=["call_mismatch"])
+        kwargs = dict(shown_call=350, eff_low=60000, pots=pots)
+        result = decide(("7h", "2c"), 100, 1250, 500, "SB", **kwargs)
+        self.assertEqual(result[0], "fold")
+        result = decide(
+            ("7h", "2c"), 100, 1250, 500, "SB", owed_low=440, owed_high=459, **kwargs
+        )
+        self.assertEqual(result[0], "fold")
+        # 21.11 14:00 KhQd: the ledger lagged the shove, the frame proves 281-299 owed.
+        pots = dict(known=False, reasons=["call_mismatch", "pot_mismatch"])
+        result = decide(
+            ("Kh", "Qd"),
+            295,
+            6195,
+            200,
+            "MP",
+            True,
+            4,
+            shown_call=1290,
+            eff_low=27445,
+            pots=pots,
+            owed_low=281,
+            owed_high=299,
+        )
+        self.assertEqual(result[0], "call")
+
     def test_ledger_owed_detects_the_raise(self):
         # Review 6: the ledger proves 550 owed although only the capped 55 is shown.
         pots = dict(

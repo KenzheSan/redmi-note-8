@@ -329,6 +329,13 @@ def cheap_call_price(call, pot, ctx):
     # own eligible pot above can price the call then (review 2026-11-21).
     if ctx.get("hero_stack_conflict") or ctx.get("amount_conflict"):
         return None
+    # The ledger disagrees with the Call shown: the button's price counts only inside the debt
+    # the frame's bets prove (review 2026-11-21: a misread 100 for a 450 debt priced 7% for 26%;
+    # 21.11 14:00 KhQd's 295 lay in the proven 281-299 while the ledger lagged the shove).
+    if "call_mismatch" in (money.get("reasons") or ()):
+        low, high = ctx.get("owed_low"), ctx.get("owed_high")
+        if not (valid_amount(low) and valid_amount(high) and low <= call <= high):
+            return None
     depth, shown = known_depth(ctx), ctx.get("shown_call")
     total = shown if valid_amount(shown, positive=True) and shown > call else call
     in_front = total - call

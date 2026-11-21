@@ -153,6 +153,7 @@ class AllinCallTests(unittest.TestCase):
                 allin_badge_max=True,
                 single_raise=True,
                 owed_high=46900,
+                owed_low=46900,
                 top_bet_high=46900,
                 other_bets_low=0,
                 hero_stack_conflict=False,
