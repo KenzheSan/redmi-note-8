@@ -78,7 +78,7 @@ class TestVsManiac(unittest.TestCase):
             "BTN",
             5,
             130000,
-            {"villain": "maniac", "single_raise": True},
+            {"villain": "maniac", "single_raise": True, "top_bet_high": 100000},
         )
         self.assertEqual(action, "call")
         self.assertIn("vs big raise pair", why)

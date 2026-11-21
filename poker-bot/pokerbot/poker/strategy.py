@@ -276,8 +276,9 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     if facing <= bb and pos != "BB":
         return None
     price = call / (pot + call)
-    if price <= PREFLOP_CHEAP_CALL_PRICE:
-        return f" cheap price{price:.0%}"
+    cheap = cheap_call_price(call, pot, ctx)
+    if cheap is not None and cheap <= PREFLOP_CHEAP_CALL_PRICE:
+        return f" cheap price{cheap:.0%}"
     depth = known_depth(ctx)
     # The limit is on what we owe, proven by the frame's bets: a capped Call (our stack, or a
     # side-pot ledger) hides a bigger shove. Only the badge on the proven biggest bet counts:
@@ -296,6 +297,27 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     ):
         return f" vs short allin price{price:.0%}"
     return None
+
+
+def cheap_call_price(call, pot, ctx):
+    """The price of a call by the pot we can win, or None when it cannot be proven.
+
+    A call that may use our whole stack wins only the eligible pot (review 2026-11-21: 72o in the
+    BB with 2bb left against a 20bb raise and two callers is 16%, not 3% of the whole pot). The
+    ledger's eligible pot prices it when known; otherwise our stack (or the effective depth, never
+    above it) must cover the call, or the cheap call does not apply."""
+    money = ctx.get("pots") or {}
+    cost, eligible = money.get("call_cost"), money.get("eligible_pot_before_call")
+    if (
+        money.get("known")
+        and valid_amount(cost, positive=True)
+        and valid_amount(eligible, positive=True)
+    ):
+        return cost / (eligible + cost)
+    covers = (ctx.get("hero_stack_low"), known_depth(ctx))
+    if not any(valid_amount(v, positive=True) and v > call for v in covers):
+        return None
+    return call / (pot + call)
 
 
 def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
@@ -597,15 +619,14 @@ def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):
         or ctx.get("single_raise") is not True
     ):
         return False
-    # The frame's highest bet: a Call capped by our stack hides the full raise (review 2026-11-21).
-    total = max(
-        [raise_size]
-        + [
-            ctx.get(key)
-            for key in ("shown_call", "top_bet_high")
-            if valid_amount(ctx.get(key), positive=True)
-        ]
-    )
+    # The total is the frame's highest bet: a Call capped by our stack hides the full raise, and a
+    # Call the bets cannot explain (9bb shown, 5.5bb the only raise) keeps the fold (review
+    # 2026-11-21).
+    total, shown = ctx.get("top_bet_high"), ctx.get("shown_call")
+    if not valid_amount(total, positive=True) or raise_size > total:
+        return False
+    if valid_amount(shown, positive=True) and shown > total:
+        return False
     if total > (ranges.BIG_RAISE_PAIR_MAX_BB + FACING_ROUND_BB) * bb:
         return False
     if pot - total - posted > (ranges.BIG_RAISE_OTHERS_MAX_BB + FACING_ROUND_BB) * bb:

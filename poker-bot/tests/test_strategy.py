@@ -1047,7 +1047,7 @@ class TestAgreedAdjustments20261026(unittest.TestCase):
                 "CO",
                 5,
                 13000,
-                {"villain": "station", "single_raise": True},
+                {"villain": "station", "single_raise": True, "top_bet_high": 10000},
             )[0],
             "call",
         )
