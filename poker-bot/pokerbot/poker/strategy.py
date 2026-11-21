@@ -263,8 +263,16 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
         valid_amount(call, positive=True) and valid_amount(pot, positive=True)
     ):
         return None
-    shown = ctx.get("shown_call")
-    facing = max(call, shown) if valid_amount(shown, positive=True) else call
+    # A raise is detected on the uncapped amounts: a side-pot ledger or our stack can cap call
+    # below a blind (review 2026-11-21); the capped call still prices the odds.
+    facing = max(
+        [call]
+        + [
+            ctx.get(key)
+            for key in ("shown_call", "street_call")
+            if valid_amount(ctx.get(key), positive=True)
+        ]
+    )
     if facing <= bb and pos != "BB":
         return None
     price = call / (pot + call)
@@ -281,6 +289,8 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
         and ctx.get("villain") != "nit"
         and ctx.get("allin_badge_max") is True
         and valid_amount(owed, positive=True)
+        # A Call above what the read bets can explain means a bet was missed.
+        and call <= owed
         and owed <= (ranges.SHORT_ALLIN_CALL_MAX_BB + FACING_ROUND_BB) * bb
         and code in ranges.CALL_VS_SHORT_ALLIN
     ):
@@ -587,8 +597,15 @@ def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):
         or ctx.get("single_raise") is not True
     ):
         return False
-    shown = ctx.get("shown_call")
-    total = max(raise_size, shown) if valid_amount(shown, positive=True) else raise_size
+    # The frame's highest bet: a Call capped by our stack hides the full raise (review 2026-11-21).
+    total = max(
+        [raise_size]
+        + [
+            ctx.get(key)
+            for key in ("shown_call", "top_bet_high")
+            if valid_amount(ctx.get(key), positive=True)
+        ]
+    )
     if total > (ranges.BIG_RAISE_PAIR_MAX_BB + FACING_ROUND_BB) * bb:
         return False
     if pot - total - posted > (ranges.BIG_RAISE_OTHERS_MAX_BB + FACING_ROUND_BB) * bb:

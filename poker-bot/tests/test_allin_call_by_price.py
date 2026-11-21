@@ -153,6 +153,7 @@ class AllinCallTests(unittest.TestCase):
                 allin_badge_max=True,
                 single_raise=True,
                 owed_high=46900,
+                top_bet_high=46900,
             ),
         )
         self.assertFalse(

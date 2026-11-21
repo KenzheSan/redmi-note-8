@@ -1370,16 +1370,12 @@ def single_raise_level(bets, bb):
     Every bet above a big blind must overlap every other (callers match the raise; rounding of one
     amount is no second level). A cold 3-bet over an open, or our own call re-raised, leaves two
     disjoint levels (review 2026-11-21: a 2bb open and a 6bb 3-bet passed the pot bound)."""
-    # The 1% tolerance absorbs K/M rounding of the blind only: an exact 505 over a 500 blind
-    # is a level of its own (review 2026-11-21).
+    # A bet is the blind only when its interval can hold the blind (2.50K = 2495-2504 at 2500);
+    # an exact 505 over 500 or 2.01K (2005-2019) at 2000 is a level of its own (review 2026-11-21).
     above = [
         interval
         for interval in bets.values()
-        if interval is not None
-        and (
-            interval[0] > bb * (1 + strategy.FACING_ROUND_BB)
-            or (interval[0] == interval[1] and interval[0] > bb)
-        )
+        if interval is not None and interval[0] > bb
     ]
     return bool(above) and max(low for low, _ in above) <= min(
         high for _, high in above
@@ -1395,6 +1391,7 @@ def allin_call_values(raw, call, bb):
         allin_badge_max=False,
         single_raise=False,
         owed_high=None,
+        top_bet_high=None,
     )
     if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
         bb, positive=True
@@ -1428,6 +1425,8 @@ def allin_call_values(raw, call, bb):
     if price_known and bets.get("ME") is not None:
         top = max(interval[1] for interval in bets.values() if interval is not None)
         result["owed_high"] = max(0, top - bets["ME"][0])
+        # The full raise, which a Call capped by our stack does not show (TT/JJ rule).
+        result["top_bet_high"] = top
     for seat, rec in raw.items():
         if seat == "ME" or not rec.get("cards") or rec.get("badge") == "fold":
             continue
@@ -1494,6 +1493,18 @@ def allin_call_context(session, s, call, bb):
             if seat != "ME"
         ):
             result["villain_allin"] = False
+            result["allin_badge_max"] = False
+        # A nit tied with the badge may have set the price (a 9bb open called all-in for exactly
+        # 9bb): the new short all-in call needs no nit among the bets reaching the top (review
+        # 2026-11-21). villain_allin keeps its older badge-only veto.
+        if result["allin_badge_max"] and any(
+            rec.get("cards")
+            and bets[seat] is not None
+            and bets[seat][1] >= maximum_low
+            and villain_kind(session, [], raw, [seat]) == "nit"
+            for seat, rec in raw.items()
+            if seat != "ME"
+        ):
             result["allin_badge_max"] = False
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
     if any(str(reason).startswith("ME:stack") for reason in conflicts):

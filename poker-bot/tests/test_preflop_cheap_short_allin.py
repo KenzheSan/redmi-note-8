@@ -52,6 +52,11 @@ class CheapPriceTests(unittest.TestCase):
         result = decide(("Ks", "Qc"), 1000, 10450, 500, "BTN", True, shown_call=4015)
         self.assertEqual(result[0], "fold")
 
+    def test_capped_call_below_a_blind_still_faces_a_raise(self):
+        # Review 4: the SB has 5 chips left facing a raise to 600 at 100bb; the ledger proves it.
+        result = decide(("7h", "2c"), 5, 160, 100, "SB", shown_call=55, street_call=550)
+        self.assertEqual(result[0], "call")
+
     def test_unraised_pot_keeps_its_chart(self):
         # Review: a 9-max SB complete behind five limpers costs 7%; it is no raise to call.
         result = decide(
@@ -115,6 +120,11 @@ class ShortAllinTests(unittest.TestCase):
         # Review 3: without the frame's proof the rule does not apply.
         self.assertEqual(self.act(allin_badge_max=True, owed_high=None)[0], "fold")
 
+    def test_call_above_the_read_bets_is_rejected(self):
+        # Review 4: the seats show a 5.5bb shove, the Call asks 12bb: a bet was missed.
+        result = self.act(allin_badge_max=True, call=6000, pot=7000, owed_high=2749)
+        self.assertEqual(result[0], "fold")
+
     def test_rounded_tie_via_villain_allin_does_not_call(self):
         # Review 3: villain_allin compares displayed 2.75K bets; only the badge proof counts.
         self.assertEqual(self.act(villain_allin=True)[0], "fold")
@@ -175,6 +185,24 @@ class AllinBadgeTests(unittest.TestCase):
         ctx = tracking.allin_call_context(SessionState(), frame, 2740, 500)
         self.assertFalse(ctx["allin_badge_max"])
 
+    def test_tied_nit_clears_the_signal(self):
+        # Review 4: a nit opened 9bb, another player called all-in for exactly 9bb.
+        frame = SimpleNamespace(
+            _bot_call_seats={
+                "ME": dict(stack=200000, stack_step=1000, bet=0),
+                "TL": dict(cards=True, badge=None, stack=40000, bet=4500),
+                "BR": dict(cards=True, badge="allin", stack=0, bet=4500),
+            }
+        )
+
+        def kind(session, board, raw, seats):
+            return "nit" if seats == ["TL"] else None
+
+        with mock.patch.object(tracking, "villain_kind", side_effect=kind):
+            ctx = tracking.allin_call_context(SessionState(), frame, 4500, 500)
+        self.assertFalse(ctx["allin_badge_max"])
+        self.assertTrue(ctx["villain_allin"])  # the old badge-only veto is unchanged
+
     def test_nit_badge_clears_the_signal(self):
         frame = SimpleNamespace(
             _bot_call_seats={
@@ -224,6 +252,12 @@ class BigRaisePairTests(unittest.TestCase):
             "ME": (500, 500),
         }
         self.assertFalse(tracking.single_raise_level(bets, 500))
+        # Review 4: 2.01K (2005-2019) at a 2000 blind is above it, so a 6bb raise is a second level.
+        self.assertFalse(
+            tracking.single_raise_level(
+                {"SB": (2005, 2019), "CO": (12000, 12000)}, 2000
+            )
+        )
         # Review 3: an exact 505 all-in under a 3000 raise is a level of its own.
         self.assertFalse(
             tracking.single_raise_level({"SB": (505, 505), "CO": (3000, 3000)}, 500)
@@ -259,6 +293,20 @@ class BigRaisePairTests(unittest.TestCase):
     def test_shown_total_after_our_call(self):
         # Review: after our 3bb call a 12bb 3-bet costs 9bb more; the total is over the limit.
         result = decide(("Th", "Tc"), 4500, 9000, 500, "BTN", shown_call=6000)
+        self.assertEqual(result[0], "fold")
+
+    def test_full_raise_from_the_frame_not_the_capped_call(self):
+        # Review 4: SB raised to 11bb, our capped Call shows 9.5bb total.
+        result = decide(
+            ("Jh", "Jc"),
+            4250,
+            6000,
+            500,
+            "BB",
+            shown_call=4750,
+            top_bet_high=5500,
+            single_raise=True,
+        )
         self.assertEqual(result[0], "fold")
 
     def test_call_over_a_third_of_depth_folds(self):
