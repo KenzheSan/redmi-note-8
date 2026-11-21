@@ -86,6 +86,21 @@ class CheapPriceTests(unittest.TestCase):
         )
         self.assertEqual(result[0], "call")
 
+    def test_chips_in_front_do_not_cover(self):
+        # Review 6: 3600 in front and 2900 behind against two 17000 bets, side pot unknown.
+        result = decide(
+            ("7h", "2c"), 13400, 175000, 500, "BB", shown_call=17000, eff_low=6500
+        )
+        self.assertEqual(result[0], "fold")
+
+    def test_ledger_owed_detects_the_raise(self):
+        # Review 6: the ledger proves 550 owed although only the capped 55 is shown.
+        pots = dict(
+            known=True, call_cost=5, eligible_pot_before_call=160, street_call=550
+        )
+        result = decide(("7h", "2c"), 5, 160, 100, "SB", shown_call=55, pots=pots)
+        self.assertEqual(result[0], "call")
+
     def test_unraised_pot_keeps_its_chart(self):
         # Review: a 9-max SB complete behind five limpers costs 7%; it is no raise to call.
         result = decide(
@@ -259,6 +274,7 @@ class BigRaisePairTests(unittest.TestCase):
             shown_call=2750,
             single_raise=True,
             top_bet_high=2759,
+            other_bets_low=1500,
         )
         self.assertEqual(action, "call")
         self.assertIn("vs big raise pair", why)
@@ -266,7 +282,16 @@ class BigRaisePairTests(unittest.TestCase):
     def test_limits(self):
         # Up to 10bb; a nit's raise keeps the fold, 99 is not in the rule.
         one = dict(single_raise=True)
-        result = decide(("Th", "Tc"), 4500, 6000, 500, "CO", top_bet_high=4500, **one)
+        result = decide(
+            ("Th", "Tc"),
+            4500,
+            6000,
+            500,
+            "CO",
+            top_bet_high=4500,
+            other_bets_low=750,
+            **one,
+        )
         self.assertEqual(result[0], "call")
         result = decide(("Th", "Tc"), 5500, 7000, 500, "CO", top_bet_high=5500, **one)
         self.assertEqual(result[0], "fold")
@@ -358,6 +383,26 @@ class BigRaisePairTests(unittest.TestCase):
         self.assertEqual(result[0], "fold")
         # Without the frame's highest bet the rule does not apply.
         result = decide(("Th", "Tc"), 4500, 6000, 500, "CO", single_raise=True)
+        self.assertEqual(result[0], "fold")
+
+    def test_pot_read_short_of_the_frame_bets(self):
+        # Review 6: a 600 raise and a 600 call on the table, the pot read as 750.
+        result = decide(
+            ("Jh", "Jc"),
+            600,
+            750,
+            100,
+            "BTN",
+            shown_call=600,
+            top_bet_high=600,
+            other_bets_low=750,
+            single_raise=True,
+        )
+        self.assertEqual(result[0], "fold")
+        # The frame's bets are required.
+        result = decide(
+            ("Th", "Tc"), 4500, 6000, 500, "CO", top_bet_high=4500, single_raise=True
+        )
         self.assertEqual(result[0], "fold")
 
     def test_call_over_a_third_of_depth_folds(self):

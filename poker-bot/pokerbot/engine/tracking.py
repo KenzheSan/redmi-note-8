@@ -1392,6 +1392,7 @@ def allin_call_values(raw, call, bb):
         single_raise=False,
         owed_high=None,
         top_bet_high=None,
+        other_bets_low=None,
     )
     if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
         bb, positive=True
@@ -1425,8 +1426,18 @@ def allin_call_values(raw, call, bb):
     if price_known and bets.get("ME") is not None:
         top = max(interval[1] for interval in bets.values() if interval is not None)
         result["owed_high"] = max(0, top - bets["ME"][0])
-        # The full raise, which a Call capped by our stack does not show (TT/JJ rule).
+        # The full raise, which a Call capped by our stack does not show (TT/JJ rule), and the
+        # chips everybody else has in front of them besides the top bet and us.
         result["top_bet_high"] = top
+        top_seat = max(
+            (seat for seat in bets if bets[seat] is not None),
+            key=lambda seat: bets[seat][1],
+        )
+        result["other_bets_low"] = sum(
+            interval[0]
+            for seat, interval in bets.items()
+            if interval is not None and seat not in (top_seat, "ME")
+        )
     for seat, rec in raw.items():
         if seat == "ME" or not rec.get("cards") or rec.get("badge") == "fold":
             continue

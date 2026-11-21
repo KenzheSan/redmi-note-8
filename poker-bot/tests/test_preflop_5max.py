@@ -121,7 +121,15 @@ class TestVsRaise(unittest.TestCase):
     def test_big_raises_still_fold_except_premiums(self):
         # TT/JJ call a raise up to 10bb (agreed 2026-11-21), above it they fold.
         self.assertEqual(
-            act(["Jh", "Jd"], 60, "BTN", 75, single_raise=True, top_bet_high=60)[0],
+            act(
+                ["Jh", "Jd"],
+                60,
+                "BTN",
+                75,
+                single_raise=True,
+                top_bet_high=60,
+                other_bets_low=15,
+            )[0],
             "call",
         )
         self.assertEqual(

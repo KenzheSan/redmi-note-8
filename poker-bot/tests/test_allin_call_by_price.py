@@ -154,6 +154,7 @@ class AllinCallTests(unittest.TestCase):
                 single_raise=True,
                 owed_high=46900,
                 top_bet_high=46900,
+                other_bets_low=0,
             ),
         )
         self.assertFalse(

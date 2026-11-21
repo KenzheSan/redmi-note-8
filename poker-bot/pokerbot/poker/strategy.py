@@ -265,12 +265,14 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
         return None
     # A raise is detected on the uncapped amounts: a side-pot ledger or our stack can cap call
     # below a blind (review 2026-11-21); the capped call still prices the odds.
+    money = ctx.get("pots") or {}
+    ledger_owed = money.get("street_call") if money.get("known") else None
     facing = max(
         [call]
         + [
-            ctx.get(key)
-            for key in ("shown_call", "street_call")
-            if valid_amount(ctx.get(key), positive=True)
+            value
+            for value in (ctx.get("shown_call"), ctx.get("street_call"), ledger_owed)
+            if valid_amount(value, positive=True)
         ]
     )
     if facing <= bb and pos != "BB":
@@ -304,8 +306,9 @@ def cheap_call_price(call, pot, ctx):
 
     A call that may use our whole stack wins only the eligible pot (review 2026-11-21: 72o in the
     BB with 2bb left against a 20bb raise and two callers is 16%, not 3% of the whole pot). The
-    ledger's eligible pot prices it when known; otherwise our stack (or the effective depth, never
-    above it) must cover the call, or the cheap call does not apply."""
+    ledger's eligible pot prices it when known; otherwise our stack behind (or the effective depth
+    less our chips already in front, review 2026-11-21) must cover the call, or the cheap call
+    does not apply."""
     money = ctx.get("pots") or {}
     cost, eligible = money.get("call_cost"), money.get("eligible_pot_before_call")
     if (
@@ -314,7 +317,12 @@ def cheap_call_price(call, pot, ctx):
         and valid_amount(eligible, positive=True)
     ):
         return cost / (eligible + cost)
-    covers = (ctx.get("hero_stack_low"), known_depth(ctx))
+    depth, shown = known_depth(ctx), ctx.get("shown_call")
+    in_front = (
+        shown - call if valid_amount(shown, positive=True) and shown > call else 0
+    )
+    behind = depth - in_front if depth is not None else None
+    covers = (ctx.get("hero_stack_low"), behind)
     if not any(valid_amount(v, positive=True) and v > call for v in covers):
         return None
     return call / (pot + call)
@@ -629,7 +637,11 @@ def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):
         return False
     if total > (ranges.BIG_RAISE_PAIR_MAX_BB + FACING_ROUND_BB) * bb:
         return False
-    if pot - total - posted > (ranges.BIG_RAISE_OTHERS_MAX_BB + FACING_ROUND_BB) * bb:
+    # The same bound on the frame's bets: a pot read short (750 with a 600 raise and a 600 call
+    # on the table) must not hide a caller (review 2026-11-21).
+    limit = (ranges.BIG_RAISE_OTHERS_MAX_BB + FACING_ROUND_BB) * bb
+    others = ctx.get("other_bets_low")
+    if pot - total - posted > limit or not valid_amount(others) or others > limit:
         return False
     depth = known_depth(ctx)
     return not (depth is not None and total > depth / 3)
