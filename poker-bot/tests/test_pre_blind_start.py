@@ -233,6 +233,58 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("начало неполное", history_cli.render(observe(PRE_BLIND).events))
 
 
+class ReviewThreeTests(unittest.TestCase):
+    def test_deferred_frame_with_a_contradicting_pot_ends_the_wait(self):
+        hand = history.HandHistory("s:9", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        held = frame("t2", 4500, 1, False, TR=500, BR=1000)
+        held["seats"]["TR"]["stack"] = None
+        hand._counting_up = lambda snapshot: True
+        hand.observe(held)
+        del hand._counting_up
+        hand.observe(deepcopy(BLINDS))
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+
+    def test_reconciled_amount_off_the_blind_blocks_the_proof(self):
+        hand = history.HandHistory("s:10", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        original = hand.pot_ledger.observe
+
+        def recovered(snapshot):
+            result = original(snapshot)
+            result["seats"]["TR"]["bet"] = 505
+            return result
+
+        hand.pot_ledger.observe = recovered
+        hand.observe(deepcopy(BLINDS))
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_exact_zero_pot_with_full_blinds_ends_the_wait(self):
+        zero = frame("t2", 0, 1, False, TR=500, BR=1000)
+        zero["seats"]["ME"]["stack"] = None
+        hand = observe(PRE_BLIND, zero, BLINDS)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+
+    def test_rounded_or_imprecise_reads_keep_waiting(self):
+        rounded = frame("t2", None, 0, False, TR=500)
+        rounded["seats"]["BR"].update(bet=1000, bet_step=100, stack=None)
+        stepless = frame("t2", None, 0, False, TR=500, BR=1000)
+        stepless["seats"]["ME"]["stack_step"] = 0
+        for second in (rounded, stepless):
+            with self.subTest(second=second["seats"]["BR"]):
+                hand = observe(PRE_BLIND, second, BLINDS)
+                self.assertEqual(len(kinds(hand, "blinds_posted")), 1)
+                self.assertTrue(history_events.start_complete(hand.events))
+
+    def test_stepless_bet_never_opens_the_wait(self):
+        first = deepcopy(PRE_BLIND)
+        first["seats"]["BR"].update(bet=900, bet_step=0)
+        hand = observe(first, BLINDS)
+        self.assertNotIn("awaiting_blinds", hand.events[0])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+
 class StartCompleteTests(unittest.TestCase):
     def test_gap_before_blinds_posted_keeps_it_partial(self):
         events = [
