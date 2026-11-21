@@ -270,12 +270,15 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     if price <= PREFLOP_CHEAP_CALL_PRICE:
         return f" cheap price{price:.0%}"
     depth = known_depth(ctx)
+    # The limit is on what we owe: a side-pot ledger caps call at our remaining stack.
+    owed = ctx.get("street_call", call)
+    owed = max(call, owed) if valid_amount(owed, positive=True) else call
     if (
         depth is not None
         and depth > ranges.SHORT_BB * bb
         and ctx.get("villain") != "nit"
         and (ctx.get("villain_allin") or ctx.get("allin_badge_max"))
-        and call <= (ranges.SHORT_ALLIN_CALL_MAX_BB + FACING_ROUND_BB) * bb
+        and owed <= (ranges.SHORT_ALLIN_CALL_MAX_BB + FACING_ROUND_BB) * bb
         and code in ranges.CALL_VS_SHORT_ALLIN
     ):
         return f" vs short allin price{price:.0%}"
@@ -572,8 +575,14 @@ def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):
     The raise is the shown total when it is bigger than our price plus blind (after our own call
     the price is only the increment). One raise means everybody else put in at most a big blind:
     the pot less the raise and our blind stays within ranges.BIG_RAISE_OTHERS_MAX_BB, so a cold
-    3-bet over an open never counts. A call above a third of the known depth is an All-in decision."""
-    if code not in ranges.BIG_RAISE_CALL_PAIRS or not valid_amount(pot, positive=True):
+    3-bet over an open never counts. The frame must also show one bet level above the big blind
+    (ctx["single_raise"], tracking.single_raise_level): a 2bb open under a 6bb 3-bet fits the pot
+    bound. A call above a third of the known depth is an All-in decision."""
+    if (
+        code not in ranges.BIG_RAISE_CALL_PAIRS
+        or not valid_amount(pot, positive=True)
+        or ctx.get("single_raise") is not True
+    ):
         return False
     shown = ctx.get("shown_call")
     total = max(raise_size, shown) if valid_amount(shown, positive=True) else raise_size

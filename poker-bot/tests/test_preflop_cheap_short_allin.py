@@ -6,7 +6,7 @@ from unittest import mock
 
 from pokerbot.engine import tracking
 from pokerbot.engine.state import SessionState
-from pokerbot.poker import strategy
+from pokerbot.poker import session_report, strategy
 
 
 def decide(hole, call, pot, bb, pos, aggressor=False, opponents=2, size=5, **ctx):
@@ -107,6 +107,13 @@ class ShortAllinTests(unittest.TestCase):
         for hole in (("7d", "7c"), ("Ad", "Jc"), ("Kd", "Qd")):
             self.assertEqual(self.act(hole, allin_badge_max=True)[0], "call")
 
+    def test_limit_uses_the_uncapped_amount_owed(self):
+        # Review 2: the side-pot ledger caps call at our last 8bb, but we owe 12bb.
+        result = self.act(
+            ("Ad", "Jc"), allin_badge_max=True, call=4000, street_call=6000
+        )
+        self.assertEqual(result[0], "fold")
+
     def test_short_or_unknown_depth_keeps_push_fold(self):
         # Review: our short stack keeps the re-shove chart; an unknown depth proves no cover.
         self.assertEqual(self.act(allin_badge_max=True, eff_low=5500)[0], "fold")
@@ -130,6 +137,17 @@ class AllinBadgeTests(unittest.TestCase):
         self.assertFalse(result["villain_allin"])
         raw["BR"]["bet"] = 400  # the badge is not on the biggest bet
         self.assertFalse(tracking.allin_call_values(raw, 2740, 500)["allin_badge_max"])
+
+    def test_rounded_tie_gives_no_signal(self):
+        # Review 2: a 2755 raise and a 2749 all-in both read 2.75K; the badge may not set the price.
+        raw = self.raw()
+        raw["BR"].update(bet=2750, bet_step=10)
+        raw["TL"].update(bet=2750, bet_step=10)
+        self.assertFalse(tracking.allin_call_values(raw, 2750, 500)["allin_badge_max"])
+        # Exact equal calls of the shove keep it.
+        raw["BR"].update(bet=2740, bet_step=1)
+        raw["TL"].update(bet=2740, bet_step=1)
+        self.assertTrue(tracking.allin_call_values(raw, 2740, 500)["allin_badge_max"])
 
     def test_unread_bet_gives_no_signal(self):
         # Review: an unread raise over the shove may be the real price.
@@ -176,17 +194,48 @@ class BigRaisePairTests(unittest.TestCase):
             villain="station",
             eff_low=25750,
             shown_call=2750,
+            single_raise=True,
         )
         self.assertEqual(action, "call")
         self.assertIn("vs big raise pair", why)
 
     def test_limits(self):
         # Up to 10bb; a nit's raise keeps the fold, 99 is not in the rule.
-        self.assertEqual(decide(("Th", "Tc"), 4500, 6000, 500, "CO")[0], "call")
-        self.assertEqual(decide(("Th", "Tc"), 5500, 7000, 500, "CO")[0], "fold")
+        one = dict(single_raise=True)
+        self.assertEqual(decide(("Th", "Tc"), 4500, 6000, 500, "CO", **one)[0], "call")
+        self.assertEqual(decide(("Th", "Tc"), 5500, 7000, 500, "CO", **one)[0], "fold")
         for hole, villain in ((("Jh", "Jc"), "nit"), (("9h", "9c"), None)):
-            result = decide(hole, 2500, 4495, 500, "SB", villain=villain)
+            result = decide(hole, 2500, 4495, 500, "SB", villain=villain, **one)
             self.assertEqual(result[0], "fold")
+
+    def test_small_open_under_a_3bet_is_two_levels(self):
+        # Review 2: MP opened 2bb, CO 3-bet to 6bb, Hero in the BB: the pot (9.5bb) fits the
+        # pot bound, the frame's two bet levels do not.
+        bets = {
+            "SB": (250, 250),
+            "MP": (1000, 1000),
+            "CO": (3000, 3000),
+            "ME": (500, 500),
+        }
+        self.assertFalse(tracking.single_raise_level(bets, 500))
+        result = decide(("Th", "Tc"), 2500, 4750, 500, "BB", opponents=3)
+        self.assertEqual(result[0], "fold")
+        # The 19.11 16:20 frame: three limps and one 2750 raise.
+        bets = {
+            "TL": (500, 500),
+            "TR": (500, 500),
+            "BR": (2750, 2759),
+            "ME": (250, 250),
+            "BL": (500, 500),
+        }
+        self.assertTrue(tracking.single_raise_level(bets, 500))
+        raw = {
+            seat: dict(cards=True, bet=low, bet_step=high - low + 1)
+            for seat, (low, high) in bets.items()
+        }
+        self.assertTrue(tracking.allin_call_values(raw, 2500, 500)["single_raise"])
+        raw["TL"]["bet"] = None
+        self.assertFalse(tracking.allin_call_values(raw, 2500, 500)["single_raise"])
 
     def test_cold_3bet_is_not_one_raise(self):
         # Review: MP opened 3bb, CO 3-bet to 9bb, the opener can still 4-bet.
@@ -202,6 +251,18 @@ class BigRaisePairTests(unittest.TestCase):
         # Review: JJ facing 10bb with 14bb deep is an All-in decision, not a flat call.
         result = decide(("Jh", "Jc"), 5000, 6500, 500, "BTN", eff=7000)
         self.assertEqual(result[0], "fold")
+
+
+class SessionReportTests(unittest.TestCase):
+    def test_labels_stay_on_preflop(self):
+        # Review 2: the postflop cheap call also writes "cheap price".
+        reason = session_report._decision_reason
+        preflop = reason({"street": "preflop", "why": "KQo BTN cheap price4%"})
+        flop = reason({"street": "flop", "why": "weak flop dry vs1 cheap price2%"})
+        self.assertIn("8%", preflop)
+        self.assertNotIn("префлоп", flop)
+        short = reason({"street": "preflop", "why": "88 BTN vs short allin price44%"})
+        self.assertNotEqual(short, "правило короткого стека")
 
 
 if __name__ == "__main__":

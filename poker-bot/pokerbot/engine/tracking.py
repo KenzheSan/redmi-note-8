@@ -1364,10 +1364,30 @@ def villain_seat(board, info, in_hand):
     return seat
 
 
+def single_raise_level(bets, bb):
+    """One bet level above the big blind on this frame: a raise and its callers, no earlier raise.
+
+    Every bet above a big blind must overlap every other (callers match the raise; rounding of one
+    amount is no second level). A cold 3-bet over an open, or our own call re-raised, leaves two
+    disjoint levels (review 2026-11-21: a 2bb open and a 6bb 3-bet passed the pot bound)."""
+    above = [
+        interval
+        for interval in bets.values()
+        if interval is not None and interval[0] > bb * (1 + strategy.FACING_ROUND_BB)
+    ]
+    return bool(above) and max(low for low, _ in above) <= min(
+        high for _, high in above
+    )
+
+
 def allin_call_values(raw, call, bb):
     """Current-frame badge evidence only; never borrow effective or cached stacks."""
     result = dict(
-        villain_allin=False, live_behind=0, hero_covers=False, allin_badge_max=False
+        villain_allin=False,
+        live_behind=0,
+        hero_covers=False,
+        allin_badge_max=False,
+        single_raise=False,
     )
     if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
         bb, positive=True
@@ -1395,18 +1415,25 @@ def allin_call_values(raw, call, bb):
         (rec["bet"] for rec in raw.values() if strategy.valid_amount(rec.get("bet"))),
         default=0,
     )
+    result["single_raise"] = price_known and single_raise_level(bets, bb)
     for seat, rec in raw.items():
         if seat == "ME" or not rec.get("cards") or rec.get("badge") == "fold":
             continue
         stack = rec.get("stack")
         if rec.get("badge") == "allin":
             # The badge on the biggest bet, every bet in the hand read, whatever the stack OCR
-            # says: it only lets a short all-in be called (strategy.preflop_fold_rescue).
+            # says: no other bet may reach above its lower bound, so rounded ties (2.75K for a
+            # 2755 raise and a 2749 all-in) never count. It only lets a short all-in be called
+            # (strategy.preflop_fold_rescue).
             if (
                 price_known
                 and bets[seat] is not None
                 and maximum > 0
-                and rec.get("bet") == maximum
+                and all(
+                    interval[1] <= bets[seat][0]
+                    for other, interval in bets.items()
+                    if other != seat and interval is not None
+                )
             ):
                 result["allin_badge_max"] = True
             if (

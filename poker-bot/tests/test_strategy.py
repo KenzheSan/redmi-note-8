@@ -1041,7 +1041,13 @@ class TestAgreedAdjustments20261026(unittest.TestCase):
         # Above 4bb the station 3-bet does not apply: TT calls up to 10bb (agreed 2026-11-21).
         self.assertEqual(
             st.preflop(
-                ["Th", "Td"], 10000, 2000, "CO", 5, 13000, {"villain": "station"}
+                ["Th", "Td"],
+                10000,
+                2000,
+                "CO",
+                5,
+                13000,
+                {"villain": "station", "single_raise": True},
             )[0],
             "call",
         )

@@ -151,6 +151,7 @@ class AllinCallTests(unittest.TestCase):
                 hero_covers=True,
                 live_behind=1,
                 allin_badge_max=True,
+                single_raise=True,
             ),
         )
         self.assertFalse(

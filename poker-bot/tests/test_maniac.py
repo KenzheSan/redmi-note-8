@@ -72,7 +72,13 @@ class TestVsManiac(unittest.TestCase):
                 self.assertIn("3bet vs maniac", why)
         # Above 4bb the 3-bet does not apply: TT calls up to 10bb (agreed 2026-11-21), folds above.
         action, why, _ = st.preflop(
-            ["Td", "Tc"], 100000, BB, "BTN", 5, 130000, {"villain": "maniac"}
+            ["Td", "Tc"],
+            100000,
+            BB,
+            "BTN",
+            5,
+            130000,
+            {"villain": "maniac", "single_raise": True},
         )
         self.assertEqual(action, "call")
         self.assertIn("vs big raise pair", why)
