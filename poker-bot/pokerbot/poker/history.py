@@ -59,6 +59,25 @@ def blind_wait_frame(snapshot):
     return pot is None or (pot[0] <= total and (not complete or total <= pot[1]))
 
 
+def reconciled_within_blinds(snapshot):
+    """The ledger-reconciled frame puts nobody above the compulsory amounts: blind bets at most
+    their blind, others zero, the pot at most 1.5 BB, no conflict (review 2026-11-22: a 1K label
+    recovered as 1,005 must reach the ordinary classification, not move the wait's baseline)."""
+    if (snapshot.get("amount_recovery") or {}).get("conflicts"):
+        return False
+    positions = forced_bets.blind_seats(snapshot)
+    bb = snapshot.get("bb")
+    if positions is None or not isinstance(bb, int):
+        return False
+    posted = {positions[0]: bb // 2, positions[1]: bb}
+    for seat, record in snapshot["seats"].items():
+        bet = record.get("bet")
+        if bet is None or bet > posted.get(seat, 0):
+            return False
+    pot = snapshot.get("pot")
+    return pot is None or pot <= bb + bb // 2
+
+
 def reconciled_blinds(snapshot, small, big):
     """The ledger-reconciled frame agrees with the compulsory amounts: blind bets exact, others
     zero, the pot holding 1.5 BB, every recovered bet or pot equal to them, no conflict (review
@@ -577,7 +596,7 @@ class HandHistory:
             and reconciled_blinds(s, *forced_bets.blind_seats(raw))
         )
         if not proven:
-            if settled and blind_wait_frame(raw):
+            if settled and blind_wait_frame(raw) and reconciled_within_blinds(s):
                 self._move_baseline(seats)
                 return True
             self.awaiting_blinds = False

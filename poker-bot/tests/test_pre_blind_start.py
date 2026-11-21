@@ -260,6 +260,27 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertEqual(kinds(hand, "blinds_posted"), [])
         self.assertFalse(history_events.start_complete(hand.events))
 
+    def test_recovered_amount_above_the_blind_reaches_classification(self):
+        # Review 4: a 1K label recovered as 1,005 (pot 1,505): the wait ends and _changes
+        # records the contribution instead of moving the baseline silently.
+        hand = history.HandHistory("s:11", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        original = hand.pot_ledger.observe
+
+        def recovered(snapshot):
+            result = original(snapshot)
+            result["seats"]["BR"]["bet"] = 1005
+            result["pot"] = 1505
+            return result
+
+        hand.pot_ledger.observe = recovered
+        second = frame("t2", None, 0, False, TR=500)
+        second["seats"]["BR"].update(bet=1000, bet_step=10, stack=None)
+        hand.observe(second)
+        self.assertFalse(hand.awaiting_blinds)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertIn("BR", {e["seat"] for e in kinds(hand, "action")})
+
     def test_exact_zero_pot_with_full_blinds_ends_the_wait(self):
         zero = frame("t2", 0, 1, False, TR=500, BR=1000)
         zero["seats"]["ME"]["stack"] = None
