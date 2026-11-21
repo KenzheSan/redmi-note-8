@@ -44,6 +44,9 @@ VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
 # a call of a big 3-bet (the pool 3-bets junk and calls almost any size). QQ/AK keep VS_BIG_RAISE.
 SHOVE_VS_RERAISE = hand_codes.expand("AA, KK")
 PREMIUM_CALL_ABOVE_BB = 15
+# Agreed 2026-11-21: preflop any hand calls when the call is at most this share of the final pot
+# (SB completes cost at least 10%, so they keep their own chart).
+PREFLOP_CHEAP_CALL_PRICE = 0.08
 # Half the pot plus 5%: "Pot: 15K" reads as its lower bound, so an exact half-pot bet must still fit.
 PAIR_MID_MAX_POT_SHARE = 0.55
 # Three-way a middle pair calls only a third of the pot plus 5% (agreed 2026-11-18): 13-18.11 its
@@ -229,6 +232,12 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         ranges.iso_size(bb, limpers), bb, pos, pot, limpers, ctx
     )
     action, why, amount = _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to)
+    if action == "fold":
+        reason = preflop_fold_rescue(
+            hand_codes.hand_code(*hole), call, bb, pos, pot, ctx
+        )
+        if reason is not None:
+            return "call", why + reason, 0
     # Only an open or isolation carries the note: a 3-bet/4-bet/push of the same size does not.
     if (
         note
@@ -238,6 +247,39 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     ):
         why += note
     return action, why, amount
+
+
+def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
+    """Why a preflop fold becomes a call (agreed 2026-11-21), or None.
+
+    Facing a raise, any hand calls at most PREFLOP_CHEAP_CALL_PRICE of the final pot: 19.11 15:19
+    KsQc folded 485 into 10450 to a short re-shove the bot did not read as all-in. A short all-in
+    (the badge on the biggest bet) of at most ranges.SHORT_ALLIN_CALL_MAX_BB is called with
+    ranges.CALL_VS_SHORT_ALLIN whoever is behind, except against a nit and only with a known depth
+    above the short-stack push/fold. Only folds change: raises and pushes keep priority; 22-66 stay
+    out of paid pots and an unraised pot (an SB complete) keeps its chart (review 2026-11-21)."""
+    if code in EXCLUDED_SMALL_PAIRS or not (
+        valid_amount(call, positive=True) and valid_amount(pot, positive=True)
+    ):
+        return None
+    shown = ctx.get("shown_call")
+    facing = max(call, shown) if valid_amount(shown, positive=True) else call
+    if facing <= bb and pos != "BB":
+        return None
+    price = call / (pot + call)
+    if price <= PREFLOP_CHEAP_CALL_PRICE:
+        return f" cheap price{price:.0%}"
+    depth = known_depth(ctx)
+    if (
+        depth is not None
+        and depth > ranges.SHORT_BB * bb
+        and ctx.get("villain") != "nit"
+        and (ctx.get("villain_allin") or ctx.get("allin_badge_max"))
+        and call <= (ranges.SHORT_ALLIN_CALL_MAX_BB + FACING_ROUND_BB) * bb
+        and code in ranges.CALL_VS_SHORT_ALLIN
+    ):
+        return f" vs short allin price{price:.0%}"
+    return None
 
 
 def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
@@ -325,7 +367,8 @@ def allin_call_chart(price, behind, call, bb, ctx):
     The 10 Nov charts (25/33/40%, one step stricter with anyone behind) hold everywhere. Heads-up
     against the shover only, not short-stacked with someone behind, they gain the 2026-11-14
     extension: 77+/AJ+ (99+/AQ+ above 40 BB) up to the 50% price a heads-up shove always has, and
-    TT-JJ at 40-50% with exactly one player behind. Two or more behind keep the old charts."""
+    TT-JJ at 40-50% with exactly one player behind. Two or more behind keep the old charts here;
+    preflop_fold_rescue still calls a short all-in of at most 10 BB with 77+/AJ+/KQs (2026-11-21)."""
     old = (ranges.CALL_VS_ALLIN_25, ranges.CALL_VS_ALLIN_33, ranges.CALL_VS_ALLIN_40)
     step = next((i for i, bound in enumerate(ALLIN_PRICE_STEPS) if price <= bound), 4)
     shifted = step + int(behind > 0)
@@ -480,6 +523,10 @@ def _preflop_5max(
             and not (eff and facing > eff / 3)
         ):
             return "call", tag + " vs maniac 3bet", 0
+        if not aggressor and big_raise_pair_call(
+            code, raise_size, posted, bb, pot, ctx
+        ):
+            return "call", tag + " vs big raise pair", 0
         return "fold", tag, 0
     if not aggressor and pos in ("BTN", "SB", "BB") and code in ranges.THREE_BET_LATE:
         return "raise", tag + " 3bet", three_bet
@@ -517,6 +564,25 @@ def _preflop_5max(
     if code not in calls:
         return "fold", tag, 0
     return "call", tag, 0
+
+
+def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):
+    """TT/JJ call one raise of at most ranges.BIG_RAISE_PAIR_MAX_BB (agreed 2026-11-21).
+
+    The raise is the shown total when it is bigger than our price plus blind (after our own call
+    the price is only the increment). One raise means everybody else put in at most a big blind:
+    the pot less the raise and our blind stays within ranges.BIG_RAISE_OTHERS_MAX_BB, so a cold
+    3-bet over an open never counts. A call above a third of the known depth is an All-in decision."""
+    if code not in ranges.BIG_RAISE_CALL_PAIRS or not valid_amount(pot, positive=True):
+        return False
+    shown = ctx.get("shown_call")
+    total = max(raise_size, shown) if valid_amount(shown, positive=True) else raise_size
+    if total > (ranges.BIG_RAISE_PAIR_MAX_BB + FACING_ROUND_BB) * bb:
+        return False
+    if pot - total - posted > (ranges.BIG_RAISE_OTHERS_MAX_BB + FACING_ROUND_BB) * bb:
+        return False
+    depth = known_depth(ctx)
+    return not (depth is not None and total > depth / 3)
 
 
 def known_depth(ctx):

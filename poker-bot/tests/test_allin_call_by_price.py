@@ -144,7 +144,15 @@ class AllinCallTests(unittest.TestCase):
         }
         frame._bot_call_seats = raw
         ctx = tracking.allin_call_context(self.session, frame, 46900, 5000)
-        self.assertEqual(ctx, dict(villain_allin=True, hero_covers=True, live_behind=1))
+        self.assertEqual(
+            ctx,
+            dict(
+                villain_allin=True,
+                hero_covers=True,
+                live_behind=1,
+                allin_badge_max=True,
+            ),
+        )
         self.assertFalse(
             tracking.allin_call_context(self.session, SimpleNamespace(), 46900, 5000)[
                 "villain_allin"

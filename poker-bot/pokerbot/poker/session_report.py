@@ -301,6 +301,12 @@ def _decision_reason(event):
         return "колл лёгкого 3-бета нашего открытия"
     if "cheap reraise" in why:
         return "колл дешёвого 3-бета нашего открытия"
+    if " vs short allin" in why:
+        return "колл короткого олл-ина до 10 ББ"
+    if " cheap price" in why:
+        return "префлоп-колл до 8% банка"
+    if " vs big raise pair" in why:
+        return "колл TT/JJ против рейза до 10 ББ"
     if event.get("street") == "preflop":
         return (
             "правило короткого стека"

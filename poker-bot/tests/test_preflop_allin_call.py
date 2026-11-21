@@ -90,11 +90,15 @@ class TestPreflopAllinCallHeadsUp(unittest.TestCase):
         hole, call, pot, bb, _, behind, pos = JJ_12_11
         self.assertEqual(decide(hole, call, pot, bb, 2, behind, pos)[0], "fold")
 
-    def test_two_or_more_behind_keep_the_old_charts(self):
+    def test_two_or_more_behind_keep_the_old_charts_above_10bb(self):
         hole, call, pot, bb, _, _, pos = JJ_14_11
         self.assertEqual(decide(hole, call, pot, bb, 3, 2, pos)[0], "fold")
-        # 77 at 30% with two behind: the old 40% chart (99+) still folds it.
-        self.assertEqual(decide(("7h", "7c"), 30000, 70000, 5000, 3, 2)[0], "fold")
+        # 77 at 30% with two behind: the old 40% chart (99+) still folds a shove above 10bb;
+        # a 6bb shove is called by the short all-in chart (agreed 2026-11-21).
+        self.assertEqual(decide(("7h", "7c"), 60000, 140000, 5000, 3, 2)[0], "fold")
+        self.assertEqual(
+            decide(("7h", "7c"), 30000, 70000, 5000, 3, 2, eff_low=500000)[0], "call"
+        )
 
     def test_short_stack_with_one_behind_keeps_the_reshove(self):
         # Review: TT at 12 BB with one behind re-shoves instead of flat-calling.

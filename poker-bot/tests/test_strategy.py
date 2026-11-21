@@ -1038,10 +1038,16 @@ class TestAgreedAdjustments20261026(unittest.TestCase):
                     st.preflop(hole, 6000, 2000, "CO", 5, 9000, {"villain": "reg"})[0],
                     "call",
                 )
-        # Above 4bb the station rule does not apply.
+        # Above 4bb the station 3-bet does not apply: TT calls up to 10bb (agreed 2026-11-21).
         self.assertEqual(
             st.preflop(
                 ["Th", "Td"], 10000, 2000, "CO", 5, 13000, {"villain": "station"}
+            )[0],
+            "call",
+        )
+        self.assertEqual(
+            st.preflop(
+                ["Th", "Td"], 22000, 2000, "CO", 5, 25000, {"villain": "station"}
             )[0],
             "fold",
         )

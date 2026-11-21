@@ -176,3 +176,14 @@ CALL_VS_ALLIN_EXTRA = expand("77+, AJs+, AJo+")
 CALL_VS_ALLIN_EXTRA_DEEP = expand("99+, AQs+, AQo+")
 # With exactly one player behind, 40-50% only with these (63-66%); QQ+/AK keep isolation branches.
 CALL_VS_ALLIN_ONE_BEHIND = expand("JJ-TT")
+# Agreed 2026-11-21: a short all-in costing at most this many big blinds is called with these hands
+# whoever is behind and at any price (19.11 15:24 8d8c on the BTN folded to a 5.5bb shove with
+# two players behind: the price charts above have no row for 40-50% with someone behind).
+SHORT_ALLIN_CALL_MAX_BB = 10
+CALL_VS_SHORT_ALLIN = expand("77+, AJs+, AJo+, KQs")
+# Agreed 2026-11-21: TT/JJ call a single raise up to this size instead of folding above 4bb
+# (19.11 16:20 JhJc in the SB folded to a station's 5.5bb raise over three limpers).
+BIG_RAISE_CALL_PAIRS = expand("TT, JJ")
+BIG_RAISE_PAIR_MAX_BB = 10
+# One raise on 5 seats: the three other players put in at most a big blind each (review 2026-11-21).
+BIG_RAISE_OTHERS_MAX_BB = 3

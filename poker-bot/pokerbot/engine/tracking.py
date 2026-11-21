@@ -1366,7 +1366,9 @@ def villain_seat(board, info, in_hand):
 
 def allin_call_values(raw, call, bb):
     """Current-frame badge evidence only; never borrow effective or cached stacks."""
-    result = dict(villain_allin=False, live_behind=0, hero_covers=False)
+    result = dict(
+        villain_allin=False, live_behind=0, hero_covers=False, allin_badge_max=False
+    )
     if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
         bb, positive=True
     ):
@@ -1398,6 +1400,15 @@ def allin_call_values(raw, call, bb):
             continue
         stack = rec.get("stack")
         if rec.get("badge") == "allin":
+            # The badge on the biggest bet, every bet in the hand read, whatever the stack OCR
+            # says: it only lets a short all-in be called (strategy.preflop_fold_rescue).
+            if (
+                price_known
+                and bets[seat] is not None
+                and maximum > 0
+                and rec.get("bet") == maximum
+            ):
+                result["allin_badge_max"] = True
             if (
                 (stack is None or strategy.valid_amount(stack) and stack < bb)
                 and price_known
@@ -1423,13 +1434,14 @@ def allin_call_context(session, s, call, bb):
     """Use raw seats captured by observations on this exact Screen, never history snapshots."""
     raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
     result = allin_call_values(raw, call, bb)
-    if result["villain_allin"]:
+    if result["villain_allin"] or result["allin_badge_max"]:
         bets = {
             seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))
             for seat, rec in raw.items()
         }
         maximum_low = max(
-            interval[0] for interval in bets.values() if interval is not None
+            (interval[0] for interval in bets.values() if interval is not None),
+            default=0,
         )
         # Rounded bets may hide the raiser from the ordinary villain selector.
         # Any all-in whose upper bound reaches every lower bound can set the price.
@@ -1443,6 +1455,7 @@ def allin_call_context(session, s, call, bb):
             if seat != "ME"
         ):
             result["villain_allin"] = False
+            result["allin_badge_max"] = False
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
     if any(str(reason).startswith("ME:stack") for reason in conflicts):
         result["hero_covers"] = False
