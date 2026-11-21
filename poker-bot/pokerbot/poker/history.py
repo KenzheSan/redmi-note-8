@@ -583,6 +583,8 @@ class HandHistory:
             and _table_key(raw) == self.start_table
             # PotLedger rejected an amount on this frame (review 2026-11-22).
             and not (s.get("amount_recovery") or {}).get("conflicts")
+            # A confirmed all-in (a blind's last chips) is a wager, not animation (review 2026-11-22).
+            and not self.pot_ledger.all_in
             and set(seats) == set(self.bets)
             and all(
                 seats[n]["bet"] is not None

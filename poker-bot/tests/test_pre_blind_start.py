@@ -7,6 +7,7 @@ The journal still starts on the first frame (awaiting_blinds); blinds_posted com
 
 import unittest
 from copy import deepcopy
+from unittest import mock
 
 from pokerbot.cli import history as history_cli
 from pokerbot.poker import history, history_events, range_lines
@@ -280,6 +281,23 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertFalse(hand.awaiting_blinds)
         self.assertEqual(kinds(hand, "blinds_posted"), [])
         self.assertIn("BR", {e["seat"] for e in kinds(hand, "action")})
+
+    def test_confirmed_short_all_in_ends_the_wait(self):
+        # Review 5: the BB posts its last 300 chips; the ledger confirms the all-in.
+        hand = history.HandHistory("s:12", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        second = frame("t2", None, 0, False, TR=500, BR=300)
+        second["seats"]["BR"]["stack"] = 0
+        ledger = type(hand.pot_ledger)
+        with mock.patch.object(
+            ledger, "all_in", new_callable=mock.PropertyMock, return_value={"BR"}
+        ):
+            hand.observe(second)
+        self.assertFalse(hand.awaiting_blinds)
+        self.assertIn("BR", {e["seat"] for e in kinds(hand, "action")})
+        hand.observe(deepcopy(BLINDS))
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
 
     def test_exact_zero_pot_with_full_blinds_ends_the_wait(self):
         zero = frame("t2", 0, 1, False, TR=500, BR=1000)
