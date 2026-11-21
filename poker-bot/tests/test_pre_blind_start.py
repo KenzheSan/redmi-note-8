@@ -81,7 +81,7 @@ class PreBlindStartTests(unittest.TestCase):
         self.assertEqual(gap_reasons(hand), [])
         self.assertEqual(kinds(hand, "action"), [])
 
-    def test_posting_animation_frames_only_move_the_baseline(self):
+    def test_posting_animation_frames_wait_without_records(self):
         hand = observe(PRE_BLIND, frame("t2", None, 0, False, TR=125, BR=62), BLINDS)
         self.assertTrue(history_events.start_complete(hand.events))
         self.assertEqual(gap_reasons(hand), [])
@@ -297,6 +297,47 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertIn("BR", {e["seat"] for e in kinds(hand, "action")})
         hand.observe(deepcopy(BLINDS))
         self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_recovered_overpayment_with_raw_label_ends_the_wait(self):
+        # Review 6: the ledger reports SB 1,005 recovered but keeps the raw 1K label.
+        hand = history.HandHistory("s:13", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        original = hand.pot_ledger.observe
+
+        def reported(snapshot):
+            result = original(snapshot)
+            result["amount_recovery"] = {
+                "recoveries": [{"seat": "BR", "field": "bet", "value": 1005}],
+                "conflicts": [],
+            }
+            return result
+
+        hand.pot_ledger.observe = reported
+        second = frame("t2", None, 0, False, TR=500)
+        second["seats"]["BR"].update(bet=1000, bet_step=10)
+        hand.observe(second)
+        hand.pot_ledger.observe = original
+        self.assertFalse(hand.awaiting_blinds)
+        hand.observe(deepcopy(BLINDS))
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+
+    def test_pending_short_blind_wager_is_kept(self):
+        # Review 6: BB posts its last 300 with the pot unread; the all-in is confirmed later.
+        hand = history.HandHistory("s:14", ["Kd", "6d"])
+        hand.observe(deepcopy(PRE_BLIND))
+        hand.observe(frame("t2", None, 0, False, TR=500, BR=300))
+        self.assertTrue(hand.awaiting_blinds)
+        later = frame("t3", 800, 1, False, TR=500, BR=300)
+        later["seats"]["BR"]["stack"] = 0
+        ledger = type(hand.pot_ledger)
+        with mock.patch.object(
+            ledger, "all_in", new_callable=mock.PropertyMock, return_value={"BR"}
+        ):
+            hand.observe(later)
+        self.assertIn(
+            ("BR", 300), {(e["seat"], e.get("to")) for e in kinds(hand, "action")}
+        )
         self.assertFalse(history_events.start_complete(hand.events))
 
     def test_exact_zero_pot_with_full_blinds_ends_the_wait(self):

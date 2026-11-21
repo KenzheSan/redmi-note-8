@@ -75,7 +75,19 @@ def reconciled_within_blinds(snapshot):
         if bet is None or bet > posted.get(seat, 0):
             return False
     pot = snapshot.get("pot")
-    return pot is None or pot <= bb + bb // 2
+    if pot is not None and pot > bb + bb // 2:
+        return False
+    # The ledger may report a recovered amount while keeping the raw label (an unread pot):
+    # 1,005 recovered under a 1K label is an overpayment (review 2026-11-22).
+    for item in (snapshot.get("amount_recovery") or {}).get("recoveries") or ():
+        value, field = item.get("value"), item.get("field")
+        if not isinstance(value, int):
+            continue
+        if field == "bet" and value > posted.get(item.get("seat"), 0):
+            return False
+        if field == "pot" and value > bb + bb // 2:
+            return False
+    return True
 
 
 def reconciled_blinds(snapshot, small, big):
@@ -567,7 +579,8 @@ class HandHistory:
     def _blinds_progress(self, raw, s, disturbed):
         """Handle a frame while the journal awaits the blinds; False lets _changes classify it.
 
-        A posting-animation frame (pre_blind, no bet going down) only moves the baseline. The frame
+        A posting-animation frame (blind_wait_frame, no bet going down) changes nothing: the
+        baseline stays on the first frame until the proof. The frame
         where forced_bets proves the blinds (bounds, pot, stacks, no badges, others at zero) records
         blinds_posted and completes the start when no observation gap came before. Anything else
         (a voluntary bet, a badge, a pot that contradicts the blinds, an identity change or a
@@ -599,7 +612,9 @@ class HandHistory:
         )
         if not proven:
             if settled and blind_wait_frame(raw) and reconciled_within_blinds(s):
-                self._move_baseline(seats)
+                # The baseline stays on the first frame: if the wait ends later, _changes sees
+                # the whole delta (a short blind's last chips, an overpayment) and keeps it
+                # (review 2026-11-22: a moved baseline lost such wagers).
                 return True
             self.awaiting_blinds = False
             return False
