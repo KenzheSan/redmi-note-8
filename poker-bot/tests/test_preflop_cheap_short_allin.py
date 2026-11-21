@@ -93,6 +93,32 @@ class CheapPriceTests(unittest.TestCase):
         )
         self.assertEqual(result[0], "fold")
 
+    def test_cover_must_exceed_the_payment_upper_bound(self):
+        # Review 7: 95,200 behind, a capped Call shown as 95,000 (100K total, 5,000 posted)
+        # against three 400K bets: the rounded label must not prove cover.
+        result = decide(
+            ("7h", "2c"),
+            95000,
+            1205000,
+            5000,
+            "BB",
+            shown_call=100000,
+            hero_stack_low=95200,
+        )
+        self.assertEqual(result[0], "fold")
+        # The frame's debt bound counts too.
+        result = decide(
+            ("7h", "2c"),
+            95000,
+            1205000,
+            5000,
+            "BB",
+            shown_call=100000,
+            hero_stack_low=97000,
+            owed_high=395000,
+        )
+        self.assertEqual(result[0], "fold")
+
     def test_ledger_owed_detects_the_raise(self):
         # Review 6: the ledger proves 550 owed although only the capped 55 is shown.
         pots = dict(
@@ -246,6 +272,25 @@ class AllinBadgeTests(unittest.TestCase):
             ctx = tracking.allin_call_context(SessionState(), frame, 4500, 500)
         self.assertFalse(ctx["allin_badge_max"])
         self.assertTrue(ctx["villain_allin"])  # the old badge-only veto is unchanged
+
+    def test_bet_conflict_voids_the_frame_proofs(self):
+        # Review 7: our 1500 bet misread as 4500 (ME:bet:display_mismatch) hides a 12bb debt.
+        frame = SimpleNamespace(
+            _bot_call_seats={
+                "ME": dict(stack=200000, stack_step=1000, bet=4500),
+                "BR": dict(cards=True, badge="allin", stack=0, bet=7500),
+            },
+            _bot_call_conflicts=["ME:bet:display_mismatch"],
+        )
+        ctx = tracking.allin_call_context(SessionState(), frame, 3000, 500)
+        for key in ("allin_badge_max", "single_raise"):
+            self.assertFalse(ctx[key])
+        for key in ("owed_high", "top_bet_high", "other_bets_low"):
+            self.assertIsNone(ctx[key])
+        # A stack conflict alone keeps the badge proof.
+        frame._bot_call_conflicts = ["BR:stack:display_mismatch"]
+        ctx = tracking.allin_call_context(SessionState(), frame, 3000, 500)
+        self.assertTrue(ctx["allin_badge_max"])
 
     def test_nit_badge_clears_the_signal(self):
         frame = SimpleNamespace(

@@ -47,6 +47,8 @@ PREMIUM_CALL_ABOVE_BB = 15
 # Agreed 2026-11-21: preflop any hand calls when the call is at most this share of the final pot
 # (SB completes cost at least 10%, so they keep their own chart).
 PREFLOP_CHEAP_CALL_PRICE = 0.08
+# K/M labels print three significant digits: a shown Call may understate the payment by 1%.
+CALL_LABEL_MAX_ERROR = 0.01
 # Half the pot plus 5%: "Pot: 15K" reads as its lower bound, so an exact half-pot bet must still fit.
 PAIR_MID_MAX_POT_SHARE = 0.55
 # Three-way a middle pair calls only a third of the pot plus 5% (agreed 2026-11-18): 13-18.11 its
@@ -322,8 +324,13 @@ def cheap_call_price(call, pot, ctx):
         shown - call if valid_amount(shown, positive=True) and shown > call else 0
     )
     behind = depth - in_front if depth is not None else None
+    # Cover the payment's upper bound: a K/M label can understate it by up to 1% (100K shown for
+    # 100,200, review 2026-11-21), and the frame's bets bound the debt from above.
+    payment = call * (1 + CALL_LABEL_MAX_ERROR)
+    if valid_amount(ctx.get("owed_high"), positive=True):
+        payment = max(payment, ctx["owed_high"])
     covers = (ctx.get("hero_stack_low"), behind)
-    if not any(valid_amount(v, positive=True) and v > call for v in covers):
+    if not any(valid_amount(v, positive=True) and v > payment for v in covers):
         return None
     return call / (pot + call)
 
