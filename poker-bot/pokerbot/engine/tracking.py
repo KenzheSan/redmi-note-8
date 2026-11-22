@@ -1173,9 +1173,15 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
     samples = opponent_samples.collect(info, occ, btn, in_hand, bb, events=prefix)
     if alt != occ:
         other = opponent_samples.collect(info, alt, btn, in_hand, bb, events=prefix)
-        unknown = {"vpip": None, "pfr": None}
+        # Each metric separately: chips above the BB prove VPIP in both orders even when only
+        # one of them names the raiser (review 2026-11-22). A seat only one order has: unknown.
         samples = {
-            seat: sample if other.get(seat) == sample else dict(unknown)
+            seat: {
+                metric: value
+                if other.get(seat, {}).get(metric, "absent") == value
+                else None
+                for metric, value in sample.items()
+            }
             for seat, sample in samples.items()
         }
     observations.flush_deferred(session)

@@ -433,6 +433,8 @@ class HandHistory:
             previous_states = dict(self.pot_ledger.all_in_status.states)
             self.pot_ledger.observe_status(snapshot, observe_folds=False)
             self.pot_ledger.defer()
+            # Participation shows on a held-back frame too; its amounts stay unaccepted.
+            self._sit_out_contradicted(snapshot.get("seats", {}), snapshot["time"])
             self._deferred_folds(snapshot, replaced)
             changed = {
                 n: state
@@ -574,20 +576,7 @@ class HandHistory:
                 and not self.previous.get("amount_recovery", {}).get("recoveries"),
                 restored,
             )
-        contradicted = sorted(
-            n
-            for n in history_events.sitting_out_seats(self.events)
-            if n in seats
-            and (
-                seats[n].get("cards")
-                or seats[n].get("badge")
-                or (seats[n].get("bet") or 0) > 0
-            )
-        )
-        if contradicted:
-            # A seat proven to sit out shows cards, a badge or chips: who is in the deal is no
-            # longer proven (review 2026-11-22).
-            self._gap(now, "sitting_out_contradicted", seats=contradicted)
+        self._sit_out_contradicted(seats, now)
         for refund in refunds:
             self.record(
                 "uncalled_return",
@@ -707,6 +696,22 @@ class HandHistory:
         if not any(history_events.is_observation_gap(e) for e in self.events):
             self.partial = False
         return True
+
+    def _sit_out_contradicted(self, seats, now):
+        """A seat proven to sit out shows cards, a badge or chips: who is in the deal is no longer
+        proven, and sitting_out_seats withdraws it (reviews 2026-11-22)."""
+        contradicted = sorted(
+            n
+            for n in history_events.sitting_out_seats(self.events)
+            if n in seats
+            and (
+                seats[n].get("cards")
+                or seats[n].get("badge")
+                or (seats[n].get("bet") or 0) > 0
+            )
+        )
+        if contradicted:
+            self._gap(now, "sitting_out_contradicted", seats=contradicted)
 
     def _move_baseline(self, seats):
         for n, rec in seats.items():

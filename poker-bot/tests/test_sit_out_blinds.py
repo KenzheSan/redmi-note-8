@@ -155,7 +155,8 @@ class SitOutBlindTests(unittest.TestCase):
         self.assertFalse(history_events.start_complete(hand.events))
 
     def test_cards_dealt_late_to_a_seat_keep_the_proof(self):
-        # 11 seats of 18-22.11 got their cards after the first frame: the proof frame decides.
+        # Not seen within a deal in 18-22.11 (the 11 seats that got cards later held the next
+        # deal's cards, 15-30 s on); if it happens, the proof frame decides.
         first = deepcopy(FIRST)
         first["seats"]["BL"]["cards"] = False
         hand = observe(first, BLINDS)
@@ -401,6 +402,72 @@ class SitOutReviewTwoTests(unittest.TestCase):
         seen = opponent_samples.collect(info, ["BR", "ME"], "BR", ["BR"], 1000)
         self.assertIs(seen["BR"]["vpip"], True)
         self.assertIsNone(opponent_samples.posted_blinds(["BR", "ME"], "BR", 1000))
+
+
+class SitOutReviewThreeTests(unittest.TestCase):
+    """Third review 2026-11-22."""
+
+    def test_fold_badge_on_a_held_back_frame_withdraws_the_exclusion(self):
+        # BR shows a fold badge while another bet counts up; the next accepted frame lost it.
+        badge = deepcopy(BLINDS)
+        badge["time"] = "2026-11-18T23:40:49.500"
+        badge["seats"]["BR"]["badge"] = "fold"
+        clean = deepcopy(BLINDS)
+        clean["time"] = "2026-11-18T23:40:50.500"
+        clean["seats"]["BL"].update(bet=1000, stack=106000)
+        clean["pot"] = 2500
+        hand = observe(FIRST, BLINDS)
+        hand._counting_up = lambda snapshot: True  # the badge frame is held back
+        hand.observe(deepcopy(badge))
+        del hand._counting_up
+        hand.observe(deepcopy(clean))
+        self.assertIn(
+            "sitting_out_contradicted", [e.get("reason") for e in kinds(hand, "gap")]
+        )
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+        self.assertIn("BR", analysis._positions(hand, ORDER))
+
+    def test_entry_survives_a_disputed_raiser(self):
+        # Both orders prove BR's entry; only one names it the raiser: VPIP stays, PFR unknown.
+        session = SessionState()
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        unproven = labelled(
+            SAMPLE_BLINDS
+        )  # no pre-blind frame: TL is not proven to sit out
+        hand.observe(deepcopy(unproven))
+        session.history = SimpleNamespace(hand=hand, key="21", event=mock.Mock())
+        session.hand.history_id = "21"
+        answers = {
+            5: {"BR": {"vpip": True, "pfr": True}, "TR": {"vpip": None, "pfr": None}},
+            4: {"BR": {"vpip": True, "pfr": None}, "TR": {"vpip": None, "pfr": None}},
+        }
+        seen = {}
+        with (
+            mock.patch.object(
+                table_vision, "occupied", return_value=["TL", "TR", "BR", "ME", "BL"]
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BL"),
+            mock.patch.object(
+                opponent_samples,
+                "collect",
+                side_effect=lambda info, order, *a, **k: deepcopy(answers[len(order)]),
+            ),
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.update({n: (vpip, pfr)}),
+            ),
+            mock.patch.object(storage, "save_players"),
+        ):
+            tracking.observe_opponents(
+                session,
+                None,
+                layout.SEATS_5,
+                deepcopy(unproven["seats"]),
+                ["TR", "BR", "BL"],
+                1000,
+            )
+        self.assertEqual(seen["label:bot628"], (True, None))
 
 
 if __name__ == "__main__":
