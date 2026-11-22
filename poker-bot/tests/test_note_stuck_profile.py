@@ -193,7 +193,10 @@ class TestLoopWiring(unittest.TestCase):
             screen = stack.enter_context(mock.patch.object(loop.table, "screen_kind"))
             self.assertTrue(loop.turn_step(session, settings.Settings(), []))
         stray.assert_called_once()
-        for later in (panel, start, game_tap, screen):
+        # screen_kind is read before the cleanup (a covered frame is marked first, review
+        # 2026-11-22); it sends nothing. Every input stays blocked.
+        screen.assert_called_once()
+        for later in (panel, start, game_tap):
             later.assert_not_called()
 
 

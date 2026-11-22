@@ -212,13 +212,14 @@ def do_raise(
         session, "cards", cards.read_cards, before, templates
     )
     info = None
-    turn_current = table.our_turn(before)
+    turn_current = on_table = table.our_turn(before)
     if not turn_current:
         info = observations.read_frame_table(before)
-        turn_current = (
-            table.screen_kind(info) == "table" and table.button_state(info) == "active"
-        )
-    if turn_current and observations.felt_covered(before):
+        on_table = table.screen_kind(info) == "table"
+        turn_current = on_table and table.button_state(info) == "active"
+    # A verified table under a cover, its controls perhaps unreadable too: a wait (review
+    # 2026-11-22); a frame that is no table stays a changed state.
+    if on_table and observations.felt_covered(before):
         # No input on a covered frame (agreed 2026-11-22); the open panel's own frames come later.
         # A distinct result: the loop keeps the street unattempted and sets no cooldown.
         return FELT_COVERED

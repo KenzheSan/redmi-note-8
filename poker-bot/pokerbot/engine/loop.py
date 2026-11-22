@@ -278,12 +278,16 @@ def think_pause(session, templates, hole, board, info):
 def _fresh_decision_frame(session, templates, hole, board):
     """A new frame with our turn and the same proven cards, None, or COVERED."""
     fresh = timings.capture(session)
-    if not table.our_turn(fresh):
-        info = observations.read_frame_table(fresh)
-        if table.screen_kind(info) != "table" or table.button_state(info) != "active":
-            return None  # a lost screen stays a stale decision with its gap
+    ring = table.our_turn(fresh)
+    info = None if ring else observations.read_frame_table(fresh)
+    if not ring and table.screen_kind(info) != "table":
+        return None  # a lost screen stays a stale decision with its gap
     if observations.felt_covered(fresh):
-        return COVERED  # no input on a covered frame (agreed 2026-11-22), the next one decides
+        # A verified table under a cover, its controls perhaps unreadable too: a wait, not a stale
+        # decision (agreed 2026-11-22; review 2026-11-22).
+        return COVERED
+    if not ring and table.button_state(info) != "active":
+        return None
     new_hole, new_board, unknown = timings.call(
         session, "cards", cards.read_cards, fresh, templates
     )
@@ -420,12 +424,20 @@ def _turn_step(session, args, templates):
     )
     displayed = observations.read_frame_table(s)
     info = displayed
+    screen = table.screen_kind(info)
+    # A covered felt sample on a verified table (bet panel, emoji menu, profile card, showdown
+    # chips): seats and card backs misread. The hand's journal marks the skip before any early
+    # return (stray-window and panel cleanup included); only those cleanups, hand boundaries,
+    # history (which skips the frame) and face-up cards (no felt in them) read this frame; no
+    # depth cache, hand-start measure, note or game input (reviews 2026-11-22).
+    covered = screen == "table" and observations.felt_covered(s)
+    if covered:
+        mark_covered(session)
     settling = _input_settling(session)
     if not settling and player_notes.close_stray(
         session, args, s, info.get("items", [])
     ):
         return True
-    screen = table.screen_kind(info)
     if screen != "table":
         # read_frame_table encoded this exact frame to SHOT_PNG before any other capture.
         report_screen_loss(session, screen)
@@ -457,14 +469,6 @@ def _turn_step(session, args, templates):
     session.screen_lost_at = None
     session.screen_lost_report_at = None
     session.screen_kind = screen
-    # A covered felt sample (bet panel, emoji menu, profile card, showdown chips): seats and card
-    # backs misread. The hand's journal marks the skip before any early return; only the panel
-    # cleanup, hand boundaries, history (which skips the frame) and face-up cards (no felt in
-    # them) read this frame; no depth cache, hand-start measure, note or game input (reviews
-    # 2026-11-22).
-    covered = observations.felt_covered(s)
-    if covered:
-        mark_covered(session)
     if (
         not cooldown
         and not settling

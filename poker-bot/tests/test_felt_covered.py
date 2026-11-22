@@ -258,7 +258,7 @@ class _Decided(Exception):
 class CoveredTurnTests(unittest.TestCase):
     """Agreed with the user 2026-11-22: no input on our turn until a clean frame."""
 
-    def turn(self, name, dry_run=True, panel=False):
+    def turn(self, name, dry_run=True, panel=False, stray=False):
         session = SessionState()
         s = frame(name)
         emitted = []
@@ -266,7 +266,7 @@ class CoveredTurnTests(unittest.TestCase):
             (loop.timings, "capture", dict(return_value=s)),
             (loop.cards, "read_cards", dict(return_value=(["Ah", "Kd"], [], []))),
             (loop.observations, "read_frame_table", dict(return_value={"items": []})),
-            (loop.player_notes, "close_stray", dict(return_value=False)),
+            (loop.player_notes, "close_stray", dict(return_value=stray)),
             (loop.table, "screen_kind", dict(return_value="table")),
             (loop.actions, "handle_open_panel", dict(return_value=panel)),
             (loop.time, "sleep", {}),
@@ -303,7 +303,7 @@ class CoveredTurnTests(unittest.TestCase):
                 result = loop._turn_step(session, SimpleNamespace(dry_run=dry_run), [])
             except _Decided:
                 return "decided", emitted
-        return ("panel" if result is True else "waited"), emitted
+        return ("cleanup" if result is True else "waited"), emitted
 
     def test_covered_frame_feeds_no_cache_start_or_note(self):
         # Reviews 2026-11-22: a rejected frame must not seed the depth cache or the hand start.
@@ -316,8 +316,39 @@ class CoveredTurnTests(unittest.TestCase):
 
     def test_panel_cleanup_still_marks_the_covered_frame(self):
         result, _ = self.turn("profile_card", dry_run=False, panel=True)
-        self.assertEqual(result, "panel")
+        self.assertEqual(result, "cleanup")
         self.calls["mark"].assert_called()
+
+    def test_stray_window_cleanup_still_marks_the_covered_frame(self):
+        # Review 2026-11-22: a profile window closed on its first frame must still break proofs.
+        result, _ = self.turn("profile_card", stray=True)
+        self.assertEqual(result, "cleanup")
+        self.calls["mark"].assert_called()
+
+    def test_covered_table_with_unreadable_controls_is_a_wait(self):
+        # Review 2026-11-22: the overlay hides the turn ring and the buttons; the header still
+        # names the table. A wait, not a stale decision or an attempted raise.
+        s = frame("profile_card")
+        with (
+            mock.patch.object(loop.timings, "capture", return_value=s),
+            mock.patch.object(loop.table, "our_turn", return_value=False),
+            mock.patch.object(loop.observations, "read_frame_table", return_value={}),
+            mock.patch.object(loop.table, "screen_kind", return_value="table"),
+            mock.patch.object(loop.table, "button_state", return_value="hidden"),
+            mock.patch.object(
+                loop.cards, "read_cards", return_value=(["Ah", "Kd"], [], [])
+            ),
+        ):
+            self.assertIs(
+                loop._fresh_decision_frame(SessionState(), [], ["Ah", "Kd"], []),
+                loop.COVERED,
+            )
+            self.assertEqual(
+                loop.actions.do_raise(
+                    SessionState(), 3000, expected_cards=(("Ah", "Kd"), ())
+                ),
+                loop.actions.FELT_COVERED,
+            )
 
     def test_covered_turn_waits_without_input(self):
         # No hand_start yet: the wait is logged as text only (review 2026-11-22).
