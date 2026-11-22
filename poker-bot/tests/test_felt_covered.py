@@ -20,7 +20,7 @@ from unittest import mock
 from pokerbot.adapters import journal
 from pokerbot.adapters.vision import layout, table
 from pokerbot.adapters.vision.image import Screen
-from pokerbot.engine import observations
+from pokerbot.engine import loop, observations
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import history
 from tests.test_amount_accounting import opening
@@ -97,10 +97,10 @@ class FeltCoveredTests(unittest.TestCase):
                 self.assertIs(table.felt_covered(frame(name)), covered)
 
     def test_observe_history_flags_the_frame(self):
-        self.assertIs(observations._felt_covered(frame("profile_card")), True)
-        self.assertIs(observations._felt_covered(frame("clean")), False)
+        self.assertIs(observations.felt_covered(frame("profile_card")), True)
+        self.assertIs(observations.felt_covered(frame("clean")), False)
         # A frame object without pixels (tests, replays) is not covered.
-        self.assertIs(observations._felt_covered(SimpleNamespace()), False)
+        self.assertIs(observations.felt_covered(SimpleNamespace()), False)
 
 
 class HistorySkipTests(unittest.TestCase):
@@ -160,6 +160,27 @@ class HistorySkipTests(unittest.TestCase):
         )
         self.assertIs(clean.covered, False)
 
+    def test_cover_during_the_blind_wait_ends_it(self):
+        # The covered frame may be the only one with a turn at an unread seat.
+        from tests.test_sit_out_blinds import BLINDS, FIRST
+
+        covered = deepcopy(BLINDS)
+        covered.update(time="2026-11-18T23:40:48.000", felt_covered=True)
+        hand, _ = self.observe(FIRST, covered, BLINDS)
+        self.assertEqual([e for e in hand.events if e["type"] == "blinds_posted"], [])
+
+    def test_card_collection_after_cover_keeps_the_hand_partial(self):
+        # The cover lifts while the cards are collected: the shortened board is rejected and the
+        # hidden last action stays missed.
+        flop = ["Ah", "7c", "2d"]
+        hand, _ = self.observe(
+            snapshot("t1", FULL, board=flop),
+            snapshot("t2", COVERED, covered=True, board=flop),
+            snapshot("t3", FULL, board=[]),
+        )
+        self.assertIs(hand.covered, True)
+        self.assertIs(hand.finish("new_hand", "t4")["partial"], True)
+
 
 class ObserveHistoryCoveredTests(unittest.TestCase):
     """observe_history on a covered frame (review 2026-11-22)."""
@@ -207,6 +228,59 @@ class ObserveHistoryCoveredTests(unittest.TestCase):
         # The first clean frame after the overlay is not throttled.
         self.assertEqual(self.session.history_last_at, 0.0)
         log.assert_called_once_with("history: felt sample covered, frames skipped")
+
+
+class _Decided(Exception):
+    pass
+
+
+class CoveredTurnTests(unittest.TestCase):
+    """Agreed with the user 2026-11-22: no input on our turn until a clean frame."""
+
+    def turn(self, name):
+        session = SessionState()
+        s = frame(name)
+        emitted = []
+        with (
+            mock.patch.object(loop.timings, "capture", return_value=s),
+            mock.patch.object(
+                loop.cards, "read_cards", return_value=(["Ah", "Kd"], [], [])
+            ),
+            mock.patch.object(
+                loop.observations, "read_frame_table", return_value={"items": []}
+            ),
+            mock.patch.object(loop.player_notes, "close_stray", return_value=False),
+            mock.patch.object(loop.table, "screen_kind", return_value="table"),
+            mock.patch.object(loop.table, "dealer_seat", return_value=None),
+            mock.patch.object(loop.tracking, "track_hand"),
+            mock.patch.object(loop.observations, "observe_history"),
+            mock.patch.object(loop.tracking, "observe_depth"),
+            mock.patch.object(loop.observations, "observe_shown"),
+            mock.patch.object(loop, "pre_step"),
+            mock.patch.object(loop, "_input_blocked", return_value=False),
+            mock.patch.object(loop.player_notes, "maybe_start", return_value=False),
+            mock.patch.object(loop.table, "button_state", return_value="active"),
+            mock.patch.object(
+                loop.events,
+                "emit_history",
+                side_effect=lambda *a, **k: emitted.append(k),
+            ),
+            mock.patch.object(loop.logger, "safe_log"),
+            mock.patch.object(loop.tracking, "hand_position", side_effect=_Decided),
+        ):
+            try:
+                loop._turn_step(session, SimpleNamespace(dry_run=True), [])
+            except _Decided:
+                return "decided", emitted
+        return "waited", emitted
+
+    def test_covered_turn_waits_without_input(self):
+        result, emitted = self.turn("profile_card")
+        self.assertEqual(result, "waited")
+        self.assertIn({"reason": "felt_covered"}, emitted)
+
+    def test_clean_turn_goes_on_to_the_decision(self):
+        self.assertEqual(self.turn("clean")[0], "decided")
 
 
 if __name__ == "__main__":

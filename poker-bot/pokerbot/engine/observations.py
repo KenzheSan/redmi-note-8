@@ -69,7 +69,7 @@ def balance_info(s, seat_info):
     return dict(seat_info, ME=dict(me), _balance_verified=verified)
 
 
-def _felt_covered(s):
+def felt_covered(s):
     """table.felt_covered for a real screen; a stand-in frame without pixels is not covered."""
     return isinstance(s, image.Screen) and table.felt_covered(s)
 
@@ -105,7 +105,7 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
     s._bot_call_seats = raw
     bb = info.get("bb") or args.bb
     dealer = table.dealer_seat(s, seats)
-    covered = _felt_covered(s)
+    covered = felt_covered(s)
     _log_felt(session, covered)
     at_start = (
         not board

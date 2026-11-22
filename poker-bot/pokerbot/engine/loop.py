@@ -462,6 +462,17 @@ def _turn_step(session, args, templates):
         return False
     if not hole:
         return False  # no cards of ours on screen: folding animation or between hands, not a decision
+    if observations.felt_covered(s):
+        # The felt sample is covered (bet panel, emoji menu, profile card, showdown chips): seats
+        # and card backs misread and history skipped the frame, its money is the last clean
+        # frame's. No input until a clean frame (agreed with the user 2026-11-22).
+        if session.start_wait_reason != "felt_covered":
+            events.emit_history(session, "decision_wait", reason="felt_covered")
+            logger.safe_log(
+                "felt sample covered on our turn; waiting without game input"
+            )
+        session.start_wait_reason = "felt_covered"
+        return False
     history_hand = (
         session.history.hand
         if session.history is not None

@@ -347,12 +347,14 @@ class HandHistory:
     def observe(self, snapshot):
         if snapshot.get("felt_covered") is True:
             self.covered = True
+            # A turn indicator or a fold may show only under the cover: the wait cannot prove the
+            # roster across it (review 2026-11-22). Hidden seats are no departures.
+            self.awaiting_blinds = False
             # The felt sample is covered (showdown chips, a profile card, the bet panel, the emoji
             # menu): seats and card backs read as gone or as invented (1337 frames 18-22.11 lost
             # seats that came back). The frame is skipped like a repeat; the next clean frame shows
             # every change (review 2026-11-22).
             return []
-        self.covered = False
         start = len(self.events)
         pending = self.pending_pot_snapshot
         board = snapshot.get("board", [])
@@ -523,6 +525,8 @@ class HandHistory:
             {k: v for k, v in s.items() if k != "time"}, sort_keys=True
         )
         if signature == self.fingerprint:
+            # The same state as the last accepted frame: nothing hid under a cover in between.
+            self.covered = False
             return []
         self.fingerprint = signature
         self.frame += 1
@@ -639,6 +643,9 @@ class HandHistory:
                 },
                 confirmed=sorted(self.pot_ledger.all_in),
             )
+        # A usable frame of this hand supersedes skipped covered frames; a rejected one (unread or
+        # shortened board, card collection) does not (review 2026-11-22).
+        self.covered = False
         self.record(
             "snapshot",
             now,
