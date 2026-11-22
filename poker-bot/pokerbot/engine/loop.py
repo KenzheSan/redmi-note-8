@@ -635,7 +635,12 @@ def _turn_step(session, args, templates):
         session, board, seat_info, in_hand, ctx["villain"]
     )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
-    ctx.update(tracking.allin_call_context(session, s, call, bb))
+    label = (
+        (info["call"], info.get("call_step", 1))
+        if info.get("call_known", True)
+        else None
+    )
+    ctx.update(tracking.allin_call_context(session, s, call, bb, shown=label))
     # villain_allin needs every bet read; a badge or ledger hint alone still blocks the unproven
     # cheap re-raise call (review 2026-11-18: an unread all-in bet is not counted in live_behind).
     ctx["all_in_signal"] = _all_in_signal(history_hand, seat_info, in_hand)

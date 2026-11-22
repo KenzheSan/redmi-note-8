@@ -721,11 +721,9 @@ def _chips_behind(snapshots, seat):
     return None
 
 
-def reraise_of_our_open(ctx, call, bb):
-    """Proof that exactly one opponent re-raised our open, with his chips behind and our position.
-
-    Review 2026-11-14: `aggressor` alone also covers our 3-bet facing a 4-bet and a cold 4-bet
-    after someone else's 3-bet. Any doubt (gap, conflict, stale frame, unread stack) is None."""
+def _single_reraise_evidence(ctx, call, bb):
+    """The journal's proof that the price we face is exactly one opponent's re-raise of our
+    first raise (no gap, conflict or stale frame), else None. Stack and seat order unchecked."""
     evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
     if (
         not evidence
@@ -740,6 +738,17 @@ def reraise_of_our_open(ctx, call, bb):
             <= evidence["last"]["bounds"][1]
         )
     ):
+        return None
+    return evidence
+
+
+def reraise_of_our_open(ctx, call, bb):
+    """Proof that exactly one opponent re-raised our open, with his chips behind and our position.
+
+    Review 2026-11-14: `aggressor` alone also covers our 3-bet facing a 4-bet and a cold 4-bet
+    after someone else's 3-bet. Any doubt (gap, conflict, stale frame, unread stack) is None."""
+    evidence = _single_reraise_evidence(ctx, call, bb)
+    if evidence is None:
         return None  # the price we face is not exactly this re-raise
     snapshots = [
         e for e in ctx.get("history_events", ()) if e.get("type") == "snapshot"
@@ -870,7 +879,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
         ),
         # Only where the journal proves nothing: a proven short or all-in re-raiser, a 4-bet and
         # players still to act keep cheap_reraise_call's answers; so does an invalid read depth.
-        ("journal_proves", lambda: four_bet.preflop_context(events, bb) is not None),
+        ("journal_proves", lambda: _journal_decides(ctx, call, bb)),
         ("live_behind", lambda: ctx.get("live_behind") != 0),
         ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
         (
@@ -909,6 +918,22 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     if price > UNPROVEN_RERAISE_MAX_PRICE:
         return None, "price"
     return f" vs cheap unproven reraise price{price:.0%}", None
+
+
+def _journal_decides(ctx, call, bb):
+    """True when the proven branch owns the answer: the journal proves a 4-bet or any other
+    raise sequence, or a single re-raise of ours with the re-raiser's stack and seat order read.
+    A proven single re-raise whose re-raiser stack or order is unread falls back to the unproven
+    call (hole 2, 2026-11-22), unless his badge shows all-in."""
+    events = ctx.get("history_events", ())
+    if four_bet.preflop_context(events, bb) is None:
+        return False
+    evidence = _single_reraise_evidence(ctx, call, bb)
+    if evidence is None or reraise_of_our_open(ctx, call, bb) is not None:
+        return True
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    seats = (snapshots[-1].get("seats") or {}) if snapshots else {}
+    return seats.get(evidence["last"]["seat"], {}).get("badge") == "allin"
 
 
 def cheap_reraise_diagnosis(hole, call, pot, bb, ctx):

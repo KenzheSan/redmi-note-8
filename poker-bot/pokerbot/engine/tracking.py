@@ -1440,8 +1440,68 @@ def single_raise_level(bets, bb):
     )
 
 
-def allin_call_values(raw, call, bb):
-    """Current-frame badge evidence only; never borrow effective or cached stacks."""
+def label_proven_seats(raw, shown):
+    """The frame's seats with an unread all-in bet filled from the Call label (2026-11-22).
+
+    RST prints the total to call (our street bet plus the debt). When exactly one live opponent's
+    bet is unread and he shows the All-in badge, every other bet is read, the label's lower bound
+    is above every other bet's upper bound, and our stack covers the debt (the label is not capped
+    by us), that seat holds the top bet and the label is its amount, at the label's own step.
+    Anything else returns the seats unchanged. 21.11 00:20 KhQc folded 655 into 2955 to an 8 BB
+    shove whose bet was unread."""
+    if not shown:
+        return raw
+    value, step = shown
+    label = amounts.bounds(value, step)
+    if label is None or not strategy.valid_amount(value, positive=True):
+        return raw
+    bets = {
+        seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))
+        for seat, rec in raw.items()
+    }
+    unread = [
+        seat
+        for seat, rec in raw.items()
+        if seat != "ME"
+        and rec.get("cards")
+        and rec.get("badge") != "fold"
+        and bets[seat] is None
+    ]
+    me = raw.get("ME", {})
+    if (
+        len(unread) != 1
+        or raw[unread[0]].get("badge") != "allin"
+        or bets.get("ME") is None
+        or any(
+            bets[seat] is None
+            for seat, rec in raw.items()
+            if seat != unread[0] and rec.get("cards")
+        )
+    ):
+        return raw
+    others = max(interval[1] for interval in bets.values() if interval is not None)
+    stack, stack_step = me.get("stack"), me.get("stack_step", 1)
+    own = amounts.bounds(stack, stack_step)
+    if (
+        label[0] <= others
+        or own is None
+        or me.get("stack_conflict")
+        or not strategy.valid_amount(stack_step, positive=True)
+        or not (stack_step == 1 or stack_step <= stack * DEPTH_MAX_ERROR)
+        or own[0] <= label[1] - bets["ME"][0]
+    ):
+        return raw
+    result = dict(raw)
+    result[unread[0]] = dict(
+        raw[unread[0]], bet=value, bet_step=step, bet_from_label=True
+    )
+    return result
+
+
+def allin_call_values(raw, call, bb, shown=None):
+    """Current-frame badge evidence only; never borrow effective or cached stacks. `shown` is the
+    Call label (value, step) that may prove an unread all-in bet (label_proven_seats)."""
+    raw = label_proven_seats(raw, shown)
     result = dict(
         villain_allin=False,
         live_behind=0,
@@ -1552,9 +1612,11 @@ def allin_call_values(raw, call, bb):
     return result
 
 
-def allin_call_context(session, s, call, bb):
+def allin_call_context(session, s, call, bb, shown=None):
     """Use raw seats captured by observations on this exact Screen, never history snapshots."""
-    raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
+    raw = label_proven_seats(
+        getattr(s, "__dict__", {}).get("_bot_call_seats", {}), shown
+    )
     result = allin_call_values(raw, call, bb)
     if result["villain_allin"] or result["allin_badge_max"]:
         bets = {
