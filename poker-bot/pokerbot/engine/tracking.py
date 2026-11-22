@@ -1501,7 +1501,9 @@ def label_proven_seats(raw, shown):
 def allin_call_values(raw, call, bb, shown=None):
     """Current-frame badge evidence only; never borrow effective or cached stacks. `shown` is the
     Call label (value, step) that may prove an unread all-in bet (label_proven_seats)."""
-    raw = label_proven_seats(raw, shown)
+    proven = label_proven_seats(raw, shown)
+    from_label = proven is not raw
+    raw = proven
     result = dict(
         villain_allin=False,
         live_behind=0,
@@ -1513,6 +1515,9 @@ def allin_call_values(raw, call, bb, shown=None):
         top_bet_high=None,
         other_bets_low=None,
     )
+    # The debt bounds below may come from the label itself: they never settle a Call mismatch of
+    # the ledger (strategy.cheap_call_price; review 2026-11-22).
+    result["owed_from_label"] = from_label
     if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
         bb, positive=True
     ):
@@ -1614,10 +1619,13 @@ def allin_call_values(raw, call, bb, shown=None):
 
 def allin_call_context(session, s, call, bb, shown=None):
     """Use raw seats captured by observations on this exact Screen, never history snapshots."""
-    raw = label_proven_seats(
-        getattr(s, "__dict__", {}).get("_bot_call_seats", {}), shown
-    )
-    result = allin_call_values(raw, call, bb)
+    conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
+    # A disputed bet or our own disputed stack proves no label total (review 2026-11-22).
+    if any("bet" in str(r) or str(r).startswith("ME:stack") for r in conflicts):
+        shown = None
+    raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
+    result = allin_call_values(raw, call, bb, shown=shown)
+    raw = label_proven_seats(raw, shown)
     if result["villain_allin"] or result["allin_badge_max"]:
         bets = {
             seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))

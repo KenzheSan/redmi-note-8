@@ -165,6 +165,77 @@ class UnprovenFallbackTest(unittest.TestCase):
         self.assertEqual(self.preflop(["Kh", "Qd"], unread, live_behind=1)[0], "fold")
 
 
+class ReviewFindingsTest(unittest.TestCase):
+    """Review of 0c82d30 (2026-11-22)."""
+
+    # bb 100: we posted the BB, SB 50, BR shoved 1300 with the bet unread; the label reads
+    # "Call 300" for the true 1300 (a 200 increment instead of 1200).
+    RAW = {
+        "BR": dict(bet=None, bet_step=0, cards=True, badge="allin", stack=0),
+        "TL": dict(bet=50, bet_step=1, cards=False, badge="fold", stack=4000),
+        "ME": dict(
+            bet=100, bet_step=1, cards=True, badge=None, stack=20000, stack_step=1
+        ),
+    }
+
+    def test_label_debt_never_settles_a_call_mismatch(self):
+        result = tracking.allin_call_values(self.RAW, 200, 100, shown=(300, 1))
+        self.assertTrue(result["villain_allin"])  # the all-in rules still see the shove
+        ctx = dict(
+            result,
+            pots=dict(known=False, reasons=["call_mismatch"]),
+            shown_call=300,
+            hero_stack_low=20000,
+            eff=20000,
+        )
+        # 200 into 2400 looks like 7.7%: the ledger disagrees and only the label backs the price.
+        self.assertIsNone(st.cheap_call_price(200, 2400, ctx))
+        self.assertEqual(
+            st.preflop(["7c", "2d"], 200, 100, "BB", 5, 2400, ctx)[0], "fold"
+        )
+
+    def test_a_bet_or_own_stack_conflict_disables_the_label_proof(self):
+        for reason in ("ME:bet:display_mismatch", "ME:stack:display_mismatch"):
+            with self.subTest(reason):
+                screen = SimpleNamespace(
+                    _bot_call_seats=KQ_RAW, _bot_call_conflicts=[reason]
+                )
+                with mock.patch.object(tracking, "villain_kind", return_value=None):
+                    result = tracking.allin_call_context(
+                        SimpleNamespace(), screen, 650, 200, shown=KQ_SHOWN
+                    )
+                self.assertFalse(result["villain_allin"])
+                self.assertFalse(result["allin_badge_max"])
+                self.assertFalse(result["owed_from_label"])
+
+    def test_fallback_keeps_a_known_short_re_raiser(self):
+        raises = [("ME", 300), ("BL", 500)]
+        # The helper's journal keeps the stack after the raise: 2900 is 29 BB behind, under the
+        # 15 calls (30 BB) of the 2 BB increment; 20000 is deep.
+        for stack, expected in ((2900, "fold"), (20000, "call")):
+            with self.subTest(stack=stack):
+                events = history("MP", raises, stacks={"BL": stack})
+                for event in events:
+                    if event["type"] == "snapshot":
+                        event["dealer"] = None  # the seat order is unread
+                action, why, _ = st.preflop(
+                    ["Kh", "Qd"],
+                    200,
+                    100,
+                    "MP",
+                    5,
+                    1300,
+                    dict(
+                        aggressor=True,
+                        eff=20000,
+                        live_behind=0,
+                        shown_call=500,
+                        history_events=events,
+                    ),
+                )
+                self.assertEqual(action, expected, why)
+
+
 class LoopPassesTheLabelTest(unittest.TestCase):
     def test_turn_step_gives_the_call_label_to_the_all_in_context(self):
         from tests.test_cheap_reraise_gates import DecisionJournalTest

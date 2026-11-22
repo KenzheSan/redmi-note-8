@@ -341,7 +341,10 @@ def cheap_call_price(call, pot, ctx):
     # 21.11 14:00 KhQd's 295 lay in the proven 281-299 while the ledger lagged the shove).
     if "call_mismatch" in (money.get("reasons") or ()):
         low, high = ctx.get("owed_low"), ctx.get("owed_high")
-        if not (valid_amount(low) and valid_amount(high) and low <= call <= high):
+        # Bounds filled from the Call label cannot check that same label (review 2026-11-22).
+        if ctx.get("owed_from_label") or not (
+            valid_amount(low) and valid_amount(high) and low <= call <= high
+        ):
             return None
     depth, shown = known_depth(ctx), ctx.get("shown_call")
     total = shown if valid_amount(shown, positive=True) and shown > call else call
@@ -879,7 +882,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
         ),
         # Only where the journal proves nothing: a proven short or all-in re-raiser, a 4-bet and
         # players still to act keep cheap_reraise_call's answers; so does an invalid read depth.
-        ("journal_proves", lambda: _journal_decides(ctx, call, bb)),
+        ("journal_proves", lambda: _journal_decides(ctx, call, bb, code)),
         ("live_behind", lambda: ctx.get("live_behind") != 0),
         ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
         (
@@ -920,7 +923,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     return f" vs cheap unproven reraise price{price:.0%}", None
 
 
-def _journal_decides(ctx, call, bb):
+def _journal_decides(ctx, call, bb, code=None):
     """True when the proven branch owns the answer: the journal proves a 4-bet or any other
     raise sequence, or a single re-raise of ours with the re-raiser's stack and seat order read.
     A proven single re-raise whose re-raiser stack or order is unread falls back to the unproven
@@ -933,7 +936,17 @@ def _journal_decides(ctx, call, bb):
         return True
     snapshots = [e for e in events if e.get("type") == "snapshot"]
     seats = (snapshots[-1].get("seats") or {}) if snapshots else {}
-    return seats.get(evidence["last"]["seat"], {}).get("badge") == "allin"
+    raiser = evidence["last"]["seat"]
+    if seats.get(raiser, {}).get("badge") == "allin":
+        return True
+    # A read stack of the re-raiser keeps the proven depth rule even with the seat order unread
+    # (review 2026-11-22); the strong part needs no depth there either.
+    behind = _chips_behind(snapshots, raiser)
+    return (
+        behind is not None
+        and code not in ranges.VS_CHEAP_RERAISE_STRONG
+        and behind < ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
+    )
 
 
 def cheap_reraise_diagnosis(hole, call, pot, bb, ctx):

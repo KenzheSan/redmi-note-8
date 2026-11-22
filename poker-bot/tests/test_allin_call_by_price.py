@@ -158,6 +158,7 @@ class AllinCallTests(unittest.TestCase):
                 other_bets_low=0,
                 hero_stack_conflict=False,
                 amount_conflict=False,
+                owed_from_label=False,
             ),
         )
         self.assertFalse(
