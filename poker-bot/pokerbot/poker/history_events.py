@@ -270,6 +270,22 @@ def raise_after_bet(events, street):
     return False
 
 
+def hero_wagered(events, street):
+    """Our own chips seen on the table this street (any certainty, amount above zero). A planned,
+    dry-run or unconfirmed bet leaves no such observation (review 2026-11-22)."""
+    for event in events:
+        if (
+            event.get("type") == "action"
+            and event.get("street") == street
+            and event.get("seat") == "ME"
+            and event.get("action") in ("bet", "raise", "allin", "contribution")
+        ):
+            value = amounts.bounds(event.get("to"), 1)
+            if value and value[0] > 0:
+                return True
+    return False
+
+
 def _unordered_wager_frames(events, street):
     """Reject same-frame money actions unless their full rotation is proven."""
     snapshots = {

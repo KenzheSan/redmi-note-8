@@ -129,6 +129,13 @@ SECOND_BARREL_DRAW_OUTS = 8
 ONE_CARD_FLUSH_MAX_BEATEN = 2
 # Low flush called a river raise at 33%: 96fe01b2a70c:6 (approved 2026-11-11).
 RIVER_RAISE_NON_NUT_MAX_PRICE = 0.20
+# Agreed 2026-11-22 (backlog 16): own two pair or trips/set (a set/trips only on a scary board, where
+# it does not raise for value) folds to a raise of our delivered river bet when at least as many unseen
+# combos beat it as worse strong hands could raise for value, on a flush/straight/paired board. The pool's river raises were two pair+ in 24 of 27
+# showdowns; 13-22.11 replay: JJ, 62 and 82 calls (-119 BB) fold, no won call changes.
+RIVER_RAISE_MADE_MAX_PRICE = 0.10
+# Fewer beating combos than this (not counting quads/straight flushes) keep the old call.
+RIVER_RAISE_MADE_MIN_BEATERS = 10
 # Approved 2026-11-12: 27 river-raiser showdowns and Qc5d (paired board, price 20.457%).
 # See docs/reports/2026-11-12-river-raise-one-pair-step0.md; unpaired boards keep cheaper calls.
 RIVER_RAISE_ONE_PAIR_PAIRED_MAX_PRICE = 0.20
@@ -1161,6 +1168,24 @@ def one_card_hand(hole, board, cat):
     return True
 
 
+def beats_board(board, made, bcat, board_best):
+    """Two own pairs (unpaired board), or trips+ that beat what the board alone shows. On a full board
+    a straight/flush/full house of the same category still counts if ours is higher (T-J on
+    5-6-7-8-9), but a better kicker to trips/quads on board does not."""
+    cat = made[0]
+    outranks = cat > bcat or (
+        len(board) >= 5 and cat == bcat and cat in (4, 5, 6, 8) and made > board_best
+    )
+    return (cat == 2 and bcat == 0) or (cat >= 3 and outranks)
+
+
+def made_strong(hole, board, made, bcat, board_best):
+    """classify() == "strong" from an already computed best hand (one place for the rule)."""
+    if not beats_board(board, made, bcat, board_best):
+        return False
+    return not (made[0] in (4, 5) and one_card_hand(hole, board, made[0]))
+
+
 def classify(hole, board):
     """Return 'strong', 'pair_top', 'draw', 'pair_mid' or 'weak'."""
     allc = hole + board
@@ -1169,16 +1194,10 @@ def classify(hole, board):
     hv = [hand_codes.RV[c[0]] for c in hole]
     bv = sorted((hand_codes.RV[c[0]] for c in board), reverse=True)
 
-    # Two pair counts only when both pairs come from our cards; trips+ must beat the board. On a full board a
-    # straight/flush/full house of the same category still counts if ours is higher (T-J on 5-6-7-8-9), but
-    # a better kicker to trips/quads on board does not.
-    outranks = cat > bcat or (
-        len(board) >= 5
-        and cat == bcat
-        and cat in (4, 5, 6, 8)
-        and best(allc) > best(board)
-    )
-    if (cat == 2 and bcat == 0) or (cat >= 3 and outranks):
+    # Two own pairs or trips+ beating the board (beats_board, shared with river_raise_combos).
+    if cat and beats_board(
+        board, best(allc), bcat, best(board) if len(board) >= 5 else None
+    ):
         if cat in (4, 5) and one_card_hand(hole, board, cat):
             return "pair_top"  # straight/flush on a 4-card board with one of our cards: medium strength
         return "strong"
@@ -1680,6 +1699,70 @@ def river_raise_non_nut_fold(hole, board, call, pot, ctx):
     return "fold", f"river raise non-nut fold price{price:.0%} ({'|'.join(reasons)})", 0
 
 
+def river_raise_combos(hole, board):
+    """River: (combos that beat us, worse combos that are strong themselves) among unseen two-card
+    hands. Quads and straight flushes are left out of the beaters on purpose: a full house is not
+    folded to them (on a trips board that is up to 44 combos, all quads)."""
+    ours = best(hole + board)
+    board_best = best(board)
+    seen = set(hole + board)
+    rest = [c for c in DECK if c not in seen]
+    better = worse = 0
+    for a, b in combinations(rest, 2):
+        theirs = best(board + [a, b])
+        if theirs > ours:
+            better += theirs[0] < 7
+        elif (
+            theirs[0] >= 2
+            and theirs < ours
+            and made_strong([a, b], board, theirs, board_best[0], board_best)
+        ):
+            worse += 1
+    return better, worse
+
+
+def river_raise_made_fold(hole, board, call, pot, ctx):
+    """Veto the river call of a raise over our delivered bet with own two pair or trips/set when at
+    least as many combos beat us as worse strong hands could raise (agreed 2026-11-22, backlog 16).
+    Hands that postflop() raises a river bet with for value (full house+, trips+ on a non-scary
+    board) are never folded: no raise-then-fold. The bet must be seen on the table: a dry-run or
+    unconfirmed input sets bet_delivered_this_street without chips (review 2026-11-22)."""
+    made = best(hole + board)[0] if len(board) == 5 else 0
+    if (
+        len(board) != 5
+        or call <= 0
+        or ctx.get("villain") == "maniac"
+        or not ctx.get("bet_delivered_this_street")
+        or not ctx.get("raised_this_street")
+        or not history_events.hero_wagered(ctx.get("history_events", ()), "river")
+        or classify(hole, board) != "strong"
+        or made not in (2, 3)
+        or (made == 3 and not scary(board))
+    ):
+        return None
+    reasons = [
+        name
+        for name, threat in (
+            ("flush_board", suits_on(board) >= 3),
+            ("straight_board", straighty(board, 3)),
+            ("paired_board", paired(board)),
+        )
+        if threat
+    ]
+    price = call / (pot + call) if pot + call else 1.0
+    if not reasons or price <= RIVER_RAISE_MADE_MAX_PRICE:
+        return None
+    better, worse = river_raise_combos(hole, board)
+    if better < RIVER_RAISE_MADE_MIN_BEATERS or better < worse:
+        return None
+    return (
+        "fold",
+        f"river raise made fold price{price:.1%} beaten{better} worse{worse}"
+        f" ({'|'.join(reasons)})",
+        0,
+    )
+
+
 def one_card_straight(hole, board):
     """Describe a straight improved by one hole card, comparing only straight ranks.
 
@@ -2127,6 +2210,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     veto = river_raise_board_beats_fold(hole, board, call, ctx)
     if veto is not None:
         return veto
+    if not ctx.get("river_raise_made_checked"):
+        veto = river_raise_made_fold(hole, board, call, pot, ctx)
+        if veto is not None:
+            return veto
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
     # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
     cap_eff = eff if eff else ctx.get("eff_low")
@@ -2429,6 +2516,8 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
             marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
             return bet(why + " raise for value" + marker, size)
+        # A raise of our river bet with two pair or a set/trips on a scary board may already have been
+        # vetoed by river_raise_made_fold (agreed 2026-11-22).
         # River: amateurs rarely bluff, so raise only with a set or better (two pair just calls), never vs a
         # nit, on a scary board or against a re-raise of our own river raise (agreed with the user). A full
         # house or better is not scared of a paired or flushy board (agreed with the user).
@@ -2766,6 +2855,11 @@ def decide(
     veto = river_raise_board_beats_fold(hole, board, call, ctx)
     if veto is not None:
         return veto
+    veto = river_raise_made_fold(hole, board, call, pot, ctx)
+    if veto is not None:
+        return veto
+    # The baseline postflop() below gets this ctx: skip the second combo count there.
+    ctx["river_raise_made_checked"] = True
     equity = ctx.get("equity")
     # A proven equity estimate decides a required call; an unknown one falls back to the hand rules.
     if (
