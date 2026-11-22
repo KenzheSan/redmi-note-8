@@ -640,7 +640,16 @@ def _turn_step(session, args, templates):
         if info.get("call_known", True)
         else None
     )
-    ctx.update(tracking.allin_call_context(session, s, call, bb, shown=label))
+    pot_label = (
+        (info["pot"], info.get("pot_step", 1))
+        if strategy.valid_amount(info.get("pot"), positive=True)
+        else None
+    )
+    ctx.update(
+        tracking.allin_call_context(
+            session, s, call, bb, shown=label, pot=pot_label, preflop=not board
+        )
+    )
     # villain_allin needs every bet read; a badge or ledger hint alone still blocks the unproven
     # cheap re-raise call (review 2026-11-18: an unread all-in bet is not counted in live_behind).
     ctx["all_in_signal"] = _all_in_signal(history_hand, seat_info, in_hand)

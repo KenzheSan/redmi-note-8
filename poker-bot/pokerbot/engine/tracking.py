@@ -1440,7 +1440,7 @@ def single_raise_level(bets, bb):
     )
 
 
-def label_proven_seats(raw, shown):
+def label_proven_seats(raw, shown, pot=None, preflop=False):
     """The frame's seats with an unread all-in bet filled from the Call label (2026-11-22).
 
     RST prints the total to call (our street bet plus the debt). When exactly one live opponent's
@@ -1448,8 +1448,13 @@ def label_proven_seats(raw, shown):
     is above every other bet's upper bound, and our stack covers the debt (the label is not capped
     by us), that seat holds the top bet and the label is its amount, at the label's own step.
     Anything else returns the seats unchanged. 21.11 00:20 KhQc folded 655 into 2955 to an 8 BB
-    shove whose bet was unread."""
-    if not shown:
+    shove whose bet was unread. Review 2026-11-22: preflop only, where the read pot is exactly the
+    bets on the table and must hold them with the label's total; every other seat's bet must be
+    read (with or without card backs) and the unread one must not be an OCR conflict."""
+    if not shown or not preflop or not pot:
+        return raw
+    pot_bounds = amounts.bounds(*pot)
+    if pot_bounds is None:
         return raw
     value, step = shown
     label = amounts.bounds(value, step)
@@ -1471,14 +1476,17 @@ def label_proven_seats(raw, shown):
     if (
         len(unread) != 1
         or raw[unread[0]].get("badge") != "allin"
+        or raw[unread[0]].get("bet_conflict")
         or bets.get("ME") is None
-        or any(
-            bets[seat] is None
-            for seat, rec in raw.items()
-            if seat != unread[0] and rec.get("cards")
-        )
+        or any(bets[seat] is None for seat in raw if seat != unread[0])
     ):
         return raw
+    known = [interval for seat, interval in bets.items() if seat != unread[0]]
+    if not (
+        sum(low for low, _ in known) + label[0] <= pot_bounds[1]
+        and sum(high for _, high in known) + label[1] >= pot_bounds[0]
+    ):
+        return raw  # the read pot refutes the label's total
     others = max(interval[1] for interval in bets.values() if interval is not None)
     stack, stack_step = me.get("stack"), me.get("stack_step", 1)
     own = amounts.bounds(stack, stack_step)
@@ -1498,10 +1506,10 @@ def label_proven_seats(raw, shown):
     return result
 
 
-def allin_call_values(raw, call, bb, shown=None):
+def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
     """Current-frame badge evidence only; never borrow effective or cached stacks. `shown` is the
     Call label (value, step) that may prove an unread all-in bet (label_proven_seats)."""
-    proven = label_proven_seats(raw, shown)
+    proven = label_proven_seats(raw, shown, pot, preflop)
     from_label = proven is not raw
     raw = proven
     result = dict(
@@ -1617,15 +1625,15 @@ def allin_call_values(raw, call, bb, shown=None):
     return result
 
 
-def allin_call_context(session, s, call, bb, shown=None):
+def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False):
     """Use raw seats captured by observations on this exact Screen, never history snapshots."""
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
     # A disputed bet or our own disputed stack proves no label total (review 2026-11-22).
     if any("bet" in str(r) or str(r).startswith("ME:stack") for r in conflicts):
         shown = None
     raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
-    result = allin_call_values(raw, call, bb, shown=shown)
-    raw = label_proven_seats(raw, shown)
+    result = allin_call_values(raw, call, bb, shown=shown, pot=pot, preflop=preflop)
+    raw = label_proven_seats(raw, shown, pot, preflop)
     if result["villain_allin"] or result["allin_badge_max"]:
         bets = {
             seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))

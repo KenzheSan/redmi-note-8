@@ -30,9 +30,12 @@ KQ_RAW = {
 KQ_SHOWN = (1650, 1)
 
 
+KQ_POT = (2955, 1)  # the read pot holds 100 + 200 + 1650 + 995..1009 + 0
+
+
 def values(raw=None, call=650, shown=KQ_SHOWN):
     return tracking.allin_call_values(
-        KQ_RAW if raw is None else raw, call, 200, shown=shown
+        KQ_RAW if raw is None else raw, call, 200, shown=shown, pot=KQ_POT, preflop=True
     )
 
 
@@ -88,7 +91,13 @@ class UnreadAllInBetTest(unittest.TestCase):
         screen = SimpleNamespace(_bot_call_seats=KQ_RAW)
         with mock.patch.object(tracking, "villain_kind", return_value=None):
             result = tracking.allin_call_context(
-                SimpleNamespace(), screen, 650, 200, shown=KQ_SHOWN
+                SimpleNamespace(),
+                screen,
+                650,
+                200,
+                shown=KQ_SHOWN,
+                pot=KQ_POT,
+                preflop=True,
             )
         self.assertTrue(result["villain_allin"])
 
@@ -179,7 +188,10 @@ class ReviewFindingsTest(unittest.TestCase):
     }
 
     def test_label_debt_never_settles_a_call_mismatch(self):
-        result = tracking.allin_call_values(self.RAW, 200, 100, shown=(300, 1))
+        # The misread label agrees with a pot read as 450 too; the ledger still disagrees.
+        result = tracking.allin_call_values(
+            self.RAW, 200, 100, shown=(300, 1), pot=(450, 1), preflop=True
+        )
         self.assertTrue(result["villain_allin"])  # the all-in rules still see the shove
         ctx = dict(
             result,
@@ -202,7 +214,13 @@ class ReviewFindingsTest(unittest.TestCase):
                 )
                 with mock.patch.object(tracking, "villain_kind", return_value=None):
                     result = tracking.allin_call_context(
-                        SimpleNamespace(), screen, 650, 200, shown=KQ_SHOWN
+                        SimpleNamespace(),
+                        screen,
+                        650,
+                        200,
+                        shown=KQ_SHOWN,
+                        pot=KQ_POT,
+                        preflop=True,
                     )
                 self.assertFalse(result["villain_allin"])
                 self.assertFalse(result["allin_badge_max"])
@@ -236,6 +254,110 @@ class ReviewFindingsTest(unittest.TestCase):
                 self.assertEqual(action, expected, why)
 
 
+class ReviewRound2Test(unittest.TestCase):
+    """Second review of the label proof (2026-11-22)."""
+
+    POT = (2955, 1)  # 21.11 00:20: 100 + 200 + 1655 + 1000 + 0 on the table
+
+    def label(self, raw=None, shown=KQ_SHOWN, pot=POT, preflop=True):
+        return tracking.allin_call_values(
+            KQ_RAW if raw is None else raw,
+            650,
+            200,
+            shown=shown,
+            pot=pot,
+            preflop=preflop,
+        )
+
+    def test_the_real_frame_still_proves(self):
+        result = self.label(shown=(1655, 1))
+        self.assertTrue(result["villain_allin"])
+        self.assertTrue(result["owed_from_label"])
+
+    def test_an_ocr_conflict_is_not_an_unread_bet(self):
+        from pokerbot.adapters.vision import table
+
+        cx, cy = 500 * table.layout.K, 1500 * table.layout.K
+
+        def token(text, x):
+            return dict(t=text, c=1.0, x=int(cx + x - 20), y=int(cy - 170), w=40, h=20)
+
+        record = table._seat_precision(
+            [token("1650", -60), token("2500", 60)], 500, 1500, None, 3000
+        )
+        self.assertIsNone(record["bet"])
+        self.assertTrue(record["bet_conflict"])
+        unread = table._seat_precision([], 500, 1500, None, 3000)
+        self.assertIsNone(unread["bet"])
+        self.assertFalse(unread["bet_conflict"])
+        disputed = deepcopy(KQ_RAW)
+        disputed["BR"]["bet_conflict"] = True
+        self.assertFalse(self.label(disputed, shown=(1655, 1))["villain_allin"])
+
+    def test_the_pot_must_hold_the_label_total(self):
+        # bb 100, SB 50 folded, we posted 100, the shove of 1800 unread, the label misread "Call 800":
+        # the exact pot 1950 refutes 50 + 100 + 800 = 950.
+        raw = {
+            "BR": dict(bet=None, bet_step=0, cards=True, badge="allin", stack=0),
+            "TL": dict(bet=50, bet_step=1, cards=False, badge="fold", stack=4000),
+            "ME": dict(
+                bet=100, bet_step=1, cards=True, badge=None, stack=20000, stack_step=1
+            ),
+        }
+        refuted = tracking.allin_call_values(
+            raw, 700, 100, shown=(800, 1), pot=(1950, 1), preflop=True
+        )
+        self.assertFalse(refuted["villain_allin"])
+        held = tracking.allin_call_values(
+            raw, 1700, 100, shown=(1800, 1), pot=(1950, 1), preflop=True
+        )
+        self.assertTrue(held["villain_allin"])
+        # An unread pot or a later street proves nothing.
+        for kwargs in (
+            dict(pot=None, preflop=True),
+            dict(pot=(1950, 1), preflop=False),
+        ):
+            with self.subTest(**kwargs):
+                self.assertFalse(
+                    tracking.allin_call_values(
+                        raw, 1700, 100, shown=(1800, 1), **kwargs
+                    )["villain_allin"]
+                )
+
+    def test_every_other_bet_must_be_read(self):
+        # A seat without visible card backs, no fold badge and an unread bet may hold the top.
+        hidden = deepcopy(KQ_RAW)
+        hidden["BL"].update(bet=None, bet_step=0, cards=None, badge=None, stack=4000)
+        self.assertFalse(self.label(hidden, shown=(1655, 1))["villain_allin"])
+
+    def test_a_read_short_stack_beside_a_rounded_bet_keeps_the_veto(self):
+        # The re-raiser shows 5 chips behind next to a 5K bet at step 10: _chips_behind cannot
+        # subtract the bet's spread, but 5 behind is read and short.
+        events = history("MP", [("ME", 300), ("BL", 500)], stacks={"BL": 5})
+        for event in events:
+            if event["type"] == "snapshot":
+                event["dealer"] = None
+                event["seats"]["BL"].update(
+                    bet_step=10 if event["seats"]["BL"]["bet"] else 1
+                )
+        action, why, _ = st.preflop(
+            ["Kh", "Qd"],
+            200,
+            100,
+            "MP",
+            5,
+            1300,
+            dict(
+                aggressor=True,
+                eff=None,
+                live_behind=0,
+                shown_call=500,
+                history_events=events,
+            ),
+        )
+        self.assertEqual(action, "fold", why)
+
+
 class LoopPassesTheLabelTest(unittest.TestCase):
     def test_turn_step_gives_the_call_label_to_the_all_in_context(self):
         from tests.test_cheap_reraise_gates import DecisionJournalTest
@@ -251,6 +373,8 @@ class LoopPassesTheLabelTest(unittest.TestCase):
                 baseline_decision=("fold", "KQo CO", 0),
             )
         self.assertEqual(context.call_args.kwargs["shown"], (100, 1))
+        self.assertTrue(context.call_args.kwargs["preflop"])
+        self.assertEqual(context.call_args.kwargs["pot"][0], 3000)
 
 
 if __name__ == "__main__":

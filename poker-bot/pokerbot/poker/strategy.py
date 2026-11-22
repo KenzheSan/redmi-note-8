@@ -940,8 +940,15 @@ def _journal_decides(ctx, call, bb, code=None):
     if seats.get(raiser, {}).get("badge") == "allin":
         return True
     # A read stack of the re-raiser keeps the proven depth rule even with the seat order unread
-    # (review 2026-11-22); the strong part needs no depth there either.
-    behind = _chips_behind(snapshots, raiser)
+    # (review 2026-11-22); the strong part needs no depth there either. The stack read on the
+    # last frame is already what he has behind: a rounded bet beside it must not void it.
+    record = seats.get(raiser, {})
+    read = (
+        amounts.bounds(record.get("stack"), record.get("stack_step", 1))
+        if valid_amount(record.get("stack")) and not record.get("stack_conflict")
+        else None
+    )
+    behind = read[0] if read is not None else _chips_behind(snapshots, raiser)
     return (
         behind is not None
         and code not in ranges.VS_CHEAP_RERAISE_STRONG

@@ -334,6 +334,7 @@ class TestPotVision(unittest.TestCase):
                 "bet_step": 10,
                 "stack_exact": False,
                 "bet_exact": False,
+                "bet_conflict": False,
             },
         )
         for unnecessary in (ocr, occupied, in_hand, action_badge):

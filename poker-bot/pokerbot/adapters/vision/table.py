@@ -855,6 +855,12 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
     cx, cy = dx * layout.K, dy * layout.K
     box = layout.BET_BOX_TOP if dy < layout.TOP_SEAT_Y_MAX else layout.BET_BOX_BOTTOM
     bet, bet_step = _seat_bet(items, cx, cy, box, s)
+    # Printed bet tokens that disagree (two amounts, or an unparsable one) are an OCR conflict,
+    # not a missing read: nothing may fill that bet in (review 2026-11-22). A lone "0" is chip art.
+    printed = [parse_amount(it["t"]) for it in _bet_tokens(items, cx, cy, box)]
+    bet_conflict = (
+        bet is None and bool(printed) and (None in printed or len(set(printed)) > 1)
+    )
     stack_items = _stack_line(
         [
             it
@@ -884,6 +890,7 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
         "bet": bet,
         "bet_step": bet_step,
         "bet_exact": bet_step == 1,
+        "bet_conflict": bet_conflict,
         "stack": stack,
         "stack_step": stack_step,
         "stack_exact": stack_step == 1,
