@@ -459,7 +459,7 @@ class TestRaiseSafety(unittest.TestCase):
         w, h = layout.SCREEN_SIZE
         covered = screen_image.Screen(b"\xff" * (w * h * 4), w, h, 0)
         result, tap = self._raise_with_panel_frame(self._frame(), before=covered)
-        self.assertTrue(result.startswith("raise state changed; waiting"))
+        self.assertEqual(result, actions.FELT_COVERED)
         self.assertFalse(self.opened)
         tap.assert_not_called()
 

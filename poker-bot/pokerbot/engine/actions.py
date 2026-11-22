@@ -169,6 +169,9 @@ def cancel_raise_panel(
     return f"panel {reason}; cancelled"
 
 
+FELT_COVERED = "felt sample covered; waiting"
+
+
 def do_raise(
     session,
     raise_to: int,
@@ -215,10 +218,12 @@ def do_raise(
         turn_current = (
             table.screen_kind(info) == "table" and table.button_state(info) == "active"
         )
+    if observations.felt_covered(before):
+        # No input on a covered frame (agreed 2026-11-22); the open panel's own frames come later.
+        # A distinct result: the loop keeps the street unattempted and sets no cooldown.
+        return FELT_COVERED
     state_changed = (
         not turn_current
-        # No input on a covered frame (agreed 2026-11-22); the open panel's own frames come later.
-        or observations.felt_covered(before)
         or unknown
         or not strategy.valid_cards(hole, board)
         or (tuple(hole), tuple(board)) != expected_cards

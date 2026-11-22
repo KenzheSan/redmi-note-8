@@ -95,6 +95,8 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         if current and session.history.hand is not None and felt_covered(s):
             # A throttled covered frame still breaks proofs that span it (review 2026-11-22).
             session.history.hand.skip_covered()
+            # The first clean frame after the cover passes the throttle (review 2026-11-22).
+            session.history_last_at = 0.0
         return
     info = info if info is not None else read_frame_table(s)
     seats = table.table_layout(s)
@@ -220,9 +222,8 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
                 }
         except (AttributeError, TypeError):
             pass
-    if not covered:
-        # The first clean frame after an overlay must not wait for the throttle.
-        session.history_last_at = time.monotonic()
+    # The first clean frame after an overlay must not wait for the throttle.
+    session.history_last_at = 0.0 if covered else time.monotonic()
 
 
 def observe_shown(session, s, templates, board):

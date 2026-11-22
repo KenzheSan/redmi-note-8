@@ -218,10 +218,31 @@ def think_pause_seconds(rng) -> float:
     return rng.uniform(THINK_PAUSE_MIN, THINK_PAUSE_MAX)
 
 
-def think_pause(session, templates, hole, board, info) -> bool:
+# _fresh_decision_frame: the fresh frame's felt sample is covered. No input, no stale-decision gap.
+COVERED = object()
+
+
+def felt_wait(session):
+    """Wait without input on a covered frame (agreed 2026-11-22). The journal gets decision_wait
+    only after hand_start: a wait before it would make the hand's prefix unreadable (review
+    2026-11-22); the text log always names it, once per wait."""
+    if session.start_wait_reason != "felt_covered":
+        hand = (
+            session.history.hand
+            if session.history is not None
+            and session.history.key == session.hand.history_id
+            else None
+        )
+        if hand is not None and any(e.get("type") == "hand_start" for e in hand.events):
+            events.emit_history(session, "decision_wait", reason="felt_covered")
+        logger.safe_log("felt sample covered on our turn; waiting without game input")
+    session.start_wait_reason = "felt_covered"
+
+
+def think_pause(session, templates, hole, board, info):
     """Wait a random time, then confirm on a fresh frame our turn, cards and the same middle
     button: a turn that timed out and came back after a bet shows the same cards but turns
-    Check into Call or raises the price (review 2026-11-18)."""
+    Check into Call or raises the price (review 2026-11-18). COVERED: the fresh frame is covered."""
     seconds = think_pause_seconds(session.pause_rng)
     timings.call(session, "think_pause", time.sleep, seconds)
     fresh = timings.call(
@@ -233,6 +254,8 @@ def think_pause(session, templates, hole, board, info) -> bool:
         hole,
         board,
     )
+    if fresh is COVERED:
+        return COVERED
     if fresh is None:
         return False
     return table.mid_button_text(
@@ -241,10 +264,10 @@ def think_pause(session, templates, hole, board, info) -> bool:
 
 
 def _fresh_decision_frame(session, templates, hole, board):
-    """A new frame with our turn and the same proven cards, or None."""
+    """A new frame with our turn and the same proven cards, None, or COVERED."""
     fresh = timings.capture(session)
     if observations.felt_covered(fresh):
-        return None  # no input on a covered frame (agreed 2026-11-22), the next one decides
+        return COVERED  # no input on a covered frame (agreed 2026-11-22), the next one decides
     if not table.our_turn(fresh):
         info = observations.read_frame_table(fresh)
         if table.screen_kind(info) != "table" or table.button_state(info) != "active":
@@ -263,8 +286,10 @@ def _fresh_decision_frame(session, templates, hole, board):
 
 
 def decision_still_current(session, templates, hole, board):
-    """Equity adds computation time; confirm our turn and cards before sending input."""
-    return _fresh_decision_frame(session, templates, hole, board) is not None
+    """Equity adds computation time; confirm our turn and cards before sending input. COVERED: the
+    fresh frame is covered."""
+    fresh = _fresh_decision_frame(session, templates, hole, board)
+    return COVERED if fresh is COVERED else fresh is not None
 
 
 def _all_in_signal(history_hand, seat_info, in_hand):
@@ -468,12 +493,7 @@ def _turn_step(session, args, templates):
         # The felt sample is covered (bet panel, emoji menu, profile card, showdown chips): seats
         # and card backs misread and history skipped the frame, its money is the last clean
         # frame's. No input until a clean frame (agreed with the user 2026-11-22).
-        if session.start_wait_reason != "felt_covered":
-            events.emit_history(session, "decision_wait", reason="felt_covered")
-            logger.safe_log(
-                "felt sample covered on our turn; waiting without game input"
-            )
-        session.start_wait_reason = "felt_covered"
+        felt_wait(session)
         return False
     history_hand = (
         session.history.hand
@@ -1061,18 +1081,18 @@ def _turn_step(session, args, templates):
         and planned in THINK_PAUSE_ACTIONS
         and not (action in ("raise", "allin") and raise_to)
     )
-    if pause and not think_pause(session, templates, hole, board, info):
+    paused = think_pause(session, templates, hole, board, info) if pause else True
+    if paused is COVERED:
+        felt_wait(session)
+        return False
+    if not paused:
         events.emit_history(session, "gap", reason="decision_stale_after_pause")
         logger.log(
             "pause: turn/cards/button changed before input; waiting for a fresh decision"
         )
         return False
-    if (
-        not pause
-        and not args.dry_run
-        and equity_result is not None
-        and not raise_checks_freshness
-        and not timings.call(
+    current = (
+        timings.call(
             session,
             "freshness_total",
             decision_still_current,
@@ -1081,7 +1101,16 @@ def _turn_step(session, args, templates):
             hole,
             board,
         )
-    ):
+        if not pause
+        and not args.dry_run
+        and equity_result is not None
+        and not raise_checks_freshness
+        else True
+    )
+    if current is COVERED:
+        felt_wait(session)
+        return False
+    if not current:
         events.emit_history(session, "gap", reason="decision_stale_after_equity")
         logger.log(
             "equity: turn/cards changed before input; waiting for a fresh decision"
@@ -1226,6 +1255,14 @@ def _turn_step(session, args, templates):
             recover_input_timeout(session, exc, board)
             result = _timed_out_raise_result(exc.action)
         logger.safe_log(f"  {result}")
+        if result == actions.FELT_COVERED:
+            # Nothing was pressed: the street stays unattempted, no cooldown, the next clean
+            # frame decides again (review 2026-11-22).
+            _restore_unattempted_raise(
+                session, board, raised_board_before, street_action_before
+            )
+            felt_wait(session)
+            return False
         if raise_checks_freshness and result.startswith(
             "raise state changed; waiting;"
         ):

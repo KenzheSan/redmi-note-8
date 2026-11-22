@@ -233,6 +233,8 @@ class ObserveHistoryCoveredTests(unittest.TestCase):
         )
         self.assertIs(hand.awaiting_blinds, False)
         self.assertIs(hand.covered, True)
+        # The first clean frame after the cover passes the throttle.
+        self.assertEqual(self.session.history_last_at, 0.0)
 
     def test_covered_frame_gets_no_amounts_and_a_conflict(self):
         seats = opening()["seats"]
@@ -293,9 +295,46 @@ class CoveredTurnTests(unittest.TestCase):
         return "waited", emitted
 
     def test_covered_turn_waits_without_input(self):
+        # No hand_start yet: the wait is logged as text only (review 2026-11-22).
         result, emitted = self.turn("profile_card")
         self.assertEqual(result, "waited")
-        self.assertIn({"reason": "felt_covered"}, emitted)
+        self.assertEqual(emitted, [])
+
+    def test_wait_is_journaled_only_after_hand_start(self):
+        session = SessionState()
+        hand = SimpleNamespace(events=[{"type": "hand_start"}])
+        session.history = SimpleNamespace(hand=hand, key=1)
+        session.hand.history_id = 1
+        with (
+            mock.patch.object(loop.events, "emit_history") as emit,
+            mock.patch.object(loop.logger, "safe_log") as log,
+        ):
+            loop.felt_wait(session)
+            loop.felt_wait(session)
+        emit.assert_called_once_with(session, "decision_wait", reason="felt_covered")
+        log.assert_called_once()
+        hand.events = []
+        session.start_wait_reason = None
+        with mock.patch.object(loop.events, "emit_history") as emit:
+            with mock.patch.object(loop.logger, "safe_log"):
+                loop.felt_wait(session)
+        emit.assert_not_called()
+
+    def test_cover_on_the_fresh_frame_is_a_wait_not_a_stale_decision(self):
+        # Review 2026-11-22: a covered check frame after the pause must not mark the hand stale.
+        s = frame("profile_card")
+        with (
+            mock.patch.object(loop.timings, "capture", return_value=s),
+            mock.patch.object(loop.time, "sleep"),
+        ):
+            session = SessionState()
+            session.pause_rng = SimpleNamespace(uniform=lambda a, b: 0)
+            self.assertIs(
+                loop.think_pause(session, [], ["Ah", "Kd"], [], {}), loop.COVERED
+            )
+            self.assertIs(
+                loop.decision_still_current(session, [], ["Ah", "Kd"], []), loop.COVERED
+            )
 
     def test_clean_turn_goes_on_to_the_decision(self):
         self.assertEqual(self.turn("clean")[0], "decided")
