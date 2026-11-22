@@ -1200,6 +1200,20 @@ def _turn_step(session, args, templates):
         range_model_reasons=list(
             ((equity_result or {}).get("range_selection") or {}).get("reasons", [])
         ),
+        # Inputs of the preflop re-raise and all-in rules, so a later audit needs no reconstruction.
+        aggressor=session.hand.aggressor,
+        opponents=opp,
+        shown_call=ctx.get("shown_call"),
+        live_behind=ctx.get("live_behind"),
+        villain_allin=ctx.get("villain_allin"),
+        all_in_signal=ctx.get("all_in_signal"),
+        reraise_gate=(
+            strategy.cheap_reraise_diagnosis(
+                hole, call, info["pot"], bb, dict(ctx, aggressor=True, opponents=opp)
+            )
+            if not board and action == "fold" and session.hand.aggressor and call > 0
+            else None
+        ),
     )
     # Every raise intent goes through the same fresh-frame label and money guard.
     aggressive = bool(action in ("raise", "allin") and raise_to)

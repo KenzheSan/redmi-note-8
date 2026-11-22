@@ -766,36 +766,46 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
     broadways too when we act after the re-raiser), TT/JJ up to 40% (agreed 2026-11-14: 74 re-raises
     7-13 Nov, 57 folds, JJ folded 2bb at 11%). Players still to act behind us move every hand one
     tier stricter, as for all-in calls. Since 2026-11-16 light_reraise() widens heads-up re-raises of
-    an unlimped open. Both we and the re-raiser keep 15 calls behind; a nit was folded before, an
-    all-in keeps its own rules."""
-    if (
-        ctx.get("villain_allin")
-        or not valid_amount(call, positive=True)
-        or not valid_amount(pot, positive=True)
-    ):
-        return None
+    an unlimped open. Both we and the re-raiser keep 15 calls behind, except the strong hands
+    (agreed 2026-11-22: 20.11 23:20 KcQc folded 2bb at 14% with 13.5 calls behind); a nit was
+    folded before, an all-in keeps its own rules."""
+    return _cheap_reraise(code, call, pot, bb, ctx)[0]
+
+
+def _cheap_reraise(code, call, pot, bb, ctx):
+    """(reason or None, the first refusing gate or None) of cheap_reraise_call."""
+    if ctx.get("villain_allin"):
+        return None, "villain_allin"
+    if not valid_amount(call, positive=True) or not valid_amount(pot, positive=True):
+        return None, "amounts"
     reraise = reraise_of_our_open(ctx, call, bb)
+    if reraise is None:
+        return None, "no_proven_reraise"
     depth = known_depth(ctx)
-    need = ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
-    if reraise is None or depth is None or depth < need or reraise["behind"] < need:
-        return None
-    price = call / (pot + call)
-    tiers = (
-        None,  # any hand we opened
-        ranges.VS_CHEAP_RERAISE_STRONG
-        | (ranges.VS_CHEAP_RERAISE_STRONG_IP if reraise["in_position"] else set()),
-        ranges.VS_CHEAP_RERAISE_PAIRS,
+    if depth is None:
+        return None, "depth_unknown"
+    # Implied odds matter for hands that need to hit; the strong ones are paid by the price alone.
+    strong = ranges.VS_CHEAP_RERAISE_STRONG | (
+        ranges.VS_CHEAP_RERAISE_STRONG_IP if reraise["in_position"] else set()
     )
+    need = ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
+    if code not in strong:
+        if depth < need:
+            return None, "depth_calls"
+        if reraise["behind"] < need:
+            return None, "raiser_behind_calls"
+    price = call / (pot + call)
+    tiers = (None, strong, ranges.VS_CHEAP_RERAISE_PAIRS)  # None: any hand we opened
     shift = int(ctx.get("live_behind", 1) > 0)
     for tier, bound in enumerate(ranges.VS_CHEAP_RERAISE_PRICES):
         if price > bound:
             continue
         index = tier + shift
         if index < len(tiers) and (tiers[index] is None or code in tiers[index]):
-            return f" vs cheap reraise price{price:.0%}"
+            return f" vs cheap reraise price{price:.0%}", None
     if light_reraise(code, price, reraise["in_position"], bb, ctx):
-        return f" vs light reraise price{price:.0%}"
-    return None
+        return f" vs light reraise price{price:.0%}", None
+    return None, "price_tier_behind" if shift else "price_tier"
 
 
 # A re-raise of our raise that the journal cannot prove (gaps, unknown actions: 15 of 22 cheap folds
@@ -819,8 +829,13 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     journal shows our single raise with no raise before it and no later input of ours
     (_unproven_reraise_pot; with another caller in the pot only VS_CHEAP_RERAISE_STRONG hands,
     agreed 2026-11-18), a money conflict or a stale frame refuses as in the proven branch, and a
-    read depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind (a nit was folded
-    before)."""
+    read depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind, except the strong
+    hands (2026-11-22); a nit was folded before."""
+    return _unproven_cheap_reraise(call, pot, bb, ctx, code)[0]
+
+
+def _unproven_cheap_reraise(call, pot, bb, ctx, code):
+    """(reason or None, the first refusing gate or None) of unproven_cheap_reraise_call."""
     events = ctx.get("history_events", ())
     shown = ctx.get("shown_call")
     hero_bet = shown - call if valid_amount(shown, positive=True) else None
@@ -833,38 +848,81 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     # exactly one opponent on the last snapshot who matches our bet; anything else is multiway.
     if pot_kind == "heads-up" and _opponents_matching(events, hero_bet) != 1:
         pot_kind = "multiway"
-    if (
-        ctx.get("villain_allin")
+    gates = (
+        ("villain_allin", lambda: ctx.get("villain_allin")),
         # A visible badge or a ledger hint, even with the bet unread (review 2026-11-18).
-        or ctx.get("all_in_signal")
-        or not valid_amount(call, positive=True)
-        or not valid_amount(pot, positive=True)
-        or not valid_amount(bb, positive=True)
-        or call > UNPROVEN_RERAISE_MAX_BB * bb
-        or hero_bet is None
-        or hero_bet <= bb
-        or shown > UNPROVEN_RERAISE_MAX_MULTIPLE * hero_bet
+        ("all_in_signal", lambda: ctx.get("all_in_signal")),
+        (
+            "amounts",
+            lambda: (
+                not (
+                    valid_amount(call, positive=True)
+                    and valid_amount(pot, positive=True)
+                    and valid_amount(bb, positive=True)
+                )
+            ),
+        ),
+        ("call_above_cap", lambda: call > UNPROVEN_RERAISE_MAX_BB * bb),
+        ("hero_bet_unread", lambda: hero_bet is None or hero_bet <= bb),
+        (
+            "not_single_reraise",
+            lambda: shown > UNPROVEN_RERAISE_MAX_MULTIPLE * hero_bet,
+        ),
         # Only where the journal proves nothing: a proven short or all-in re-raiser, a 4-bet and
         # players still to act keep cheap_reraise_call's answers; so does an invalid read depth.
-        or four_bet.preflop_context(events, bb) is not None
-        or ctx.get("live_behind") != 0
-        or not ctx.get("four_bet_current", True)
-        or four_bet.PREFLOP_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ()))
-        or pot_kind is None
-        or (pot_kind == "multiway" and code not in ranges.VS_CHEAP_RERAISE_STRONG)
-        or (
-            ctx.get("eff") is not None
-            and not valid_amount(ctx.get("eff"), positive=True)
-        )
-    ):
-        return None
+        ("journal_proves", lambda: four_bet.preflop_context(events, bb) is not None),
+        ("live_behind", lambda: ctx.get("live_behind") != 0),
+        ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
+        (
+            "money_conflict",
+            lambda: (
+                four_bet.PREFLOP_CONFLICTS
+                & set((ctx.get("pots") or {}).get("reasons", ()))
+            ),
+        ),
+        ("pot_shape", lambda: pot_kind is None),
+        (
+            "multiway_not_strong",
+            lambda: (
+                pot_kind == "multiway" and code not in ranges.VS_CHEAP_RERAISE_STRONG
+            ),
+        ),
+        (
+            "invalid_eff",
+            lambda: (
+                ctx.get("eff") is not None
+                and not valid_amount(ctx.get("eff"), positive=True)
+            ),
+        ),
+    )
+    for name, refuses in gates:
+        if refuses():
+            return None, name
     depth = known_depth(ctx)
-    if depth is not None and depth < ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call:
-        return None
+    if (
+        code not in ranges.VS_CHEAP_RERAISE_STRONG
+        and depth is not None
+        and depth < ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
+    ):
+        return None, "depth_calls"
     price = call / (pot + call)
     if price > UNPROVEN_RERAISE_MAX_PRICE:
-        return None
-    return f" vs cheap unproven reraise price{price:.0%}"
+        return None, "price"
+    return f" vs cheap unproven reraise price{price:.0%}", None
+
+
+def cheap_reraise_diagnosis(hole, call, pot, bb, ctx):
+    """Why each cheap re-raise call refused, for the decision journal (no decision of its own).
+    The price is normalized as decide() does before preflop()."""
+    code = hand_codes.hand_code(*hole)
+    money = ctx.get("pots") or {}
+    if money.get("required") and money.get("known"):
+        ctx = dict(ctx, street_call=money.get("street_call", call))
+        call, pot = money["call_cost"], money["eligible_pot_before_call"]
+    return dict(
+        proven=_cheap_reraise(code, call, pot, bb, ctx)[1],
+        unproven=_unproven_cheap_reraise(call, pot, bb, ctx, code)[1],
+    )
 
 
 def _opponents_matching(events, hero_bet):
