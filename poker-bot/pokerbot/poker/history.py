@@ -27,45 +27,81 @@ def _table_key(snapshot):
     )
 
 
-def blind_wait_frame(snapshot):
+def _blind_wait(snapshot, out):
+    """None unless nothing but blinds being posted fits this raw frame, else whether both blinds
+    show in full. `out`: seats proven to sit out (sat_out_before_blinds)."""
+    if not isinstance(snapshot, dict) or snapshot.get("board") != []:
+        return None
+    bb = snapshot.get("bb")
+    if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
+        return None
+    positions = forced_bets.blind_seats(snapshot, out)
+    if positions is None:
+        return None
+    posted = {positions[0]: bb // 2, positions[1]: bb}
+    complete = True
+    for seat, record in snapshot["seats"].items():
+        if record.get("cards") is not True:
+            continue  # sits out: blind_seats proved it shows nothing
+        if record.get("badge") is not None:
+            return None
+        bet = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+        want = posted.get(seat, 0)
+        if bet is None or bet[0] > want:
+            return None
+        complete = complete and bet[0] <= want <= bet[1]
+    total = bb + bb // 2
+    pot = amounts.bounds(snapshot.get("pot"), snapshot.get("pot_step", 1))
+    if pot is not None and (pot[0] > total or (complete and total > pot[1])):
+        return None
+    return complete
+
+
+def blind_wait_frame(snapshot, out=frozenset()):
     """Nothing but blinds being posted is compatible with this raw frame.
 
     One predicate for the first frame, the animation and held-back frames (reviews 2026-11-22):
     preflop, the blind seats from the explicit seat order and dealer, every seat dealt in without
-    a badge, every bet a valid display interval (a step of 0 proves nothing), other seats exactly
-    at zero and no blind seat surely above its blind. A readable pot never exceeds the posted
-    1.5 BB (it may lead the counting labels); once both blinds show in full it must contain it.
-    Stacks are not needed: an unread stack or a stack step of 0 keeps the wait."""
-    if not isinstance(snapshot, dict) or snapshot.get("board") != []:
-        return False
-    bb = snapshot.get("bb")
-    if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
-        return False
-    positions = forced_bets.blind_seats(snapshot)
-    if positions is None:
-        return False
-    posted = {positions[0]: bb // 2, positions[1]: bb}
-    complete = True
-    for seat, record in snapshot["seats"].items():
-        if record.get("cards") is not True or record.get("badge") is not None:
-            return False
-        bet = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
-        want = posted.get(seat, 0)
-        if bet is None or bet[0] > want:
-            return False
-        complete = complete and bet[0] <= want <= bet[1]
-    total = bb + bb // 2
-    pot = amounts.bounds(snapshot.get("pot"), snapshot.get("pot_step", 1))
-    return pot is None or (pot[0] <= total and (not complete or total <= pot[1]))
+    a badge (a seat without cards must be in `out` and show nothing, forced_bets.blind_seats),
+    every bet a valid display interval (a step of 0 proves nothing), other seats exactly at zero
+    and no blind seat surely above its blind. A readable pot never exceeds the posted 1.5 BB (it
+    may lead the counting labels); once both blinds show in full it must contain it. Stacks are
+    not needed: an unread stack or a stack step of 0 keeps the wait."""
+    return _blind_wait(snapshot, out) is not None
 
 
-def reconciled_within_blinds(snapshot):
+def sat_out_before_blinds(snapshot):
+    """Seats this raw frame proves sitting out: no cards and nothing in front of them while a
+    blind is still not posted in full. Nobody acts before both blinds, so no fold hides there;
+    once both blinds show, a fresh fold also shows no cards before its badge (review 2026-11-22)."""
+    seats = snapshot.get("seats") if isinstance(snapshot, dict) else None
+    if not isinstance(seats, dict):
+        return frozenset()
+    candidates = frozenset(
+        seat
+        for seat, record in seats.items()
+        if isinstance(record, dict) and forced_bets.sitting_out(record)
+    )
+    if candidates and _blind_wait(snapshot, candidates) is False:
+        return candidates
+    return frozenset()
+
+
+def _dealt(snapshot):
+    return {
+        seat
+        for seat, record in (snapshot.get("seats") or {}).items()
+        if record.get("cards") is True
+    }
+
+
+def reconciled_within_blinds(snapshot, out=frozenset()):
     """The ledger-reconciled frame puts nobody above the compulsory amounts: blind bets at most
     their blind, others zero, the pot at most 1.5 BB, no conflict (review 2026-11-22: a 1K label
     recovered as 1,005 must reach the ordinary classification, not move the wait's baseline)."""
     if (snapshot.get("amount_recovery") or {}).get("conflicts"):
         return False
-    positions = forced_bets.blind_seats(snapshot)
+    positions = forced_bets.blind_seats(snapshot, out)
     bb = snapshot.get("bb")
     if positions is None or not isinstance(bb, int):
         return False
@@ -253,6 +289,10 @@ class HandHistory:
         self.fingerprint, self.invalid = None, None
         self.awaiting_blinds = False
         self.start_table = None
+        # Seats seen with cards while the journal awaits the blinds; losing them is a fold.
+        self.wait_dealt = set()
+        # Seats proven to sit out before the blinds (sat_out_before_blinds).
+        self.sat_out = frozenset()
 
     def record(self, kind, time, **fields):
         event = {
@@ -371,14 +411,20 @@ class HandHistory:
             if change["money_reason"]:
                 # Identity evidence must revoke anchors even on a deferred frame.
                 self.pot_ledger.invalidate(change["money_reason"], seat)
-        if deferred:
-            if self.awaiting_blinds and (
+        if deferred and self.awaiting_blinds:
+            out = self.sat_out | sat_out_before_blinds(snapshot)
+            if (
                 _table_key(snapshot) != self.start_table
-                or not blind_wait_frame(snapshot)
+                or not self.wait_dealt <= _dealt(snapshot)
+                or not blind_wait_frame(snapshot, out)
             ):
-                # The dealer, seat order or blind changed on a held-back frame: positions in
-                # hand_start are no longer proven (review 2026-11-22).
+                # The dealer, seat order or blind changed on a held-back frame, or a seat lost its
+                # cards: positions in hand_start are no longer proven (reviews 2026-11-22).
                 self.awaiting_blinds = False
+            else:
+                self.sat_out = out
+                self.wait_dealt |= _dealt(snapshot)
+        if deferred:
             replaced = (
                 self._identities(snapshot, identity_changes, changed_only=True)
                 if identity_changes
@@ -454,10 +500,11 @@ class HandHistory:
                 or not s.get("at_start", False)
                 or any(history_events.is_observation_gap(e) for e in self.events)
             )
+            self.sat_out = sat_out_before_blinds(snapshot)
             self.awaiting_blinds = (
                 self.partial
                 and not any(history_events.is_observation_gap(e) for e in self.events)
-                and blind_wait_frame(snapshot)
+                and blind_wait_frame(snapshot, self.sat_out)
             )
             self.record(
                 "hand_start",
@@ -471,6 +518,7 @@ class HandHistory:
                 **({"awaiting_blinds": True} if self.awaiting_blinds else {}),
             )
             self.start_table = _table_key(snapshot)
+            self.wait_dealt = _dealt(snapshot)
             self.names = {
                 n: rec.get("name") for n, rec in seats.items() if rec.get("name")
             }
@@ -588,6 +636,7 @@ class HandHistory:
         if not self.awaiting_blinds:
             return False
         seats = s["seats"]
+        out = self.sat_out | sat_out_before_blinds(raw)
         # The button may still move after the first frame (DEALER_SETTLE_SECONDS): positions in
         # hand_start come from its dealer, so a moved dealer, seat order or blind ends the wait.
         settled = (
@@ -599,6 +648,8 @@ class HandHistory:
             # A confirmed all-in (a blind's last chips) is a wager, not animation (review 2026-11-22).
             and not self.pot_ledger.all_in
             and set(seats) == set(self.bets)
+            # A seat that held cards and shows none folded: a sitting-out seat never had them.
+            and self.wait_dealt <= _dealt(raw)
             and all(
                 seats[n]["bet"] is not None
                 and (self.bets[n] is None or seats[n]["bet"] >= self.bets[n])
@@ -607,25 +658,33 @@ class HandHistory:
         )
         proven = (
             settled
-            and forced_bets.proves_blinds(raw)
-            and reconciled_blinds(s, *forced_bets.blind_seats(raw))
+            and forced_bets.proves_blinds(raw, out)
+            and reconciled_blinds(s, *forced_bets.blind_seats(raw, out))
         )
         if not proven:
-            if settled and blind_wait_frame(raw) and reconciled_within_blinds(s):
+            if (
+                settled
+                and blind_wait_frame(raw, out)
+                and reconciled_within_blinds(s, out)
+            ):
                 # The baseline stays on the first frame: if the wait ends later, _changes sees
                 # the whole delta (a short blind's last chips, an overpayment) and keeps it
                 # (review 2026-11-22: a moved baseline lost such wagers).
+                self.wait_dealt |= _dealt(raw)
+                self.sat_out = out
                 return True
             self.awaiting_blinds = False
             return False
         self.awaiting_blinds = False
-        small, big = forced_bets.blind_seats(raw)
+        small, big = forced_bets.blind_seats(raw, out)
         self.record(
             "blinds_posted",
             s["time"],
             small=small,
             big=big,
             bets={small: seats[small]["bet"], big: seats[big]["bet"]},
+            # Seated without cards since before the blinds: outside this deal.
+            sitting_out=sorted(set(raw["seats"]) - _dealt(raw)),
             certainty="observed",
             source="forced_bets",
         )

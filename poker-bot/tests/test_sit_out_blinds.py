@@ -1,0 +1,316 @@
+"""Blind positions follow the seats dealt in, not every seated player.
+
+Journal 18-22.11: 448 hands had a seated player without cards (sitting out or waiting for the BB) on
+the first frame. The blind proof counted that seat as a position, so the start never completed, and
+the occupied order put the blinds on the wrong seats (opponent samples took a posted BB for an entry).
+Real hand 2960df39872b:17 (18.11 23:40): dealer TL, SB TR, BR sits out, BB is ME.
+"""
+
+import unittest
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.adapters import storage
+from pokerbot.adapters.vision import layout
+from pokerbot.adapters.vision import table as table_vision
+from pokerbot.engine import tracking
+from pokerbot.engine.state import SessionState
+from pokerbot.poker import (
+    analysis,
+    forced_bets,
+    history,
+    history_events,
+    opponent_responses,
+    opponent_samples,
+    players,
+)
+
+ORDER = ["TL", "TR", "BR", "ME", "BL"]
+
+
+def seat(stack, bet, cards=True, bet_step=1, stack_step=100, badge=None):
+    return {
+        "stack": stack,
+        "bet": bet,
+        "name": None,
+        "cards": cards,
+        "badge": badge,
+        "bet_step": bet_step,
+        "bet_exact": bet_step == 1,
+        "stack_step": stack_step,
+        "stack_exact": stack_step == 1,
+    }
+
+
+def frame(time, pot, pot_step, seats, dealer="TL"):
+    return {
+        "time": time,
+        "board": [],
+        "pot": pot,
+        "pot_step": pot_step,
+        "bb": 1000,
+        "at_start": False,
+        "dealer": dealer,
+        "actor": None,
+        "table_size": 5,
+        "seat_order": list(ORDER),
+        "seats": seats,
+    }
+
+
+# 23:40:47.338: TR's small blind is still counting up (375), BR shows no cards and no stack.
+FIRST = frame(
+    "2026-11-18T23:40:47.338",
+    500,
+    1,
+    {
+        "TL": seat(20000, 0),
+        "TR": seat(None, 375, stack_step=0),
+        "BR": seat(None, 0, cards=False, stack_step=0),
+        "ME": seat(383000, 0, stack_step=1000),
+        "BL": seat(107000, 0, stack_step=1000),
+    },
+)
+# 23:40:48.669: the blinds are posted (ME's 1K label is rounded), pot 1.5K.
+BLINDS = frame(
+    "2026-11-18T23:40:48.669",
+    1500,
+    10,
+    {
+        "TL": seat(20000, 0),
+        "TR": seat(318000, 500, stack_step=1000),
+        "BR": seat(None, 0, cards=False, stack_step=0),
+        "ME": seat(382000, 1000, bet_step=10, stack_step=1000),
+        "BL": seat(107000, 0, stack_step=1000),
+    },
+)
+
+
+def observe(*frames):
+    hand = history.HandHistory("2960df39872b:17", ["Kd", "5s"])
+    for f in frames:
+        hand.observe(deepcopy(f))
+    return hand
+
+
+def kinds(hand, kind):
+    return [e for e in hand.events if e["type"] == kind]
+
+
+class SitOutBlindTests(unittest.TestCase):
+    def test_blind_seats_skip_a_seat_proven_to_sit_out(self):
+        self.assertEqual(forced_bets.blind_seats(BLINDS, {"BR"}), ("TR", "ME"))
+        self.assertTrue(forced_bets.proves_blinds(BLINDS, {"BR"}))
+
+    def test_first_frame_before_the_blinds_proves_the_sit_out(self):
+        # TR's blind is still counting up (375): nobody can have acted, so no fold hides at BR.
+        self.assertEqual(history.sat_out_before_blinds(FIRST), {"BR"})
+        # With both blinds shown, a seat without cards may be a fresh fold before its badge.
+        self.assertEqual(history.sat_out_before_blinds(BLINDS), set())
+
+    def test_single_frame_with_both_blinds_stays_strict(self):
+        # Review 2026-11-22: a single frame cannot tell a sit-out from UTG's fold before its badge.
+        self.assertIsNone(forced_bets.blind_seats(BLINDS))
+        self.assertFalse(forced_bets.proves_blinds(BLINDS))
+        normalized, _ = forced_bets.recover(BLINDS)
+        self.assertFalse(normalized["at_start"])
+        hand = observe(BLINDS)
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_real_hand_with_a_sitting_out_seat_starts_complete(self):
+        hand = observe(FIRST, BLINDS)
+        self.assertTrue(hand.events[0]["awaiting_blinds"])
+        posted = kinds(hand, "blinds_posted")
+        self.assertEqual([(e["small"], e["big"]) for e in posted], [("TR", "ME")])
+        self.assertEqual(posted[0]["sitting_out"], ["BR"])
+        self.assertTrue(history_events.start_complete(hand.events))
+        self.assertEqual(kinds(hand, "gap"), [])
+        self.assertEqual(kinds(hand, "action"), [])
+
+    def test_seat_without_cards_must_show_nothing(self):
+        # A bet or a badge in front of a seat without cards is an action, not a sitting-out player.
+        for change in ({"bet": 1000}, {"badge": "fold"}, {"cards": None}):
+            with self.subTest(change=change):
+                shown = deepcopy(BLINDS)
+                shown["seats"]["BR"].update(change)
+                self.assertFalse(forced_bets.proves_blinds(shown, {"BR"}))
+                self.assertFalse(history.blind_wait_frame(shown, {"BR"}))
+                self.assertEqual(history.sat_out_before_blinds(shown), set())
+
+    def test_button_on_a_seat_without_cards_proves_nothing(self):
+        # 32 first frames of 18-22.11 read the button on a leaving seat; the next frame moved it.
+        dead = deepcopy(BLINDS)
+        dead["dealer"] = "BR"
+        self.assertIsNone(forced_bets.blind_seats(dead, {"BR"}))
+        self.assertFalse(forced_bets.proves_blinds(dead, {"BR"}))
+        self.assertFalse(history.blind_wait_frame(dead, {"BR"}))
+
+    def test_cards_leaving_a_dealt_seat_end_the_wait(self):
+        # BL held cards on the first frame: losing them before the blinds is a fold, not a sit-out.
+        folded = deepcopy(BLINDS)
+        folded["seats"]["BL"]["cards"] = False
+        hand = observe(FIRST, folded)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_cards_dealt_late_to_a_seat_keep_the_proof(self):
+        # 11 seats of 18-22.11 got their cards after the first frame: the proof frame decides.
+        first = deepcopy(FIRST)
+        first["seats"]["BL"]["cards"] = False
+        hand = observe(first, BLINDS)
+        self.assertTrue(history_events.start_complete(hand.events))
+
+    def test_fold_seen_only_after_the_blinds_is_no_sit_out(self):
+        # Review 2026-11-22: BL had no cards yet on the zero frame, got them while the blinds
+        # counted up (a held-back frame) and shows none on the blinds frame: that is a fold.
+        first = deepcopy(FIRST)
+        first["seats"]["BL"]["cards"] = False
+        counting = deepcopy(FIRST)
+        counting["time"] = "2026-11-18T23:40:48.000"
+        counting["seats"]["TR"]["bet"] = 450
+        folded = deepcopy(BLINDS)
+        folded["seats"]["BL"]["cards"] = False
+        hand = history.HandHistory("2960df39872b:17", ["Kd", "5s"])
+        hand.observe(deepcopy(first))
+        self.assertTrue(hand.awaiting_blinds)
+        hand._counting_up = lambda snapshot: True  # the next frame is held back
+        hand.observe(deepcopy(counting))
+        del hand._counting_up
+        hand.observe(deepcopy(folded))
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_seat_without_cards_on_the_blinds_frame_alone_proves_nothing(self):
+        # The first frame already shows both blinds: BR may have folded before its badge.
+        hand = observe(BLINDS)
+        self.assertNotIn("awaiting_blinds", hand.events[0])
+
+
+# Real hand 2960df39872b:21 (18.11 23:43): dealer BL, TL sits out, SB TR, BB BR. The occupied order
+# put the blinds on TL and TR, so BR's posted 1K was saved as a voluntary entry (VPIP).
+SAMPLE_FIRST = frame(
+    "2026-11-18T23:43:11.923",
+    None,
+    0,
+    {
+        "TL": seat(None, 0, cards=False, stack_step=0),
+        "TR": seat(316000, 0, stack_step=1000),
+        "BR": seat(26400, 0),
+        "ME": seat(381000, 0, stack_step=1000),
+        "BL": seat(138000, 0, stack_step=1000),
+    },
+    dealer="BL",
+)
+SAMPLE_BLINDS = frame(
+    "2026-11-18T23:43:13.263",
+    1500,
+    10,
+    {
+        "TL": seat(20000, 0, cards=False),
+        "TR": seat(315000, 500, stack_step=1000),
+        "BR": seat(25400, 1000, bet_step=10),
+        "ME": seat(381000, 0, stack_step=1000),
+        "BL": seat(138000, 0, stack_step=1000),
+    },
+    dealer="BL",
+)
+for _seat, _label in (
+    ("TL", "bot681"),
+    ("TR", "audale"),
+    ("BR", "bot628"),
+    ("BL", "bot266"),
+):
+    for _frame in (SAMPLE_FIRST, SAMPLE_BLINDS):
+        _frame["seats"][_seat]["label"] = _label
+
+
+class SitOutSampleTests(unittest.TestCase):
+    def observe_opponents(self):
+        session = SessionState()
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        for f in (SAMPLE_FIRST, SAMPLE_BLINDS):
+            hand.observe(deepcopy(f))
+        session.history = SimpleNamespace(hand=hand, key="21", event=mock.Mock())
+        session.hand.history_id = "21"
+        info = deepcopy(SAMPLE_BLINDS["seats"])
+        seen = {}
+        with (
+            mock.patch.object(
+                table_vision, "occupied", return_value=["TL", "TR", "BR", "ME", "BL"]
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BL"),
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.update({n: (vpip, pfr)}),
+            ),
+            mock.patch.object(storage, "save_players"),
+        ):
+            tracking.observe_opponents(
+                session, None, layout.SEATS_5, info, ["TR", "BR", "BL"], 1000
+            )
+        return seen, session
+
+    def test_posted_big_blind_is_no_entry(self):
+        seen, session = self.observe_opponents()
+        # BR's rounded 1K label keeps the sample unknown; the old order made it an entry.
+        self.assertEqual(seen["label:bot628"], (None, None))
+        # TR waits for the end of the hand as the small blind (the old order made it the BB).
+        pending = (session.pending_samples or {}).get("seats", {})
+        self.assertEqual(pending["TR"]["posted"], 500)
+
+    def test_sitting_out_player_gets_no_sample(self):
+        seen, session = self.observe_opponents()
+        self.assertNotIn("label:bot681", seen)
+        self.assertNotIn("TL", (session.pending_samples or {}).get("seats", {}))
+
+
+class SitOutPositionTests(unittest.TestCase):
+    def test_range_positions_skip_a_seat_without_cards(self):
+        # Hand 2960df39872b:21: the occupied order made TR the BB and BR a middle position.
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        for f in (SAMPLE_FIRST, SAMPLE_BLINDS):
+            hand.observe(deepcopy(f))
+        self.assertEqual(
+            analysis._positions(hand, ORDER),
+            {"BL": "BTN", "TR": "SB", "BR": "BB", "ME": "CO"},
+        )
+
+
+class SitOutStatisticsTests(unittest.TestCase):
+    def finished_hand(self):
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        for f in (SAMPLE_FIRST, SAMPLE_BLINDS):
+            hand.observe(deepcopy(f))
+        hand.finish("new_hand", "2026-11-18T23:43:20")
+        return hand
+
+    def test_sitting_out_player_gets_no_hand_seen(self):
+        # Review 2026-11-22: once the start completed, TL (bot681, no cards) got seen=1, which
+        # dilutes the pusher rate pushes/seen.
+        hand = self.finished_hand()
+        self.assertTrue(opponent_responses.complete(hand.events))
+        db = {}
+        players.observe_hand(
+            db,
+            hand.events,
+            opponent_responses.dealt_identities(hand.events, hand.profile_ids),
+        )
+        self.assertNotIn("label:bot681", db)
+        self.assertEqual(db["label:audale"]["seen"], 1)
+        profiles = opponent_responses.collect(hand.events)["profiles"]
+        self.assertNotIn("label:bot681", profiles)
+        self.assertEqual(profiles["label:bot628"]["hands"], 1)
+
+    def test_heads_up_blinds_stay_unproven(self):
+        # Heads-up the app posts the BB from the button (6 of 6 hands, 18-22.11): ME posted the
+        # SB at 2960df39872b:64 while the button BR posted the BB.
+        self.assertIsNone(opponent_samples.posted_blinds(["BR", "ME"], "BR", 1000))
+        info = {"BR": {"bet": 1000}, "ME": {"bet": 500}}
+        seen = opponent_samples.collect(info, ["BR", "ME"], "BR", ["BR"], 1000)
+        self.assertEqual(seen["BR"], {"vpip": None, "pfr": None})
+
+
+if __name__ == "__main__":
+    unittest.main()

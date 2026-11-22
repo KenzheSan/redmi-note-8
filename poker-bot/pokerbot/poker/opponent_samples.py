@@ -36,8 +36,11 @@ def _blinds(order, dealer, bb):
     ):
         return None
     button, n = order.index(dealer), len(order)
-    small = dealer if n == 2 else order[(button + 1) % n]
-    big = order[(button + 1 if n == 2 else button + 2) % n]
+    if n == 2:
+        # Heads-up the app posts the BB from the button (journal 18-22.11: 6 of 6), against the
+        # usual rule: the blinds stay unproven (review 2026-11-22).
+        return None
+    small, big = order[(button + 1) % n], order[(button + 2) % n]
     # Only the maximum compulsory payment is needed. On an odd-chip blind,
     # rounding SB upward prevents mistaking the extra forced chip for VPIP.
     return {small: (bb + 1) // 2, big: bb}

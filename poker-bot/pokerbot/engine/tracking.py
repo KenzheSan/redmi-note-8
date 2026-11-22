@@ -190,15 +190,7 @@ def dealt_seats(session):
     hand = session.history.hand if session.history is not None else None
     if hand is None or session.history.key != session.hand.history_id:
         return None
-    seen = set()
-    for event in hand.events:
-        seats = event.get("players") if event.get("type") == "hand_start" else None
-        if event.get("type") == "snapshot":
-            seats = event.get("seats")
-        for seat, rec in (seats or {}).items():
-            if rec.get("cards") or rec.get("badge") or (rec.get("bet") or 0) > 0:
-                seen.add(seat)
-    return seen | {"ME"} if seen else None
+    return history_events.dealt_seats(hand.events)
 
 
 def blind_button(session):
@@ -1162,7 +1154,6 @@ def _commit_start(session, now, bb, pos, persist, bounds):
 
 def observe_opponents(session, s, seats, info, in_hand, bb):
     """Register each opponent's proven and unknown observations once per preflop hand."""
-    occ = table.occupied(s, seats)
     btn = table.dealer_seat(s, seats)
     hand = (
         session.history.hand
@@ -1171,11 +1162,26 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
         else None
     )
     prefix = hand.events if hand is not None else ()
+    # A seated player without cards takes no position (journal 18-22.11: the occupied order put the
+    # blinds on a sitting-out seat; 63 posted blinds read as entries). Proven sit-outs leave the
+    # order; a seat without cards that may also have folded unseen keeps a sample only where both
+    # readings agree, and no deferral (review 2026-11-22).
+    out = history_events.sitting_out_seats(prefix)
+    occ = [n for n in table.occupied(s, seats) if n not in out]
+    dealt = dealt_seats(session)
+    alt = [n for n in occ if dealt is None or n in dealt or n in ("ME", btn)]
     samples = opponent_samples.collect(info, occ, btn, in_hand, bb, events=prefix)
+    if alt != occ:
+        other = opponent_samples.collect(info, alt, btn, in_hand, bb, events=prefix)
+        unknown = {"vpip": None, "pfr": None}
+        samples = {
+            seat: sample if other.get(seat) == sample else dict(unknown)
+            for seat, sample in samples.items()
+        }
     observations.flush_deferred(session)
     # Deferral needs proven blinds and the dealt order (review 2026-11-16): otherwise a posted blind
     # would read as an entry, as collect() already guards.
-    posted = opponent_samples.posted_blinds(occ, btn, bb)
+    posted = opponent_samples.posted_blinds(occ, btn, bb) if alt == occ else None
     defer = (
         hand is not None
         and bool(prefix)

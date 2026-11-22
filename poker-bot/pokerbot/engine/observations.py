@@ -126,7 +126,13 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         session.finished_history = finished
     if finished is not None and not args.dry_run:
         if opponent_responses.complete(finished.events):
-            players.observe_hand(session.players, finished.events, finished.profile_ids)
+            players.observe_hand(
+                session.players,
+                finished.events,
+                opponent_responses.dealt_identities(
+                    finished.events, finished.profile_ids
+                ),
+            )
         for identity, sample in bet_responses.collect(finished.events).items():
             record = players._record(session.players, identity)
             record["bet_responses"] = bet_responses.merge(

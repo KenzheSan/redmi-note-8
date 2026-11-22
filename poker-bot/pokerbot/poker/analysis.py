@@ -137,8 +137,12 @@ def closed_call(board, money, stacks, hero="ME"):
 
 def _positions(hand, seat_order):
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
-    occupied = [n for n in seat_order if n in start.get("players", {})]
     dealer = start.get("dealer")
+    # A seated player proven to sit out takes no position (journal 18-22.11: 448 hands had one;
+    # counting it shifted every opponent's position). A seat without cards that may have folded
+    # unseen keeps its position, as before (review 2026-11-22).
+    out = history_events.sitting_out_seats(hand.events)
+    occupied = [n for n in seat_order if n in start.get("players", {}) and n not in out]
     if dealer not in occupied or len(occupied) < 2:
         return {}
     order = occupied[occupied.index(dealer) :] + occupied[: occupied.index(dealer)]

@@ -19,8 +19,23 @@ def _interval(record, field):
     return interval
 
 
-def _blind_seats(snapshot):
-    """Return compulsory blind positions only with an explicit unique order."""
+def sitting_out(record):
+    """A seated player outside the deal: no cards, no badge and nothing in front of the seat."""
+    return (
+        record.get("cards") is False
+        and record.get("badge") is None
+        and _interval(record, "bet") == (0, 0)
+    )
+
+
+def _blind_seats(snapshot, out=frozenset()):
+    """Return compulsory blind positions only with an explicit unique order.
+
+    Positions count the seats dealt in (cards shown). A seated player without cards takes none
+    only when `out` proves it sat out before the blinds (journal 18-22.11: 448 hands had one;
+    counting it moved the blinds) and it still shows nothing: on a frame with both blinds a fresh
+    fold also shows no cards before its badge (review 2026-11-22). The button must be dealt in:
+    32 first frames read it on a leaving seat and the next frame moved it."""
     order, seats = snapshot.get("seat_order"), snapshot.get("seats")
     dealer = snapshot.get("dealer")
     if (
@@ -28,20 +43,28 @@ def _blind_seats(snapshot):
         or not all(isinstance(seat, str) and seat for seat in order)
         or len(set(order)) != len(order)
         or not isinstance(seats, dict)
-        or len(seats) < 2
         or any(not isinstance(record, dict) for record in seats.values())
         or any(seat not in order for seat in seats)
         or not isinstance(dealer, str)
-        or dealer not in seats
     ):
         return None
-    occupied = [seat for seat in order if seat in seats]
-    button = occupied.index(dealer)
-    if len(occupied) == 2:
-        return dealer, occupied[(button + 1) % 2]
+    dealt = [seat for seat in order if seats.get(seat, {}).get("cards") is True]
+    if (
+        len(dealt) < 2
+        or dealer not in dealt
+        or any(
+            seat not in out or not sitting_out(seats[seat])
+            for seat in seats
+            if seat not in dealt
+        )
+    ):
+        return None
+    button = dealt.index(dealer)
+    if len(dealt) == 2:
+        return dealer, dealt[(button + 1) % 2]
     return (
-        occupied[(button + 1) % len(occupied)],
-        occupied[(button + 2) % len(occupied)],
+        dealt[(button + 1) % len(dealt)],
+        dealt[(button + 2) % len(dealt)],
     )
 
 
@@ -92,13 +115,15 @@ def button_from_blinds(snapshot, dealt):
     return small[0] if len(deal) == 2 else deal[i - 1]
 
 
-def blind_seats(snapshot):
-    """(small blind, big blind) seats by the explicit seat order and dealer, or None."""
-    return _blind_seats(snapshot)
+def blind_seats(snapshot, out=frozenset()):
+    """(small blind, big blind) seats by the explicit seat order and dealer, or None; `out` are
+    the seats proven to sit out (see _blind_seats)."""
+    return _blind_seats(snapshot, out)
 
 
-def proves_blinds(snapshot):
-    """The frame shows the posted blinds and nothing else, by the same proof as recover()."""
+def proves_blinds(snapshot, out=frozenset()):
+    """The frame shows the posted blinds and nothing else, by the same proof as recover(); `out`
+    are the seats proven to sit out before the blinds (recover() has none)."""
     if (
         not isinstance(snapshot, dict)
         or snapshot.get("board") != []
@@ -108,7 +133,7 @@ def proves_blinds(snapshot):
     bb = snapshot.get("bb")
     if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
         return False
-    positions = _blind_seats(snapshot)
+    positions = _blind_seats(snapshot, out)
     return positions is not None and _proved(snapshot, *positions, bb)
 
 
@@ -116,10 +141,11 @@ def _proved(snapshot, small, big, bb):
     posted = {small: bb // 2, big: bb}
     next_action = {small: bb, big: 2 * bb}
     for seat, record in snapshot["seats"].items():
+        if record.get("cards") is not True:
+            continue  # proven to sit out, showing nothing (_blind_seats)
         stack, bet = _interval(record, "stack"), _interval(record, "bet")
         if (
-            record.get("cards") is not True
-            or record.get("badge") is not None
+            record.get("badge") is not None
             or stack is None
             or stack[0] <= 0
             or bet is None

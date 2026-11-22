@@ -9,6 +9,13 @@ STREETS = ("preflop", "flop", "turn", "river")
 BANDS = ("<=1/3", "1/3..2/3", ">2/3")
 
 
+def dealt_identities(events, identities):
+    """{seat: identity} without the players proven to sit out this hand (review 2026-11-22: a
+    sitting-out label got seen/hands for a deal it was not in)."""
+    out = history_events.sitting_out_seats(events)
+    return {seat: identity for seat, identity in identities.items() if seat not in out}
+
+
 def complete(events):
     """A closed recording alone does not prove that every action was observed."""
     starts = [e for e in events if e.get("type") == "hand_start"]
@@ -118,6 +125,7 @@ def collect(events, hero="ME"):
     identities = players.history_identities(events, hero)
     if identities is None:
         return {"profiles": {}, "skipped": "ambiguous_identity"}
+    identities = dealt_identities(events, identities)
     observed_folds = set()
     for event in events:
         if (

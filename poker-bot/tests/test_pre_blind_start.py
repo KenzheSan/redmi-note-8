@@ -119,7 +119,8 @@ class PreBlindStartTests(unittest.TestCase):
     def test_first_frame_with_an_action_or_badge_does_not_wait(self):
         limp = frame("t1", 2500, 1, False, TR=500, BR=1000, BL=1000)
         cases = [limp]
-        for change in ({"cards": False}, {"badge": "fold"}, {"badge": "allin"}):
+        # A seat without cards and with nothing in front of it sits out (test_sit_out_blinds).
+        for change in ({"cards": None}, {"badge": "fold"}, {"badge": "allin"}):
             first = deepcopy(PRE_BLIND)
             first["seats"]["BL"].update(change)
             cases.append(first)

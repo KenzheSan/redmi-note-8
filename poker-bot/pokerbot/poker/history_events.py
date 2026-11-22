@@ -355,6 +355,33 @@ def bet_call_before_hero(events, street):
     return (bettor, callers[0]) if bettor and callers else None
 
 
+def dealt_seats(events):
+    """Seats seen in this deal with cards, an action badge or chips in front, plus ours.
+
+    A folded player shows cards earlier or a fold badge later; a seated player sitting out never
+    shows any of them during the deal. None when no frame shows anyone."""
+    seen = set()
+    for event in events:
+        seats = event.get("players") if event.get("type") == "hand_start" else None
+        if event.get("type") == "snapshot":
+            seats = event.get("seats")
+        for seat, rec in (seats or {}).items():
+            if rec.get("cards") or rec.get("badge") or (rec.get("bet") or 0) > 0:
+                seen.add(seat)
+    return seen | {"ME"} if seen else None
+
+
+def sitting_out_seats(events):
+    """Seats proven to sit out this deal: seated without cards since before the blinds
+    (blinds_posted, history.sat_out_before_blinds)."""
+    return {
+        seat
+        for event in events
+        if event.get("type") == "blinds_posted"
+        for seat in event.get("sitting_out") or ()
+    }
+
+
 def start_complete(events):
     """The hand's journal starts complete: hand_start said so, or it awaited the blinds and
     blinds_posted came before any observation gap (2026-11-22, history.pre_blind)."""
