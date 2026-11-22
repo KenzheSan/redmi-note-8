@@ -302,7 +302,9 @@ class CoveredTurnTests(unittest.TestCase):
 
     def test_wait_is_journaled_only_after_hand_start(self):
         session = SessionState()
-        hand = SimpleNamespace(events=[{"type": "hand_start"}])
+        hand = SimpleNamespace(
+            events=[{"type": "hand_start"}], skip_covered=mock.Mock()
+        )
         session.history = SimpleNamespace(hand=hand, key=1)
         session.hand.history_id = 1
         with (
@@ -313,6 +315,8 @@ class CoveredTurnTests(unittest.TestCase):
             loop.felt_wait(session)
         emit.assert_called_once_with(session, "decision_wait", reason="felt_covered")
         log.assert_called_once()
+        # The hand's journal marks the skip on every wait (review 2026-11-22).
+        self.assertEqual(hand.skip_covered.call_count, 2)
         hand.events = []
         session.start_wait_reason = None
         with mock.patch.object(loop.events, "emit_history") as emit:
@@ -325,6 +329,7 @@ class CoveredTurnTests(unittest.TestCase):
         s = frame("profile_card")
         with (
             mock.patch.object(loop.timings, "capture", return_value=s),
+            mock.patch.object(loop.table, "our_turn", return_value=True),
             mock.patch.object(loop.time, "sleep"),
         ):
             session = SessionState()
@@ -338,6 +343,44 @@ class CoveredTurnTests(unittest.TestCase):
 
     def test_clean_turn_goes_on_to_the_decision(self):
         self.assertEqual(self.turn("clean")[0], "decided")
+
+    def test_lost_screen_stays_a_stale_decision(self):
+        # A white screen is no covered table: the old refusal with its gap stays.
+        with (
+            mock.patch.object(
+                loop.timings, "capture", return_value=frame("white_screen")
+            ),
+            mock.patch.object(loop.table, "our_turn", return_value=False),
+            mock.patch.object(
+                loop.observations, "read_frame_table", return_value={"items": []}
+            ),
+        ):
+            self.assertIs(
+                loop._fresh_decision_frame(SessionState(), [], ["Ah", "Kd"], []), None
+            )
+
+    def test_covered_frame_measures_no_hand_start(self):
+        # Review 2026-11-22: hand_balance_start must not precede hand_start.
+        session = SessionState()
+        session.hand.start_pending = True
+        with (
+            mock.patch.object(loop.table, "position", return_value=("BTN", 5, 5)),
+            mock.patch.object(loop.tracking, "track_hand", return_value=False),
+            mock.patch.object(
+                loop.tracking, "table_context", return_value=(None, {}, None, None)
+            ),
+            mock.patch.object(loop.tracking, "record_hand_start") as record,
+        ):
+            loop.pre_step(
+                session,
+                frame("profile_card"),
+                SimpleNamespace(bb=None),
+                [],
+                hole=["Ah", "Kd"],
+                board=[],
+                info={"items": []},
+            )
+        record.assert_not_called()
 
     def test_pre_input_frame_must_be_clean_too(self):
         # Review 2026-11-22: an overlay after the decision frame (the think pause, the freshness

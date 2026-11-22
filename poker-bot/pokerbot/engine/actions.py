@@ -218,7 +218,7 @@ def do_raise(
         turn_current = (
             table.screen_kind(info) == "table" and table.button_state(info) == "active"
         )
-    if observations.felt_covered(before):
+    if turn_current and observations.felt_covered(before):
         # No input on a covered frame (agreed 2026-11-22); the open panel's own frames come later.
         # A distinct result: the loop keeps the street unattempted and sets no cooldown.
         return FELT_COVERED

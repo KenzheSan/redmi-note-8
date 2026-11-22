@@ -190,7 +190,8 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
             eff,
             bb,
         )  # depth observed at the start of the hand
-        if session.hand.start_pending:
+        # A covered frame measures no start: history skipped it (review 2026-11-22).
+        if session.hand.start_pending and not observations.felt_covered(s):
             tracking.record_hand_start(
                 session,
                 observations.balance_info(s, info) if not board else info,
@@ -223,20 +224,22 @@ COVERED = object()
 
 
 def felt_wait(session):
-    """Wait without input on a covered frame (agreed 2026-11-22). The journal gets decision_wait
-    only after hand_start: a wait before it would make the hand's prefix unreadable (review
-    2026-11-22); the text log always names it, once per wait."""
+    """Wait without input on a covered frame (agreed 2026-11-22). The hand's journal marks the skip
+    (it may end under the cover); decision_wait reaches it only after hand_start, as a wait before
+    it would make the prefix unreadable (reviews 2026-11-22). The text log names it once per wait."""
+    hand = (
+        session.history.hand
+        if session.history is not None
+        and session.history.key == session.hand.history_id
+        else None
+    )
     if session.start_wait_reason != "felt_covered":
-        hand = (
-            session.history.hand
-            if session.history is not None
-            and session.history.key == session.hand.history_id
-            else None
-        )
         if hand is not None and any(e.get("type") == "hand_start" for e in hand.events):
             events.emit_history(session, "decision_wait", reason="felt_covered")
         logger.safe_log("felt sample covered on our turn; waiting without game input")
     session.start_wait_reason = "felt_covered"
+    if hand is not None:
+        hand.skip_covered()
 
 
 def think_pause(session, templates, hole, board, info):
@@ -266,12 +269,12 @@ def think_pause(session, templates, hole, board, info):
 def _fresh_decision_frame(session, templates, hole, board):
     """A new frame with our turn and the same proven cards, None, or COVERED."""
     fresh = timings.capture(session)
-    if observations.felt_covered(fresh):
-        return COVERED  # no input on a covered frame (agreed 2026-11-22), the next one decides
     if not table.our_turn(fresh):
         info = observations.read_frame_table(fresh)
         if table.screen_kind(info) != "table" or table.button_state(info) != "active":
-            return None
+            return None  # a lost screen stays a stale decision with its gap
+    if observations.felt_covered(fresh):
+        return COVERED  # no input on a covered frame (agreed 2026-11-22), the next one decides
     new_hole, new_board, unknown = timings.call(
         session, "cards", cards.read_cards, fresh, templates
     )
