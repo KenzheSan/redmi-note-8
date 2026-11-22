@@ -216,6 +216,24 @@ class ObserveHistoryCoveredTests(unittest.TestCase):
             )
         return watch, log
 
+    def test_throttled_covered_frame_still_ends_the_blind_wait(self):
+        seats = opening()["seats"]
+        self.observe(SimpleNamespace(), seats)
+        hand = self.session.history.hand
+        hand.awaiting_blinds = True
+        self.session.history_last_at = observations.time.monotonic()
+        info = dict(items=[], bb=2000, pot=3000, pot_step=1, buttons=[])
+        observations.observe_history(
+            self.session,
+            frame("profile_card"),
+            SimpleNamespace(bb=None),
+            ["Qd", "Td"],
+            [],
+            info=info,
+        )
+        self.assertIs(hand.awaiting_blinds, False)
+        self.assertIs(hand.covered, True)
+
     def test_covered_frame_gets_no_amounts_and_a_conflict(self):
         seats = opening()["seats"]
         self.observe(SimpleNamespace(), seats)
@@ -281,6 +299,24 @@ class CoveredTurnTests(unittest.TestCase):
 
     def test_clean_turn_goes_on_to_the_decision(self):
         self.assertEqual(self.turn("clean")[0], "decided")
+
+    def test_pre_input_frame_must_be_clean_too(self):
+        # Review 2026-11-22: an overlay after the decision frame (the think pause, the freshness
+        # check) must not authorize the tap.
+        for name, fresh in (("profile_card", False), ("clean", True)):
+            with self.subTest(frame=name):
+                s = frame(name)
+                with (
+                    mock.patch.object(loop.timings, "capture", return_value=s),
+                    mock.patch.object(loop.table, "our_turn", return_value=True),
+                    mock.patch.object(
+                        loop.cards, "read_cards", return_value=(["Ah", "Kd"], [], [])
+                    ),
+                ):
+                    found = loop._fresh_decision_frame(
+                        SessionState(), [], ["Ah", "Kd"], []
+                    )
+                self.assertIs(found is s, fresh)
 
 
 if __name__ == "__main__":

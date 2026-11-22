@@ -391,6 +391,12 @@ class TestRaiseSafety(unittest.TestCase):
     def _frame(self, shade_from=None, mark=None):
         w, h = layout.SCREEN_SIZE
         data = bytearray(b"\xff" * (w * h * 4))
+        # Clear green felt under the board: an input frame must show it (table.felt_covered).
+        x0, y0, x1, y1 = layout.TABLE_SAMPLE
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                i = (y * w + x) * 4
+                data[i : i + 3] = bytes((0, 136, 95))
         y0, y1 = layout.HOLE_Y
         if shade_from is not None:
             for y in range(y0, y1):
@@ -402,9 +408,9 @@ class TestRaiseSafety(unittest.TestCase):
             data[i : i + 3] = b"\x00\x00\x00"
         return screen_image.Screen(bytes(data), w, h, 0)
 
-    def _raise_with_panel_frame(self, panel):
+    def _raise_with_panel_frame(self, panel, before=None):
         # 09:26 AdKh BTN 3-bet: the panel shadow cut the K corner, the panel frame read ['Ad', '?h'].
-        before = self._frame()
+        before = self._frame() if before is None else before
         state = {"opened": False}
 
         def open_panel(*args, **kwargs):
@@ -445,7 +451,17 @@ class TestRaiseSafety(unittest.TestCase):
             result = actions.do_raise(
                 self.session, 56100, expected_cards=(("Ad", "Kh"), ())
             )
+        self.opened = state["opened"]
         return result, tap
+
+    def test_covered_input_frame_opens_no_panel(self):
+        # Agreed 2026-11-22: no input while the felt sample is covered (here no felt at all).
+        w, h = layout.SCREEN_SIZE
+        covered = screen_image.Screen(b"\xff" * (w * h * 4), w, h, 0)
+        result, tap = self._raise_with_panel_frame(self._frame(), before=covered)
+        self.assertTrue(result.startswith("raise state changed; waiting"))
+        self.assertFalse(self.opened)
+        tap.assert_not_called()
 
     def test_panel_shadow_over_right_hole_card_does_not_cancel_the_raise(self):
         result, tap = self._raise_with_panel_frame(self._frame(shade_from=579))

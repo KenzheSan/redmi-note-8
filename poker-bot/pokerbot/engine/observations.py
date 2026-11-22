@@ -90,11 +90,11 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
     if session.history is None or not session.hand.hole or not session.hand.history_id:
         return
     now = time.monotonic()
-    if (
-        not force
-        and session.history.key == session.hand.history_id
-        and now - session.history_last_at < HISTORY_INTERVAL
-    ):
+    current = session.history.key == session.hand.history_id
+    if not force and current and now - session.history_last_at < HISTORY_INTERVAL:
+        if current and session.history.hand is not None and felt_covered(s):
+            # A throttled covered frame still breaks proofs that span it (review 2026-11-22).
+            session.history.hand.skip_covered()
         return
     info = info if info is not None else read_frame_table(s)
     seats = table.table_layout(s)

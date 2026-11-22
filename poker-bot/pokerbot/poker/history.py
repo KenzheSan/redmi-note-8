@@ -341,15 +341,20 @@ class HandHistory:
         self.events.append(event)
         return event
 
+    def skip_covered(self):
+        """A frame with a covered felt sample, observed or throttled away: a turn indicator or a
+        fold may show only under the cover, so the blind wait cannot prove the roster across it,
+        and a hand ending now missed its last actions (reviews 2026-11-22). Hidden seats are no
+        departures."""
+        self.covered = True
+        self.awaiting_blinds = False
+
     def _gap(self, time, reason, **fields):
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
     def observe(self, snapshot):
         if snapshot.get("felt_covered") is True:
-            self.covered = True
-            # A turn indicator or a fold may show only under the cover: the wait cannot prove the
-            # roster across it (review 2026-11-22). Hidden seats are no departures.
-            self.awaiting_blinds = False
+            self.skip_covered()
             # The felt sample is covered (showdown chips, a profile card, the bet panel, the emoji
             # menu): seats and card backs read as gone or as invented (1337 frames 18-22.11 lost
             # seats that came back). The frame is skipped like a repeat; the next clean frame shows

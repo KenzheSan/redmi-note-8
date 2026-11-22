@@ -243,6 +243,8 @@ def think_pause(session, templates, hole, board, info) -> bool:
 def _fresh_decision_frame(session, templates, hole, board):
     """A new frame with our turn and the same proven cards, or None."""
     fresh = timings.capture(session)
+    if observations.felt_covered(fresh):
+        return None  # no input on a covered frame (agreed 2026-11-22), the next one decides
     if not table.our_turn(fresh):
         info = observations.read_frame_table(fresh)
         if table.screen_kind(info) != "table" or table.button_state(info) != "active":

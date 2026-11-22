@@ -217,6 +217,8 @@ def do_raise(
         )
     state_changed = (
         not turn_current
+        # No input on a covered frame (agreed 2026-11-22); the open panel's own frames come later.
+        or observations.felt_covered(before)
         or unknown
         or not strategy.valid_cards(hole, board)
         or (tuple(hole), tuple(board)) != expected_cards
