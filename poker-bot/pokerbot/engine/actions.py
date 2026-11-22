@@ -204,7 +204,7 @@ def do_raise(
         or not strategy.valid_cards(*expected_cards)
     ):
         return "invalid raise target; cancelled"
-    before = timings.capture(session)
+    before = observations.capture(session)
     hole, board, unknown = timings.call(
         session, "cards", cards.read_cards, before, templates
     )
@@ -291,7 +291,7 @@ def _settled_panel(session):
     wait plus a column check, and one more frame while the panel is unread or still moving."""
     timings.call(session, "panel_wait", time.sleep, PANEL_SLIDE_WAIT)
     for attempt in range(1 + PANEL_SETTLE_RETRIES):
-        opened = timings.capture(session)
+        opened = observations.capture(session)
         raise_watch.panel_opened(session, opened)
         png = timings.call(session, "png", image.png_from, opened)
         presets = timings.call(session, "ocr", table.read_panel, png)

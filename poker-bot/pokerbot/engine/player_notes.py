@@ -325,12 +325,14 @@ def _finish(session, attempt, status):
     session.player_notes.pop("attempt", None)
 
 
-def _frame(attempt):
+def _frame(session, attempt):
     timeout = _remaining(attempt)
     if timeout <= 0:
         raise _Expired("capture")
     attempt["frames"] = attempt.get("frames", 0) + 1
     s = _measure(attempt, "capture", android.grab_once, timeout=timeout)
+    # The profile card covers the felt sample: seats are read with the last clean felt.
+    table.attach_felt(s, session.vision)
     png = _measure(attempt, "encode", image.png_from, s)
     timeout = _remaining(attempt)
     if timeout <= 0:
@@ -464,7 +466,7 @@ def _step(session, attempt, templates):
     if _remaining(attempt) <= 0:
         raise _Expired("step")
     try:
-        s, items = _frame(attempt)
+        s, items = _frame(session, attempt)
     except IOError:
         # 13.11 ALEX 20:12 and Салимхан 19:57: one slow or failed screencap (~2 s) ended the
         # attempt; the same player was saved on the next try. One failure is retried.

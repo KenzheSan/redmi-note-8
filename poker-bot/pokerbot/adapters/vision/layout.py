@@ -66,6 +66,18 @@ TABLE_SAMPLE_STEP = 12
 
 TABLE_COLOR_MARGIN = 15
 
+# A felt sample is trusted only if every channel spans at most this much (margins included): clean
+# frames 30-77, the sample covered by showdown chips, a profile card or the bet panel 170-285
+# (debug screenshots 2026-11-22). And it must be coloured: the channel midpoints differ by at least
+# this much (green felt 136, blue 70; black, white and grey screens 0-4).
+TABLE_COLOR_MAX_SPREAD = 120
+TABLE_COLOR_MIN_CHROMA = 40
+# Felt at the left edge, uncovered on every table screenshot of 2026-11-22 (showdown, profile card,
+# bet panel): a remembered felt colour is used only if this patch of the frame falls inside it.
+FELT_CHECK = (15, 700, 105, 820)  # original px, x0, y0, x1, y1
+FELT_CHECK_STEP = 10
+FELT_CHECK_MIN_SHARE = 0.9
+
 PANEL = (600, 1100, 480, 1140)  # OCR region of the size presets (x, y, w, h)
 
 # Raise panel's drop shadow darkens the right hole card from x=579 (measured on a 3-bet frame with

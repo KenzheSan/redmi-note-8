@@ -242,7 +242,7 @@ def think_pause(session, templates, hole, board, info) -> bool:
 
 def _fresh_decision_frame(session, templates, hole, board):
     """A new frame with our turn and the same proven cards, or None."""
-    fresh = timings.capture(session)
+    fresh = observations.capture(session)
     if not table.our_turn(fresh):
         info = observations.read_frame_table(fresh)
         if table.screen_kind(info) != "table" or table.button_state(info) != "active":
@@ -368,7 +368,7 @@ def _restore_unattempted_raise(session, board, raised_board, street_action):
 def _turn_step(session, args, templates):
     if player_notes.active(session):
         return player_notes.step(session, args, templates)
-    s = timings.capture(session)
+    s = observations.capture(session)
     try:
         s._history_time = events.timestamp()
     except (AttributeError, TypeError):
@@ -387,6 +387,10 @@ def _turn_step(session, args, templates):
     ):
         return True
     screen = table.screen_kind(info)
+    if screen == "table":
+        # Only a verified table frame may teach the felt colour (a lobby or black screen may not).
+        table.remember_felt(s, session.vision)
+        observations.log_felt(session, s)
     if screen != "table":
         # read_frame_table encoded this exact frame to SHOT_PNG before any other capture.
         report_screen_loss(session, screen)
@@ -411,6 +415,9 @@ def _turn_step(session, args, templates):
             session.hand.hero_stack_floor = None
             session.balance_bb = None
             session.balance_pending = False
+            # The next table may have another felt theme (review 2026-11-22).
+            session.vision.felt_bounds = None
+            session.vision.felt_fallback = False
         session.screen_kind = screen
         session.chips_candidate = None
         session.hand.empty_frames = 0

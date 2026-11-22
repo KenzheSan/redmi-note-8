@@ -241,25 +241,90 @@ def button_state(info):
     return None
 
 
+def _sample_bounds(s):
+    """Felt colour bounds from this frame's own sample below the board."""
+    x0, y0, x1, y1 = layout.TABLE_SAMPLE
+    pixels = [
+        s.px(x, y)
+        for x in range(x0, x1 + 1, layout.TABLE_SAMPLE_STEP)
+        for y in range(y0, y1 + 1, layout.TABLE_SAMPLE_STEP)
+    ]
+    channels = [sorted(p[c] for p in pixels) for c in range(3)]
+    trim = len(pixels) // 20
+    return [
+        (
+            c[trim] - layout.TABLE_COLOR_MARGIN,
+            c[-trim - 1] + layout.TABLE_COLOR_MARGIN,
+        )
+        for c in channels
+    ]
+
+
+def felt_like(bounds):
+    """A clean, coloured felt sample: narrow in every channel and not black, white or grey."""
+    mids = [(lo + hi) / 2 for lo, hi in bounds]
+    return (
+        all(hi - lo <= layout.TABLE_COLOR_MAX_SPREAD for lo, hi in bounds)
+        and max(mids) - min(mids) >= layout.TABLE_COLOR_MIN_CHROMA
+    )
+
+
 def table_color_bounds(s):
-    """Learn the textured felt colour once per frame, independently of the selected theme."""
+    """Learn the textured felt colour once per frame, independently of the selected theme.
+
+    A game frame carries the session's felt memory (attach_felt): when its own sample is covered
+    (showdown chips, a profile card or the bet panel widened the bounds until avatars and card
+    backs read as felt; seats left and came back, cards disappeared: journal 18-22.11, 1337 such
+    frames, review 2026-11-22), the last clean felt of a verified table frame is used. Without a
+    memory the frame's own sample stays, as before."""
     if not hasattr(s, "_table_color_bounds"):
-        x0, y0, x1, y1 = layout.TABLE_SAMPLE
-        pixels = [
-            s.px(x, y)
-            for x in range(x0, x1 + 1, layout.TABLE_SAMPLE_STEP)
-            for y in range(y0, y1 + 1, layout.TABLE_SAMPLE_STEP)
-        ]
-        channels = [sorted(p[c] for p in pixels) for c in range(3)]
-        trim = len(pixels) // 20
-        s._table_color_bounds = [
-            (
-                c[trim] - layout.TABLE_COLOR_MARGIN,
-                c[-trim - 1] + layout.TABLE_COLOR_MARGIN,
-            )
-            for c in channels
-        ]
+        sample = _sample_bounds(s)
+        cache = getattr(s, "_felt_cache", None)
+        fallback = (
+            cache is not None
+            and cache.felt_bounds is not None
+            and not felt_like(sample)
+            and _felt_matches(s, cache.felt_bounds)
+        )
+        s._felt_sample, s._felt_fallback = sample, fallback
+        s._table_color_bounds = cache.felt_bounds if fallback else sample
     return s._table_color_bounds
+
+
+def _felt_matches(s, bounds):
+    """The frame's own uncovered felt at the left edge fits the remembered colour: a dimmed or
+    faded frame, another table or theme keeps its own sample (review 2026-11-22)."""
+    x0, y0, x1, y1 = layout.FELT_CHECK
+    pixels = [
+        s.px(x, y)
+        for x in range(x0, x1 + 1, layout.FELT_CHECK_STEP)
+        for y in range(y0, y1 + 1, layout.FELT_CHECK_STEP)
+    ]
+    inside = sum(is_table(p, bounds) for p in pixels)
+    return inside >= layout.FELT_CHECK_MIN_SHARE * len(pixels)
+
+
+def attach_felt(s, cache):
+    """Let this frame fall back to the session's last clean felt colour (table_color_bounds). A
+    frame object without attributes keeps its own sample."""
+    try:
+        s._felt_cache = cache
+    except (AttributeError, TypeError):
+        pass
+
+
+def remember_felt(s, cache):
+    """Keep this frame's own felt sample for later covered frames. Call only on a verified table
+    frame: a lobby or a black screen has narrow but grey bounds. It fixes the frame's felt itself
+    (the loop calls it before any seat read, review 2026-11-22); a frame object without pixels
+    teaches nothing."""
+    try:
+        table_color_bounds(s)
+    except (AttributeError, TypeError):
+        return
+    sample = getattr(s, "_felt_sample", None)
+    if isinstance(sample, list) and felt_like(sample):
+        cache.felt_bounds = sample
 
 
 def is_table(p, bounds=None):
