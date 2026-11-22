@@ -543,6 +543,41 @@ class SitOutReviewFourTests(unittest.TestCase):
         self.assertIs(seen["label:bot628"][0], True)
 
 
+class UnreadActorTests(unittest.TestCase):
+    def test_turn_at_an_unread_seat_blocks_the_blind_proof(self):
+        # f77ce6f55bca:147 (19:52): TR is missing from the frame (unread) yet has the turn as the
+        # first player after the BB; the journal proved the blinds without it.
+        order = ["TL", "TR", "BR", "ME", "BL"]
+
+        def table_frame(time, pot, pot_step, actor, tl, bl):
+            f = frame(
+                time,
+                pot,
+                pot_step,
+                {
+                    "TL": seat(30000, tl),
+                    "BR": seat(None, 0, cards=False, stack_step=0),
+                    "ME": seat(40000, 0, stack_step=1000),
+                    "BL": seat(20000, bl),
+                },
+                dealer="ME",
+            )
+            f.update(bb=200, actor=actor, seat_order=order)
+            return f
+
+        frames = [
+            table_frame("2026-11-22T19:52:37", None, 0, None, 0, 0),
+            table_frame("2026-11-22T19:52:38", 300, 1, None, 175, 100),
+            table_frame("2026-11-22T19:52:40", 300, 1, "TR", 200, 100),
+            table_frame("2026-11-22T19:52:43", 300, 1, None, 200, 100),
+        ]
+        hand = history.HandHistory("f77ce6f55bca:147", ["As", "Kd"])
+        for f in frames:
+            hand.observe(deepcopy(f))
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+
 class SitOutReviewEightTests(unittest.TestCase):
     """Review of the whole branch 2026-11-22."""
 

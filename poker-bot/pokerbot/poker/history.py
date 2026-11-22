@@ -36,8 +36,7 @@ def _blind_wait(snapshot, out):
     if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
         return None
     positions = forced_bets.blind_seats(snapshot, out)
-    if positions is None or _cardless_actor(snapshot, out):
-        # The turn indicator on a seat taken for sitting out contradicts it (review 2026-11-22).
+    if positions is None or _foreign_actor(snapshot):
         return None
     posted = {positions[0]: bb // 2, positions[1]: bb}
     complete = True
@@ -103,11 +102,13 @@ def sat_out_before_blinds(snapshot):
     return frozenset()
 
 
-def _cardless_actor(snapshot, out):
-    """The turn indicator sits on a seat taken for sitting out that shows no cards now."""
+def _foreign_actor(snapshot):
+    """The turn indicator sits on a seat that holds no cards on this frame: unread (missing from
+    the snapshot, f77ce6f55bca:147) or taken for sitting out. The deal's roster is then not the
+    one the frame shows (reviews 2026-11-22)."""
     actor = snapshot.get("actor")
     seats = snapshot.get("seats") or {}
-    return actor in out and (seats.get(actor) or {}).get("cards") is not True
+    return actor is not None and (seats.get(actor) or {}).get("cards") is not True
 
 
 def _dealt(snapshot):
@@ -690,7 +691,7 @@ class HandHistory:
         )
         proven = (
             settled
-            and not _cardless_actor(raw, out)
+            and not _foreign_actor(raw)
             and forced_bets.proves_blinds(raw, out)
             and reconciled_blinds(s, *forced_bets.blind_seats(raw, out))
         )
