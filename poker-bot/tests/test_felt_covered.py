@@ -9,15 +9,21 @@ the felt sample of real screenshots of 2026-11-22.
 
 import gzip
 import json
+import os
+import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
+from pokerbot.adapters import journal
 from pokerbot.adapters.vision import layout, table
 from pokerbot.adapters.vision.image import Screen
 from pokerbot.engine import observations
+from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import history
+from tests.test_amount_accounting import opening
 
 with gzip.open(
     Path(__file__).parent / "fixtures" / "felt-sample-20261122.json.gz", "rt"
@@ -139,6 +145,68 @@ class HistorySkipTests(unittest.TestCase):
         start = hand.events[0]
         self.assertEqual((start["type"], start["time"]), ("hand_start", "t2"))
         self.assertEqual(set(start["players"]), set(ORDER))
+
+    def test_hand_ending_under_cover_is_partial(self):
+        # Review 2026-11-22: the last actions (a river call or fold) may hide under the chips.
+        hand, _ = self.observe(
+            snapshot("t1", FULL), snapshot("t2", COVERED, covered=True)
+        )
+        end = hand.finish("new_hand", "t3")
+        self.assertIs(end["partial"], True)
+        clean, _ = self.observe(
+            snapshot("t1", FULL),
+            snapshot("t2", COVERED, covered=True),
+            snapshot("t3", FULL),
+        )
+        self.assertIs(clean.covered, False)
+
+
+class ObserveHistoryCoveredTests(unittest.TestCase):
+    """observe_history on a covered frame (review 2026-11-22)."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.session = SessionState(
+            hand=HandState(hole=("Qd", "Td"), history_id=1),
+            history=journal.Journal(
+                os.path.join(temporary.name, "history.jsonl"), session_id="s"
+            ),
+        )
+
+    def observe(self, screen, seats):
+        info = dict(items=[], bb=2000, pot=3000, pot_step=1, buttons=[])
+        with (
+            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
+            mock.patch.object(table, "read_history_seats", return_value=seats),
+            mock.patch.object(table, "acting_seat", return_value="ME"),
+            mock.patch.object(table, "dealer_seat", return_value="TR"),
+            mock.patch.object(observations.raise_watch, "check") as watch,
+            mock.patch.object(observations.logger, "safe_log") as log,
+        ):
+            observations.observe_history(
+                self.session,
+                screen,
+                SimpleNamespace(bb=None),
+                ["Qd", "Td"],
+                [],
+                info=info,
+                force=True,
+            )
+        return watch, log
+
+    def test_covered_frame_gets_no_amounts_and_a_conflict(self):
+        seats = opening()["seats"]
+        self.observe(SimpleNamespace(), seats)
+        covered = frame("profile_card")
+        self.session.history_last_at = 0.0
+        watch, log = self.observe(covered, seats)
+        self.assertIsNone(observations.current_amounts(self.session, covered))
+        self.assertEqual(covered._bot_call_conflicts, ["felt_covered"])
+        watch.assert_not_called()
+        # The first clean frame after the overlay is not throttled.
+        self.assertEqual(self.session.history_last_at, 0.0)
+        log.assert_called_once_with("history: felt sample covered, frames skipped")
 
 
 if __name__ == "__main__":

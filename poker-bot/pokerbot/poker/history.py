@@ -290,6 +290,8 @@ class HandHistory:
     def __init__(self, hand_id, hole, dry_run=False):
         self.hand_id, self.hole, self.dry_run = hand_id, list(hole), dry_run
         self.events, self.previous, self.bets = [], None, {}
+        # The last frames were skipped as covered: a hand ending so missed its last actions.
+        self.covered = False
         # Rounding interval behind each entry of self.bets; None once that seat's bet is unproven.
         self.bounds = {}
         self.street, self.frame, self.partial = None, 0, True
@@ -344,11 +346,13 @@ class HandHistory:
 
     def observe(self, snapshot):
         if snapshot.get("felt_covered") is True:
+            self.covered = True
             # The felt sample is covered (showdown chips, a profile card, the bet panel, the emoji
             # menu): seats and card backs read as gone or as invented (1337 frames 18-22.11 lost
             # seats that came back). The frame is skipped like a repeat; the next clean frame shows
             # every change (review 2026-11-22).
             return []
+        self.covered = False
         start = len(self.events)
         pending = self.pending_pot_snapshot
         board = snapshot.get("board", [])
@@ -1169,7 +1173,7 @@ class HandHistory:
                 )
 
     def finish(self, reason, time):
-        if self.pending_pot_snapshot is not None:
+        if self.pending_pot_snapshot is not None or self.covered:
             self.partial = True
         return self.record(
             "hand_end",

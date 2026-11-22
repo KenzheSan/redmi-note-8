@@ -2,6 +2,7 @@
 
 import time
 
+from pokerbot.adapters import logging as logger
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import cards, image, table
 from pokerbot.engine import events, raise_watch, timings
@@ -69,11 +70,19 @@ def balance_info(s, seat_info):
 
 
 def _felt_covered(s):
-    """table.felt_covered; a frame object without pixels is not covered."""
-    try:
-        return table.felt_covered(s)
-    except (AttributeError, TypeError):
-        return False
+    """table.felt_covered for a real screen; a stand-in frame without pixels is not covered."""
+    return isinstance(s, image.Screen) and table.felt_covered(s)
+
+
+def _log_felt(session, covered):
+    """Name only a change: a grey or very dark theme would otherwise silence history unseen."""
+    if covered != session.vision.felt_covered:
+        session.vision.felt_covered = covered
+        logger.safe_log(
+            "history: felt sample covered, frames skipped"
+            if covered
+            else "history: felt sample clear again"
+        )
 
 
 def observe_history(session, s, args, hole, board, info=None, force=False):
@@ -96,6 +105,8 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
     s._bot_call_seats = raw
     bb = info.get("bb") or args.bb
     dealer = table.dealer_seat(s, seats)
+    covered = _felt_covered(s)
+    _log_felt(session, covered)
     at_start = (
         not board
         and bb
@@ -128,10 +139,12 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             "seats": raw,
             "at_start": bool(at_start),
             # Seat and card-back probes may be covered too: history skips the frame.
-            "felt_covered": _felt_covered(s),
+            "felt_covered": covered,
         },
     )
-    raise_watch.check(session, s, board, raw)
+    if not covered:
+        # Covered seats misread our bet chips: no false raise_not_seen (review 2026-11-22).
+        raise_watch.check(session, s, board, raw)
     if finished is not None:
         session.finished_history = finished
     if finished is not None and not args.dry_run:
@@ -171,7 +184,13 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         storage.save_players(session.players)
     hand = session.history.hand
     s._bot_call_conflicts = (
-        hand.pot_ledger.amount_recovery.get("conflicts", []) if hand is not None else []
+        # History skipped this frame: its ledger amounts are the last clean frame's. A conflict
+        # keeps the amount-sensitive rules off (review 2026-11-22).
+        ["felt_covered"]
+        if covered
+        else hand.pot_ledger.amount_recovery.get("conflicts", [])
+        if hand is not None
+        else []
     )
     if hand is not None:
         current = hand.profile_ids
@@ -193,14 +212,17 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
                 session.opponent_visits[after] = {"seat": seat, "hands": 0}
         session.opponent_seats = dict(current)
         try:
-            s._bot_amounts = {
-                "hand": hand,
-                "history_id": session.hand.history_id,
-                "snapshot": hand.pot_ledger.resolved,
-            }
+            if not covered:  # a skipped frame has no amounts of its own
+                s._bot_amounts = {
+                    "hand": hand,
+                    "history_id": session.hand.history_id,
+                    "snapshot": hand.pot_ledger.resolved,
+                }
         except (AttributeError, TypeError):
             pass
-    session.history_last_at = time.monotonic()
+    if not covered:
+        # The first clean frame after an overlay must not wait for the throttle.
+        session.history_last_at = time.monotonic()
 
 
 def observe_shown(session, s, templates, board):
