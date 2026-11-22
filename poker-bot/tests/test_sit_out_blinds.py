@@ -312,7 +312,12 @@ class SitOutStatisticsTests(unittest.TestCase):
     def test_heads_up_blinds_stay_unproven(self):
         # Heads-up the app posts the BB from the button (6 of 6 hands, 18-22.11): ME posted the
         # SB at 2960df39872b:64 while the button BR posted the BB.
-        self.assertIsNone(opponent_samples.posted_blinds(["BR", "ME"], "BR", 1000))
+        # posted_blinds keeps its old heads-up answer: strategy._opened_unlimped reads it and
+        # its behaviour is not changed here (review 2026-11-22).
+        self.assertEqual(
+            opponent_samples.posted_blinds(["BR", "ME"], "BR", 1000),
+            {"BR": 500, "ME": 1000},
+        )
         info = {"BR": {"bet": 1000}, "ME": {"bet": 500}}
         seen = opponent_samples.collect(info, ["BR", "ME"], "BR", ["BR"], 1000)
         self.assertEqual(seen["BR"], {"vpip": None, "pfr": None})
@@ -406,7 +411,6 @@ class SitOutReviewTwoTests(unittest.TestCase):
         info = {"BR": {"bet": 3000}, "ME": {"bet": 500}}
         seen = opponent_samples.collect(info, ["BR", "ME"], "BR", ["BR"], 1000)
         self.assertIs(seen["BR"]["vpip"], True)
-        self.assertIsNone(opponent_samples.posted_blinds(["BR", "ME"], "BR", 1000))
 
 
 class SitOutReviewThreeTests(unittest.TestCase):
@@ -537,6 +541,60 @@ class SitOutReviewFourTests(unittest.TestCase):
                 session, None, layout.SEATS_5, info, ["TR", "BR", "BL"], 1000
             )
         self.assertIs(seen["label:bot628"][0], True)
+
+
+class SitOutReviewEightTests(unittest.TestCase):
+    """Review of the whole branch 2026-11-22."""
+
+    def test_unread_board_frame_still_withdraws_a_sit_out(self):
+        joined = deepcopy(BLINDS)
+        joined.update(time="2026-11-18T23:40:50.000", board=["?s", "?s", "?s"])
+        joined["seats"]["BR"].update(cards=True, bet=1000)
+        hand = observe(FIRST, BLINDS, joined)
+        reasons = [e.get("reason") for e in kinds(hand, "gap")]
+        self.assertIn("unread_board", reasons)
+        self.assertIn("sitting_out_contradicted", reasons)
+
+    def test_result_attribution_needs_no_label_at_a_sit_out(self):
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        for f in (SAMPLE_FIRST, SAMPLE_BLINDS):
+            f = deepcopy(f)
+            f["seats"]["TL"]["label"] = None
+            hand.observe(f)
+        out = history_events.sitting_out_seats(hand.events)
+        self.assertIsNone(players.history_identities(hand.events))
+        self.assertIsNotNone(players.history_identities(hand.events, outside=out))
+
+    def test_unproven_button_on_a_seat_without_cards_leaves_samples_unknown(self):
+        session = SessionState()
+        hand = history.HandHistory("x:1", ["Jc", "9h"])
+        session.history = SimpleNamespace(hand=hand, key="1", event=mock.Mock())
+        session.hand.history_id = "1"
+        seen = {}
+        with (
+            mock.patch.object(
+                table_vision, "occupied", return_value=["TL", "TR", "BR", "ME", "BL"]
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value="TL"),
+            mock.patch.object(
+                tracking, "dealt_seats", return_value={"TR", "BR", "ME", "BL"}
+            ),
+            mock.patch.object(
+                opponent_samples,
+                "collect",
+                return_value={"TR": {"vpip": True, "pfr": None}},
+            ),
+            mock.patch.object(tracking, "current_identity", return_value="label:x"),
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.update({n: (vpip, pfr)}),
+            ),
+            mock.patch.object(storage, "save_players"),
+        ):
+            tracking.observe_opponents(session, None, layout.SEATS_5, {}, ["TR"], 1000)
+        self.assertEqual(seen["label:x"], (None, None))
+        self.assertIsNone(session.pending_samples)
 
 
 class SitOutReviewSevenTests(unittest.TestCase):

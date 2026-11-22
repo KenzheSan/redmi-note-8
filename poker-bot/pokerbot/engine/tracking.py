@@ -845,7 +845,13 @@ def _result_attribution(session, low, high):
             "attributed": False,
             "attribution_reason": "incomplete_or_gapped_history",
         }
-    if players.history_identities(hand.events) is None:
+    # A proven sit-out needs no label (review 2026-11-22), as in opponent_responses.
+    if (
+        players.history_identities(
+            hand.events, outside=history_events.sitting_out_seats(hand.events)
+        )
+        is None
+    ):
         return {"attributed": False, "attribution_reason": "ambiguous_identity"}
     ledger = hand.pot_ledger
     if (
@@ -1167,7 +1173,8 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
     )
     prefix = hand.events if hand is not None else ()
     # Proven posted blinds name the button better than this frame's chip read (review 2026-11-22).
-    btn = history_events.proven_button(prefix) or table.dealer_seat(s, seats)
+    proven = history_events.proven_button(prefix)
+    btn = proven or table.dealer_seat(s, seats)
     # A seated player without cards takes no position (journal 18-22.11: the occupied order put the
     # blinds on a sitting-out seat; 63 posted blinds read as entries). Proven sit-outs leave the
     # order. A seat without cards that may also have folded unseen is unclear: a metric is kept
@@ -1184,8 +1191,17 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
         and n not in in_hand  # cards seen first on this held-back frame
         and n not in ("ME", btn)
     ]
+    # An unproven chip read on a seat without cards (32 first frames of 18-22.11 read it on a
+    # leaving seat) may put every blind one seat off (review 2026-11-22).
+    button_unclear = (
+        proven is None
+        and dealt is not None
+        and btn not in dealt
+        and btn not in in_hand
+        and btn != "ME"
+    )
     samples = opponent_samples.collect(info, occ, btn, in_hand, bb, events=prefix)
-    if len(unclear) > UNCLEAR_SEATS_MAX:
+    if button_unclear or len(unclear) > UNCLEAR_SEATS_MAX:
         samples = {seat: dict(vpip=None, pfr=None) for seat in samples}
     elif unclear:
         readings = [
@@ -1212,7 +1228,12 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
     observations.flush_deferred(session)
     # Deferral needs proven blinds and the dealt order (review 2026-11-16): otherwise a posted blind
     # would read as an entry, as collect() already guards.
-    posted = None if unclear else opponent_samples.posted_blinds(occ, btn, bb)
+    # Nothing waits on doubtful blinds, nor heads-up where the app posts the BB from the button.
+    posted = (
+        None
+        if unclear or button_unclear or len(occ) == 2
+        else opponent_samples.posted_blinds(occ, btn, bb)
+    )
     defer = (
         hand is not None
         and bool(prefix)

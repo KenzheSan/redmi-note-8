@@ -481,6 +481,9 @@ class HandHistory:
                 )
             return []
         start = len(self.events)
+        # Before any return or gap of this frame (unread board, collection animation, a repeat):
+        # participation at a sit-out seat counts on every frame (reviews 2026-11-22).
+        self._sit_out_contradicted(snapshot, snapshot["time"])
         s = deepcopy(snapshot)
         financial_known = self.pot_ledger.sizing_anchor_known
         returns_before = len(self.pot_ledger.returns)
@@ -521,9 +524,6 @@ class HandHistory:
             )
         first = self.previous is None
         new_street = street != self.street
-        # Before this frame records its own gaps: a sit-out seat that bets together with another
-        # player must still withdraw the exclusion (review 2026-11-22).
-        self._sit_out_contradicted(s, now)
         replaced = self._identities(s, identity_changes) if not first else set()
         self.street = street
         if first:

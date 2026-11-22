@@ -23,7 +23,7 @@ def _bet_interval(record):
     return None
 
 
-def _blinds(order, dealer, bb, heads_up=False):
+def _blinds(order, dealer, bb, heads_up_cap=False):
     if (
         not isinstance(order, (list, tuple))
         or len(order) < 2
@@ -36,12 +36,12 @@ def _blinds(order, dealer, bb, heads_up=False):
     ):
         return None
     button, n = order.index(dealer), len(order)
-    if n == 2:
+    if n == 2 and heads_up_cap:
         # Heads-up the app posts the BB from the button (journal 18-22.11: 6 of 6), against the
-        # usual rule: the blinds stay unproven (review 2026-11-22). heads_up=True only checks the
-        # order and returns the seats, each up to the BB.
-        return dict.fromkeys(order, bb) if heads_up else None
-    small, big = order[(button + 1) % n], order[(button + 2) % n]
+        # rule below: for VPIP each seat may have posted up to the BB (review 2026-11-22).
+        return dict.fromkeys(order, bb)
+    small = dealer if n == 2 else order[(button + 1) % n]
+    big = order[(button + 1 if n == 2 else button + 2) % n]
     # Only the maximum compulsory payment is needed. On an odd-chip blind,
     # rounding SB upward prevents mistaking the extra forced chip for VPIP.
     return {small: (bb + 1) // 2, big: bb}
@@ -197,8 +197,8 @@ def collect(info, order, dealer, in_hand, bb, events=()):
     samples, so selecting readable voluntary bets cannot manufacture a style.
     """
     # Heads-up who posted which blind is unproven, but chips above the BB are voluntary for
-    # either seat (review 2026-11-22). posted_blinds stays None there: nothing is deferred.
-    posted = _blinds(order, dealer, bb, heads_up=True)
+    # either seat (review 2026-11-22). The caller defers nothing heads-up.
+    posted = _blinds(order, dealer, bb, heads_up_cap=True)
     if posted is None:
         return {
             seat: {"vpip": None, "pfr": None}
