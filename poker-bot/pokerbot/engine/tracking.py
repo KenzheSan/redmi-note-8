@@ -1169,7 +1169,12 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
     out = history_events.sitting_out_seats(prefix)
     occ = [n for n in table.occupied(s, seats) if n not in out]
     dealt = dealt_seats(session)
-    alt = [n for n in occ if dealt is None or n in dealt or n in ("ME", btn)]
+    # Cards seen first on this frame (a held-back frame) are in in_hand, not yet in the journal.
+    alt = [
+        n
+        for n in occ
+        if dealt is None or n in dealt or n in in_hand or n in ("ME", btn)
+    ]
     samples = opponent_samples.collect(info, occ, btn, in_hand, bb, events=prefix)
     if alt != occ:
         other = opponent_samples.collect(info, alt, btn, in_hand, bb, events=prefix)

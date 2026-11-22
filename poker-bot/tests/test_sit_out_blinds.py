@@ -470,5 +470,68 @@ class SitOutReviewThreeTests(unittest.TestCase):
         self.assertEqual(seen["label:bot628"], (True, None))
 
 
+class SitOutReviewFourTests(unittest.TestCase):
+    """Fourth review 2026-11-22."""
+
+    def test_lagging_blind_after_the_turn_passed_proves_no_sit_out(self):
+        for change in ({"actor": "BL"}, {"pot": 1500}):
+            with self.subTest(change=change):
+                late = deepcopy(FIRST)
+                late.update(change)
+                self.assertEqual(history.sat_out_before_blinds(late), set())
+
+    def test_any_gap_during_the_wait_ends_it(self):
+        unread = deepcopy(FIRST)
+        unread.update(time="2026-11-18T23:40:48.000", board=["?s", "?s", "?s"])
+        hand = observe(FIRST, unread, BLINDS)
+        self.assertIn("unread_board", [e.get("reason") for e in kinds(hand, "gap")])
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+
+    def test_next_deal_cards_keep_the_exclusion(self):
+        # 08c8cfe48072:120: after the hand ended (cards gone without a badge), the next deal's
+        # cards at the sitting-out seat came under the old hand id.
+        ended = deepcopy(BLINDS)
+        ended["time"] = "2026-11-18T23:40:52.000"
+        ended["seats"]["TL"]["cards"] = False
+        next_deal = deepcopy(ended)
+        next_deal["time"] = "2026-11-18T23:40:58.000"
+        next_deal["seats"]["BR"]["cards"] = True
+        hand = observe(FIRST, BLINDS, ended, next_deal)
+        reasons = [e.get("reason") for e in kinds(hand, "gap")]
+        self.assertIn("cards_disappeared", reasons)
+        self.assertNotIn("sitting_out_contradicted", reasons)
+        self.assertEqual(history_events.sitting_out_seats(hand.events), {"BR"})
+
+    def test_cards_first_seen_on_the_decision_frame_keep_the_entry(self):
+        # BR's cards are visible now but not yet journaled (held-back frame); 1750 over a 1000 BB
+        # is an entry in both orders.
+        session = SessionState()
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        hand.observe(deepcopy(SAMPLE_BLINDS))
+        session.history = SimpleNamespace(hand=hand, key="21", event=mock.Mock())
+        session.hand.history_id = "21"
+        info = deepcopy(SAMPLE_BLINDS["seats"])
+        info["BR"].update(bet=1750, bet_step=1, bet_exact=True)
+        seen = {}
+        with (
+            mock.patch.object(
+                table_vision, "occupied", return_value=["TL", "TR", "BR", "ME", "BL"]
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BL"),
+            mock.patch.object(tracking, "dealt_seats", return_value={"TR", "ME", "BL"}),
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.update({n: (vpip, pfr)}),
+            ),
+            mock.patch.object(storage, "save_players"),
+        ):
+            tracking.observe_opponents(
+                session, None, layout.SEATS_5, info, ["TR", "BR", "BL"], 1000
+            )
+        self.assertIs(seen["label:bot628"][0], True)
+
+
 if __name__ == "__main__":
     unittest.main()

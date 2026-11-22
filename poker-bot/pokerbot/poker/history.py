@@ -73,9 +73,15 @@ def blind_wait_frame(snapshot, out=frozenset()):
 def sat_out_before_blinds(snapshot):
     """Seats this raw frame proves sitting out: no cards and nothing in front of them while a
     blind is still not posted in full. Nobody acts before both blinds, so no fold hides there;
-    once both blinds show, a fresh fold also shows no cards before its badge (review 2026-11-22)."""
+    once both blinds show, a fresh fold also shows no cards before its badge (review 2026-11-22).
+    A lagging blind label proves nothing once the turn has passed to a player or the pot already
+    holds both blinds (review 2026-11-22)."""
     seats = snapshot.get("seats") if isinstance(snapshot, dict) else None
-    if not isinstance(seats, dict):
+    if not isinstance(seats, dict) or snapshot.get("actor") is not None:
+        return frozenset()
+    bb = snapshot.get("bb")
+    pot = amounts.bounds(snapshot.get("pot"), snapshot.get("pot_step", 1))
+    if pot is not None and isinstance(bb, int) and pot[1] >= bb + bb // 2:
         return frozenset()
     candidates = frozenset(
         seat
@@ -309,6 +315,9 @@ class HandHistory:
         }
         if history_events.is_observation_gap(event):
             self.partial = True
+            # A lost observation (an unread board, say) may hide cards at a seat: the wait cannot
+            # prove a sit-out across it (review 2026-11-22).
+            self.awaiting_blinds = False
         self.events.append(event)
         return event
 
@@ -699,7 +708,17 @@ class HandHistory:
 
     def _sit_out_contradicted(self, seats, now):
         """A seat proven to sit out shows cards, a badge or chips: who is in the deal is no longer
-        proven, and sitting_out_seats withdraws it (reviews 2026-11-22)."""
+        proven, and sitting_out_seats withdraws it (reviews 2026-11-22). Checked only while the deal
+        runs without a gap or an uncalled return: the end of a hand always loses a holder's cards,
+        and the next deal's cards may come before the new hand id (08c8cfe48072:120)."""
+        posted = next(
+            (i for i, e in enumerate(self.events) if e["type"] == "blinds_posted"), None
+        )
+        if posted is None or any(
+            history_events.is_observation_gap(e) or e["type"] == "uncalled_return"
+            for e in self.events[posted + 1 :]
+        ):
+            return
         contradicted = sorted(
             n
             for n in history_events.sitting_out_seats(self.events)
