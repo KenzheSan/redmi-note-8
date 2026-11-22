@@ -574,6 +574,20 @@ class HandHistory:
                 and not self.previous.get("amount_recovery", {}).get("recoveries"),
                 restored,
             )
+        contradicted = sorted(
+            n
+            for n in history_events.sitting_out_seats(self.events)
+            if n in seats
+            and (
+                seats[n].get("cards")
+                or seats[n].get("badge")
+                or (seats[n].get("bet") or 0) > 0
+            )
+        )
+        if contradicted:
+            # A seat proven to sit out shows cards, a badge or chips: who is in the deal is no
+            # longer proven (review 2026-11-22).
+            self._gap(now, "sitting_out_contradicted", seats=contradicted)
         for refund in refunds:
             self.record(
                 "uncalled_return",
@@ -685,6 +699,7 @@ class HandHistory:
             bets={small: seats[small]["bet"], big: seats[big]["bet"]},
             # Seated without cards since before the blinds: outside this deal.
             sitting_out=sorted(set(raw["seats"]) - _dealt(raw)),
+            dealt=sorted(_dealt(raw)),
             certainty="observed",
             source="forced_bets",
         )

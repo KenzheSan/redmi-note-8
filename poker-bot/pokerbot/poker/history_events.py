@@ -374,12 +374,17 @@ def dealt_seats(events):
 def sitting_out_seats(events):
     """Seats proven to sit out this deal: seated without cards since before the blinds
     (blinds_posted, history.sat_out_before_blinds)."""
-    return {
-        seat
-        for event in events
-        if event.get("type") == "blinds_posted"
-        for seat in event.get("sitting_out") or ()
-    }
+    out = set()
+    for event in events:
+        if event.get("type") == "blinds_posted":
+            out |= set(event.get("sitting_out") or ())
+        elif (
+            event.get("type") == "gap"
+            and event.get("reason") == "sitting_out_contradicted"
+        ):
+            # Cards, a badge or chips appeared there later: the exclusion is withdrawn.
+            out -= set(event.get("seats") or ())
+    return out
 
 
 def start_complete(events):

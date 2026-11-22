@@ -122,10 +122,20 @@ def collect(events, hero="ME"):
             return {"profiles": {}, "skipped": "action_order_unknown"}
     start = next(e for e in events if e.get("type") == "hand_start")
     seats = start.get("players", {})
-    identities = players.history_identities(events, hero)
+    # A start that awaited the blinds is dealt as on the blinds frame: cards may arrive after the
+    # first frame (review 2026-11-22).
+    posted = next((e for e in events if e.get("type") == "blinds_posted"), {})
+    dealt = (
+        set(posted["dealt"])
+        if "dealt" in posted
+        else {n for n, rec in seats.items() if rec.get("cards") is True}
+    )
+    # A player proven to sit out was not in this hand (review 2026-11-22).
+    identities = players.history_identities(
+        events, hero, outside=history_events.sitting_out_seats(events)
+    )
     if identities is None:
         return {"profiles": {}, "skipped": "ambiguous_identity"}
-    identities = dealt_identities(events, identities)
     observed_folds = set()
     for event in events:
         if (
@@ -138,7 +148,7 @@ def collect(events, hero="ME"):
             if any(
                 rec.get("badge") == "fold"
                 and rec.get("cards") is False
-                and seats.get(seat, {}).get("cards") is True
+                and seat in dealt
                 and seat not in observed_folds
                 for seat, rec in event.get("seats", {}).items()
             ):
@@ -147,7 +157,7 @@ def collect(events, hero="ME"):
     profiles = {identity: _profile() for identity in identities.values()}
     for profile in profiles.values():
         profile["hands"] = 1
-    active = {n for n, rec in seats.items() if rec.get("cards") is True}
+    active = set(dealt)
     allin, pending, checks = set(), {}, set()
     order, dealer = None, start.get("dealer")
     check_order, check_key = [], None

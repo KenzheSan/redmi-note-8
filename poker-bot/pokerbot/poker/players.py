@@ -105,17 +105,25 @@ def identities(seats, excluded=()):
     }
 
 
-def history_identities(events, hero="ME"):
-    """Stable unique labels across a hand, independently of response sampling."""
+def history_identities(events, hero="ME", outside=()):
+    """Stable unique labels across a hand, independently of response sampling.
+
+    `outside`: seats proven not in the deal; they need no label (review 2026-11-22: an unlabelled
+    sitting-out player dropped every response of the hand), but their labels still make a shared
+    label ambiguous."""
     starts = [event for event in events if event.get("type") == "hand_start"]
     if len(starts) != 1:
         return None
     seats = starts[0].get("players", {})
-    known = identities(seats)
-    if any(seat != hero and seat not in known for seat in seats):
+
+    def dealt(found):
+        return {seat: i for seat, i in found.items() if seat not in outside}
+
+    known = dealt(identities(seats))
+    if any(seat not in (hero, *outside) and seat not in known for seat in seats):
         return None
     if any(
-        identities(event.get("seats", {})) != known
+        dealt(identities(event.get("seats", {}))) != known
         for event in events
         if event.get("type") == "snapshot"
     ):

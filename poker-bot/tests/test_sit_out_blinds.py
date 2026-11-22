@@ -312,5 +312,96 @@ class SitOutStatisticsTests(unittest.TestCase):
         self.assertEqual(seen["BR"], {"vpip": None, "pfr": None})
 
 
+def labelled(f):
+    f = deepcopy(f)
+    for seat_name, label in (
+        ("TL", "bot681"),
+        ("TR", "audale"),
+        ("BR", "bot628"),
+        ("BL", "bot266"),
+    ):
+        f["seats"][seat_name]["label"] = label
+    return f
+
+
+def step(previous, time, pot, **changes):
+    f = deepcopy(previous)
+    f.update(time=time, pot=pot)
+    for seat_name, (bet, stack) in changes.items():
+        f["seats"][seat_name].update(bet=bet, stack=stack, bet_step=1, bet_exact=True)
+    return f
+
+
+class SitOutReviewTwoTests(unittest.TestCase):
+    """Second review 2026-11-22 of the sit-out proof."""
+
+    def test_unlabelled_sitting_out_player_keeps_the_others_responses(self):
+        # 68 of 126 hands with a proven sit-out lost every response: the absent player had no label.
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        for f in (SAMPLE_FIRST, SAMPLE_BLINDS):
+            f = deepcopy(f)
+            f["seats"]["TL"]["label"] = None
+            hand.observe(f)
+        hand.finish("new_hand", "2026-11-18T23:43:20")
+        profiles = opponent_responses.collect(hand.events)["profiles"]
+        self.assertEqual(
+            set(profiles), {"label:audale", "label:bot628", "label:bot266"}
+        )
+
+    def test_shared_label_with_a_sitting_out_player_stays_ambiguous(self):
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        for f in (SAMPLE_FIRST, SAMPLE_BLINDS):
+            f = deepcopy(f)
+            f["seats"]["TL"]["label"] = "audale"
+            hand.observe(f)
+        hand.finish("new_hand", "2026-11-18T23:43:20")
+        self.assertEqual(
+            opponent_responses.collect(hand.events)["skipped"], "ambiguous_identity"
+        )
+
+    def test_activity_at_a_sitting_out_seat_withdraws_the_exclusion(self):
+        # Cards and chips at BR after blinds_posted contradict the sit-out.
+        later = deepcopy(BLINDS)
+        later["time"] = "2026-11-18T23:40:50.000"
+        later["seats"]["BR"].update(cards=True, bet=1000, stack=32400)
+        later["pot"] = 2500
+        hand = observe(FIRST, BLINDS)
+        self.assertEqual(history_events.sitting_out_seats(hand.events), {"BR"})
+        hand.observe(deepcopy(later))
+        gaps = [
+            e for e in kinds(hand, "gap") if e["reason"] == "sitting_out_contradicted"
+        ]
+        self.assertEqual([e["seats"] for e in gaps], [["BR"]])
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+        self.assertIn("BR", analysis._positions(hand, ORDER))
+
+    def test_cards_dealt_after_the_first_frame_join_the_responses(self):
+        # BL (first to act) shows no cards on the zero frame and holds them on the blinds frame;
+        # TL's raise must offer BL a response (active came only from hand_start).
+        first = labelled(FIRST)
+        first["seats"]["BL"]["cards"] = False
+        blinds = labelled(BLINDS)
+        limp = step(blinds, "2026-11-18T23:40:50", 2500, BL=(1000, 106000))
+        raised = step(limp, "2026-11-18T23:40:52", 5500, TL=(3000, 17000))
+        called = step(raised, "2026-11-18T23:40:54", 7500, BL=(3000, 104000))
+        hand = history.HandHistory("2960df39872b:17", ["Kd", "5s"])
+        for f in (first, blinds, limp, raised, called):
+            hand.observe(deepcopy(f))
+        hand.finish("new_hand", "2026-11-18T23:41:00")
+        posted = kinds(hand, "blinds_posted")[0]
+        self.assertEqual(posted["dealt"], ["BL", "ME", "TL", "TR"])
+        responses = opponent_responses.collect(hand.events)["profiles"]["label:bot266"]
+        self.assertEqual(
+            responses["responses"]["preflop|unknown_size|multiway"]["opportunities"], 1
+        )
+
+    def test_heads_up_chips_above_the_big_blind_stay_an_entry(self):
+        # Whoever posted which blind, 3000 against a 1000 BB is voluntary; nothing is deferred.
+        info = {"BR": {"bet": 3000}, "ME": {"bet": 500}}
+        seen = opponent_samples.collect(info, ["BR", "ME"], "BR", ["BR"], 1000)
+        self.assertIs(seen["BR"]["vpip"], True)
+        self.assertIsNone(opponent_samples.posted_blinds(["BR", "ME"], "BR", 1000))
+
+
 if __name__ == "__main__":
     unittest.main()
