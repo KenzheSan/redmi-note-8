@@ -1154,7 +1154,8 @@ def _commit_start(session, now, bb, pos, persist, bounds):
 
 def observe_opponents(session, s, seats, info, in_hand, bb):
     """Register each opponent's proven and unknown observations once per preflop hand."""
-    btn = table.dealer_seat(s, seats)
+    # Posted blinds prove the button better than the chip read of this frame (review 2026-11-22).
+    btn = blind_button(session) or table.dealer_seat(s, seats)
     hand = (
         session.history.hand
         if session.history is not None

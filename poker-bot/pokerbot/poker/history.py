@@ -36,7 +36,8 @@ def _blind_wait(snapshot, out):
     if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
         return None
     positions = forced_bets.blind_seats(snapshot, out)
-    if positions is None:
+    if positions is None or snapshot.get("actor") in out:
+        # The turn indicator on a seat taken for sitting out contradicts it (review 2026-11-22).
         return None
     posted = {positions[0]: bb // 2, positions[1]: bb}
     complete = True
@@ -434,6 +435,9 @@ class HandHistory:
                 self.sat_out = out
                 self.wait_dealt |= _dealt(snapshot)
         if deferred:
+            # Participation shows on a held-back frame too; its amounts stay unaccepted. Checked
+            # before this frame records its own gaps (review 2026-11-22).
+            self._sit_out_contradicted(snapshot.get("seats", {}), snapshot["time"])
             replaced = (
                 self._identities(snapshot, identity_changes, changed_only=True)
                 if identity_changes
@@ -442,8 +446,6 @@ class HandHistory:
             previous_states = dict(self.pot_ledger.all_in_status.states)
             self.pot_ledger.observe_status(snapshot, observe_folds=False)
             self.pot_ledger.defer()
-            # Participation shows on a held-back frame too; its amounts stay unaccepted.
-            self._sit_out_contradicted(snapshot.get("seats", {}), snapshot["time"])
             self._deferred_folds(snapshot, replaced)
             changed = {
                 n: state
@@ -503,6 +505,9 @@ class HandHistory:
             )
         first = self.previous is None
         new_street = street != self.street
+        # Before this frame records its own gaps: a sit-out seat that bets together with another
+        # player must still withdraw the exclusion (review 2026-11-22).
+        self._sit_out_contradicted(seats, now)
         replaced = self._identities(s, identity_changes) if not first else set()
         self.street = street
         if first:
@@ -585,7 +590,6 @@ class HandHistory:
                 and not self.previous.get("amount_recovery", {}).get("recoveries"),
                 restored,
             )
-        self._sit_out_contradicted(seats, now)
         for refund in refunds:
             self.record(
                 "uncalled_return",
@@ -670,6 +674,7 @@ class HandHistory:
         )
         proven = (
             settled
+            and raw.get("actor") not in out
             and forced_bets.proves_blinds(raw, out)
             and reconciled_blinds(s, *forced_bets.blind_seats(raw, out))
         )

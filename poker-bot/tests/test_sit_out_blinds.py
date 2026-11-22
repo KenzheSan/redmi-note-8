@@ -533,5 +533,60 @@ class SitOutReviewFourTests(unittest.TestCase):
         self.assertIs(seen["label:bot628"][0], True)
 
 
+class SitOutReviewFiveTests(unittest.TestCase):
+    """Fifth review 2026-11-22."""
+
+    def test_vpip_uses_the_button_proven_by_the_blinds(self):
+        # The decision frame reads the button chip on TR (the real SB): with TL out, BR's posted
+        # BB would become an entry over a 500 SB.
+        session = SessionState()
+        hand = history.HandHistory("2960df39872b:21", ["Jc", "9h"])
+        for f in (SAMPLE_FIRST, SAMPLE_BLINDS):
+            hand.observe(deepcopy(f))
+        session.history = SimpleNamespace(hand=hand, key="21", event=mock.Mock())
+        session.hand.history_id = "21"
+        info = deepcopy(SAMPLE_BLINDS["seats"])
+        info["BR"].update(bet_step=1, bet_exact=True)
+        seen = {}
+        with (
+            mock.patch.object(
+                table_vision, "occupied", return_value=["TL", "TR", "BR", "ME", "BL"]
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value="TR"),
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.update({n: (vpip, pfr)}),
+            ),
+            mock.patch.object(storage, "save_players"),
+        ):
+            tracking.observe_opponents(
+                session, None, layout.SEATS_5, info, ["TR", "BR", "BL"], 1000
+            )
+        self.assertIsNot(seen.get("label:bot628", (None, None))[0], True)
+        # TR waits as the SB of 500, not as a button with no blind.
+        pending = (session.pending_samples or {}).get("seats", {})
+        self.assertEqual(pending["TR"]["posted"], 500)
+
+    def test_actor_on_a_sitting_out_seat_blocks_the_proof(self):
+        acting = deepcopy(BLINDS)
+        acting["actor"] = "BR"
+        hand = observe(FIRST, acting)
+        self.assertEqual(kinds(hand, "blinds_posted"), [])
+        self.assertFalse(history_events.start_complete(hand.events))
+
+    def test_sit_out_seat_betting_with_another_player_withdraws_the_exclusion(self):
+        # BR shows cards and 1000 on the same frame as BL's call: ambiguous_actions comes too.
+        both = deepcopy(BLINDS)
+        both["time"] = "2026-11-18T23:40:50.000"
+        both["seats"]["BR"].update(cards=True, bet=1000, stack=32400)
+        both["seats"]["BL"].update(bet=1000, stack=106000)
+        both["pot"] = 3500
+        hand = observe(FIRST, BLINDS, both)
+        reasons = [e.get("reason") for e in kinds(hand, "gap")]
+        self.assertIn("sitting_out_contradicted", reasons)
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+
+
 if __name__ == "__main__":
     unittest.main()
