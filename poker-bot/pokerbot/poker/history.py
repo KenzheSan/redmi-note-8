@@ -732,18 +732,9 @@ class HandHistory:
     def _sit_out_contradicted(self, snapshot, now):
         """A seat proven to sit out shows cards, a badge, chips or the turn indicator: who is in the
         deal is no longer proven, and sitting_out_seats withdraws it (reviews 2026-11-22). Checked
-        until the deal ends: chips collected (bet_decreased), an uncalled return or a new street.
-        The next deal's cards may come before the new hand id (08c8cfe48072:120); a local gap
-        such as unread_bet does not end the check."""
-        posted = next(
-            (i for i, e in enumerate(self.events) if e["type"] == "blinds_posted"), None
-        )
-        if posted is None or any(
-            e["type"] in ("street", "uncalled_return")
-            or (e["type"] == "gap" and e.get("reason") == "bet_decreased")
-            for e in self.events[posted + 1 :]
-        ):
-            return
+        to the end of this hand's journal: no event proves the deal is over (bet_decreased and new
+        streets go on within a hand, ab21088ca96e:51). The next deal's cards under the old hand id
+        (08c8cfe48072:120) then withdraw a right exclusion: data is lost, nothing wrong is kept."""
         seats = snapshot.get("seats") or {}
         contradicted = sorted(
             n

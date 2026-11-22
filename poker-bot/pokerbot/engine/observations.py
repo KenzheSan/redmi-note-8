@@ -358,9 +358,23 @@ def observe_deferred(session, finished):
         return
     session.pending_samples = None
     completed = {}
+    # A withdrawn sit-out changes the blind of every seat: no deferred threshold holds (review
+    # 2026-11-22).
+    withdrawn = any(
+        e.get("type") == "gap" and e.get("reason") == "sitting_out_contradicted"
+        for e in finished.events
+    )
     for seat, item in pending["seats"].items():
-        result = opponent_samples.after_decision(
-            finished.events, seat, item["posted"], item["clean"], pending["after_seq"]
+        result = (
+            None
+            if withdrawn
+            else opponent_samples.after_decision(
+                finished.events,
+                seat,
+                item["posted"],
+                item["clean"],
+                pending["after_seq"],
+            )
         )
         vpip, pfr = result if result is not None else (None, None)
         pfr = item["pfr"] if pfr is None else pfr

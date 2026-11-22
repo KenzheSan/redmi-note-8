@@ -388,14 +388,13 @@ def sitting_out_seats(events):
 
 
 def proven_button(events):
-    """The button proven by this hand's posted blinds (blinds_posted, or a complete first frame),
-    None once a contradicted sit-out leaves the positions unproven (review 2026-11-22)."""
+    """The button proven by this hand's posted blinds (blinds_posted), None once a contradicted
+    sit-out leaves the positions unproven. A complete first frame proves no button: the engine
+    sets at_start from the 1.5 BB sum alone (reviews 2026-11-22)."""
     button = None
     for event in events:
         kind = event.get("type")
-        if kind == "hand_start" and event.get("partial") is False:
-            button = event.get("dealer")
-        elif kind == "blinds_posted":
+        if kind == "blinds_posted":
             button = event.get("button")
         elif kind == "gap" and event.get("reason") == "sitting_out_contradicted":
             button = None

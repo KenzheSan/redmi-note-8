@@ -493,9 +493,9 @@ class SitOutReviewFourTests(unittest.TestCase):
         self.assertEqual(kinds(hand, "blinds_posted"), [])
         self.assertEqual(history_events.sitting_out_seats(hand.events), set())
 
-    def test_next_deal_cards_keep_the_exclusion(self):
-        # 08c8cfe48072:120: the hand ended (bets collected), then the next deal's cards at the
-        # sitting-out seat came under the old hand id.
+    def test_next_deal_cards_withdraw_the_exclusion_safely(self):
+        # 08c8cfe48072:120: the next deal's cards came under the old hand id. No event proves the
+        # deal is over (review 2026-11-22), so the exclusion is withdrawn: data lost, none wrong.
         ended = deepcopy(BLINDS)
         ended["time"] = "2026-11-18T23:40:52.000"
         for name in ("TR", "ME"):
@@ -505,9 +505,9 @@ class SitOutReviewFourTests(unittest.TestCase):
         next_deal["seats"]["BR"]["cards"] = True
         hand = observe(FIRST, BLINDS, ended, next_deal)
         reasons = [e.get("reason") for e in kinds(hand, "gap")]
-        self.assertIn("bet_decreased", reasons)
-        self.assertNotIn("sitting_out_contradicted", reasons)
-        self.assertEqual(history_events.sitting_out_seats(hand.events), {"BR"})
+        self.assertIn("sitting_out_contradicted", reasons)
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+        self.assertIsNone(history_events.proven_button(hand.events))
 
     def test_cards_first_seen_on_the_decision_frame_keep_the_entry(self):
         # BR's cards are visible now but not yet journaled (held-back frame); 1750 over a 1000 BB
@@ -537,6 +537,72 @@ class SitOutReviewFourTests(unittest.TestCase):
                 session, None, layout.SEATS_5, info, ["TR", "BR", "BL"], 1000
             )
         self.assertIs(seen["label:bot628"][0], True)
+
+
+class SitOutReviewSevenTests(unittest.TestCase):
+    """Seventh review 2026-11-22: any doubt about the deal leaves samples unknown."""
+
+    def test_complete_first_frame_proves_no_button(self):
+        # The engine sets at_start from the 1.5 BB sum alone, whatever the dealer read.
+        events = [{"type": "hand_start", "partial": False, "dealer": "TR"}]
+        self.assertIsNone(history_events.proven_button(events))
+
+    def test_contradiction_counts_after_collected_bets_and_new_streets(self):
+        # ab21088ca96e:51: contributions went on after bet_decreased; a new street ends nothing.
+        collected = deepcopy(BLINDS)
+        collected["time"] = "2026-11-18T23:40:50.000"
+        collected["seats"]["TR"].update(bet=0, bet_step=1, bet_exact=True)
+        joined = deepcopy(collected)
+        joined["time"] = "2026-11-18T23:40:51.000"
+        joined["actor"] = "BR"
+        hand = observe(FIRST, BLINDS, collected, joined)
+        reasons = [e.get("reason") for e in kinds(hand, "gap")]
+        self.assertIn("bet_decreased", reasons)
+        self.assertIn("sitting_out_contradicted", reasons)
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+
+    def test_withdrawn_sit_out_leaves_deferred_samples_unknown(self):
+        session = SessionState()
+        session.pending_samples = {
+            "hand_id": "x:1",
+            "after_seq": 1,
+            "seats": {
+                "TR": dict(identity="label:audale", pfr=None, clean=True, posted=500)
+            },
+        }
+        finished = SimpleNamespace(
+            hand_id="x:1",
+            events=[
+                {"type": "hand_start", "seq": 1},
+                {
+                    "type": "action",
+                    "seq": 2,
+                    "seat": "TR",
+                    "action": "call",
+                    "to": 1000,
+                    "certainty": "observed",
+                    "street": "preflop",
+                },
+                {
+                    "type": "gap",
+                    "seq": 3,
+                    "reason": "sitting_out_contradicted",
+                    "seats": ["TL"],
+                    "street": "preflop",
+                },
+            ],
+        )
+        seen = {}
+        with (
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.update({n: (vpip, pfr)}),
+            ),
+            mock.patch.object(tracking.observations.events, "emit_history"),
+        ):
+            tracking.observations.observe_deferred(session, finished)
+        self.assertEqual(seen, {"label:audale": (None, None)})
 
 
 class SitOutReviewSixTests(unittest.TestCase):
