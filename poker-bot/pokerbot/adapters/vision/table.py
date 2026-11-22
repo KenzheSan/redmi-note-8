@@ -270,61 +270,18 @@ def felt_like(bounds):
 
 
 def table_color_bounds(s):
-    """Learn the textured felt colour once per frame, independently of the selected theme.
-
-    A game frame carries the session's felt memory (attach_felt): when its own sample is covered
-    (showdown chips, a profile card or the bet panel widened the bounds until avatars and card
-    backs read as felt; seats left and came back, cards disappeared: journal 18-22.11, 1337 such
-    frames, review 2026-11-22), the last clean felt of a verified table frame is used. Without a
-    memory the frame's own sample stays, as before."""
+    """Learn the textured felt colour once per frame, independently of the selected theme."""
     if not hasattr(s, "_table_color_bounds"):
-        sample = _sample_bounds(s)
-        cache = getattr(s, "_felt_cache", None)
-        fallback = (
-            cache is not None
-            and cache.felt_bounds is not None
-            and not felt_like(sample)
-            and _felt_matches(s, cache.felt_bounds)
-        )
-        s._felt_sample, s._felt_fallback = sample, fallback
-        s._table_color_bounds = cache.felt_bounds if fallback else sample
+        s._table_color_bounds = _sample_bounds(s)
     return s._table_color_bounds
 
 
-def _felt_matches(s, bounds):
-    """The frame's own uncovered felt at the left edge fits the remembered colour: a dimmed or
-    faded frame, another table or theme keeps its own sample (review 2026-11-22)."""
-    x0, y0, x1, y1 = layout.FELT_CHECK
-    pixels = [
-        s.px(x, y)
-        for x in range(x0, x1 + 1, layout.FELT_CHECK_STEP)
-        for y in range(y0, y1 + 1, layout.FELT_CHECK_STEP)
-    ]
-    inside = sum(is_table(p, bounds) for p in pixels)
-    return inside >= layout.FELT_CHECK_MIN_SHARE * len(pixels)
-
-
-def attach_felt(s, cache):
-    """Let this frame fall back to the session's last clean felt colour (table_color_bounds). A
-    frame object without attributes keeps its own sample."""
-    try:
-        s._felt_cache = cache
-    except (AttributeError, TypeError):
-        pass
-
-
-def remember_felt(s, cache):
-    """Keep this frame's own felt sample for later covered frames. Call only on a verified table
-    frame: a lobby or a black screen has narrow but grey bounds. It fixes the frame's felt itself
-    (the loop calls it before any seat read, review 2026-11-22); a frame object without pixels
-    teaches nothing."""
-    try:
-        table_color_bounds(s)
-    except (AttributeError, TypeError):
-        return
-    sample = getattr(s, "_felt_sample", None)
-    if isinstance(sample, list) and felt_like(sample):
-        cache.felt_bounds = sample
+def felt_covered(s):
+    """The felt sample of this frame is covered (showdown chips, a profile card, the bet panel, the
+    emoji menu): seat and card-back probes may be covered too, and with widened bounds avatars read
+    as felt (journal 18-22.11: 1337 frames with seats that left and came back, review 2026-11-22).
+    No remembered colour helps: the overlay over a probe is not felt either."""
+    return not felt_like(table_color_bounds(s))
 
 
 def is_table(p, bounds=None):

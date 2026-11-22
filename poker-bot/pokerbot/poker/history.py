@@ -343,6 +343,12 @@ class HandHistory:
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
     def observe(self, snapshot):
+        if snapshot.get("felt_covered") is True:
+            # The felt sample is covered (showdown chips, a profile card, the bet panel, the emoji
+            # menu): seats and card backs read as gone or as invented (1337 frames 18-22.11 lost
+            # seats that came back). The frame is skipped like a repeat; the next clean frame shows
+            # every change (review 2026-11-22).
+            return []
         start = len(self.events)
         pending = self.pending_pot_snapshot
         board = snapshot.get("board", [])

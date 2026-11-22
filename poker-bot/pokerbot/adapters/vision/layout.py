@@ -72,11 +72,6 @@ TABLE_COLOR_MARGIN = 15
 # this much (green felt 136, blue 70; black, white and grey screens 0-4).
 TABLE_COLOR_MAX_SPREAD = 120
 TABLE_COLOR_MIN_CHROMA = 40
-# Felt at the left edge, uncovered on every table screenshot of 2026-11-22 (showdown, profile card,
-# bet panel): a remembered felt colour is used only if this patch of the frame falls inside it.
-FELT_CHECK = (15, 700, 105, 820)  # original px, x0, y0, x1, y1
-FELT_CHECK_STEP = 10
-FELT_CHECK_MIN_SHARE = 0.9
 
 PANEL = (600, 1100, 480, 1140)  # OCR region of the size presets (x, y, w, h)
 

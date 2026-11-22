@@ -2,7 +2,6 @@
 
 import time
 
-from pokerbot.adapters import logging as logger
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import cards, image, table
 from pokerbot.engine import events, raise_watch, timings
@@ -16,25 +15,6 @@ from pokerbot.poker import (
     strategy,
 )
 from pokerbot.settings import HISTORY_INTERVAL
-
-
-def log_felt(session, s):
-    """Log a change between the frame's own felt sample and the remembered felt, not every frame."""
-    fallback = getattr(s, "_felt_fallback", False) is True
-    if fallback != session.vision.felt_fallback:
-        session.vision.felt_fallback = fallback
-        logger.safe_log(
-            "felt: sample covered, using the last clean felt colour"
-            if fallback
-            else "felt: own sample clean again"
-        )
-
-
-def capture(session):
-    """One game frame, its felt colour fixed before any reading (review 2026-11-22)."""
-    s = timings.capture(session)
-    table.attach_felt(s, session.vision)
-    return s
 
 
 def read_frame_table(s):
@@ -88,6 +68,14 @@ def balance_info(s, seat_info):
     return dict(seat_info, ME=dict(me), _balance_verified=verified)
 
 
+def _felt_covered(s):
+    """table.felt_covered; a frame object without pixels is not covered."""
+    try:
+        return table.felt_covered(s)
+    except (AttributeError, TypeError):
+        return False
+
+
 def observe_history(session, s, args, hole, board, info=None, force=False):
     """Observe raw values without strategy caches; keep watching after our cards disappear."""
     if session.history is None or not session.hand.hole or not session.hand.history_id:
@@ -139,6 +127,8 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             "actor": table.acting_seat(s, seats),
             "seats": raw,
             "at_start": bool(at_start),
+            # Seat and card-back probes may be covered too: history skips the frame.
+            "felt_covered": _felt_covered(s),
         },
     )
     raise_watch.check(session, s, board, raw)
