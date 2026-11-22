@@ -36,7 +36,7 @@ def _blind_wait(snapshot, out):
     if not isinstance(bb, int) or isinstance(bb, bool) or bb <= 0 or bb % 2:
         return None
     positions = forced_bets.blind_seats(snapshot, out)
-    if positions is None or snapshot.get("actor") in out:
+    if positions is None or _cardless_actor(snapshot, out):
         # The turn indicator on a seat taken for sitting out contradicts it (review 2026-11-22).
         return None
     posted = {positions[0]: bb // 2, positions[1]: bb}
@@ -72,26 +72,42 @@ def blind_wait_frame(snapshot, out=frozenset()):
 
 
 def sat_out_before_blinds(snapshot):
-    """Seats this raw frame proves sitting out: no cards and nothing in front of them while a
-    blind is still not posted in full. Nobody acts before both blinds, so no fold hides there;
-    once both blinds show, a fresh fold also shows no cards before its badge (review 2026-11-22).
-    A lagging blind label proves nothing once the turn has passed to a player or the pot already
-    holds both blinds (review 2026-11-22)."""
-    seats = snapshot.get("seats") if isinstance(snapshot, dict) else None
-    if not isinstance(seats, dict) or snapshot.get("actor") is not None:
+    """Seats this raw frame proves sitting out: no cards and nothing in front of them on a frame
+    before any chip of the deal (every bet exactly 0, no turn indicator, the pot unread or 0).
+    Nobody acts before the blinds. A frame with blind chips proves nothing: a lagging blind label
+    or an unread pot and turn indicator can hide a started round with a fresh fold before its
+    badge (reviews 2026-11-22; 109 of 128 proofs of 18-22.11 had such a zero frame)."""
+    if (
+        not isinstance(snapshot, dict)
+        or snapshot.get("board") != []
+        or snapshot.get("actor") is not None
+    ):
         return frozenset()
-    bb = snapshot.get("bb")
-    pot = amounts.bounds(snapshot.get("pot"), snapshot.get("pot_step", 1))
-    if pot is not None and isinstance(bb, int) and pot[1] >= bb + bb // 2:
+    seats = snapshot.get("seats")
+    if not isinstance(seats, dict) or any(
+        not isinstance(record, dict)
+        or amounts.bounds(record.get("bet"), record.get("bet_step", 1)) != (0, 0)
+        for record in seats.values()
+    ):
+        return frozenset()
+    if amounts.bounds(snapshot.get("pot"), snapshot.get("pot_step", 1)) not in (
+        None,
+        (0, 0),
+    ):
         return frozenset()
     candidates = frozenset(
-        seat
-        for seat, record in seats.items()
-        if isinstance(record, dict) and forced_bets.sitting_out(record)
+        seat for seat, record in seats.items() if forced_bets.sitting_out(record)
     )
-    if candidates and _blind_wait(snapshot, candidates) is False:
+    if candidates and _blind_wait(snapshot, candidates) is not None:
         return candidates
     return frozenset()
+
+
+def _cardless_actor(snapshot, out):
+    """The turn indicator sits on a seat taken for sitting out that shows no cards now."""
+    actor = snapshot.get("actor")
+    seats = snapshot.get("seats") or {}
+    return actor in out and (seats.get(actor) or {}).get("cards") is not True
 
 
 def _dealt(snapshot):
@@ -437,7 +453,7 @@ class HandHistory:
         if deferred:
             # Participation shows on a held-back frame too; its amounts stay unaccepted. Checked
             # before this frame records its own gaps (review 2026-11-22).
-            self._sit_out_contradicted(snapshot.get("seats", {}), snapshot["time"])
+            self._sit_out_contradicted(snapshot, snapshot["time"])
             replaced = (
                 self._identities(snapshot, identity_changes, changed_only=True)
                 if identity_changes
@@ -507,7 +523,7 @@ class HandHistory:
         new_street = street != self.street
         # Before this frame records its own gaps: a sit-out seat that bets together with another
         # player must still withdraw the exclusion (review 2026-11-22).
-        self._sit_out_contradicted(seats, now)
+        self._sit_out_contradicted(s, now)
         replaced = self._identities(s, identity_changes) if not first else set()
         self.street = street
         if first:
@@ -674,7 +690,7 @@ class HandHistory:
         )
         proven = (
             settled
-            and raw.get("actor") not in out
+            and not _cardless_actor(raw, out)
             and forced_bets.proves_blinds(raw, out)
             and reconciled_blinds(s, *forced_bets.blind_seats(raw, out))
         )
@@ -702,6 +718,8 @@ class HandHistory:
             bets={small: seats[small]["bet"], big: seats[big]["bet"]},
             # Seated without cards since before the blinds: outside this deal.
             sitting_out=sorted(set(raw["seats"]) - _dealt(raw)),
+            # The dealer read of this frame, proven by the posted blinds.
+            button=raw["dealer"],
             dealt=sorted(_dealt(raw)),
             certainty="observed",
             source="forced_bets",
@@ -711,19 +729,22 @@ class HandHistory:
             self.partial = False
         return True
 
-    def _sit_out_contradicted(self, seats, now):
-        """A seat proven to sit out shows cards, a badge or chips: who is in the deal is no longer
-        proven, and sitting_out_seats withdraws it (reviews 2026-11-22). Checked only while the deal
-        runs without a gap or an uncalled return: the end of a hand always loses a holder's cards,
-        and the next deal's cards may come before the new hand id (08c8cfe48072:120)."""
+    def _sit_out_contradicted(self, snapshot, now):
+        """A seat proven to sit out shows cards, a badge, chips or the turn indicator: who is in the
+        deal is no longer proven, and sitting_out_seats withdraws it (reviews 2026-11-22). Checked
+        until the deal ends: chips collected (bet_decreased), an uncalled return or a new street.
+        The next deal's cards may come before the new hand id (08c8cfe48072:120); a local gap
+        such as unread_bet does not end the check."""
         posted = next(
             (i for i, e in enumerate(self.events) if e["type"] == "blinds_posted"), None
         )
         if posted is None or any(
-            history_events.is_observation_gap(e) or e["type"] == "uncalled_return"
+            e["type"] in ("street", "uncalled_return")
+            or (e["type"] == "gap" and e.get("reason") == "bet_decreased")
             for e in self.events[posted + 1 :]
         ):
             return
+        seats = snapshot.get("seats") or {}
         contradicted = sorted(
             n
             for n in history_events.sitting_out_seats(self.events)
@@ -732,6 +753,7 @@ class HandHistory:
                 seats[n].get("cards")
                 or seats[n].get("badge")
                 or (seats[n].get("bet") or 0) > 0
+                or snapshot.get("actor") == n
             )
         )
         if contradicted:

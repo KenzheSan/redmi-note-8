@@ -387,6 +387,21 @@ def sitting_out_seats(events):
     return out
 
 
+def proven_button(events):
+    """The button proven by this hand's posted blinds (blinds_posted, or a complete first frame),
+    None once a contradicted sit-out leaves the positions unproven (review 2026-11-22)."""
+    button = None
+    for event in events:
+        kind = event.get("type")
+        if kind == "hand_start" and event.get("partial") is False:
+            button = event.get("dealer")
+        elif kind == "blinds_posted":
+            button = event.get("button")
+        elif kind == "gap" and event.get("reason") == "sitting_out_contradicted":
+            button = None
+    return button
+
+
 def start_complete(events):
     """The hand's journal starts complete: hand_start said so, or it awaited the blinds and
     blinds_posted came before any observation gap (2026-11-22, history.pre_blind)."""

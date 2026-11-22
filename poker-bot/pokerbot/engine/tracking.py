@@ -1,6 +1,7 @@
 """Track hand boundaries, effective stacks and opponent samples."""
 
 import datetime
+import itertools
 import time
 
 from pokerbot.adapters import storage
@@ -17,6 +18,10 @@ from pokerbot.poker import (
     ranges,
     strategy,
 )
+
+# Seats without cards whose participation is unknown, beyond which VPIP/PFR samples stay unknown:
+# every choice of which of them were dealt is checked (2**3 orders at most).
+UNCLEAR_SEATS_MAX = 3
 
 
 def track_hand(
@@ -1154,8 +1159,6 @@ def _commit_start(session, now, bb, pos, persist, bounds):
 
 def observe_opponents(session, s, seats, info, in_hand, bb):
     """Register each opponent's proven and unknown observations once per preflop hand."""
-    # Posted blinds prove the button better than the chip read of this frame (review 2026-11-22).
-    btn = blind_button(session) or table.dealer_seat(s, seats)
     hand = (
         session.history.hand
         if session.history is not None
@@ -1163,28 +1166,44 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
         else None
     )
     prefix = hand.events if hand is not None else ()
+    # Proven posted blinds name the button better than this frame's chip read (review 2026-11-22).
+    btn = history_events.proven_button(prefix) or table.dealer_seat(s, seats)
     # A seated player without cards takes no position (journal 18-22.11: the occupied order put the
     # blinds on a sitting-out seat; 63 posted blinds read as entries). Proven sit-outs leave the
-    # order; a seat without cards that may also have folded unseen keeps a sample only where both
-    # readings agree, and no deferral (review 2026-11-22).
+    # order. A seat without cards that may also have folded unseen is unclear: a metric is kept
+    # only if every choice of which unclear seats were dealt agrees, and nothing is deferred
+    # (reviews 2026-11-22).
     out = history_events.sitting_out_seats(prefix)
     occ = [n for n in table.occupied(s, seats) if n not in out]
     dealt = dealt_seats(session)
-    # Cards seen first on this frame (a held-back frame) are in in_hand, not yet in the journal.
-    alt = [
+    unclear = [
         n
         for n in occ
-        if dealt is None or n in dealt or n in in_hand or n in ("ME", btn)
+        if dealt is not None
+        and n not in dealt
+        and n not in in_hand  # cards seen first on this held-back frame
+        and n not in ("ME", btn)
     ]
     samples = opponent_samples.collect(info, occ, btn, in_hand, bb, events=prefix)
-    if alt != occ:
-        other = opponent_samples.collect(info, alt, btn, in_hand, bb, events=prefix)
-        # Each metric separately: chips above the BB prove VPIP in both orders even when only
-        # one of them names the raiser (review 2026-11-22). A seat only one order has: unknown.
+    if len(unclear) > UNCLEAR_SEATS_MAX:
+        samples = {seat: dict(vpip=None, pfr=None) for seat in samples}
+    elif unclear:
+        readings = [
+            opponent_samples.collect(
+                info,
+                [n for n in occ if n not in absent],
+                btn,
+                in_hand,
+                bb,
+                events=prefix,
+            )
+            for k in range(1, len(unclear) + 1)
+            for absent in itertools.combinations(unclear, k)
+        ]
         samples = {
             seat: {
                 metric: value
-                if other.get(seat, {}).get(metric, "absent") == value
+                if all(r.get(seat, {}).get(metric, "absent") == value for r in readings)
                 else None
                 for metric, value in sample.items()
             }
@@ -1193,7 +1212,7 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
     observations.flush_deferred(session)
     # Deferral needs proven blinds and the dealt order (review 2026-11-16): otherwise a posted blind
     # would read as an entry, as collect() already guards.
-    posted = opponent_samples.posted_blinds(occ, btn, bb) if alt == occ else None
+    posted = None if unclear else opponent_samples.posted_blinds(occ, btn, bb)
     defer = (
         hand is not None
         and bool(prefix)

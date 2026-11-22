@@ -60,7 +60,7 @@ def frame(time, pot, pot_step, seats, dealer="TL"):
 
 
 # 23:40:47.338: TR's small blind is still counting up (375), BR shows no cards and no stack.
-FIRST = frame(
+COUNTING = frame(
     "2026-11-18T23:40:47.338",
     500,
     1,
@@ -72,6 +72,11 @@ FIRST = frame(
         "BL": seat(107000, 0, stack_step=1000),
     },
 )
+# The same table a moment before any chip (as in 109 of 128 sit-out proofs of 18-22.11): only a
+# frame with no chip at all proves the sit-out (review 2026-11-22).
+FIRST = deepcopy(COUNTING)
+FIRST.update(time="2026-11-18T23:40:46.500", pot=None, pot_step=0)
+FIRST["seats"]["TR"]["bet"] = 0
 # 23:40:48.669: the blinds are posted (ME's 1K label is rounded), pot 1.5K.
 BLINDS = frame(
     "2026-11-18T23:40:48.669",
@@ -474,7 +479,7 @@ class SitOutReviewFourTests(unittest.TestCase):
     """Fourth review 2026-11-22."""
 
     def test_lagging_blind_after_the_turn_passed_proves_no_sit_out(self):
-        for change in ({"actor": "BL"}, {"pot": 1500}):
+        for change in ({"actor": "BL"}, {"pot": 1500, "pot_step": 1}):
             with self.subTest(change=change):
                 late = deepcopy(FIRST)
                 late.update(change)
@@ -489,17 +494,18 @@ class SitOutReviewFourTests(unittest.TestCase):
         self.assertEqual(history_events.sitting_out_seats(hand.events), set())
 
     def test_next_deal_cards_keep_the_exclusion(self):
-        # 08c8cfe48072:120: after the hand ended (cards gone without a badge), the next deal's
-        # cards at the sitting-out seat came under the old hand id.
+        # 08c8cfe48072:120: the hand ended (bets collected), then the next deal's cards at the
+        # sitting-out seat came under the old hand id.
         ended = deepcopy(BLINDS)
         ended["time"] = "2026-11-18T23:40:52.000"
-        ended["seats"]["TL"]["cards"] = False
+        for name in ("TR", "ME"):
+            ended["seats"][name].update(bet=0, bet_step=1, bet_exact=True)
         next_deal = deepcopy(ended)
         next_deal["time"] = "2026-11-18T23:40:58.000"
         next_deal["seats"]["BR"]["cards"] = True
         hand = observe(FIRST, BLINDS, ended, next_deal)
         reasons = [e.get("reason") for e in kinds(hand, "gap")]
-        self.assertIn("cards_disappeared", reasons)
+        self.assertIn("bet_decreased", reasons)
         self.assertNotIn("sitting_out_contradicted", reasons)
         self.assertEqual(history_events.sitting_out_seats(hand.events), {"BR"})
 
@@ -531,6 +537,89 @@ class SitOutReviewFourTests(unittest.TestCase):
                 session, None, layout.SEATS_5, info, ["TR", "BR", "BL"], 1000
             )
         self.assertIs(seen["label:bot628"][0], True)
+
+
+class SitOutReviewSixTests(unittest.TestCase):
+    """Sixth review 2026-11-22."""
+
+    def test_lagging_blind_label_proves_no_sit_out(self):
+        # Unread pot and turn indicator, SB label 375: a round may already have started.
+        unread = deepcopy(COUNTING)
+        unread.update(pot=None, pot_step=0)
+        for frame_ in (COUNTING, unread):
+            self.assertEqual(history.sat_out_before_blinds(frame_), set())
+        hand = observe(unread, BLINDS)
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+
+    def test_local_gap_keeps_the_contradiction_check(self):
+        # unread_bet at BL, then BR shows cards and chips in the same round.
+        unread = deepcopy(BLINDS)
+        unread["time"] = "2026-11-18T23:40:50.000"
+        unread["seats"]["BL"].update(bet=None, bet_step=0)
+        joined = deepcopy(BLINDS)
+        joined["time"] = "2026-11-18T23:40:51.000"
+        joined["seats"]["BL"].update(bet=1000, stack=106000)
+        joined["seats"]["BR"].update(cards=True, bet=1000, stack=32400)
+        joined["pot"] = 3500
+        hand = observe(FIRST, BLINDS, unread, joined)
+        reasons = [e.get("reason") for e in kinds(hand, "gap")]
+        self.assertIn("unread_bet", reasons)
+        self.assertIn("sitting_out_contradicted", reasons)
+
+    def test_turn_indicator_after_the_blinds_contradicts(self):
+        turn = deepcopy(BLINDS)
+        turn.update(time="2026-11-18T23:40:50.000", actor="BR")
+        hand = observe(FIRST, BLINDS, turn)
+        self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+
+    def test_late_dealt_seat_may_get_the_first_turn(self):
+        first = deepcopy(FIRST)
+        first["seats"]["BL"]["cards"] = False
+        acting = deepcopy(BLINDS)
+        acting["actor"] = "BL"
+        hand = observe(first, acting)
+        self.assertTrue(history_events.start_complete(hand.events))
+        self.assertEqual(kinds(hand, "blinds_posted")[0]["sitting_out"], ["BR"])
+
+    def test_vpip_button_ignores_a_short_all_in_that_looks_like_a_blind(self):
+        # No blinds_posted: the chip read stays the button (blind_button could take a half-BB
+        # all-in call for the SB).
+        self.assertIsNone(history_events.proven_button([{"type": "hand_start"}]))
+        hand = observe(FIRST, BLINDS)
+        self.assertEqual(history_events.proven_button(hand.events), "TL")
+
+    def test_every_choice_of_unclear_seats_must_agree(self):
+        # Two unclear seats: dealt to just one of them makes the third seat the BB.
+        session = SessionState()
+        hand = history.HandHistory("x:1", ["Jc", "9h"])
+        session.history = SimpleNamespace(hand=hand, key="1", event=mock.Mock())
+        session.hand.history_id = "1"
+        calls = []
+
+        def collect(info, order, *a, **k):
+            calls.append(list(order))
+            vpip = None if order == ["TR", "BR", "ME", "BL"] else True
+            return {"BR": {"vpip": vpip, "pfr": None}}
+
+        seen = {}
+        with (
+            mock.patch.object(
+                table_vision, "occupied", return_value=["TL", "TR", "BR", "ME", "BL"]
+            ),
+            mock.patch.object(table_vision, "dealer_seat", return_value="BL"),
+            mock.patch.object(tracking, "dealt_seats", return_value={"BR", "ME", "BL"}),
+            mock.patch.object(opponent_samples, "collect", side_effect=collect),
+            mock.patch.object(tracking, "current_identity", return_value="label:x"),
+            mock.patch.object(
+                players,
+                "observe",
+                side_effect=lambda db, n, vpip, pfr: seen.update({n: (vpip, pfr)}),
+            ),
+            mock.patch.object(storage, "save_players"),
+        ):
+            tracking.observe_opponents(session, None, layout.SEATS_5, {}, ["BR"], 1000)
+        self.assertEqual(len(calls), 4)  # all, without TL, without TR, without both
+        self.assertEqual(seen["label:x"], (None, None))
 
 
 class SitOutReviewFiveTests(unittest.TestCase):
