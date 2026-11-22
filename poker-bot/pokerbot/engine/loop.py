@@ -223,6 +223,16 @@ def think_pause_seconds(rng) -> float:
 COVERED = object()
 
 
+def mark_covered(session):
+    """The current hand's journal skipped a covered frame (HandHistory.skip_covered)."""
+    if (
+        session.history is not None
+        and session.history.key == session.hand.history_id
+        and session.history.hand is not None
+    ):
+        session.history.hand.skip_covered()
+
+
 def felt_wait(session):
     """Wait without input on a covered frame (agreed 2026-11-22). The hand's journal marks the skip
     (it may end under the cover); decision_wait reaches it only after hand_start, as a wait before
@@ -238,8 +248,7 @@ def felt_wait(session):
             events.emit_history(session, "decision_wait", reason="felt_covered")
         logger.safe_log("felt sample covered on our turn; waiting without game input")
     session.start_wait_reason = "felt_covered"
-    if hand is not None:
-        hand.skip_covered()
+    mark_covered(session)
 
 
 def think_pause(session, templates, hole, board, info):
@@ -448,6 +457,14 @@ def _turn_step(session, args, templates):
     session.screen_lost_at = None
     session.screen_lost_report_at = None
     session.screen_kind = screen
+    # A covered felt sample (bet panel, emoji menu, profile card, showdown chips): seats and card
+    # backs misread. The hand's journal marks the skip before any early return; only the panel
+    # cleanup, hand boundaries, history (which skips the frame) and face-up cards (no felt in
+    # them) read this frame; no depth cache, hand-start measure, note or game input (reviews
+    # 2026-11-22).
+    covered = observations.felt_covered(s)
+    if covered:
+        mark_covered(session)
     if (
         not cooldown
         and not settling
@@ -479,23 +496,24 @@ def _turn_step(session, args, templates):
         info=info,
         force=table.button_state(info) == "active",
     )
-    tracking.observe_depth(session, s)
+    if not covered:
+        tracking.observe_depth(session, s)
     observations.observe_shown(session, s, templates, board)
-    pre_step(session, s, args, templates, hole=hole, board=board, info=info)
+    if not covered:
+        pre_step(session, s, args, templates, hole=hole, board=board, info=info)
     if _input_blocked(session, info, board):
         return False
     if cooldown:
         return False
-    if player_notes.maybe_start(session, args, s, hole, board, info):
+    if not covered and player_notes.maybe_start(session, args, s, hole, board, info):
         return True
     if table.button_state(info) != "active":
         return False
     if not hole:
         return False  # no cards of ours on screen: folding animation or between hands, not a decision
-    if observations.felt_covered(s):
-        # The felt sample is covered (bet panel, emoji menu, profile card, showdown chips): seats
-        # and card backs misread and history skipped the frame, its money is the last clean
-        # frame's. No input until a clean frame (agreed with the user 2026-11-22).
+    if covered:
+        # History skipped the frame, its money is the last clean frame's. No input until a clean
+        # frame (agreed with the user 2026-11-22).
         felt_wait(session)
         return False
     history_hand = (

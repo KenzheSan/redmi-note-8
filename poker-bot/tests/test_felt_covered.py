@@ -7,6 +7,7 @@ help: the overlay over a seat probe then read as an invented player (review 2026
 the felt sample of real screenshots of 2026-11-22.
 """
 
+import contextlib
 import gzip
 import json
 import os
@@ -257,42 +258,66 @@ class _Decided(Exception):
 class CoveredTurnTests(unittest.TestCase):
     """Agreed with the user 2026-11-22: no input on our turn until a clean frame."""
 
-    def turn(self, name):
+    def turn(self, name, dry_run=True, panel=False):
         session = SessionState()
         s = frame(name)
         emitted = []
-        with (
-            mock.patch.object(loop.timings, "capture", return_value=s),
-            mock.patch.object(
-                loop.cards, "read_cards", return_value=(["Ah", "Kd"], [], [])
-            ),
-            mock.patch.object(
-                loop.observations, "read_frame_table", return_value={"items": []}
-            ),
-            mock.patch.object(loop.player_notes, "close_stray", return_value=False),
-            mock.patch.object(loop.table, "screen_kind", return_value="table"),
-            mock.patch.object(loop.table, "dealer_seat", return_value=None),
-            mock.patch.object(loop.tracking, "track_hand"),
-            mock.patch.object(loop.observations, "observe_history"),
-            mock.patch.object(loop.tracking, "observe_depth"),
-            mock.patch.object(loop.observations, "observe_shown"),
-            mock.patch.object(loop, "pre_step"),
-            mock.patch.object(loop, "_input_blocked", return_value=False),
-            mock.patch.object(loop.player_notes, "maybe_start", return_value=False),
-            mock.patch.object(loop.table, "button_state", return_value="active"),
-            mock.patch.object(
+        patches = [
+            (loop.timings, "capture", dict(return_value=s)),
+            (loop.cards, "read_cards", dict(return_value=(["Ah", "Kd"], [], []))),
+            (loop.observations, "read_frame_table", dict(return_value={"items": []})),
+            (loop.player_notes, "close_stray", dict(return_value=False)),
+            (loop.table, "screen_kind", dict(return_value="table")),
+            (loop.actions, "handle_open_panel", dict(return_value=panel)),
+            (loop.time, "sleep", {}),
+            (loop.table, "dealer_seat", dict(return_value=None)),
+            (loop.tracking, "track_hand", {}),
+            (loop.observations, "observe_history", {}),
+            (loop.tracking, "observe_depth", {}),
+            (loop.observations, "observe_shown", {}),
+            (loop, "pre_step", {}),
+            (loop, "_input_blocked", dict(return_value=False)),
+            (loop.player_notes, "maybe_start", dict(return_value=False)),
+            (loop.table, "button_state", dict(return_value="active")),
+            (
                 loop.events,
                 "emit_history",
-                side_effect=lambda *a, **k: emitted.append(k),
+                dict(side_effect=lambda *a, **k: emitted.append(k)),
             ),
-            mock.patch.object(loop.logger, "safe_log"),
-            mock.patch.object(loop.tracking, "hand_position", side_effect=_Decided),
-        ):
+            (loop.logger, "safe_log", {}),
+            (loop, "mark_covered", {}),
+            (loop.tracking, "hand_position", dict(side_effect=_Decided)),
+        ]
+        with contextlib.ExitStack() as stack:
+            mocks = {
+                attr: stack.enter_context(mock.patch.object(obj, attr, **kw))
+                for obj, attr, kw in patches
+            }
+            self.calls = dict(
+                depth=mocks["observe_depth"],
+                pre=mocks["pre_step"],
+                note=mocks["maybe_start"],
+                mark=mocks["mark_covered"],
+            )
             try:
-                loop._turn_step(session, SimpleNamespace(dry_run=True), [])
+                result = loop._turn_step(session, SimpleNamespace(dry_run=dry_run), [])
             except _Decided:
                 return "decided", emitted
-        return "waited", emitted
+        return ("panel" if result is True else "waited"), emitted
+
+    def test_covered_frame_feeds_no_cache_start_or_note(self):
+        # Reviews 2026-11-22: a rejected frame must not seed the depth cache or the hand start.
+        self.turn("profile_card")
+        for name in ("depth", "pre", "note"):
+            self.calls[name].assert_not_called()
+        self.turn("clean")
+        for name in ("depth", "pre", "note"):
+            self.calls[name].assert_called_once()
+
+    def test_panel_cleanup_still_marks_the_covered_frame(self):
+        result, _ = self.turn("profile_card", dry_run=False, panel=True)
+        self.assertEqual(result, "panel")
+        self.calls["mark"].assert_called()
 
     def test_covered_turn_waits_without_input(self):
         # No hand_start yet: the wait is logged as text only (review 2026-11-22).
