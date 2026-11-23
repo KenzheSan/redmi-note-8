@@ -96,6 +96,13 @@ CHEAP_PAIR_CALL_PRICE = 0.10
 STRONG_VALUE_RAISE_POT_SHARE = 0.75
 STRONG_MULTIWAY_BET_SHARE = 0.75
 STRONG_VALUE_RAISE_FLOOR = " pot floor"
+# A flop/turn value raise over a bet needs the hand to be strong against the board, not only by
+# category: under STRONG_RAISE_MIN_EQUITY by the range model with at least STRONG_RAISE_BEATEN_SHARE
+# of unseen two-card hands already ahead, it calls instead (agreed 2026-11-23). 13-23.11: 51 strong
+# raises over a bet won +1735 BB; the gate changes three - 23.11 KdTd on Ks-As-Ts (39%, 7.1%, -126.9
+# BB vs QJ), 21.11 77 on Q-Q-Q-5 (54%, 7.8%, -128.5 vs JJ) and 17.11 43 on 4-7-7-7 (36%, +4.5).
+STRONG_RAISE_MIN_EQUITY = 0.55
+STRONG_RAISE_BEATEN_SHARE = 0.07
 # Our blind reads as its lower bound (2.50K -> 2495), which adds 5 chips to the price: 11:17 KhQh folded in
 # the SB at 20005 against the 4bb limit. One percent of a big blind absorbs that rounding (agreed 2026-11-07).
 FACING_ROUND_BB = 0.01
@@ -1824,6 +1831,37 @@ def river_raise_combos(hole, board):
     return better, worse
 
 
+def beaten_share(hole, board):
+    """Share of unseen two-card hands whose best hand already beats ours on this board."""
+    ours = best(hole + board)
+    seen = set(hole + board)
+    rest = [c for c in DECK if c not in seen]
+    pairs = list(combinations(rest, 2))
+    ahead = sum(best(board + [a, b]) > ours for a, b in pairs)
+    return ahead / len(pairs)
+
+
+def weak_strong_raise(hole, board, ctx):
+    """' weak strong raise..' when a flop/turn strong hand facing a bet should call instead of
+    raising (agreed 2026-11-23), else None. Only a known model result for these very cards and
+    board counts: an unknown equity keeps the raise."""
+    result = ctx.get("equity") or {}
+    win = result.get("equity")
+    if (
+        len(board) not in (3, 4)
+        or result.get("known") is not True
+        or result.get("hole") != list(hole)
+        or result.get("board") != list(board)
+        or not _finite(win)
+        or win >= STRONG_RAISE_MIN_EQUITY
+    ):
+        return None
+    share = beaten_share(hole, board)
+    if share < STRONG_RAISE_BEATEN_SHARE:
+        return None
+    return f" weak strong raise eq{win:.0%} beaten{share:.1%}"
+
+
 def river_raise_made_fold(hole, board, call, pot, ctx):
     """Veto the river call of a raise over our delivered bet with own two pair or trips/set when at
     least as many combos beat us as worse strong hands could raise (agreed 2026-11-22, backlog 16).
@@ -2616,6 +2654,9 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # panel until the turn timer folds (agreed with the user 2026-11-06).
             if ctx.get("raised_this_street"):
                 return "call", why + " no repeat raise", 0
+            weak = weak_strong_raise(hole, board, ctx)
+            if weak is not None:
+                return "call", why + weak, 0
             size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
             marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
             return bet(why + " raise for value" + marker, size)
