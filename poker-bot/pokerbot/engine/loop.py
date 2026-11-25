@@ -1083,6 +1083,7 @@ def _turn_step(session, args, templates):
     short_check = strategy.sub_bb_check(action, call, eff, bb) if board else None
     if short_check is not None:
         action, why, raise_to = short_check
+    capped_pair_bet = False
     if (
         board
         and call == 0
@@ -1099,6 +1100,20 @@ def _turn_step(session, args, templates):
             )
             # Policies can also choose a size; the final target and preset uncertainty must fit.
             raise_to = min(raise_to, policy_max_amount)
+        size_cap = strategy.postflop_pair_size_cap(
+            hole, board, info["pot"], bb, eff, session.hand.aggressor, opp
+        )
+        if size_cap is not None and (
+            policy_max_amount is None or size_cap < policy_max_amount
+        ):
+            if ctx["raised_this_street"]:
+                action, why, raise_to = "check", "one-pair cap already attempted", 0
+            else:
+                capped_pair_bet = True
+                policy_max_amount = size_cap
+                # Leave room for the panel scale's uncertainty under the hard cap.
+                raise_to = min(raise_to, size_cap * 95 // 100)
+                why += " one-pair pot-size cap"
     timings.decision(session, action, hole, board)
     # do_raise performs the same turn/cards check plus active-bar/label checks on
     # its own newer frame immediately before input. Do not capture twice for it.
@@ -1286,7 +1301,8 @@ def _turn_step(session, args, templates):
                 ),
                 minimum_amount=(
                     max(bb or 0, raise_to * actions.VALUE_RAISE_MIN_PERCENT // 100)
-                    if action == "raise" and strategy.STRONG_VALUE_RAISE_FLOOR in why
+                    if action == "raise"
+                    and (capped_pair_bet or strategy.STRONG_VALUE_RAISE_FLOOR in why)
                     else bb
                 ),
                 **(

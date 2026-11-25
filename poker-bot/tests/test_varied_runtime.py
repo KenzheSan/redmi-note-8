@@ -93,9 +93,9 @@ class TestVariedRuntime(unittest.TestCase):
         )
         policy = next(r for r in rows if r["type"] == "varied_policy")
         self.assertFalse(policy["handled"])
-        # A money conflict sizes the top-pair value bet instead of cancelling it (agreed 2026-11-10).
-        self.assertEqual(bet.call_args.args[1], 1500)
-        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        # The refusal still falls back to value, bounded by the final one-pair cap.
+        self.assertEqual(bet.call_args.args[1], 950)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 1000)
         tap.assert_not_called()
         rows, bet, tap, _ = self.run_turn(
             ["Ah", "Qh"], varied_lines=True, conflict=True
@@ -215,7 +215,8 @@ class TestVariedRuntime(unittest.TestCase):
                 choices.add(policy["action"])
                 if policy["action"] == "raise":
                     self.assertEqual(
-                        bet.call_args.kwargs["max_amount"], policy["max_amount"]
+                        bet.call_args.kwargs["max_amount"],
+                        1000 if line == "top_pair_mix" else policy["max_amount"],
                     )
                     tap.assert_not_called()
                 else:

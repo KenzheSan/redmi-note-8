@@ -275,7 +275,7 @@ class TestCbetRuntime(unittest.TestCase):
         # The bluff bets 2/3 on this dry flop since 2026-11-18 (one size per board; was 3/4).
         for hole, line, target in (
             (["Ah", "Qh"], "cbet_bluff", 2000),
-            (["Ad", "Kh"], "cbet_value", 1000),
+            (["Ad", "Kh"], "cbet_value", 950),
         ):
             rows, bet, tap, session = self.run_turn(hole)
             bet.assert_called_once_with(
@@ -285,8 +285,8 @@ class TestCbetRuntime(unittest.TestCase):
                 expected_cards=(tuple(hole), ("Kd", "7h", "2c")),
                 templates=[],
                 lower_bound_push=False,
-                max_amount=3333,
-                minimum_amount=10,
+                max_amount=3333 if line == "cbet_bluff" else 1000,
+                minimum_amount=10 if line == "cbet_bluff" else 855,
             )
             tap.assert_not_called()
             policy = next(r for r in rows if r["type"] == "bet_policy")
@@ -406,13 +406,14 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(tap.call_args.kwargs["action"], "check")
 
     def assert_bounded_value(self, rows, bet, tap):
-        # Half the pot's lower bound, under a third of the read stack (agreed 2026-11-10).
-        self.assertEqual(bet.call_args.args[1], 1500)
-        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        # The fallback still proposes half; the deep one-pair cap is applied last.
+        self.assertEqual(bet.call_args.args[1], 950)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 1000)
         self.assertFalse(bet.call_args.kwargs["allin"])
         tap.assert_not_called()
         policy = next(r for r in rows if r["type"] == "value_fallback")
         self.assertEqual(policy["reasons"], ["money_unproven_value"])
+        self.assertEqual((policy["amount"], policy["max_amount"]), (1500, 3333))
 
     def test_lost_evidence_keeps_a_bounded_top_pair_value_bet(self):
         for kwargs in ({"stale": True}, {"identity_gap": True}, {"disabled": True}):
@@ -461,8 +462,8 @@ class TestCbetRuntime(unittest.TestCase):
         _, bet, tap, _ = self.run_turn(
             ["Ad", "Kh"], missing_dealer=True, blind_proof=True
         )
-        self.assertEqual(bet.call_args.args[1], 1000)
-        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        self.assertEqual(bet.call_args.args[1], 950)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 1000)
         tap.assert_not_called()
 
     def test_blind_proof_on_stale_frame_keeps_only_bounded_value(self):
@@ -485,13 +486,13 @@ class TestCbetRuntime(unittest.TestCase):
 
     def test_confirmed_hand_button_survives_unread_current_chip(self):
         _, bet, _, _ = self.run_turn(["Ad", "Kh"], unread_chip=True)
-        self.assertEqual(bet.call_args.args[1], 1000)
-        self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
+        self.assertEqual(bet.call_args.args[1], 950)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 1000)
 
     def test_proven_out_of_position_preserves_value_with_the_pair_cap(self):
         _, bet, _, _ = self.run_turn(["Ad", "Kh"], button="TR")
-        self.assertEqual(bet.call_args.args[1], 2250)
-        self.assertEqual(bet.call_args.kwargs["max_amount"], 5000)
+        self.assertEqual(bet.call_args.args[1], 950)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 1000)
 
     def response_stats(self, rows, response):
         decision = next(r for r in rows if r["type"] == "decision")

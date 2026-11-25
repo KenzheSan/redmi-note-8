@@ -80,16 +80,6 @@ class StrongRaiseGateTest(unittest.TestCase):
                 0.533,
                 dict(eff=78650, eff_low=78650, bb=500),
             ),
-            # 15.11 12:56 -55.1 BB (lost on the river): equity 49%, 1.6% beat us - stays a raise.
-            (
-                "Jc 2c",
-                "Jd 2d As",
-                1250,
-                3745,
-                4,
-                0.491,
-                dict(eff=93550, eff_low=93550, bb=500),
-            ),
             # 20.11 19:35 +227 BB: equity 59% on a flush board.
             (
                 "Tc 9c",
@@ -109,6 +99,22 @@ class StrongRaiseGateTest(unittest.TestCase):
                 action, why, _ = act(hole, board, call, pot, opp, eq, **ctx)
                 self.assertIn(action, ("raise", "allin"))
                 self.assertIn("raise for value", why)
+
+    def test_lower_two_pair_from_november_15_now_calls(self):
+        # 15.11 12:56: bottom two versus four, equity 49.1%, call price 25%.
+        action, why, _ = act(
+            "Jc 2c",
+            "Jd 2d As",
+            1250,
+            3745,
+            4,
+            0.491,
+            eff=93550,
+            eff_low=93550,
+            bb=500,
+        )
+        self.assertEqual(action, "call")
+        self.assertIn("bottom two pair", why)
 
     def test_unknown_or_foreign_equity_keeps_the_raise(self):
         hole, board = "Kd Td", "Ks As Ts"

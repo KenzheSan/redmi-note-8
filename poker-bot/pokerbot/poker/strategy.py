@@ -10,6 +10,7 @@ from pokerbot.poker import (
     hand_codes,
     history_events,
     opponent_samples,
+    postflop_history,
     ranges,
 )
 
@@ -1462,6 +1463,30 @@ def own_pair_bet_cap(eff, eff_low, bb, own):
     return None
 
 
+def postflop_pair_size_cap(hole, board, pot, bb, eff, aggressor, opponents):
+    """Limit an already selected free, ordinary one-pair bet (2026-11-25)."""
+    if len(board) not in (3, 4) or not valid_amount(pot, positive=True):
+        return None
+    if not valid_amount(bb, positive=True):
+        return None
+    if (
+        len(board) == 3
+        and opponents == 1
+        and aggressor
+        and pot >= 20 * bb
+        and valid_amount(eff, positive=True)
+        and eff >= 2 * pot
+    ):
+        divisor = 3
+    elif opponents >= 2 and pot >= 10 * bb:
+        divisor = 2
+    else:
+        return None
+    if straight_flush_draw_outs(hole, board) >= 8:
+        return None
+    return pot // divisor
+
+
 def unknown_depth_cap(bb, own):
     """A third of min(40 BB, our stack) for a bet into an unknown depth, or None if either is unread."""
     limit = one_pair_depth_limit(bb, own)
@@ -1762,6 +1787,61 @@ def river_raise_one_pair_fold(hole, board, call, pot, ctx):
     return "fold", f"river raise one-pair fold price{price:.0%} ({reason})", 0
 
 
+def _line_bettor(board, call, pot, ctx):
+    if (
+        ctx.get("four_bet_current") is False
+        or ctx.get("raised_this_street")
+        or ctx.get("bet_delivered_this_street")
+        or ctx.get("all_in_signal")
+        or ctx.get("villain_allin")
+        or (ctx.get("pots") or {}).get("required")
+    ):
+        return None
+    return postflop_history.facing_bettor(
+        ctx.get("history_events", ()), board, call, pot
+    )
+
+
+def river_pressure_one_pair_fold(hole, board, call, pot, bb, opponents, ctx):
+    """On a dangerous river, respect a large lead after two paid bets or a second barrel."""
+    if (
+        len(board) != 5
+        or opponents != 1
+        or not valid_amount(bb, positive=True)
+        or not valid_amount(pot, positive=True)
+        or not valid_amount(call, positive=True)
+        or call < 10 * bb
+        or 100 * call < 24 * (pot + call)
+        or ctx.get("villain") == "maniac"
+    ):
+        return None
+    high = max(hand_codes.RV[card[0]] for card in board)
+    paired_high = sum(hand_codes.RV[card[0]] == high for card in board) >= 2
+    flush_completed = suits_on(board) >= 3 and suits_on(board[:4]) < 3
+    if not (paired_high or flush_completed) or not own_one_pair(hole, board):
+        return None
+    bettor = _line_bettor(board, call, pot, ctx)
+    if bettor is None:
+        return None
+    seat, label, (call_low, _), (_, pot_high) = bettor
+    if call_low < 10 * bb or 100 * call_low < 24 * (pot_high + call_low):
+        return None
+    events = ctx["history_events"]
+    if postflop_history.matched_wager(
+        events, board[:4], board, seat, label, seat, "bet"
+    ):
+        line = "turn and river bets"
+    elif postflop_history.matched_wager(
+        events, board[:4], board, seat, label, "ME", "opening"
+    ) and postflop_history.matched_wager(
+        events, board[:3], board[:4], seat, label, "ME", "opening"
+    ):
+        line = "lead after two calls"
+    else:
+        return None
+    return "fold", f"river one-pair pressure ({line})", 0
+
+
 def river_overcall_one_pair_fold(hole, board, call, pot, ctx):
     """Veto an expensive one-pair overcall after a proven opponent bet and call."""
     if (
@@ -1839,6 +1919,65 @@ def beaten_share(hole, board):
     pairs = list(combinations(rest, 2))
     ahead = sum(best(board + [a, b]) > ours for a, b in pairs)
     return ahead / len(pairs)
+
+
+def bottom_two_pair_call(hole, board, call, pot, opponents, ctx):
+    """Flat the first bet with bottom two on a crowded flop and modest equity."""
+    result = ctx.get("equity") or {}
+    equity = result.get("equity")
+    if (
+        len(board) != 3
+        or opponents < 3
+        or ctx.get("all_in_signal")
+        or ctx.get("villain_allin")
+        or (ctx.get("pots") or {}).get("required")
+        or not valid_amount(pot, positive=True)
+        or not valid_amount(call, positive=True)
+        or 100 * call > 35 * (pot + call)
+        or result.get("known") is not True
+        or result.get("hole") != list(hole)
+        or result.get("board") != list(board)
+        or not _finite(equity)
+        or not 0 <= equity < STRONG_RAISE_MIN_EQUITY
+    ):
+        return False
+    ranks = sorted({hand_codes.RV[card[0]] for card in board})
+    return len(ranks) == 3 and {hand_codes.RV[card[0]] for card in hole} == set(
+        ranks[:2]
+    )
+
+
+def non_nut_flush_turn_call(hole, board, call, pot, opponents, ctx):
+    """Call a turn lead after our monotone-flop raise was paid, with a non-nut flush."""
+    if (
+        len(board) != 4
+        or opponents != 1
+        or not valid_amount(pot, positive=True)
+        or not valid_amount(call, positive=True)
+        or 5 * call < pot + call
+        or 3 * call > pot + call
+        or any(card[1] != hole[0][1] for card in [hole[1], *board[:3]])
+        or board[3][1] == hole[0][1]
+        or paired(board)
+        or best(hole + board)[0] != 5
+    ):
+        return False
+    bettor = _line_bettor(board, call, pot, ctx)
+    if bettor is None:
+        return False
+    seat, label, (call_low, call_high), (pot_low, pot_high) = bettor
+    if 4 * call_low < pot_high or 2 * call_high > pot_low:
+        return False
+    # An unpaired turn with three cards of our suit can only beat this flush with
+    # another flush or straight flush. River-only unbeatable() cannot answer that.
+    ours = best(hole + board)
+    seen = set(hole + board)
+    suited = [card for card in DECK if card[1] == hole[0][1] and card not in seen]
+    if not any(best(board + [a, b]) > ours for a, b in combinations(suited, 2)):
+        return False
+    return postflop_history.matched_wager(
+        ctx["history_events"], board[:3], board, seat, label, "ME", "raise"
+    )
 
 
 def weak_strong_raise(hole, board, ctx):
@@ -2657,6 +2796,10 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             weak = weak_strong_raise(hole, board, ctx)
             if weak is not None:
                 return "call", why + weak, 0
+            if bottom_two_pair_call(hole, board, call, pot, opponents, ctx):
+                return "call", why + " bottom two pair multiway", 0
+            if non_nut_flush_turn_call(hole, board, call, pot, opponents, ctx):
+                return "call", why + " non-nut flush after paid flop raise", 0
             size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
             marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
             return bet(why + " raise for value" + marker, size)
@@ -3004,6 +3147,9 @@ def decide(
         return veto
     # The baseline postflop() below gets this ctx: skip the second combo count there.
     ctx["river_raise_made_checked"] = True
+    veto = river_pressure_one_pair_fold(hole, board, call, pot, bb, opponents, ctx)
+    if veto is not None:
+        return veto
     equity = ctx.get("equity")
     # A proven equity estimate decides a required call; an unknown one falls back to the hand rules.
     if (
