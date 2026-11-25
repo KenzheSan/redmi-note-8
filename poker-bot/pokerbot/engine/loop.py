@@ -26,6 +26,7 @@ from pokerbot.poker import (
     history_events,
     opponent_responses,
     players,
+    regular_lines,
     strategy,
     turn_value_policy,
     value_fallback,
@@ -593,6 +594,13 @@ def _turn_step(session, args, templates):
     elif session.hand.start_pending and not strategy.valid_cards(hole, board):
         # An unsure check/fold also closes the window for measuring the initial stack.
         tracking.commit_start(session)
+    current_history = (
+        history_hand is not None
+        and history_hand.previous is not None
+        and history_hand.previous.get("time") == getattr(s, "_history_time", None)
+        and history_hand.previous.get("board") == board
+        and getattr(history_hand, "pending_pot_snapshot", None) is None
+    )
     ctx = {
         "eff": eff,
         "eff_low": session.hand.depth_low,
@@ -607,11 +615,7 @@ def _turn_step(session, args, templates):
         "history_profile_ids": (
             history_hand.profile_ids if history_hand is not None else None
         ),
-        "four_bet_current": history_hand is not None
-        and history_hand.previous is not None
-        and history_hand.previous.get("time") == getattr(s, "_history_time", None)
-        and history_hand.previous.get("board") == board
-        and getattr(history_hand, "pending_pot_snapshot", None) is None,
+        "four_bet_current": current_history,
         "prev_street_action": session.hand.street_actions.get(
             {4: 3, 5: 4}.get(len(board))
         ),
@@ -751,11 +755,13 @@ def _turn_step(session, args, templates):
     bet_policy = None
     bet_evidence = None
     policy_max_amount = None
+    capped_pair_bet = False
     turn_policy = None
     varied_policy = None
     value_policy = None
     bluff_policy = None
     float_policy = None
+    policy_dealer = None
     if (
         not strategy.valid_cards(hole, board)
         or not strategy.valid_amount(bb, positive=True)
@@ -1087,10 +1093,63 @@ def _turn_step(session, args, templates):
                 action, raise_to = "raise", bluff_policy["amount"]
                 policy_max_amount = bluff_policy["max_amount"]
                 why = f"{bluff_policy['version']} {rule[1]} was[{why}]"
+        if (
+            len(board) in (4, 5)
+            and opp == 1
+            and history_available
+            and current_history
+            and villain_info.get("profile_id")
+            and villain_info.get("seat") == in_hand[0]
+            and history_hand.profile_ids.get(in_hand[0]) == villain_info["profile_id"]
+            and not float_guard
+            and not (bet_policy and bet_policy["handled"])
+            and not (varied_policy and varied_policy["handled"])
+            and (action != "check" or rule[0] == "check")
+            and (
+                call > 0
+                or (
+                    not ctx["raised_this_street"]
+                    and session.hand.street_actions.get(len(board)) is None
+                )
+            )
+        ):
+            current = dict(
+                action=action,
+                why=why,
+                frame=history_hand.frame,
+                bb=bb,
+                pot=info["pot"],
+                call=call,
+                dealer=policy_dealer,
+                villain=ctx["villain"],
+                villain_info=villain_info,
+                all_in_signal=ctx["all_in_signal"],
+                villain_allin=ctx.get("villain_allin"),
+            )
+            line = regular_lines.select_line(current, hole, board)
+            if line and (line != "river_bluff" or ctx["turn_bet_delivered"]):
+                adjusted, cap, _, _ = timings.call(
+                    session,
+                    "policies",
+                    regular_lines.evaluate,
+                    history_hand.events,
+                    current,
+                    hole,
+                    board,
+                    line,
+                    ledger=ctx.get("pots", {}),
+                    equity=ctx.get("equity", {}),
+                )
+                if adjusted:
+                    action, why = adjusted, regular_lines.applied_why(line, why)
+                    raise_to, policy_max_amount = 0, cap
+                    if cap is not None:
+                        # Room under the cap for the preset or slider to round up.
+                        raise_to = max(bb, int(cap * strategy.UNKNOWN_DEPTH_HEADROOM))
+                        capped_pair_bet = True
     short_check = strategy.sub_bb_check(action, call, eff, bb) if board else None
     if short_check is not None:
         action, why, raise_to = short_check
-    capped_pair_bet = False
     if (
         board
         and call == 0
@@ -1249,6 +1308,8 @@ def _turn_step(session, args, templates):
         table_read=ctx["table_read"],
         villain=ctx["villain"],
         villain_info=villain_info,
+        # The audit of the regular lines proves position from the dealer the policies used.
+        dealer=policy_dealer,
         money_known=bool((ctx.get("pots") or {}).get("known")),
         money_reasons=list((ctx.get("pots") or {}).get("reasons", [])),
         range_model=(equity_result or {}).get("range_version"),

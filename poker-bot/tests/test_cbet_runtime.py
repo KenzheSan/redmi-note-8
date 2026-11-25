@@ -48,6 +48,7 @@ class TestCbetRuntime(unittest.TestCase):
         hand_complete=False,
         hand_id="test:1",
         previous_action=None,
+        delivered_board=None,
         baseline_decision=None,
         current_action=None,
         repeat_frame=False,
@@ -151,6 +152,9 @@ class TestCbetRuntime(unittest.TestCase):
             session.hand.raised_board = tuple(board)
         if previous_action is not None:
             session.hand.street_actions[3] = previous_action
+        if delivered_board is not None:
+            session.hand.bet_delivered_board = tuple(delivered_board)
+            session.hand.street_actions[len(delivered_board)] = "raise"
         if current_action is not None:
             session.hand.street_actions[len(board)] = current_action
         info = {

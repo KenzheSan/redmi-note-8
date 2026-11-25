@@ -9,7 +9,12 @@ import argparse
 
 from pokerbot.adapters import journal
 from pokerbot.cli import bluffs, hand_value, ranges
-from pokerbot.poker import bluff_audit, hand_value_audit, history_events
+from pokerbot.poker import (
+    bluff_audit,
+    hand_value_audit,
+    history_events,
+    regular_lines_audit,
+)
 
 
 def render(rows):
@@ -153,6 +158,11 @@ def main():
         help="оценить относительную силу готовых рук офлайн без игровых действий",
     )
     parser.add_argument(
+        "--regular-lines-audit",
+        action="store_true",
+        help="проверить три постфлоп-правила на журнале без игровых действий",
+    )
+    parser.add_argument(
         "--replay-ranges",
         action="store_true",
         help="воспроизвести диапазоны офлайн по сохранённым входам",
@@ -180,6 +190,14 @@ def main():
         parser.error(
             "--hand-value несовместим с --bluff-audit, --replay-ranges, --range-sizing и --reveal"
         )
+    if args.regular_lines_audit and (
+        args.bluff_audit
+        or args.hand_value
+        or args.replay_ranges
+        or args.range_sizing
+        or args.reveal
+    ):
+        parser.error("--regular-lines-audit запускается отдельно от других аудитов")
     if args.range_sizing and not args.replay_ranges:
         parser.error("--range-sizing требует --replay-ranges")
     rows = journal.load(
@@ -193,6 +211,13 @@ def main():
     )
     chosen = [e for e in rows if e["hand_id"] in selected]
     try:
+        if args.regular_lines_audit:
+            print(
+                regular_lines_audit.render(
+                    regular_lines_audit.audit(chosen, outcomes=rows)
+                )
+            )
+            return
         if args.bluff_audit:
             print(bluffs.render(bluff_audit.audit(chosen)))
             return

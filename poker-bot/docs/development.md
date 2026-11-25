@@ -112,6 +112,15 @@ python3 -m unittest discover -s tests
 
 Общие рекомендации `ruls.md` применяются с решениями этого проекта: runtime на Python 3.9 и стандартной библиотеке, Ruff и `unittest` для разработки. `uv`, mypy, pytest и Pydantic не подключены; массовая типизация и новые абстракции не требуются. `Settings` хранит прежние флаги CLI, config/env не читаются. `adapters/logging.py` сохраняет прежний текстовый формат; миграция на стандартный `logging` не выполнена.
 
+## Офлайн-аудит трёх постфлоп-линий
+
+`python3 history.py --regular-lines-audit --last 400` пересчитывает
+`regular_lines.evaluate` по префиксу каждого решения и отдельно показывает решения,
+уже изменённые в игре (`regular_lines.applied_line`). Формат причины задаёт одна
+функция `regular_lines.applied_why`; при её изменении аудит и сводка сессии
+(`session_report._decision_reason`) меняются вместе с игрой. Тесты —
+`tests/test_regular_lines_audit.py` и `tests/test_regular_lines_runtime.py`.
+
 ## Офлайн-аудит полублефов
 
 `python3 history.py --bluff-audit --last 20` проверяет сохранённые решения без

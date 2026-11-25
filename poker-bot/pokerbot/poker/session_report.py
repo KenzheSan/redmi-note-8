@@ -4,7 +4,13 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from math import isfinite
 
-from pokerbot.poker import history_events, opponent_advice, opponent_responses, players
+from pokerbot.poker import (
+    history_events,
+    opponent_advice,
+    opponent_responses,
+    players,
+    regular_lines,
+)
 
 STREETS = {"preflop": "префлоп", "flop": "флоп", "turn": "тёрн", "river": "ривер"}
 ACTIONS = {
@@ -287,10 +293,21 @@ def _ev_kind(model):
     return "known" if money_known and model.get("scope", "pot") == "pot" else "unknown"
 
 
+# The replaced reason stays inside the recorded one, so an applied line is named before any token.
+APPLIED_LINE_REASONS = {
+    "overpair_turn": "фолд оверпары на вторую ставку тёрна, закрывшего флеш или стрит",
+    "river_bluff": "чек вместо блефа с промахнувшимся флеш-дро на ривере",
+    "thin_value": "добор второй парой ⅓ банка после чеков соперника",
+}
+
+
 def _decision_reason(event):
     why = event.get("why", "")
     if why.startswith("turn-value-v1"):
         return "чек на тёрне вместо ставки с ловцом блефов"
+    line, _ = regular_lines.applied_line(event)
+    if line is not None:
+        return APPLIED_LINE_REASONS[line]
     if "equity" in why:
         return "сравнение ожидаемой выгоды колла по модели"
     if "loose table" in why:
