@@ -1365,7 +1365,7 @@ def straight_flush_draw_outs(hole, board):
         if c in seen:
             continue
         mine = best(hole + board + [c])
-        if mine[0] in (4, 5, 8) and best(board + [c]) < mine:
+        if mine[0] in (4, 5, 8) and (len(board) == 3 or best(board + [c]) < mine):
             count += 1
     return count
 
@@ -1463,9 +1463,11 @@ def own_pair_bet_cap(eff, eff_low, bb, own):
     return None
 
 
-def postflop_pair_size_cap(hole, board, pot, bb, stack_behind, aggressor, opponents):
+def postflop_pair_size_cap(
+    hole, board, pot_low, bb, stack_behind, aggressor, opponents, *, pot_upper
+):
     """Limit an already selected free, ordinary one-pair bet (2026-11-25)."""
-    if len(board) not in (3, 4) or not valid_amount(pot, positive=True):
+    if len(board) not in (3, 4) or not valid_amount(pot_low, positive=True):
         return None
     if not valid_amount(bb, positive=True):
         return None
@@ -1473,18 +1475,19 @@ def postflop_pair_size_cap(hole, board, pot, bb, stack_behind, aggressor, oppone
         len(board) == 3
         and opponents == 1
         and aggressor
-        and pot >= 20 * bb
+        and pot_low >= 20 * bb
         and valid_amount(stack_behind, positive=True)
-        and stack_behind >= 2 * pot
+        and valid_amount(pot_upper, positive=True)
+        and stack_behind >= 2 * pot_upper
     ):
         divisor = 3
-    elif opponents >= 2 and pot >= 10 * bb:
+    elif opponents >= 2 and pot_low >= 10 * bb:
         divisor = 2
     else:
         return None
     if straight_flush_draw_outs(hole, board) >= 8:
         return None
-    return pot // divisor
+    return pot_low // divisor
 
 
 def unknown_depth_cap(bb, own):

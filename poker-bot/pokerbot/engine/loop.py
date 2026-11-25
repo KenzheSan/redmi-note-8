@@ -1120,7 +1120,14 @@ def _turn_step(session, args, templates):
             else None
         )
         size_cap = strategy.postflop_pair_size_cap(
-            hole, board, info["pot"], bb, stack_behind, session.hand.aggressor, opp
+            hole,
+            board,
+            info["pot"],
+            bb,
+            stack_behind,
+            session.hand.aggressor,
+            opp,
+            pot_upper=info.get("pot_upper"),
         )
         if size_cap is not None and (
             policy_max_amount is None or size_cap < policy_max_amount

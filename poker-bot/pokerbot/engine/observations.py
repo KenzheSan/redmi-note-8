@@ -352,6 +352,7 @@ def decision_table(session, s, info):
         elif not _precise_enough(info.get("call"), call_step):
             view["call_known"] = False
     pot_step = info.get("pot_step", 1)
+    view["pot_upper"] = info.get("pot")
     if type(pot_step) is not int or pot_step != 1:
         exact_pot = (
             sum(money.get("contributions", {}).values()) if money.get("known") else None
@@ -369,12 +370,12 @@ def decision_table(session, s, info):
                     reason="exact_contribution_sum",
                 )
             )
-            view.update(pot=exact_pot, pot_step=1)
+            view.update(pot=exact_pot, pot_step=1, pot_upper=exact_pot)
         else:
             # A rounded pot ("1.62K") still bounds the true pot; its lowest value keeps
             # pot odds strict and bet sizes small, and pot_step stays > 1 as the mark.
             interval = amounts.bounds(info.get("pot"), pot_step)
-            view["pot"] = interval[0] if interval is not None else None
+            view["pot"], view["pot_upper"] = interval or (None, None)
     if recoveries:
         events.emit_history(session, "amount_resolution", recoveries=recoveries)
     return view

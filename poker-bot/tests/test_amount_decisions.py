@@ -72,6 +72,7 @@ class TestAmountDecisions(unittest.TestCase):
         ):
             view = observations.decision_table(self.session, screen, info)
         self.assertEqual((view["call"], view["pot"]), (12345, 13345))
+        self.assertEqual(view["pot_upper"], 13345)
         self.assertTrue(view["call_known"])
         self.assertEqual((view["call_step"], view["pot_step"]), (1, 1))
         self.assertEqual(info, original)
@@ -109,6 +110,7 @@ class TestAmountDecisions(unittest.TestCase):
             self.session, SimpleNamespace(), dict(info, pot=1620, pot_step=10)
         )
         self.assertEqual((view["pot"], view["pot_step"]), (1615, 10))
+        self.assertEqual(view["pot_upper"], 1629)
 
     def test_unread_pot_display_stays_unknown(self):
         screen, info = self.observe(opening())

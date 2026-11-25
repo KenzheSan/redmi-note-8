@@ -371,13 +371,19 @@ class TestPostflopAuditSizing(unittest.TestCase):
             **kwargs,
         )
 
-    def test_aces_river_checks_identity_from_the_deferred_bet_frame(self):
-        for original_label, duplicate, expected in (
-            ("watcher", True, "call"),
-            (None, True, "call"),
-            ("watcher", False, "fold"),
+    def test_aces_river_checks_identity_from_rejected_frames(self):
+        for original_label, unread_board, duplicate, expected in (
+            ("watcher", False, True, "call"),
+            (None, False, True, "call"),
+            ("watcher", False, False, "fold"),
+            ("watcher", True, True, "call"),
+            (None, True, False, "fold"),
         ):
-            with self.subTest(original_label=original_label, duplicate=duplicate):
+            with self.subTest(
+                original_label=original_label,
+                unread_board=unread_board,
+                duplicate=duplicate,
+            ):
                 hole = ["As", "Ac"]
                 hand = history.HandHistory("test:1", hole)
                 s = frame(
@@ -403,12 +409,24 @@ class TestPostflopAuditSizing(unittest.TestCase):
                 for record in s["seats"].values():
                     record["bet"] = 0
                 hand.observe(s)
-                s.update(pot=38200, actor=None)
-                s["seats"]["TR"].update(stack=54700, bet=4000)
+                if unread_board:
+                    s.update(board=[*AA_TURN, "?c"], pot=51300, actor=None)
+                    s["seats"]["TR"].update(stack=54700, bet=17100)
+                else:
+                    s.update(pot=38200, actor=None)
+                    s["seats"]["TR"].update(stack=54700, bet=4000)
                 if duplicate:
                     s["seats"]["TL"]["label"] = "villain"
-                self.assertFalse(any(e["type"] == "snapshot" for e in hand.observe(s)))
-                s.update(pot=51300, actor="ME")
+                rejected = hand.observe(s)
+                self.assertFalse(any(e["type"] == "snapshot" for e in rejected))
+                self.assertEqual("TR" in hand.profile_ids, not duplicate)
+                if unread_board:
+                    self.assertTrue(
+                        any(e.get("reason") == "unread_board" for e in rejected)
+                    )
+                    self.assertEqual(hand.pot_ledger.bets["TR"], 0)
+                    self.assertIsNone(hand.pot_ledger.resolved)
+                s.update(board=AA_RIVER, pot=51300, actor="ME")
                 s["seats"]["TR"]["bet"] = 17100
                 s["seats"]["TL"]["label"] = original_label
                 hand.observe(s)
@@ -446,6 +464,41 @@ class TestPostflopAuditSizing(unittest.TestCase):
                     button="TR",
                     villain="maniac",
                     seat_records={"ME": seat(80000, 0), "TR": opponent},
+                )
+                self.assertEqual(bet.call_args.kwargs["max_amount"], expected_cap)
+
+    def test_heads_up_flop_cap_keeps_the_pair_with_combo_draw_exception(self):
+        _, bet, _, _ = self.run_turn(
+            ["9h", "8h"],
+            board_cards=["9s", "7h", "6h"],
+            opponents=["TR"],
+            bb=500,
+            pot=10000,
+            effective_stack=24500,
+            button="TR",
+            villain="maniac",
+        )
+        self.assertEqual(bet.call_args.args[1], 7500)
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 24500 // 2)
+
+    def test_heads_up_flop_cap_requires_twice_the_rounded_pot_upper_bound(self):
+        for pot, step, stack, expected_cap in (
+            (10100, 100, 20100, 20100 // 2),
+            (10100, 100, 20397, 20397 // 2),
+            (10100, 100, 20398, 10050 // 3),
+            (10050, 1, 20100, 10050 // 3),
+        ):
+            with self.subTest(step=step, stack=stack):
+                _, bet, _, _ = self.run_turn(
+                    ["Qd", "Qc"],
+                    board_cards=["4s", "6h", "9h"],
+                    opponents=["TR"],
+                    bb=500,
+                    pot=pot,
+                    displayed_amounts=dict(pot_step=step),
+                    effective_stack=stack,
+                    button="TR",
+                    villain="maniac",
                 )
                 self.assertEqual(bet.call_args.kwargs["max_amount"], expected_cap)
 

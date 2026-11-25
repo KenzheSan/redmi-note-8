@@ -518,10 +518,19 @@ class HandHistory:
             len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs" for c in board
         )
         if not valid or len(set(board)) != len(board):
+            # The unread board rejects the amounts, but a duplicate note still revokes identity.
+            self.pot_ledger.resolved = None
             signature = tuple(board)
             if signature != self.invalid:
                 self._gap(now, "unread_board", board=board)
                 self.invalid = signature
+            duplicates = players.duplicate_labels(s.get("seats", {}))
+            self.ambiguous_labels.update(duplicates)
+            ambiguous_ids = {players.profile_id(label) for label in duplicates}
+            for seat, identity in list(self.profile_ids.items()):
+                if identity in ambiguous_ids:
+                    self.profile_ids.pop(seat)
+                    self.record("identity_unavailable", now, seat=seat)
             return self.events[start:]
         self.invalid = None
         if self.previous is not None:
