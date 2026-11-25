@@ -454,6 +454,15 @@ def hero_stack_low(seat_info):
     return _depth_amount((seat_info or {}).get("ME") or {}, "stack")
 
 
+def heads_up_stack_behind(seat_info, opponent):
+    """Current effective stack behind, using exact or fine rounded frame amounts."""
+    ours = hero_stack_low(seat_info)
+    theirs = _depth_amount(seat_info.get(opponent, {}), "stack")
+    if ours is None or theirs is None:
+        return None
+    return min(ours, theirs)
+
+
 def call_increment(shown, me):
     """The chips we add to call. RST prints the total to call ('Call 120K' with our 57.3K in front,
     12:59 2026-10-26); strategy and the pot ledger expect the increment. A rounded own bet counts at

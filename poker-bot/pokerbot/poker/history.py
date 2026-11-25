@@ -472,9 +472,11 @@ class HandHistory:
             # Participation shows on a held-back frame too; its amounts stay unaccepted. Checked
             # before this frame records its own gaps (review 2026-11-22).
             self._sit_out_contradicted(snapshot, snapshot["time"])
+            # A duplicate can invalidate a profile without changing the occupant of any seat.
             replaced = (
                 self._identities(snapshot, identity_changes, changed_only=True)
                 if identity_changes
+                or players.duplicate_labels(snapshot.get("seats", {}))
                 else set()
             )
             previous_states = dict(self.pot_ledger.all_in_status.states)

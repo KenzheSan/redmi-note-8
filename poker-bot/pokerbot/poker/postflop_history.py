@@ -120,7 +120,7 @@ def _wager_before(events, frames, villain, label, seat, kind, bet, unordered=())
     return False
 
 
-def facing_bettor(events, board, call, pot):
+def facing_bettor(events, board, call, pot, *, profile_ids=None):
     """Identify a first bet from the only live opponent at this decision."""
     snapshot = next(
         (event for event in reversed(events) if event.get("type") == "snapshot"), {}
@@ -130,6 +130,11 @@ def facing_bettor(events, board, call, pot):
     seats = snapshot.get("seats", {})
     frames = _frames(events, board)
     for seat, label in players.unique_labels(seats).items():
+        # HandHistory can revoke a profile on an animation frame with no snapshot.
+        if profile_ids is not None and profile_ids.get(seat) != players.profile_id(
+            label
+        ):
+            continue
         if not _heads_up(snapshot, seat, label) or not _identity_known(
             events, seat, label
         ):

@@ -5,9 +5,10 @@ from copy import deepcopy
 from unittest import mock
 
 from pokerbot.engine import actions
-from pokerbot.poker import strategy
+from pokerbot.poker import history, strategy
 from tests import test_bounded_raise as panel
 from tests import test_cbet_runtime as scenes
+from tests.test_history import frame, seat
 
 
 def snapshot(board, pot, hero, opponent, actor="BR"):
@@ -298,8 +299,10 @@ class TestPostflopAuditStrategy(unittest.TestCase):
     def test_turn_call_counts_when_third_player_folds_after_it(self):
         offered = snapshot(AA_TURN, 26100, (0, 1), (8200, 10), "ME")
         paid = snapshot(AA_TURN, 34300, (8200, 10), (8200, 10), "TL")
-        for frame in (offered, paid):
-            frame["seats"]["TL"] = dict(frame["seats"]["ME"], bet=0, label="third")
+        for turn_frame in (offered, paid):
+            turn_frame["seats"]["TL"] = dict(
+                turn_frame["seats"]["ME"], bet=0, label="third"
+            )
         prefix = [action("turn", "BR", "bet", 8200), offered]
         suffix = [paid, action("turn", "TL", "fold", None), *AA_PREFIX[-3:]]
         for hero_call, expected in (
@@ -367,6 +370,84 @@ class TestPostflopAuditSizing(unittest.TestCase):
             button="TR",
             **kwargs,
         )
+
+    def test_aces_river_checks_identity_from_the_deferred_bet_frame(self):
+        for original_label, duplicate, expected in (
+            ("watcher", True, "call"),
+            (None, True, "call"),
+            ("watcher", False, "fold"),
+        ):
+            with self.subTest(original_label=original_label, duplicate=duplicate):
+                hole = ["As", "Ac"]
+                hand = history.HandHistory("test:1", hole)
+                s = frame(
+                    {
+                        "ME": seat(80000, 0),
+                        "TR": dict(seat(80000, 0), label="villain"),
+                        "TL": dict(seat(80000, 0, cards=False), label=original_label),
+                    },
+                    board=AA_TURN,
+                    pot=17800,
+                    actor="TR",
+                    dealer="TR",
+                    bb=500,
+                )
+                hand.observe(s)
+                s.update(pot=26000, actor="ME")
+                s["seats"]["TR"].update(stack=71800, bet=8200)
+                hand.observe(s)
+                s.update(pot=34200, actor=None)
+                s["seats"]["ME"].update(stack=71800, bet=8200)
+                hand.observe(s)
+                s.update(board=AA_RIVER, actor="TR")
+                for record in s["seats"].values():
+                    record["bet"] = 0
+                hand.observe(s)
+                s.update(pot=38200, actor=None)
+                s["seats"]["TR"].update(stack=54700, bet=4000)
+                if duplicate:
+                    s["seats"]["TL"]["label"] = "villain"
+                self.assertFalse(any(e["type"] == "snapshot" for e in hand.observe(s)))
+                s.update(pot=51300, actor="ME")
+                s["seats"]["TR"]["bet"] = 17100
+                s["seats"]["TL"]["label"] = original_label
+                hand.observe(s)
+                self.assertEqual("TR" in hand.profile_ids, not duplicate)
+                rows, _, _, _ = self.run_turn(
+                    hole,
+                    observed_hand=hand,
+                    dry_run=True,
+                    bb=500,
+                    pot=51300,
+                    displayed_amounts=dict(
+                        call=17100,
+                        buttons=[("Fold", 1, 1), ("Call 17.1K", 2, 2), ("Raise", 3, 3)],
+                    ),
+                    villain="station",
+                )
+                decision = next(row for row in rows if row["type"] == "decision")
+                self.assertEqual(decision["action"], expected)
+
+    def test_heads_up_flop_cap_uses_current_stack_behind(self):
+        for opponent, effective_stack, expected_cap in (
+            (seat(None, 0), 24500, 24500 // 2),
+            (seat(19500, 0), 19500, 19500 // 2),
+            (seat(20000, 0), 20000, 10000 // 3),
+            (dict(seat(None, 0), shown_stack=20000, stack_step=100), 24500, 24500 // 2),
+            (dict(seat(None, 0), shown_stack=20100, stack_step=100), 24500, 10000 // 3),
+        ):
+            with self.subTest(opponent=opponent, eff=effective_stack):
+                _, bet, _, _ = self.run_turn(
+                    ["Qd", "Qc"],
+                    board_cards=["4s", "6h", "9h"],
+                    bb=500,
+                    pot=10000,
+                    effective_stack=effective_stack,
+                    button="TR",
+                    villain="maniac",
+                    seat_records={"ME": seat(80000, 0), "TR": opponent},
+                )
+                self.assertEqual(bet.call_args.kwargs["max_amount"], expected_cap)
 
     def test_queens_large_heads_up_flop_caps_the_executor(self):
         _, bet, _, _ = self.queens()

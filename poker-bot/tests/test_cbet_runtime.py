@@ -40,9 +40,11 @@ class TestCbetRuntime(unittest.TestCase):
         displayed_amounts=None,
         varied_lines=False,
         opponents=None,
+        seat_records=None,
         villain=None,
         villain_detail=None,
         hand_events=None,
+        observed_hand=None,
         hand_complete=False,
         hand_id="test:1",
         previous_action=None,
@@ -59,7 +61,7 @@ class TestCbetRuntime(unittest.TestCase):
         pause_rng=None,
     ):
         hole = hole or ["Ah", "Qh"]
-        hand = current_hand()
+        hand = current_hand() if observed_hand is None else observed_hand
         hand.hole = hole
         hand.hand_id = hand_id
         hand.partial = not hand_complete
@@ -75,7 +77,8 @@ class TestCbetRuntime(unittest.TestCase):
             hand.previous["seats"]["TR"]["badge"] = badge
         if board_cards is not None:
             hand.previous["board"] = list(board_cards)
-        hand.profile_ids = {}
+        if observed_hand is None:
+            hand.profile_ids = {}
         if hand_events is not None:
             hand.events = deepcopy(hand_events)
         if repeat_cancel:
@@ -196,12 +199,15 @@ class TestCbetRuntime(unittest.TestCase):
                 position = patch(loop.table, "position", return_value=("BTN", 2, 2))
             else:
                 patch(loop.tracking, "hand_position", return_value=("BTN", 2, 2))
+            current_seats = (
+                hand.previous["seats"] if seat_records is None else seat_records
+            )
             table_context = patch(
                 loop.tracking,
                 "table_context",
                 return_value=(
-                    [(n, 0, 0) for n in hand.previous["seats"]],
-                    hand.previous["seats"],
+                    [(n, 0, 0) for n in current_seats],
+                    current_seats,
                     ["TR"] if opponents is None else opponents,
                     effective_stack,
                 ),
@@ -245,7 +251,14 @@ class TestCbetRuntime(unittest.TestCase):
                 accepted_at = hand.previous["time"]
                 session.action_ready_at = 0
                 if unread_stack_on_repeat:
-                    table_context.return_value = (*table_context.return_value[:3], None)
+                    positions, _, live, _ = table_context.return_value
+                    unread_seats = {
+                        n: dict(record, stack=None, shown_stack=None)
+                        if n in live
+                        else record
+                        for n, record in current_seats.items()
+                    }
+                    table_context.return_value = (positions, unread_seats, live, None)
                 patch(loop.events, "timestamp", return_value="later")
                 self.assertTrue(
                     loop.turn_step(
@@ -450,7 +463,13 @@ class TestCbetRuntime(unittest.TestCase):
 
     def test_unknown_stack_value_bet_has_no_all_in_cap(self):
         rows, bet, tap, _ = self.run_turn(
-            ["Ad", "Kh"], stale=True, effective_stack=None
+            ["Ad", "Kh"],
+            stale=True,
+            effective_stack=None,
+            seat_records={
+                "ME": {"stack": 10000, "bet": 0, "cards": True},
+                "TR": {"stack": None, "bet": 0, "cards": True},
+            },
         )
         self.assertEqual(bet.call_args.args[1], 1500)
         self.assertNotIn("max_amount", bet.call_args.kwargs)

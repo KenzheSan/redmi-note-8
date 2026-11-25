@@ -1463,7 +1463,7 @@ def own_pair_bet_cap(eff, eff_low, bb, own):
     return None
 
 
-def postflop_pair_size_cap(hole, board, pot, bb, eff, aggressor, opponents):
+def postflop_pair_size_cap(hole, board, pot, bb, stack_behind, aggressor, opponents):
     """Limit an already selected free, ordinary one-pair bet (2026-11-25)."""
     if len(board) not in (3, 4) or not valid_amount(pot, positive=True):
         return None
@@ -1474,8 +1474,8 @@ def postflop_pair_size_cap(hole, board, pot, bb, eff, aggressor, opponents):
         and opponents == 1
         and aggressor
         and pot >= 20 * bb
-        and valid_amount(eff, positive=True)
-        and eff >= 2 * pot
+        and valid_amount(stack_behind, positive=True)
+        and stack_behind >= 2 * pot
     ):
         divisor = 3
     elif opponents >= 2 and pot >= 10 * bb:
@@ -1797,7 +1797,11 @@ def _line_bettor(board, call, pot, ctx):
     ):
         return None
     return postflop_history.facing_bettor(
-        ctx.get("history_events", ()), board, call, pot
+        ctx.get("history_events", ()),
+        board,
+        call,
+        pot,
+        profile_ids=ctx.get("history_profile_ids"),
     )
 
 

@@ -604,6 +604,9 @@ def _turn_step(session, args, templates):
         "bet_delivered_this_street": bool(board)
         and session.hand.bet_delivered_board == tuple(board),
         "history_events": history_hand.events if history_hand is not None else (),
+        "history_profile_ids": (
+            history_hand.profile_ids if history_hand is not None else None
+        ),
         "four_bet_current": history_hand is not None
         and history_hand.previous is not None
         and history_hand.previous.get("time") == getattr(s, "_history_time", None)
@@ -1111,8 +1114,13 @@ def _turn_step(session, args, templates):
             )
             # Policies can also choose a size; the final target and preset uncertainty must fit.
             raise_to = min(raise_to, policy_max_amount)
+        stack_behind = (
+            tracking.heads_up_stack_behind(seat_info, in_hand[0])
+            if len(board) == 3 and opp == 1
+            else None
+        )
         size_cap = strategy.postflop_pair_size_cap(
-            hole, board, info["pot"], bb, eff, session.hand.aggressor, opp
+            hole, board, info["pot"], bb, stack_behind, session.hand.aggressor, opp
         )
         if size_cap is not None and (
             policy_max_amount is None or size_cap < policy_max_amount
