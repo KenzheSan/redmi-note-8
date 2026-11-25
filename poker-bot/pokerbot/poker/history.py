@@ -514,17 +514,35 @@ class HandHistory:
             s["amount_recovery"] = deepcopy(self.pot_ledger.amount_recovery)
         refunds = self.pot_ledger.returns[returns_before:]
         now, board = s["time"], s.get("board", [])
-        valid = len(board) in STREETS and all(
-            len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs" for c in board
+        valid = (
+            len(board) in STREETS
+            and len(set(board)) == len(board)
+            and all(
+                len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs"
+                for c in board
+            )
         )
-        if not valid or len(set(board)) != len(board):
-            # The unread board rejects the amounts, but a duplicate note still revokes identity.
+        old_board = self.previous["board"] if self.previous is not None else []
+        if not valid or board[: len(old_board)] != old_board:
+            # Rejected money is unusable, but complete contradictory notes still revoke identity.
             self.pot_ledger.resolved = None
-            signature = tuple(board)
-            if signature != self.invalid:
-                self._gap(now, "unread_board", board=board)
-                self.invalid = signature
-            duplicates = players.duplicate_labels(s.get("seats", {}))
+            if not valid:
+                signature = tuple(board)
+                if signature != self.invalid:
+                    self._gap(now, "unread_board", board=board)
+                    self.invalid = signature
+            else:
+                self.invalid = None
+            seats = s.get("seats", {})
+            for seat, change in identity_changes.items():
+                if change["reason"] == "player_changed" and players.label_changed(
+                    self.labels.get(seat), seats.get(seat, {}).get("label")
+                ):
+                    self._record_identity_change(
+                        now, seats, seat, "player_changed", "label_changed"
+                    )
+                    self.profile_ids.pop(seat, None)
+            duplicates = players.duplicate_labels(seats)
             self.ambiguous_labels.update(duplicates)
             ambiguous_ids = {players.profile_id(label) for label in duplicates}
             for seat, identity in list(self.profile_ids.items()):
@@ -533,10 +551,6 @@ class HandHistory:
                     self.record("identity_unavailable", now, seat=seat)
             return self.events[start:]
         self.invalid = None
-        if self.previous is not None:
-            old_board = self.previous["board"]
-            if len(board) < len(old_board) or board[: len(old_board)] != old_board:
-                return []  # card-collection animation or a bad read; a new hand needs a new hand id
         signature = json.dumps(
             {k: v for k, v in s.items() if k != "time"}, sort_keys=True
         )
@@ -677,6 +691,7 @@ class HandHistory:
             seats=seats,
             all_in=sorted(self.pot_ledger.all_in),
             all_in_states=dict(states),
+            **({"pot_conflict": True} if s.get("pot_conflict") else {}),
             **(
                 {"amount_recovery": deepcopy(self.pot_ledger.amount_recovery)}
                 if any(self.pot_ledger.amount_recovery.values())
@@ -927,6 +942,20 @@ class HandHistory:
                 changes[seat] = {"reason": reason, "money_reason": money_reason}
         return changes
 
+    def _record_identity_change(self, now, seats, seat, reason, identity_reason):
+        self._gap(
+            now,
+            reason,
+            seat=seat,
+            previous_label=self.labels.get(seat),
+            label=seats.get(seat, {}).get("label"),
+            identity_reason=identity_reason,
+        )
+        # A newly different note cannot relabel earlier actions in this hand.
+        if reason == "player_changed":
+            self.identity_blocked.add(seat)
+        self.labels.pop(seat, None)
+
     def _identities(self, s, changes, *, changed_only=False):
         """Labels establish identity; nicknames are retained for display only."""
         now, seats, old = s["time"], s["seats"], self.previous["seats"]
@@ -945,25 +974,17 @@ class HandHistory:
                 # A lost/ambiguous OCR note removes profile evidence, not the card holder.
                 self.record("identity_unavailable", now, seat=seat)
             if change:
-                self._gap(
+                self._record_identity_change(
                     now,
+                    seats,
+                    seat,
                     change["reason"],
-                    seat=seat,
-                    previous_label=self.labels.get(seat),
-                    label=seats.get(seat, {}).get("label"),
-                    identity_reason="label_changed"
-                    if before and after
-                    else "label_unknown",
+                    "label_changed" if before and after else "label_unknown",
                 )
                 replaced.add(seat)
                 self.bets.pop(seat, None)
                 self.bounds.pop(seat, None)
                 self.uncertain.discard(seat)
-                # Replacing an already folded occupant cannot put that seat back in the pot.
-                # A newly different note cannot relabel earlier actions in this hand.
-                if change["reason"] == "player_changed":
-                    self.identity_blocked.add(seat)
-                self.labels.pop(seat, None)
             if seat in seats and seats[seat].get("name"):
                 self.names[seat] = seats[seat]["name"]
             elif seat not in seats:

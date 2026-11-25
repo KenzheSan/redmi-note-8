@@ -11,7 +11,10 @@ def _bet(record):
 
 
 def _money_conflicted(snapshot):
-    return bool((snapshot.get("amount_recovery") or {}).get("conflicts"))
+    return bool(
+        snapshot.get("pot_conflict")
+        or (snapshot.get("amount_recovery") or {}).get("conflicts")
+    )
 
 
 def _pot(snapshot):

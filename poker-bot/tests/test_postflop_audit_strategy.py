@@ -5,7 +5,7 @@ from copy import deepcopy
 from unittest import mock
 
 from pokerbot.engine import actions
-from pokerbot.poker import history, strategy
+from pokerbot.poker import history, pots, strategy
 from tests import test_bounded_raise as panel
 from tests import test_cbet_runtime as scenes
 from tests.test_history import frame, seat
@@ -191,6 +191,78 @@ class TestPostflopAuditStrategy(unittest.TestCase):
         self.assertEqual(action, "fold")
         self.assertIn("river one-pair pressure", why)
 
+    def test_short_river_call_keeps_the_eligible_pot_equity_decision(self):
+        money = pots.call_context(
+            {"ME": 17100, "BR": 34200},
+            {"ME": 0, "BR": 17100},
+            {"ME": 3000, "BR": 54700},
+            (),
+            "ME",
+            17100,
+        )
+        self.assertTrue(money["known"])
+        self.assertFalse(money["required"])
+        self.assertEqual(money["call_cost"], 3000)
+        self.assertEqual(money["eligible_pot_after_call"], 40200)
+        equity = dict(
+            required=True, known=True, call_cost=3000, call_ev=600, stderr_return=50
+        )
+        decision, reason, _ = self.aa(pots=money, equity=equity)
+        self.assertEqual(decision, "call")
+        self.assertIn("equity EV", reason)
+
+    def test_ledger_rejected_river_pot_does_not_prove_the_price(self):
+        hole = ["As", "Ac"]
+        hand = history.HandHistory("test:mismatch", hole)
+        s = frame(
+            {
+                "ME": seat(60000, 11750),
+                "BR": dict(seat(60000, 11750), label="villain"),
+            },
+            pot=23500,
+            bb=500,
+        )
+        hand.observe(s)
+        for board in (AA_FLOP, AA_TURN):
+            s.update(board=board, actor="BR")
+            for record in s["seats"].values():
+                record["bet"] = 0
+            hand.observe(s)
+        s.update(pot=31700, actor="ME")
+        s["seats"]["BR"].update(stack=51800, bet=8200)
+        hand.observe(s)
+        s.update(pot=39900, actor=None)
+        s["seats"]["ME"].update(stack=51800, bet=8200)
+        hand.observe(s)
+        s.update(board=AA_RIVER, actor="BR")
+        for record in s["seats"].values():
+            record["bet"] = 0
+        hand.observe(s)
+        self.assertTrue(hand.pot_ledger.context(0)["known"])
+
+        s.update(pot=51300, actor="ME")
+        s["seats"]["BR"].update(stack=34700, bet=17100)
+        hand.observe(s)
+        self.assertEqual(hand.pot_ledger.errors, {"pot_mismatch"})
+        self.assertFalse(hand.pot_ledger.amount_recovery["conflicts"])
+        for displayed_pot in (51300, 57000):
+            with self.subTest(pot=displayed_pot):
+                s["pot"] = displayed_pot
+                hand.observe(s)
+                decision, _, _ = strategy.decide(
+                    hole,
+                    AA_RIVER,
+                    17100,
+                    displayed_pot,
+                    500,
+                    "BTN",
+                    5,
+                    True,
+                    1,
+                    dict(history_events=hand.events, villain="station", live_behind=0),
+                )
+                self.assertEqual(decision, "call")
+
     def test_aces_fold_after_undelivered_river_bet_was_redirected_to_check(self):
         events = [
             *AA_PREFIX[:-2],
@@ -372,17 +444,24 @@ class TestPostflopAuditSizing(unittest.TestCase):
         )
 
     def test_aces_river_checks_identity_from_rejected_frames(self):
-        for original_label, unread_board, duplicate, expected in (
-            ("watcher", False, True, "call"),
-            (None, False, True, "call"),
-            ("watcher", False, False, "fold"),
-            ("watcher", True, True, "call"),
-            (None, True, False, "fold"),
+        unread = [*AA_TURN, "?c"]
+        contradictory = [*AA_TURN, "6c"]
+        for original_label, rejected_board, duplicate, replacement, expected in (
+            ("watcher", None, True, None, "call"),
+            (None, None, True, None, "call"),
+            ("watcher", None, False, None, "fold"),
+            ("watcher", unread, True, None, "call"),
+            (None, unread, False, None, "fold"),
+            (None, unread, False, "new player", "call"),
+            (None, unread, False, "incomplete...", "fold"),
+            (None, contradictory, False, "new player", "call"),
+            (None, AA_TURN, False, "new player", "call"),
         ):
             with self.subTest(
                 original_label=original_label,
-                unread_board=unread_board,
+                rejected_board=rejected_board,
                 duplicate=duplicate,
+                replacement=replacement,
             ):
                 hole = ["As", "Ac"]
                 hand = history.HandHistory("test:1", hole)
@@ -409,28 +488,32 @@ class TestPostflopAuditSizing(unittest.TestCase):
                 for record in s["seats"].values():
                     record["bet"] = 0
                 hand.observe(s)
-                if unread_board:
-                    s.update(board=[*AA_TURN, "?c"], pot=51300, actor=None)
+                if rejected_board is not None:
+                    s.update(board=rejected_board, pot=51300, actor=None)
                     s["seats"]["TR"].update(stack=54700, bet=17100)
                 else:
                     s.update(pot=38200, actor=None)
                     s["seats"]["TR"].update(stack=54700, bet=4000)
                 if duplicate:
                     s["seats"]["TL"]["label"] = "villain"
+                if replacement:
+                    s["seats"]["TR"]["label"] = replacement
                 rejected = hand.observe(s)
                 self.assertFalse(any(e["type"] == "snapshot" for e in rejected))
-                self.assertEqual("TR" in hand.profile_ids, not duplicate)
-                if unread_board:
+                still_confirmed = not duplicate and replacement != "new player"
+                self.assertEqual("TR" in hand.profile_ids, still_confirmed)
+                if rejected_board == unread:
                     self.assertTrue(
                         any(e.get("reason") == "unread_board" for e in rejected)
                     )
+                if rejected_board is not None:
                     self.assertEqual(hand.pot_ledger.bets["TR"], 0)
                     self.assertIsNone(hand.pot_ledger.resolved)
                 s.update(board=AA_RIVER, pot=51300, actor="ME")
-                s["seats"]["TR"]["bet"] = 17100
+                s["seats"]["TR"].update(bet=17100, label="villain")
                 s["seats"]["TL"]["label"] = original_label
                 hand.observe(s)
-                self.assertEqual("TR" in hand.profile_ids, not duplicate)
+                self.assertEqual("TR" in hand.profile_ids, still_confirmed)
                 rows, _, _, _ = self.run_turn(
                     hole,
                     observed_hand=hand,

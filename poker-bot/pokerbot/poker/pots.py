@@ -401,7 +401,19 @@ class PotLedger:
             self.errors.add("initial_pot_rounded")
             return
         if not self._matches(total, s):
-            self.errors.add("pot_mismatch" if amount(s.get("pot")) else "pot_unread")
+            if amount(s.get("pot")):
+                self.errors.add("pot_mismatch")
+                # A partial ledger can miss earlier chips. Only a tracked, exact contribution
+                # total can disprove the displayed pot for local betting-line evidence.
+                if (
+                    self.initialized
+                    and not self.permanent
+                    and all(self.precise.values())
+                    and all(rec.get("bet_exact", True) for rec in seats.values())
+                ):
+                    self.resolved["pot_conflict"] = True
+            else:
+                self.errors.add("pot_unread")
             return
         if self.awaiting_close and (
             snapshot.get("pot_step", 1) == 1 or close_proof is not None

@@ -1821,6 +1821,15 @@ def river_pressure_one_pair_fold(hole, board, call, pot, bb, opponents, ctx):
         or ctx.get("villain") == "maniac"
     ):
         return None
+    money = ctx.get("pots") or {}
+    cost, owed = money.get("call_cost"), money.get("street_call")
+    if (
+        money.get("known")
+        and valid_amount(cost)
+        and (cost < call or (valid_amount(owed) and cost < owed))
+    ):
+        # The displayed wager may include chips that would be returned after a short Call.
+        return None
     high = max(hand_codes.RV[card[0]] for card in board)
     paired_high = sum(hand_codes.RV[card[0]] == high for card in board) >= 2
     flush_completed = suits_on(board) >= 3 and suits_on(board[:4]) < 3
@@ -1829,8 +1838,13 @@ def river_pressure_one_pair_fold(hole, board, call, pot, bb, opponents, ctx):
     bettor = _line_bettor(board, call, pot, ctx)
     if bettor is None:
         return None
-    seat, label, (call_low, _), (_, pot_high) = bettor
-    if call_low < 10 * bb or 100 * call_low < 24 * (pot_high + call_low):
+    seat, label, (call_low, call_high), (_, pot_high) = bettor
+    stack_low = ctx.get("hero_stack_low")
+    if (
+        (valid_amount(stack_low) and stack_low < call_high)
+        or call_low < 10 * bb
+        or 100 * call_low < 24 * (pot_high + call_low)
+    ):
         return None
     events = ctx["history_events"]
     if postflop_history.matched_wager(
