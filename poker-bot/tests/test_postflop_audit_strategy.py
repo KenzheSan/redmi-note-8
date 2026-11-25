@@ -190,6 +190,22 @@ class TestPostflopAuditStrategy(unittest.TestCase):
         self.assertEqual(action, "fold")
         self.assertIn("river one-pair pressure", why)
 
+    def test_aces_fold_after_undelivered_river_bet_was_redirected_to_check(self):
+        events = [
+            *AA_PREFIX[:-2],
+            dict(type="decision", street="river", action="raise"),
+            action("river", "ME", "check", 0, "observed"),
+            snapshot(AA_RIVER, 34300, (0, 1), (0, 1)),
+            *AA_PREFIX[-2:],
+        ]
+        result = self.aa(events=events, raised_this_street=True)
+        self.assertEqual(result[0], "fold")
+        self.assertIn("river one-pair pressure", result[1])
+        _, delivered_reason, _ = self.aa(
+            events=events, raised_this_street=True, bet_delivered_this_street=True
+        )
+        self.assertNotIn("river one-pair pressure", delivered_reason)
+
     def test_conflicting_frame_does_not_prove_a_paid_bet_or_river_lead(self):
         for index in (1, 2, 4, 5, 7):
             with self.subTest(frame=index):
@@ -279,9 +295,63 @@ class TestPostflopAuditStrategy(unittest.TestCase):
         ]
         self.assertEqual(self.aa(events=events)[0], "fold")
 
+    def test_turn_call_counts_when_third_player_folds_after_it(self):
+        offered = snapshot(AA_TURN, 26100, (0, 1), (8200, 10), "ME")
+        paid = snapshot(AA_TURN, 34300, (8200, 10), (8200, 10), "TL")
+        for frame in (offered, paid):
+            frame["seats"]["TL"] = dict(frame["seats"]["ME"], bet=0, label="third")
+        prefix = [action("turn", "BR", "bet", 8200), offered]
+        suffix = [paid, action("turn", "TL", "fold", None), *AA_PREFIX[-3:]]
+        for hero_call, expected in (
+            ([action("turn", "ME", "call", 8200)], "fold"),
+            ([], "call"),
+        ):
+            with self.subTest(recorded_call=bool(hero_call)):
+                self.assertEqual(
+                    self.aa(events=[*prefix, *hero_call, *suffix])[0], expected
+                )
+
 
 class TestPostflopAuditSizing(unittest.TestCase):
     run_turn = scenes.TestCbetRuntime.run_turn
+
+    def test_bottom_two_pair_prices_a_rounded_call_at_its_upper_bound(self):
+        hole, board = ["4d", "2d"], ["2s", "4c", "Ah"]
+        equity = dict(
+            known=True,
+            required=False,
+            scope="showdown",
+            money_reasons=[],
+            hole=hole,
+            board=board,
+            equity=0.492,
+            samples=100,
+        )
+        for call, call_step, pot, pot_step, expected in (
+            (13400, 100, 25000, 100, "raise"),
+            (13499, 1, 25019, 1, "raise"),
+            (13400, 1, 24950, 1, "call"),
+            (13300, 100, 25000, 100, "call"),
+        ):
+            with self.subTest(call=call, call_step=call_step):
+                rows, _, _, _ = self.run_turn(
+                    hole,
+                    dry_run=True,
+                    board_cards=board,
+                    bb=500,
+                    pot=pot,
+                    effective_stack=150000,
+                    displayed_amounts=dict(
+                        call=call,
+                        call_step=call_step,
+                        pot_step=pot_step,
+                        buttons=[("Fold", 1, 1), ("Call", 2, 2), ("Raise", 3, 3)],
+                    ),
+                    opponents=["TR", "BR", "TL", "BL"],
+                    analysis_result=equity,
+                )
+                decision = next(row for row in rows if row["type"] == "decision")
+                self.assertEqual(decision["action"], expected)
 
     def queens(self, *, varied_lines=True, **kwargs):
         return self.run_turn(

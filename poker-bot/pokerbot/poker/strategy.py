@@ -1790,7 +1790,6 @@ def river_raise_one_pair_fold(hole, board, call, pot, ctx):
 def _line_bettor(board, call, pot, ctx):
     if (
         ctx.get("four_bet_current") is False
-        or ctx.get("raised_this_street")
         or ctx.get("bet_delivered_this_street")
         or ctx.get("all_in_signal")
         or ctx.get("villain_allin")
@@ -1925,6 +1924,7 @@ def bottom_two_pair_call(hole, board, call, pot, opponents, ctx):
     """Flat the first bet with bottom two on a crowded flop and modest equity."""
     result = ctx.get("equity") or {}
     equity = result.get("equity")
+    call_upper = ctx.get("call_upper", call)
     if (
         len(board) != 3
         or opponents < 3
@@ -1933,7 +1933,8 @@ def bottom_two_pair_call(hole, board, call, pot, opponents, ctx):
         or (ctx.get("pots") or {}).get("required")
         or not valid_amount(pot, positive=True)
         or not valid_amount(call, positive=True)
-        or 100 * call > 35 * (pot + call)
+        or not valid_amount(call_upper, positive=True)
+        or 100 * call_upper > 35 * (pot + call_upper)
         or result.get("known") is not True
         or result.get("hole") != list(hole)
         or result.get("board") != list(board)

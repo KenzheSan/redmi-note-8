@@ -24,14 +24,22 @@ def _overlaps(a, b):
     return a is not None and b is not None and max(a[0], b[0]) <= min(a[1], b[1])
 
 
-def _heads_up(snapshot, villain, label):
+def _live_pair(snapshot, villain, label):
     seats = snapshot.get("seats", {})
     return (
         players.unique_labels(seats).get(villain) == label
-        and {seat for seat, record in seats.items() if record.get("cards") is True}
-        == {"ME", villain}
+        and seats.get("ME", {}).get("cards") is True
+        and seats[villain].get("cards") is True
         and not snapshot.get("all_in")
         and seats[villain].get("badge") != "allin"
+    )
+
+
+def _heads_up(snapshot, villain, label):
+    return _live_pair(snapshot, villain, label) and all(
+        record.get("cards") is not True
+        for seat, record in snapshot["seats"].items()
+        if seat not in ("ME", villain)
     )
 
 
@@ -73,15 +81,11 @@ def _observed_wager(event, frames, villain, label, seat, kind):
         snapshot is None
         or snapshot.get("street") != event.get("street")
         or _money_conflicted(snapshot)
+        or not _live_pair(snapshot, villain, label)
     ):
         return None
-    seats = snapshot["seats"]
-    bet = _bet(seats.get(seat, {}))
-    if (
-        players.unique_labels(seats).get(villain) == label
-        and seats[villain].get("cards") is True
-        and _overlaps(bet, amounts.bounds(event.get("to"), 1))
-    ):
+    bet = _bet(snapshot["seats"][seat])
+    if _overlaps(bet, amounts.bounds(event.get("to"), 1)):
         return bet
     return None
 
@@ -141,10 +145,11 @@ def facing_bettor(events, board, call, pot):
     return None
 
 
-def _continuous(events, villain, label, caller=None):
+def _continuous(events, villain, label, caller=None, *, heads_up=True):
+    same_players = _heads_up if heads_up else _live_pair
     for event in events:
         if event.get("type") == "snapshot":
-            if not _heads_up(event, villain, label):
+            if not same_players(event, villain, label):
                 return False
         elif _line_gap(event, villain):
             return False
@@ -163,18 +168,18 @@ def _explicit_match(events, end, frames, villain, label, owner, caller, kind):
     for index, event in enumerate(events[:end]):
         if event.get("type") != "action" or event.get("action") != "call":
             continue
-        paid = frames.get(event.get("frame"))
-        if paid is None or not _heads_up(paid, villain, label):
-            continue
-        to = _bet(paid["seats"][owner])
         call = _observed_wager(event, frames, villain, label, caller, "call")
+        if call is None:
+            continue
+        paid = frames[event["frame"]]
+        to = _bet(paid["seats"][owner])
         if not to or not to[0] or not _overlaps(to, call):
             continue
         matched = (max(to[0], call[0]), min(to[1], call[1]))
         street = paid["street"]
         unordered = history_events._unordered_wager_frames(events[:end], street)
         if event["frame"] in unordered or not _continuous(
-            events[index + 1 : end], villain, label, caller
+            events[index + 1 : end], villain, label, caller, heads_up=False
         ):
             continue
         wager_kind = "bet" if kind == "opening" else kind
@@ -227,12 +232,10 @@ def matched_wager(events, board, next_board, villain, label, owner, kind):
     for end, settled in enumerate(events):
         if settled.get("type") != "snapshot" or settled.get("board") != next_board:
             continue
-        if not _heads_up(settled, villain, label) or not _continuous(
-            events[end + 1 :], villain, label
-        ):
-            return False
         if _explicit_match(events, end, frames, villain, label, owner, caller, kind):
-            return True
+            return _continuous(events[end:], villain, label, heads_up=False)
+        if not _continuous(events[end:], villain, label):
+            return False
         end_pot = _opening_pot(events[end:], next_board, owner, caller)
         if end_pot is None:
             return False

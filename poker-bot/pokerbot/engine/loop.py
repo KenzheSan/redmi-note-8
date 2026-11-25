@@ -640,6 +640,10 @@ def _turn_step(session, args, templates):
         if info.get("call_known", True)
         else None
     )
+    if len(board) == 3 and label is not None:
+        interval = call_bounds.interval(info, "call")
+        # Carry the label's rounding error into the increment, which already deducts our bet.
+        ctx["call_upper"] = call + interval[1] - label[0] if interval else None
     pot_label = (
         (info["pot"], info.get("pot_step", 1))
         if strategy.valid_amount(info.get("pot"), positive=True)

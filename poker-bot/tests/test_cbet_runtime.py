@@ -37,6 +37,7 @@ class TestCbetRuntime(unittest.TestCase):
         bb=10,
         depth_low=None,
         pot=3000,
+        displayed_amounts=None,
         varied_lines=False,
         opponents=None,
         villain=None,
@@ -160,6 +161,8 @@ class TestCbetRuntime(unittest.TestCase):
                 ("Raise", 835, 2150),
             ],
         }
+        if displayed_amounts is not None:
+            info.update(displayed_amounts)
         screen = SimpleNamespace()
         observed_frames = 0
 
@@ -183,7 +186,6 @@ class TestCbetRuntime(unittest.TestCase):
             grab = patch(loop.android, "grab", return_value=screen)
             read_cards = patch(loop.cards, "read_cards", return_value=(hole, board, []))
             patch(loop.observations, "read_frame_table", return_value=info)
-            patch(loop.observations, "decision_table", return_value=info)
             patch(loop.observations, "observe_history", side_effect=observe)
             patch(loop.observations, "observe_shown")
             patch(loop.actions, "handle_open_panel", return_value=False)
