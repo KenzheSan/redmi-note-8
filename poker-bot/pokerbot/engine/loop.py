@@ -1087,6 +1087,13 @@ def _turn_step(session, args, templates):
     if (
         board
         and call == 0
+        and action in ("raise", "allin")
+        and session.hand.capped_pair_bet_board == tuple(board)
+    ):
+        action, why, raise_to = "check", "one-pair cap already attempted", 0
+    elif (
+        board
+        and call == 0
         and action == "raise"
         and strategy.SEMI_BLUFF not in why
         and strategy.own_one_pair(hole, board)
@@ -1273,6 +1280,8 @@ def _turn_step(session, args, templates):
     delivered = False
     if args.dry_run:
         delivered = aggressive
+        if aggressive and capped_pair_bet:
+            session.hand.capped_pair_bet_board = tuple(board)
         if aggressive and not board:
             session.hand.aggressor = (
                 True  # so c-bet logic can be checked in dry-run too
@@ -1342,6 +1351,10 @@ def _turn_step(session, args, templates):
             )
             events.emit_history(session, "gap", reason="decision_stale_after_equity")
             return False
+        if capped_pair_bet and not result.startswith(
+            ("raise state changed;", "invalid raise target;")
+        ):
+            session.hand.capped_pair_bet_board = tuple(board)
         for redirected in ("call", "check", "fold"):
             if result == f"raise unavailable -> {redirected}":
                 session.hand.street_actions[len(board)] = redirected

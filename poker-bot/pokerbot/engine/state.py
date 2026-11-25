@@ -56,6 +56,8 @@ class HandState:
     flop_float: Optional[dict] = None
     # Board of the last postflop street we tried to raise.
     raised_board: Optional[Tuple[str, ...]] = None
+    # A capped pair bet consumed this street's free bet attempt, even if the panel was cancelled.
+    capped_pair_bet_board: Optional[Tuple[str, ...]] = None
     # Board of the last postflop street where our bet or raise left the panel.
     bet_delivered_board: Optional[Tuple[str, ...]] = None
     # Target of our delivered bigger-than-3bb preflop open (loose table/callers), else None:

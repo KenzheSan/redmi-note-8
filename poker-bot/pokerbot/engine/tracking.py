@@ -99,6 +99,7 @@ def track_hand(
         session.hand.raise_panel_pending = False
         session.hand.raise_watch = None
         session.hand.raised_board = None
+        session.hand.capped_pair_bet_board = None
         session.hand.bet_delivered_board = None
         session.hand.shown = {}
         session.pre_sig = None

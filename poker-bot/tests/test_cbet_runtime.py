@@ -48,6 +48,7 @@ class TestCbetRuntime(unittest.TestCase):
         baseline_decision=None,
         current_action=None,
         repeat_frame=False,
+        unread_stack_on_repeat=False,
         analysis_result=None,
         badge=None,
         timings_enabled=False,
@@ -193,7 +194,7 @@ class TestCbetRuntime(unittest.TestCase):
                 position = patch(loop.table, "position", return_value=("BTN", 2, 2))
             else:
                 patch(loop.tracking, "hand_position", return_value=("BTN", 2, 2))
-            patch(
+            table_context = patch(
                 loop.tracking,
                 "table_context",
                 return_value=(
@@ -241,13 +242,15 @@ class TestCbetRuntime(unittest.TestCase):
             if repeat_cancel or repeat_frame:
                 accepted_at = hand.previous["time"]
                 session.action_ready_at = 0
+                if unread_stack_on_repeat:
+                    table_context.return_value = (*table_context.return_value[:3], None)
                 patch(loop.events, "timestamp", return_value="later")
                 self.assertTrue(
                     loop.turn_step(
                         session,
                         SimpleNamespace(
                             dry_run=False if repeat_cancel else dry_run,
-                            bb=10,
+                            bb=bb,
                             varied_lines=varied_lines,
                         ),
                         [],

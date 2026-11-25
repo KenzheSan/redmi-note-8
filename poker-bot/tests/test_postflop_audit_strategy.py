@@ -130,6 +130,22 @@ class TestPostflopAuditStrategy(unittest.TestCase):
         self.assertEqual((action, size), ("call", 0))
         self.assertIn("flop raise", why)
 
+    def test_unread_first_turn_pot_can_be_confirmed_before_betting(self):
+        clean = FLUSH_PREFIX[-3]
+        unread = dict(clean, pot=None, pot_step=0)
+        started = snapshot(FLUSH_TURN, None, (0, 1), (1000, 10), "ME")
+        for prefix, expected in (
+            ([unread, clean], "call"),
+            ([started, clean], "raise"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(
+                    self.flush(
+                        events=[*FLUSH_PREFIX[:-3], *prefix, *FLUSH_PREFIX[-2:]]
+                    )[0],
+                    expected,
+                )
+
     def test_observed_flop_call_proves_the_line_without_an_offer_to_act(self):
         events = [
             *FLUSH_PREFIX[:2],
@@ -139,6 +155,19 @@ class TestPostflopAuditStrategy(unittest.TestCase):
             *FLUSH_PREFIX[-3:],
         ]
         self.assertEqual(self.flush(events=events)[0], "call")
+
+    def test_rounded_flop_call_matches_the_exact_raise(self):
+        for raise_to, expected in ((9528, "call"), (9524, "raise")):
+            with self.subTest(raise_to=raise_to):
+                events = [
+                    FLUSH_PREFIX[0],
+                    action("flop", "ME", "raise", raise_to),
+                    snapshot(FLUSH_FLOP, 20000, (raise_to, 1), (1000, 10), None),
+                    dict(action("flop", "BR", "call", 9530), rounded=True),
+                    snapshot(FLUSH_FLOP, 28600, (raise_to, 1), (9530, 10), None),
+                    *FLUSH_PREFIX[-3:],
+                ]
+                self.assertEqual(self.flush(events=events)[0], expected)
 
     def test_flush_raises_without_matching_line_or_with_the_nuts(self):
         self.assertEqual(
@@ -160,6 +189,29 @@ class TestPostflopAuditStrategy(unittest.TestCase):
         action, why, _ = self.aa()
         self.assertEqual(action, "fold")
         self.assertIn("river one-pair pressure", why)
+
+    def test_conflicting_frame_does_not_prove_a_paid_bet_or_river_lead(self):
+        for index in (1, 2, 4, 5, 7):
+            with self.subTest(frame=index):
+                events = deepcopy(AA_PREFIX)
+                events[index]["amount_recovery"] = {
+                    "conflicts": ["pot:contribution_sum_mismatch"]
+                }
+                self.assertEqual(self.aa(events=events)[0], "call")
+
+    def test_conflicting_frame_does_not_prove_a_recorded_call(self):
+        events = [
+            FLUSH_PREFIX[0],
+            FLUSH_PREFIX[1],
+            dict(FLUSH_PREFIX[2], actor=None),
+            action("flop", "BR", "call", 9550),
+            dict(
+                snapshot(FLUSH_FLOP, 28600, (9550, 10), (9550, 10), None),
+                amount_recovery={"conflicts": ["pot:contribution_sum_mismatch"]},
+            ),
+            *FLUSH_PREFIX[-3:],
+        ]
+        self.assertEqual(self.flush(events=events)[0], "raise")
 
     def test_aces_keep_the_old_call_with_unproven_action_or_maniac(self):
         self.assertEqual(self.aa(events=AA_PREFIX[2:])[0], "call")
@@ -279,6 +331,18 @@ class TestPostflopAuditSizing(unittest.TestCase):
     def test_after_cancelling_the_capped_bet_the_next_free_action_checks(self):
         _, bet, tap, _ = self.queens(varied_lines=False, attempted=True)
         bet.assert_not_called()
+        self.assertEqual(tap.call_args.kwargs["action"], "check")
+
+    def test_cancelled_capped_bet_checks_even_after_losing_the_stack_read(self):
+        _, bet, tap, _ = self.queens(
+            varied_lines=False,
+            repeat_frame=True,
+            unread_stack_on_repeat=True,
+            raise_handler=lambda *args, **kwargs: "panel no safe preset; cancelled",
+        )
+        bet.assert_called_once()
+        self.assertEqual(bet.call_args.kwargs["max_amount"], 33650 // 3)
+        tap.assert_called_once()
         self.assertEqual(tap.call_args.kwargs["action"], "check")
 
     def test_king_queen_multiway_caps_the_executor_at_half_pot(self):

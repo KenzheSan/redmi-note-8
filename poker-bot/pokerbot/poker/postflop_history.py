@@ -10,7 +10,13 @@ def _bet(record):
     return amounts.bounds(record.get("bet"), step)
 
 
+def _money_conflicted(snapshot):
+    return bool((snapshot.get("amount_recovery") or {}).get("conflicts"))
+
+
 def _pot(snapshot):
+    if _money_conflicted(snapshot):
+        return None
     return amounts.bounds(snapshot.get("pot"), snapshot.get("pot_step", 1))
 
 
@@ -53,25 +59,31 @@ def _frames(events, board):
     }
 
 
-def _observed_wager(event, frames, villain, label, seat, kind, bet):
+def _observed_wager(event, frames, villain, label, seat, kind):
+    """Bind an action to its frame and keep the displayed wager's precision."""
     if (
         event.get("type") != "action"
         or event.get("seat") != seat
         or event.get("action") != kind
         or event.get("certainty") not in ("observed", "inferred")
     ):
-        return False
+        return None
     snapshot = frames.get(event.get("frame"))
-    if snapshot is None or snapshot.get("street") != event.get("street"):
-        return False
+    if (
+        snapshot is None
+        or snapshot.get("street") != event.get("street")
+        or _money_conflicted(snapshot)
+    ):
+        return None
     seats = snapshot["seats"]
-    action_to = amounts.bounds(event.get("to"), 1)
-    return (
+    bet = _bet(seats.get(seat, {}))
+    if (
         players.unique_labels(seats).get(villain) == label
         and seats[villain].get("cards") is True
-        and _overlaps(bet, action_to)
-        and _overlaps(_bet(seats.get(seat, {})), action_to)
-    )
+        and _overlaps(bet, amounts.bounds(event.get("to"), 1))
+    ):
+        return bet
+    return None
 
 
 def _line_gap(event, villain):
@@ -97,8 +109,8 @@ def _wager_before(events, frames, villain, label, seat, kind, bet, unordered=())
     for event in reversed(events):
         if _line_gap(event, villain):
             return False
-        if event.get("frame") not in unordered and _observed_wager(
-            event, frames, villain, label, seat, kind, bet
+        if event.get("frame") not in unordered and _overlaps(
+            bet, _observed_wager(event, frames, villain, label, seat, kind)
         ):
             return True
     return False
@@ -155,12 +167,10 @@ def _explicit_match(events, end, frames, villain, label, owner, caller, kind):
         if paid is None or not _heads_up(paid, villain, label):
             continue
         to = _bet(paid["seats"][owner])
-        if (
-            not to
-            or not to[0]
-            or not _observed_wager(event, frames, villain, label, caller, "call", to)
-        ):
+        call = _observed_wager(event, frames, villain, label, caller, "call")
+        if not to or not to[0] or not _overlaps(to, call):
             continue
+        matched = (max(to[0], call[0]), min(to[1], call[1]))
         street = paid["street"]
         unordered = history_events._unordered_wager_frames(events[:end], street)
         if event["frame"] in unordered or not _continuous(
@@ -169,10 +179,40 @@ def _explicit_match(events, end, frames, villain, label, owner, caller, kind):
             continue
         wager_kind = "bet" if kind == "opening" else kind
         if _wager_before(
-            events[:index], frames, villain, label, owner, wager_kind, to, unordered
+            events[:index],
+            frames,
+            villain,
+            label,
+            owner,
+            wager_kind,
+            matched,
+            unordered,
         ):
             return True
     return False
+
+
+def _opening_pot(events, board, owner, caller):
+    """Find the first readable pot while the new street is still unbet."""
+    for event in events:
+        if event.get("type") == "action" and event.get("action") in (
+            "bet",
+            "raise",
+            "call",
+            "contribution",
+            "allin",
+        ):
+            return None
+        if event.get("type") != "snapshot":
+            continue
+        if event.get("board") != board or _money_conflicted(event):
+            return None
+        if any(_bet(event["seats"][seat]) != (0, 0) for seat in (owner, caller)):
+            return None
+        pot = _pot(event)
+        if pot is not None:
+            return pot
+    return None
 
 
 def matched_wager(events, board, next_board, villain, label, owner, kind):
@@ -193,9 +233,9 @@ def matched_wager(events, board, next_board, villain, label, owner, kind):
             return False
         if _explicit_match(events, end, frames, villain, label, owner, caller, kind):
             return True
-        if any(_bet(settled["seats"][seat]) != (0, 0) for seat in (owner, caller)):
+        end_pot = _opening_pot(events[end:], next_board, owner, caller)
+        if end_pot is None:
             return False
-        end_pot = _pot(settled)
         for start in range(end - 1, -1, -1):
             offer = events[start]
             if (
