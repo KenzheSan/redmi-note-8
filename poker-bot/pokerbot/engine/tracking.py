@@ -412,22 +412,6 @@ def _depth_amount(rec, field):
     return interval[0] if interval else None
 
 
-def eff_exact(session, seat_info, in_hand):
-    """Whether effective_stack used only exact amounts or exact cached totals for us and every
-    opponent in the hand. A rounded label gives its lowest value, a lower estimate of the depth that
-    must not prove betting closed (strategy._closes_betting, review 2026-11-26)."""
-    for seat in ("ME", *in_hand):
-        rec = (seat_info or {}).get(seat) or {}
-        if strategy.valid_amount(rec.get("stack")) and strategy.valid_amount(
-            rec.get("bet", 0)
-        ):
-            continue
-        if seat != "ME" and strategy.valid_amount(session.hand.stacks.get(seat)):
-            continue
-        return False
-    return True
-
-
 def reject_impossible_own_stack(session, me):
     """Within a hand our chips behind only move into our own bet in front, so stack + bet never falls
     below the stack behind of an earlier frame. A lower exact read is OCR noise: 114K read as '4' on
@@ -1346,6 +1330,21 @@ def seat_kind(session, info, seat, identity):
     return players.note_kind(info.get(seat, {}).get("label")) or players.kind(
         session.players, identity
     )
+
+
+def seat_kinds(session, info, seats):
+    """Each seat's own kind for the all-in raise call (strategy.allin_raise_pair_call): the user's
+    note first, a confirmed player's statistics next; an unconfirmed identity is "unconfirmed", not an
+    unknown player (review 2026-11-26: a regular whose identity was blocked counted as unknown)."""
+    kinds = {}
+    for seat in seats:
+        identity = current_identity(session, info, seat)
+        note = players.note_kind((info.get(seat) or {}).get("label"))
+        if identity:
+            kinds[seat] = seat_kind(session, info, seat, identity)
+        else:
+            kinds[seat] = note if note in ("nit", "reg") else "unconfirmed"
+    return kinds
 
 
 def villain_kind(session, board, info, in_hand):

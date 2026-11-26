@@ -238,8 +238,6 @@ def _chips_behind(hand, current, seat, excluded, bb):
     if stack is not None and (stack[1] >= bb or record.get("badge") == "allin"):
         return stack[1]
     identity = players.identities(current["seats"], excluded).get(seat)
-    if not identity or getattr(hand, "profile_ids", {}).get(seat) != identity:
-        return None
     totals = _street_totals(hand, current, seat, identity, excluded)
     if not totals or len(totals) < ALLIN_PROOF_MIN_READS:
         return None
@@ -313,18 +311,29 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
     ):
         return None
     excluded = getattr(hand, "ambiguous_labels", set())
+    identities = players.identities(seats, excluded)
     behind = {}
     for seat in opponents:
+        # Every proven seat, the badge path included, is a confirmed player (review 2026-11-26).
+        identity = identities.get(seat)
+        if not identity or getattr(hand, "profile_ids", {}).get(seat) != identity:
+            return None
         chips = _chips_behind(hand, current, seat, excluded, bb)
         if chips is None or chips >= bb:
             return None
         behind[seat] = chips
+    recoveries = current.get("amount_recovery", {}).get("recoveries", [])
+    ours = interval(seats["ME"], "bet", recoveries, "ME")
+    bets = [interval(seats[seat], "bet", recoveries, seat) for seat in opponents]
     return {
         "known": True,
         "hole": list(hole),
         "board": list(board),
         "opponents": sorted(opponents),
         "behind": behind,
+        # Our bet and the highest shove on this frame (strategy._raised_our_bet).
+        "hero_bet": list(ours) if ours else None,
+        "top_bet": list(max(bets, key=lambda b: b[1])) if all(bets) else None,
         "through_seq": current["seq"],
     }
 

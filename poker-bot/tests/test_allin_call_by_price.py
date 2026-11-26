@@ -105,30 +105,15 @@ class AllinCallTests(unittest.TestCase):
         self.assertEqual(self.post()[0], "call")
         self.assertIn("vs allin price31%", self.post()[1])
 
-    def test_post_shove_after_delivered_bet_calls_by_price_except_reg(self):
-        # Since 2026-11-26 a shove over our bet is called by price up to 33% (allin_raise_pair_call);
-        # a regular keeps the old fold, and an unproven all-in is still a deep raise.
+    def test_post_shove_after_delivered_bet_keeps_old_rules(self):
         for villain in ("station", "reg", "maniac", None):
             with self.subTest(villain=villain):
                 ctx = dict(villain=villain, bet_delivered_this_street=True)
-                # The 2026-11-26 call needs our stack to cover the uncapped debt and every
-                # opponent's profile (review 2026-11-26).
-                result = self.post(
-                    hero_stack_low=100000,
-                    owed_high=46900,
-                    raise_allin_kinds={"TL": villain},
-                    **ctx,
-                )
-                deep = self.post(villain_allin=False, **ctx)
-                self.assertEqual(deep[0], "fold")
-                if villain == "reg":
-                    self.assertEqual(result, deep)
-                    self.assertIn("raised by reg", result[1])
-                else:
-                    self.assertEqual(result[0], "call")
-                    self.assertIn("allin raise call price31%", result[1])
-                if villain == "station":
-                    self.assertIn("raised by station", deep[1])
+                result = self.post(**ctx)
+                self.assertEqual(result[0], "fold")
+                self.assertEqual(result, self.post(villain_allin=False, **ctx))
+                if villain in ("station", "reg"):
+                    self.assertIn(f"raised by {villain}", result[1])
 
     def test_post_donk_and_shove_after_check_keep_allin_call(self):
         for raised in (False, True):

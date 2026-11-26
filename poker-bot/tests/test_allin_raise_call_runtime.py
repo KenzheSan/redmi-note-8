@@ -106,6 +106,15 @@ class TestAllinRaiseCallRuntime(unittest.TestCase):
         self.assertEqual(selected["action"], "call")
         self.assertIn("allin raise call price29%", selected["why"])
         self.assertEqual(selected["raise_allin_proof"]["opponents"], ["BL"])
+        # Every input of the new call is journaled for later audits (review 3).
+        for field in (
+            "raise_allin_kinds",
+            "hero_stack_low",
+            "owed_high",
+            "hero_covers",
+            "amount_conflict",
+        ):
+            self.assertIn(field, selected)
         tap.assert_called_once_with(session, "mid", action="call")
 
     def test_without_our_delivered_bet_the_new_call_is_off(self):
@@ -113,25 +122,25 @@ class TestAllinRaiseCallRuntime(unittest.TestCase):
         self.assertNotIn("allin raise call", selected["why"])
 
 
-class TestEffExact(unittest.TestCase):
-    """Review 2026-11-26: a rounded eff is a lower estimate, not an upper bound of the depth."""
+class TestSeatKinds(unittest.TestCase):
+    """Review 3: every in-hand seat's kind; an unconfirmed identity is not an unknown player, and the
+    user's note still vetoes a regular when the identity is blocked."""
 
-    def test_rounded_or_unread_seat_makes_eff_inexact(self):
+    def test_unconfirmed_identity_and_regular_note(self):
         from pokerbot.engine import tracking
 
-        session = SessionState(hand=HandState())
-        exact = {
-            "ME": {"stack": 101310, "bet": 4690},
-            "BL": {"stack": 0, "bet": 15500},
-        }
-        self.assertTrue(tracking.eff_exact(session, exact, ["BL"]))
-        rounded = {
-            "ME": {"stack": 101310, "bet": 4690},
-            "BL": {"stack": None, "shown_stack": 501, "bet": None, "shown_bet": 8500},
-        }
-        self.assertFalse(tracking.eff_exact(session, rounded, ["BL"]))
-        session.hand.stacks["BL"] = 9001
-        self.assertTrue(tracking.eff_exact(session, rounded, ["BL"]))
+        hand, _ = recorded(KJ)
+        session = SessionState(
+            history=SimpleNamespace(hand=hand, key=1),
+            hand=HandState(history_id=1),
+        )
+        info = {"BL": {"label": "bot1430"}, "TR": {"label": None}}
+        hand.profile_ids = {"BL": "label:bot1430"}
+        kinds = tracking.seat_kinds(session, info, ["BL", "TR"])
+        self.assertEqual(kinds, {"BL": None, "TR": "unconfirmed"})
+        hand.profile_ids = {}
+        info["BL"]["label"] = "ufl"
+        self.assertEqual(tracking.seat_kinds(session, info, ["BL"]), {"BL": "reg"})
 
 
 if __name__ == "__main__":

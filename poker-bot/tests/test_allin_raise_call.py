@@ -15,11 +15,12 @@ from pokerbot.poker import call_bounds, history, players, strategy
 from tests.test_history import frame, seat
 
 FIXTURE = Path(__file__).parent / "fixtures" / "allin-raise-20261125.json.gz"
-KJ, KQ, A8, AA = (
+KJ, KQ, A8, AA, RIVER = (
     "677b619a65de:197",
     "677b619a65de:323",
     "6ea7c6ee6872:100",
     "129ee0c91983:134",
+    "eee76aa0dbb3:312",
 )
 
 
@@ -301,6 +302,28 @@ class TestRaiseAllinProof(unittest.TestCase):
         events.insert(index, {"type": "observation_restored", "seq": reads[-1] - 0.5})
         self.assertIsNone(proof(KJ, events))
 
+    def test_badge_seat_needs_a_confirmed_identity(self):
+        # Review 3: every proven seat carries a confirmed label, the badge path included.
+        events = rows(A8)
+        hand, _ = recorded(A8, events)
+        current = hand.previous["seq"]
+        for e in events:
+            if e["seq"] == current:
+                e["seats"]["TR"].pop("label", None)
+        hand, _ = recorded(A8, events)
+        hand.profile_ids["TR"] = "label:bot560"
+        opponents = ["BL", "TR"]
+        self.assertIsNone(
+            call_bounds.raise_allin_proof(
+                hand,
+                hand.hole,
+                hand.previous["board"],
+                opponents,
+                hand.previous["time"],
+                500,
+            )
+        )
+
     def test_every_opponent_must_be_proven(self):
         hand, _ = recorded(KJ)
         self.assertIsNone(proof(KJ, opponents=["BL", "TL"]))
@@ -355,47 +378,11 @@ class TestRaiseAllinProofLive(unittest.TestCase):
         self.assertEqual(result["opponents"], ["BL"])
 
 
-class TestClosesBetting(unittest.TestCase):
-    def test_rounded_eff_is_no_upper_bound(self):
-        # Review 2 (P2): an 8.50K label read as eff 8996 may hide 501 behind an 8500 bet.
-        hole, board = ["Kc", "Jd"], ["Kd", "8s", "3d"]
-        ctx = {"eff": 8996, "shown_call": 8500}
-        self.assertTrue(strategy._closes_betting(ctx, hole, board, 1, 20000, 8500, 500))
-        ctx["eff_exact"] = False
-        self.assertFalse(
-            strategy._closes_betting(ctx, hole, board, 1, 20000, 8500, 500)
-        )
-
-    def test_equity_call_over_our_bet_needs_proven_coverage(self):
-        # Review 2 (P2): after our bet the call may be capped by our stack; without proof that we cover
-        # the shove the displayed pot holds chips we cannot win.
-        hand, decision = recorded(AA)
-        ctx = {
-            "eff": None,
-            "stack_bound": decision["stack_bound"],
-            "shown_call": decision["shown_call"],
-            "equity": {
-                "known": True,
-                "hole": hand.hole,
-                "board": decision["board"],
-                "equity": 0.675,
-            },
-        }
-        args = (
-            hand.hole,
-            decision["board"],
-            decision["call"],
-            decision["pot"],
-            decision["bb"],
-            1,
-        )
-        self.assertIsNone(strategy.allin_equity_call(*args, ctx))
-        ctx.update(hero_stack_low=10000, owed_high=12319)
-        self.assertIsNone(strategy.allin_equity_call(*args, ctx))
-
-    def test_aa_equity_call_counts_our_own_street_bet(self):
-        # 26.11 00:08 AsAd: TL's street total 19999 against our call to 19900 (12225 more on top of our
-        # 7680 bet). The old check subtracted only 12225 and left the 2026-11-13 equity call off.
+class TestEquityCallUnchanged(unittest.TestCase):
+    def test_the_13_11_equity_call_is_left_as_on_main(self):
+        # Review 3 (xhigh): widening _closes_betting let rounded/cached eff and capped calls through the
+        # 2026-11-13 equity rule. It is back as on main; AsAd is now called by allin_raise_pair_call,
+        # and the own-street-bet case of the equity rule is a separate backlog item.
         hand, decision = recorded(AA)
         ctx = {
             **coverage(hand),
@@ -403,6 +390,7 @@ class TestClosesBetting(unittest.TestCase):
             "eff_low": None,
             "stack_bound": decision["stack_bound"],
             "shown_call": decision["shown_call"],
+            "raise_allin_proof": proof(AA),
             "equity": {
                 "known": True,
                 "hole": hand.hole,
@@ -419,8 +407,7 @@ class TestClosesBetting(unittest.TestCase):
             1,
             ctx,
         )
-        self.assertIsNotNone(result)
-        self.assertEqual(result[0], "call")
+        self.assertIsNone(result)
 
 
 class TestAllinRaisePairCall(unittest.TestCase):
@@ -471,9 +458,9 @@ class TestAllinRaisePairCall(unittest.TestCase):
         self.assertEqual(decide(KJ, hero_stack_low=800)[0], "fold")
         self.assertEqual(decide(KJ, owed_high=None)[0], "fold")
 
-    def test_every_opponent_profile_must_be_known(self):
-        # Review 2 (P2): closure may come from eff without the history proof; the loop passes every
-        # in-hand seat's profile, and a missing one keeps the fold.
+    def test_missing_profiles_keep_the_fold(self):
+        # Review 2 (P2): the loop passes every in-hand seat's profile; a missing dict keeps the fold.
+        # A confirmed player without a statistics kind (None) may still be called.
         self.assertEqual(decide(KJ, raise_allin_kinds=None)[0], "fold")
 
     def test_a_regular_or_nit_among_several_all_ins_keeps_the_fold(self):
@@ -511,27 +498,76 @@ class TestAllinRaisePairCall(unittest.TestCase):
         self.assertEqual(action, "fold")
 
     def test_river_is_unchanged(self):
-        # The river shove range has no draws left: the new call is flop and turn only.
+        # 24.11 11:34 the only river top pair raised over our bet in 13-26.11: the shove range has no
+        # draws left, so the new call is flop and turn only even with a proof.
+        hand, decision = recorded(RIVER)
+        board = decision["board"]
+        ctx = {
+            **coverage(hand),
+            "raise_allin_kinds": all_kinds(hand, decision["villain"]),
+            "bet_delivered_this_street": True,
+            "hero_covers": True,
+            "raise_allin_proof": {
+                "known": True,
+                "hole": hand.hole,
+                "board": board,
+                "opponents": sorted(all_kinds(hand, None)),
+                "hero_bet": [1, 1],
+                "top_bet": [2, 2],
+            },
+        }
         self.assertIsNone(
             strategy.allin_raise_pair_call(
-                ["Kc", "Jd"],
-                ["Kd", "8s", "3d", "2c", "5h"],
-                10815,
-                26450,
+                hand.hole,
+                board,
+                decision["call"],
+                decision["pot"],
                 "pair_top",
-                "station",
+                decision["villain"],
                 1,
-                {
-                    "bet_delivered_this_street": True,
-                    "raise_allin_proof": {
-                        "known": True,
-                        "hole": ["Kc", "Jd"],
-                        "board": ["Kd", "8s", "3d", "2c", "5h"],
-                        "opponents": ["BL"],
-                    },
-                },
+                ctx,
             )
         )
+        self.assertEqual(decide(RIVER)[0], "fold")
+
+    def test_eff_closure_or_badge_alone_does_not_authorize(self):
+        # Review 3: a cached or rounded eff and a lone badge are no per-seat proof.
+        for changes in ({"eff": 15600}, {"villain_allin": True}):
+            with self.subTest(changes):
+                self.assertEqual(
+                    decide(KJ, raise_allin_proof=None, **changes)[0], "fold"
+                )
+
+    def test_price_uses_the_debt_read_from_the_seats(self):
+        # Review 3: a misread Call label can price 35% as 19%; the seats' bets bound the debt.
+        self.assertEqual(decide(KJ, owed_high=15000)[0], "fold")
+
+    def test_our_bet_must_be_on_the_table(self):
+        # Review 3: the delivery flag is also set after an unconfirmed input.
+        events = rows(KJ)
+        hand, _ = recorded(KJ, events)
+        current = hand.previous["seq"]
+        for e in events:
+            if e["seq"] == current:
+                e["seats"]["ME"]["bet"] = 0
+        self.assertEqual(decide(KJ, raise_allin_proof=proof(KJ, events))[0], "fold")
+
+    def test_unconfirmed_profile_keeps_the_fold(self):
+        # Review 3: an unread or blocked identity is not a confirmed player without a kind.
+        self.assertEqual(decide(KJ, raise_allin_kinds={"BL": "unconfirmed"})[0], "fold")
+
+    def test_range_model_below_price_keeps_the_fold(self):
+        # Review 3: a known range model that does not beat the price plus its margin vetoes the call.
+        hand, decision = recorded(KJ)
+        model = {
+            "known": True,
+            "hole": hand.hole,
+            "board": decision["board"],
+            "equity": 0.30,
+            "stderr_equity": 0.01,
+            "assumptions": {"BL": {"actions": [{"street": "flop"}]}},
+        }
+        self.assertEqual(decide(KJ, equity=model)[0], "fold")
 
 
 if __name__ == "__main__":

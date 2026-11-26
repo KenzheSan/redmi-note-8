@@ -765,16 +765,9 @@ def _turn_step(session, args, templates):
         )
         if ctx["raise_allin_proof"] is not None:
             money_note += " allin_proven"
-    ctx["eff_exact"] = tracking.eff_exact(session, seat_info, in_hand)
-    # Every in-hand opponent's own profile: multiway the villain is only the bet leader, and closure
-    # may come from eff without the history proof (review 2026-11-26).
+    # Every in-hand opponent's own kind: multiway the villain is only the bet leader (review 2026-11-26).
     ctx["raise_allin_kinds"] = (
-        {
-            seat: tracking.villain_kind(session, board, seat_info, [seat])
-            for seat in in_hand
-        }
-        if board and call > 0
-        else None
+        tracking.seat_kinds(session, seat_info, in_hand) if board and call > 0 else None
     )
     bet_policy = None
     bet_evidence = None
@@ -1330,6 +1323,12 @@ def _turn_step(session, args, templates):
         small_pair_limp=ctx["small_pair_limp"],
         stack_bound=ctx["stack_bound"],
         raise_allin_proof=ctx["raise_allin_proof"],
+        # Inputs of strategy.allin_raise_pair_call, so an audit can tell why it called or folded.
+        raise_allin_kinds=ctx["raise_allin_kinds"],
+        hero_stack_low=ctx.get("hero_stack_low"),
+        owed_high=ctx.get("owed_high"),
+        hero_covers=ctx.get("hero_covers"),
+        amount_conflict=ctx.get("amount_conflict"),
         table_read=ctx["table_read"],
         villain=ctx["villain"],
         villain_info=villain_info,
