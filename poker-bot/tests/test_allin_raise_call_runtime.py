@@ -1,0 +1,117 @@
+"""K♣J♦ 25.11 12:22 through the real loop: the all-in proof reaches the strategy and the journal."""
+
+import unittest
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from pokerbot.engine import loop
+from pokerbot.engine.state import HandState, SessionState
+from tests.test_allin_raise_call import KJ, recorded
+
+
+class TestAllinRaiseCallRuntime(unittest.TestCase):
+    def run_scene(self, *, delivered=True):
+        hand, _ = recorded(KJ)
+        board = hand.previous["board"]
+        rows = []
+        hand.pot_ledger.context = lambda call: {
+            "required": False,
+            "known": False,
+            "reasons": ["imprecise_contribution"],
+            "obligations": {},
+        }
+        journal = SimpleNamespace(
+            hand=hand,
+            key=1,
+            disabled=False,
+            event=lambda kind, now, **fields: rows.append(dict(type=kind, **fields)),
+        )
+        session = SessionState(
+            history=journal,
+            hand=HandState(
+                hole=tuple(hand.hole),
+                history_id=1,
+                observed=True,
+                aggressor=True,
+                dealer="BL",
+                dealer_confirmed=True,
+                depth_low=13636,
+                street_actions={3: "raise"},
+                bet_delivered_board=tuple(board) if delivered else None,
+                raised_board=tuple(board),
+            ),
+        )
+        raw = {
+            "items": [],
+            "bb": 500,
+            "pot": 26500,
+            "pot_step": 100,
+            "call": 15500,
+            "call_step": 100,
+            "call_known": True,
+            "buttons": [
+                ("Fold", 140, 2150),
+                ("Call 15.5K", 500, 2140),
+                ("Raise", 835, 2150),
+            ],
+        }
+        info = dict(raw, pot=26450)
+        # The frame's raw seats prove that our stack covers the shove (tracking.allin_call_context).
+        screen = SimpleNamespace(_bot_call_seats=hand.previous["seats"])
+        args = SimpleNamespace(
+            dry_run=False, bb=None, varied_lines=False, auto_notes=False
+        )
+        with ExitStack() as stack:
+
+            def mocked(obj, name, **kwargs):
+                return stack.enter_context(patch.object(obj, name, **kwargs))
+
+            mocked(loop.android, "grab", return_value=screen)
+            mocked(loop.events, "timestamp", return_value=hand.previous["time"])
+            mocked(loop.cards, "read_cards", return_value=(hand.hole, board, []))
+            mocked(loop.observations, "read_frame_table", return_value=raw)
+            mocked(loop.observations, "decision_table", return_value=info)
+            mocked(loop.observations, "observe_history")
+            mocked(loop.observations, "observe_shown")
+            mocked(loop.actions, "handle_open_panel", return_value=False)
+            mocked(loop.table, "screen_kind", return_value="table")
+            mocked(loop.tracking, "track_hand")
+            mocked(loop, "pre_step")
+            mocked(loop.player_notes, "maybe_start", return_value=False)
+            mocked(loop.tracking, "hand_position", return_value=("CO", 5, 5))
+            mocked(
+                loop.tracking,
+                "table_context",
+                return_value=(
+                    [(n, 0, 0) for n in hand.previous["seats"]],
+                    hand.previous["seats"],
+                    ["BL"],
+                    None,
+                ),
+            )
+            mocked(loop.hand_analysis, "context", return_value=None)
+            mocked(loop.range_diagnostics, "prepare", return_value=None)
+            mocked(loop.range_diagnostics, "record")
+            mocked(loop.logger, "log")
+            mocked(loop.logger, "safe_log")
+            tap = mocked(loop.actions, "tap")
+            bet = mocked(loop.actions, "do_raise")
+            loop.turn_step(session, args, [])
+        bet.assert_not_called()
+        return next(e for e in rows if e["type"] == "decision"), tap, session
+
+    def test_real_kj_calls_the_proven_all_in_raise(self):
+        selected, tap, session = self.run_scene()
+        self.assertEqual(selected["action"], "call")
+        self.assertIn("allin raise call price29%", selected["why"])
+        self.assertEqual(selected["raise_allin_proof"]["opponents"], ["BL"])
+        tap.assert_called_once_with(session, "mid", action="call")
+
+    def test_without_our_delivered_bet_the_new_call_is_off(self):
+        selected, _, _ = self.run_scene(delivered=False)
+        self.assertNotIn("allin raise call", selected["why"])
+
+
+if __name__ == "__main__":
+    unittest.main()

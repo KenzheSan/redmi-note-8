@@ -752,6 +752,28 @@ def _turn_step(session, args, templates):
         )
         if ctx["stack_bound"] is not None:
             money_note += f" eff_upper={ctx['stack_bound']['upper']}"
+    # Every opponent shoved his last chips (strategy.allin_raise_pair_call, _closes_betting).
+    ctx["raise_allin_proof"] = None
+    if board and not call_unread and call > 0 and not pot_unread:
+        ctx["raise_allin_proof"] = call_bounds.raise_allin_proof(
+            history_hand,
+            hole,
+            board,
+            in_hand,
+            observed_at=getattr(s, "__dict__", {}).get("_history_time"),
+            bb=bb,
+        )
+        if ctx["raise_allin_proof"] is not None:
+            money_note += " allin_proven"
+    # Each all-in seat's own profile: multiway the villain is only the bet leader.
+    ctx["raise_allin_kinds"] = (
+        {
+            seat: tracking.villain_kind(session, board, seat_info, [seat])
+            for seat in ctx["raise_allin_proof"]["opponents"]
+        }
+        if ctx["raise_allin_proof"] is not None
+        else None
+    )
     bet_policy = None
     bet_evidence = None
     policy_max_amount = None
@@ -1305,6 +1327,7 @@ def _turn_step(session, args, templates):
         limped_preflop=ctx["limped_preflop"],
         small_pair_limp=ctx["small_pair_limp"],
         stack_bound=ctx["stack_bound"],
+        raise_allin_proof=ctx["raise_allin_proof"],
         table_read=ctx["table_read"],
         villain=ctx["villain"],
         villain_info=villain_info,

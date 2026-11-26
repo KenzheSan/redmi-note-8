@@ -182,6 +182,129 @@ def effective_stack_upper(hand, hole, board, opponents, observed_at):
     }
 
 
+# Earlier frames of this street that must agree on a hidden total (13-26.11: proofs from two or more
+# reads were never followed by a bet of that seat; two of 69 single reads were OCR noise).
+ALLIN_PROOF_MIN_READS = 2
+# Events after which the seat may hold another player or a lost observation.
+ALLIN_PROOF_BREAKS = ("identity_unavailable", "observation_restored", "hand_end")
+# Journal gaps that put another player on a seat (a gap without a seat concerns every seat).
+ALLIN_PROOF_SEAT_GAPS = ("player_changed", "seat_left", "seat_joined")
+
+
+def _street_totals(hand, current, seat, identity, excluded):
+    """Stack+bet intervals of one seat on this street's earlier frames, newest first, or None."""
+    totals = []
+    for event in reversed(hand.events):
+        if event.get("seq", 0) >= current["seq"]:
+            continue
+        kind = event.get("type")
+        if kind in ("street", "hand_start"):
+            break
+        if kind in ALLIN_PROOF_BREAKS:
+            return None
+        if (
+            kind == "gap"
+            and event.get("reason") in ALLIN_PROOF_SEAT_GAPS
+            and event.get("seat") in (seat, None)
+        ):
+            return None
+        if kind != "snapshot" or event.get("source") == "raw_deferred_frame":
+            continue
+        if event.get("board") != current.get("board"):
+            break
+        if event.get("amount_recovery", {}).get("conflicts"):
+            continue
+        if players.identities(event.get("seats", {}), excluded).get(seat) != identity:
+            continue
+        total = _total_interval(event, seat)
+        if total is not None:
+            totals.append(total)
+    return totals
+
+
+def _chips_behind(hand, current, seat, excluded, bb):
+    """Upper bound of the seat's chips behind its current bet, or None when unproven.
+
+    Within a street stack plus posted bet cannot increase, so every earlier read of the same player
+    on this street bounds the current total; the reads must agree (a stack-first animation frame
+    disagrees) and there must be at least ALLIN_PROOF_MIN_READS of them. A visible stack under a BB
+    proves it alone only with the All-in badge: one OCR read of '4' for a deep stack must not (review
+    2026-11-26)."""
+    record = current["seats"].get(seat, {})
+    recoveries = current.get("amount_recovery", {}).get("recoveries", [])
+    bet = interval(record, "bet", recoveries, seat)
+    if bet is None:
+        return None
+    stack = interval(record, "stack", recoveries, seat)
+    if stack is not None and (stack[1] >= bb or record.get("badge") == "allin"):
+        return stack[1]
+    identity = players.identities(current["seats"], excluded).get(seat)
+    if not identity or getattr(hand, "profile_ids", {}).get(seat) != identity:
+        return None
+    totals = _street_totals(hand, current, seat, identity, excluded)
+    if not totals or len(totals) < ALLIN_PROOF_MIN_READS:
+        return None
+    low = max(total[0] for total in totals)
+    high = min(total[1] for total in totals)
+    # A bet above the player's whole street total is a misread, not an all-in (review 2026-11-26).
+    if low > high or bet[0] > high:
+        return None
+    behind = high - bet[0]
+    return behind if stack is None else min(behind, stack[1])
+
+
+def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
+    """Prove that every opponent in the hand has less than a big blind behind on our decision frame.
+
+    A visible stack proves it directly; a hidden one (the raiser's last chips leave no stack label)
+    needs agreeing earlier reads of this street. This is only evidence that nobody can bet again
+    (strategy.allin_raise_pair_call, _closes_betting), never an observed All-in status."""
+    current = getattr(hand, "previous", None)
+    if (
+        not isinstance(current, dict)
+        # Without its journal number the frame cannot be ordered against earlier reads.
+        or type(current.get("seq")) is not int
+        or not strategy.valid_cards(hole, board)
+        or len(board) not in (3, 4, 5)
+        or getattr(hand, "hole", None) != list(hole)
+        or observed_at is None
+        or current.get("time") != observed_at
+        or current.get("board") != list(board)
+        or current.get("actor") != "ME"
+        or current.get("amount_recovery", {}).get("conflicts")
+        or not strategy.valid_amount(bb, positive=True)
+        or not opponents
+        or "ME" in opponents
+        or len(set(opponents)) != len(opponents)
+    ):
+        return None
+    # The frame's players are exactly us and these opponents (as effective_stack_upper): a live
+    # seat missing from `opponents` could still bet (review 2026-11-26).
+    seats = current.get("seats", {})
+    expected = {"ME", *opponents}
+    if (
+        any(type(record.get("cards")) is not bool for record in seats.values())
+        or {n for n, r in seats.items() if r.get("cards") is True} != expected
+        or any(seats[n].get("badge") == "fold" for n in expected)
+    ):
+        return None
+    excluded = getattr(hand, "ambiguous_labels", set())
+    behind = {}
+    for seat in opponents:
+        chips = _chips_behind(hand, current, seat, excluded, bb)
+        if chips is None or chips >= bb:
+            return None
+        behind[seat] = chips
+    return {
+        "known": True,
+        "hole": list(hole),
+        "board": list(board),
+        "opponents": sorted(opponents),
+        "behind": behind,
+        "through_seq": current["seq"],
+    }
+
+
 def closing_river(hand, opponents, displayed, call):
     """Return conservative chip bounds only for a fully matched, uncapped river.
 

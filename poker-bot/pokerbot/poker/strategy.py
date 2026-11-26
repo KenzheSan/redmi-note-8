@@ -2133,16 +2133,76 @@ ALLIN_OVERCARDS_MAX_PRICE = 0.20
 ALLIN_OVERCARDS_MAX_OPPONENTS = 2
 
 
+def _allin_proven(ctx, hole, board, opponents):
+    """Every opponent has less than a big blind behind (call_bounds.raise_allin_proof)."""
+    proof = ctx.get("raise_allin_proof")
+    return (
+        isinstance(proof, dict)
+        and proof.get("known") is True
+        and proof.get("hole") == list(hole)
+        and proof.get("board") == list(board)
+        and isinstance(proof.get("opponents"), (list, tuple))
+        and len(set(proof["opponents"])) == len(proof["opponents"]) == opponents
+    )
+
+
 def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
-    """Our call leaves less than a big blind of effective stack behind: nobody can bet again."""
+    """Our call leaves less than a big blind of effective stack behind: nobody can bet again.
+
+    eff and the stack bound are street totals (stack plus this street's bet), so they are compared
+    with everything we match on this street, not with our increment: 26.11 00:08 AsAd faced TL's
+    19999 total with a call to 19900 (12225 on top of our 7680 bet) and kept the fold."""
+    if _allin_proven(ctx, hole, board, opponents):
+        return True
+    shown = ctx.get("shown_call")
+    to = shown if valid_amount(shown, positive=True) and shown > call else call
     eff = ctx.get("eff")
     if valid_amount(eff):
         depth = eff
     else:
-        shown = ctx.get("shown_call")
-        to = shown if valid_amount(shown, positive=True) and shown > call else call
         depth = _short_stack_upper(ctx, hole, board, opponents, max(pot - to, 0), call)
-    return depth is not None and depth - call < bb
+    return depth is not None and depth - to < bb
+
+
+# Top pair or an overpair calls an all-in raise of our flop/turn bet by price (agreed with the user
+# 2026-11-26). The pool's postflop all-in raises (416 showdowns 13-26.11): two pair or better 48%, one
+# pair 39%, draws and air 12%; against them the four folds of 25-26.11 held 43-48% at prices 11-29%.
+# A deep raise is still strength ("raised by station"): only a shove leaves no betting behind.
+ALLIN_RAISE_PAIR_MAX_PRICE = 0.33
+# Several all-in opponents: each range must be beaten, so the price limit is lower.
+ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE = 0.20
+
+
+def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx):
+    """The reason suffix of a top-pair call against an all-in raise of our bet, or None."""
+    # Multiway the selected villain is only the bet leader: every all-in seat is checked, and a shove
+    # we do not cover puts chips we cannot win into the displayed pot (review 2026-11-26).
+    kinds = ctx.get("raise_allin_kinds") or {}
+    if (
+        len(board) not in (3, 4)
+        or kind != "pair_top"
+        or villain in ("nit", "reg")
+        or any(k in ("nit", "reg") for k in kinds.values())
+        or not ctx.get("hero_covers")
+        or not ctx.get("bet_delivered_this_street")
+        or not valid_amount(call, positive=True)
+        or not valid_amount(pot, positive=True)
+    ):
+        return None
+    price = call / (pot + call)
+    limit = (
+        ALLIN_RAISE_PAIR_MAX_PRICE
+        if opponents == 1
+        else ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE
+    )
+    bb = ctx.get("bb")
+    allin = (opponents == 1 and ctx.get("villain_allin")) or (
+        valid_amount(bb, positive=True)
+        and _closes_betting(ctx, hole, board, opponents, pot, call, bb)
+    )
+    if price > limit or not allin:
+        return None
+    return f" allin raise call price{price:.0%}"
 
 
 def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
@@ -2859,6 +2919,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                 size = target
             return bet(reason, size)
         return "call", why, 0
+    allin_raise = allin_raise_pair_call(
+        hole, board, call, pot, kind, villain, opponents, ctx
+    )
+    if allin_raise is not None:
+        return "call", why + allin_raise, 0
     # A covered all-in removes the one-pair cap unless it answers our delivered bet.
     if (
         ctx.get("villain_allin")
