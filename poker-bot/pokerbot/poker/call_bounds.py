@@ -185,29 +185,28 @@ def effective_stack_upper(hand, hole, board, opponents, observed_at):
 # Earlier frames of this street that must agree on a hidden total (13-26.11: proofs from two or more
 # reads were never followed by a bet of that seat; two of 69 single reads were OCR noise).
 ALLIN_PROOF_MIN_READS = 2
-# Events after which the seat may hold another player or a lost observation.
+# Events after which the seat may hold another player or a lost observation: older reads are not
+# used, newer ones still count (review 2026-11-26).
 ALLIN_PROOF_BREAKS = ("identity_unavailable", "observation_restored", "hand_end")
 # Journal gaps that put another player on a seat (a gap without a seat concerns every seat).
 ALLIN_PROOF_SEAT_GAPS = ("player_changed", "seat_left", "seat_joined")
 
 
 def _street_totals(hand, current, seat, identity, excluded):
-    """Stack+bet intervals of one seat on this street's earlier frames, newest first, or None."""
+    """Stack+bet intervals of one seat on this street's earlier frames, newest first."""
     totals = []
     for event in reversed(hand.events):
         if event.get("seq", 0) >= current["seq"]:
             continue
         kind = event.get("type")
-        if kind in ("street", "hand_start"):
+        if kind in ("street", "hand_start") or kind in ALLIN_PROOF_BREAKS:
             break
-        if kind in ALLIN_PROOF_BREAKS:
-            return None
         if (
             kind == "gap"
             and event.get("reason") in ALLIN_PROOF_SEAT_GAPS
             and event.get("seat") in (seat, None)
         ):
-            return None
+            break
         if kind != "snapshot" or event.get("source") == "raw_deferred_frame":
             continue
         if event.get("board") != current.get("board"):
@@ -228,8 +227,8 @@ def _chips_behind(hand, current, seat, excluded, bb):
     Within a street stack plus posted bet cannot increase, so every earlier read of the same player
     on this street bounds the current total; the reads must agree (a stack-first animation frame
     disagrees) and there must be at least ALLIN_PROOF_MIN_READS of them. A visible stack under a BB
-    proves it alone only with the All-in badge: one OCR read of '4' for a deep stack must not (review
-    2026-11-26)."""
+    proves it alone only with the All-in badge: one OCR read of '4' for a deep stack must not, nor
+    may it shrink what the earlier reads leave behind (review 2026-11-26)."""
     record = current["seats"].get(seat, {})
     recoveries = current.get("amount_recovery", {}).get("recoveries", [])
     bet = interval(record, "bet", recoveries, seat)
@@ -249,8 +248,35 @@ def _chips_behind(hand, current, seat, excluded, bb):
     # A bet above the player's whole street total is a misread, not an all-in (review 2026-11-26).
     if low > high or bet[0] > high:
         return None
-    behind = high - bet[0]
-    return behind if stack is None else min(behind, stack[1])
+    return high - bet[0]
+
+
+def _decision_snapshot(hand, observed_at):
+    """The journal snapshot of the accepted decision frame, which carries its `seq`.
+
+    The observer keeps hand.previous without a journal number (review 2026-11-26): the proof binds to
+    the latest snapshot event, which must be that same frame."""
+    previous = getattr(hand, "previous", None)
+    if not isinstance(previous, dict) or observed_at is None:
+        return None
+    latest = next(
+        (
+            e
+            for e in reversed(getattr(hand, "events", []))
+            if e.get("type") == "snapshot"
+        ),
+        None,
+    )
+    if (
+        latest is None
+        or type(latest.get("seq")) is not int
+        or latest.get("time") != observed_at
+        or previous.get("time") != observed_at
+        or latest.get("board") != previous.get("board")
+        or latest.get("actor") != previous.get("actor")
+    ):
+        return None
+    return latest
 
 
 def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
@@ -259,11 +285,9 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
     A visible stack proves it directly; a hidden one (the raiser's last chips leave no stack label)
     needs agreeing earlier reads of this street. This is only evidence that nobody can bet again
     (strategy.allin_raise_pair_call, _closes_betting), never an observed All-in status."""
-    current = getattr(hand, "previous", None)
+    current = _decision_snapshot(hand, observed_at)
     if (
-        not isinstance(current, dict)
-        # Without its journal number the frame cannot be ordered against earlier reads.
-        or type(current.get("seq")) is not int
+        current is None
         or not strategy.valid_cards(hole, board)
         or len(board) not in (3, 4, 5)
         or getattr(hand, "hole", None) != list(hole)

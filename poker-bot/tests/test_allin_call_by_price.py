@@ -111,7 +111,14 @@ class AllinCallTests(unittest.TestCase):
         for villain in ("station", "reg", "maniac", None):
             with self.subTest(villain=villain):
                 ctx = dict(villain=villain, bet_delivered_this_street=True)
-                result = self.post(**ctx)
+                # The 2026-11-26 call needs our stack to cover the uncapped debt and every
+                # opponent's profile (review 2026-11-26).
+                result = self.post(
+                    hero_stack_low=100000,
+                    owed_high=46900,
+                    raise_allin_kinds={"TL": villain},
+                    **ctx,
+                )
                 deep = self.post(villain_allin=False, **ctx)
                 self.assertEqual(deep[0], "fold")
                 if villain == "reg":

@@ -765,13 +765,15 @@ def _turn_step(session, args, templates):
         )
         if ctx["raise_allin_proof"] is not None:
             money_note += " allin_proven"
-    # Each all-in seat's own profile: multiway the villain is only the bet leader.
+    ctx["eff_exact"] = tracking.eff_exact(session, seat_info, in_hand)
+    # Every in-hand opponent's own profile: multiway the villain is only the bet leader, and closure
+    # may come from eff without the history proof (review 2026-11-26).
     ctx["raise_allin_kinds"] = (
         {
             seat: tracking.villain_kind(session, board, seat_info, [seat])
-            for seat in ctx["raise_allin_proof"]["opponents"]
+            for seat in in_hand
         }
-        if ctx["raise_allin_proof"] is not None
+        if board and call > 0
         else None
     )
     bet_policy = None

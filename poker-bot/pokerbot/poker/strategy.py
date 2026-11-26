@@ -2146,12 +2146,24 @@ def _allin_proven(ctx, hole, board, opponents):
     )
 
 
+# eff from rounded K/M labels is their lowest value (tracking.table_context): within 1% of the truth.
+EFF_ROUNDING_SHARE = 0.01
+
+
+def _covers_debt(ctx):
+    """Our stack's lower bound covers the uncapped debt's upper bound (tracking.allin_call_values):
+    a Call capped by our stack hides a bigger shove whose chips we cannot win (review 2026-11-26)."""
+    ours, owed = ctx.get("hero_stack_low"), ctx.get("owed_high")
+    return valid_amount(ours, positive=True) and valid_amount(owed) and ours > owed
+
+
 def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
     """Our call leaves less than a big blind of effective stack behind: nobody can bet again.
 
     eff and the stack bound are street totals (stack plus this street's bet), so they are compared
     with everything we match on this street, not with our increment: 26.11 00:08 AsAd faced TL's
-    19999 total with a call to 19900 (12225 on top of our 7680 bet) and kept the fold."""
+    19999 total with a call to 19900 (12225 on top of our 7680 bet) and kept the fold. A rounded eff
+    is a lower estimate, so it is raised to an upper bound first (review 2026-11-26)."""
     if _allin_proven(ctx, hole, board, opponents):
         return True
     shown = ctx.get("shown_call")
@@ -2159,6 +2171,8 @@ def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
     eff = ctx.get("eff")
     if valid_amount(eff):
         depth = eff
+        if ctx.get("eff_exact") is False:
+            depth = int(eff * (1 + EFF_ROUNDING_SHARE)) + 1
     else:
         depth = _short_stack_upper(ctx, hole, board, opponents, max(pot - to, 0), call)
     return depth is not None and depth - to < bb
@@ -2175,15 +2189,20 @@ ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE = 0.20
 
 def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx):
     """The reason suffix of a top-pair call against an all-in raise of our bet, or None."""
-    # Multiway the selected villain is only the bet leader: every all-in seat is checked, and a shove
-    # we do not cover puts chips we cannot win into the displayed pot (review 2026-11-26).
-    kinds = ctx.get("raise_allin_kinds") or {}
+    # Multiway the selected villain is only the bet leader: every opponent's profile is checked, and a
+    # shove we do not cover puts chips we cannot win into the displayed pot; disputed amounts may
+    # misprice the call (review 2026-11-26).
+    kinds = ctx.get("raise_allin_kinds")
     if (
         len(board) not in (3, 4)
         or kind != "pair_top"
         or villain in ("nit", "reg")
+        or not isinstance(kinds, dict)
+        or len(kinds) != opponents
         or any(k in ("nit", "reg") for k in kinds.values())
         or not ctx.get("hero_covers")
+        or not _covers_debt(ctx)
+        or ctx.get("amount_conflict")
         or not ctx.get("bet_delivered_this_street")
         or not valid_amount(call, positive=True)
         or not valid_amount(pot, positive=True)
@@ -2218,6 +2237,11 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
     if price > ALLIN_CALL_MAX_PRICE or not _closes_betting(
         ctx, hole, board, opponents, pot, call, bb
     ):
+        return None
+    # With our own chips already in this street the Call may be capped by our stack: the displayed
+    # pot then prices chips we cannot win, so coverage must be proven (review 2026-11-26).
+    shown = ctx.get("shown_call")
+    if valid_amount(shown, positive=True) and shown > call and not _covers_debt(ctx):
         return None
     equity = ctx.get("equity") or {}
     value = equity.get("equity")

@@ -113,5 +113,26 @@ class TestAllinRaiseCallRuntime(unittest.TestCase):
         self.assertNotIn("allin raise call", selected["why"])
 
 
+class TestEffExact(unittest.TestCase):
+    """Review 2026-11-26: a rounded eff is a lower estimate, not an upper bound of the depth."""
+
+    def test_rounded_or_unread_seat_makes_eff_inexact(self):
+        from pokerbot.engine import tracking
+
+        session = SessionState(hand=HandState())
+        exact = {
+            "ME": {"stack": 101310, "bet": 4690},
+            "BL": {"stack": 0, "bet": 15500},
+        }
+        self.assertTrue(tracking.eff_exact(session, exact, ["BL"]))
+        rounded = {
+            "ME": {"stack": 101310, "bet": 4690},
+            "BL": {"stack": None, "shown_stack": 501, "bet": None, "shown_bet": 8500},
+        }
+        self.assertFalse(tracking.eff_exact(session, rounded, ["BL"]))
+        session.hand.stacks["BL"] = 9001
+        self.assertTrue(tracking.eff_exact(session, rounded, ["BL"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -412,6 +412,22 @@ def _depth_amount(rec, field):
     return interval[0] if interval else None
 
 
+def eff_exact(session, seat_info, in_hand):
+    """Whether effective_stack used only exact amounts or exact cached totals for us and every
+    opponent in the hand. A rounded label gives its lowest value, a lower estimate of the depth that
+    must not prove betting closed (strategy._closes_betting, review 2026-11-26)."""
+    for seat in ("ME", *in_hand):
+        rec = (seat_info or {}).get(seat) or {}
+        if strategy.valid_amount(rec.get("stack")) and strategy.valid_amount(
+            rec.get("bet", 0)
+        ):
+            continue
+        if seat != "ME" and strategy.valid_amount(session.hand.stacks.get(seat)):
+            continue
+        return False
+    return True
+
+
 def reject_impossible_own_stack(session, me):
     """Within a hand our chips behind only move into our own bet in front, so stack + bet never falls
     below the stack behind of an earlier frame. A lower exact read is OCR noise: 114K read as '4' on
