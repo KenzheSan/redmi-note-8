@@ -235,6 +235,10 @@ def _chips_behind(hand, current, seat, excluded, bb):
     if bet is None:
         return None
     stack = interval(record, "stack", recoveries, seat)
+    # A positive stack read without a usable step (table._seat_precision keeps it under a badge as
+    # counter-evidence) means chips may be behind: it is no hidden stack (review 2026-11-26).
+    if stack is None and strategy.valid_amount(record.get("stack"), positive=True):
+        return None
     if stack is not None and (stack[1] >= bb or record.get("badge") == "allin"):
         return stack[1]
     identity = players.identities(current["seats"], excluded).get(seat)
@@ -294,6 +298,8 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
         or current.get("board") != list(board)
         or current.get("actor") != "ME"
         or current.get("amount_recovery", {}).get("conflicts")
+        # The pot disagrees with exact contributions (PotLedger), outside amount_recovery.
+        or current.get("pot_conflict")
         or not strategy.valid_amount(bb, positive=True)
         or not opponents
         or "ME" in opponents
@@ -307,6 +313,8 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
     if (
         any(type(record.get("cards")) is not bool for record in seats.values())
         or {n for n, r in seats.items() if r.get("cards") is True} != expected
+        # A confirmed all-in player whose card backs are no longer read is still in the hand.
+        or not set(current.get("all_in", [])) <= expected
         or any(seats[n].get("badge") == "fold" for n in expected)
     ):
         return None

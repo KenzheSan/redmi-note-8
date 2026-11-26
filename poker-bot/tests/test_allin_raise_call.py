@@ -324,6 +324,33 @@ class TestRaiseAllinProof(unittest.TestCase):
             )
         )
 
+    def _current_changed(self, hand_id, change):
+        events = rows(hand_id)
+        hand, _ = recorded(hand_id, events)
+        current = hand.previous["seq"]
+        for e in events:
+            if e["seq"] == current:
+                change(e)
+        return proof(hand_id, events)
+
+    def test_pot_conflict_on_the_decision_frame_proves_nothing(self):
+        # Review 4: PotLedger flags a pot that disagrees with exact contributions separately.
+        self.assertIsNone(
+            self._current_changed(KJ, lambda e: e.update(pot_conflict=True))
+        )
+
+    def test_an_all_in_seat_outside_the_opponents_rejects_the_proof(self):
+        # Review 4: an all-in player whose card backs OCR lost stays in snapshot.all_in.
+        self.assertIsNone(self._current_changed(KJ, lambda e: e.update(all_in=["TL"])))
+
+    def test_inexact_positive_stack_is_counter_evidence(self):
+        # Review 4: a positive stack under a badge with stack_step 0 (table._seat_precision) is not a
+        # hidden stack: KJ with 5000 read behind keeps the old fold.
+        def change(e):
+            e["seats"]["BL"].update(stack=5000, stack_step=0, stack_exact=False)
+
+        self.assertIsNone(self._current_changed(KJ, change))
+
     def test_every_opponent_must_be_proven(self):
         hand, _ = recorded(KJ)
         self.assertIsNone(proof(KJ, opponents=["BL", "TL"]))
@@ -555,6 +582,20 @@ class TestAllinRaisePairCall(unittest.TestCase):
     def test_unconfirmed_profile_keeps_the_fold(self):
         # Review 3: an unread or blocked identity is not a confirmed player without a kind.
         self.assertEqual(decide(KJ, raise_allin_kinds={"BL": "unconfirmed"})[0], "fold")
+
+    def test_known_money_model_below_price_keeps_the_fold(self):
+        # Review 4: with known money the model carries stderr_return in chips, not stderr_equity.
+        hand, decision = recorded(KJ)
+        model = {
+            "known": True,
+            "hole": hand.hole,
+            "board": decision["board"],
+            "equity": 0.30,
+            "stderr_return": 100,
+            "eligible_pot_after_call": 37000,
+            "assumptions": {"BL": {"actions": [{"street": "flop"}]}},
+        }
+        self.assertEqual(decide(KJ, equity=model)[0], "fold")
 
     def test_range_model_below_price_keeps_the_fold(self):
         # Review 3: a known range model that does not beat the price plus its margin vetoes the call.

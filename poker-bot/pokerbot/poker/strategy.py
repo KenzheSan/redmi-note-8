@@ -2224,8 +2224,9 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     )
     if price > limit:
         return None
-    # A known range model that does not beat the price keeps the old fold (as the pair_top range call).
-    win = range_equity(ctx.get("equity"), hole, board)
+    # A known range model that does not beat the price keeps the old fold (as the pair_top range call);
+    # with known money its error comes in chips (stderr_return) and is converted (review 2026-11-26).
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
     if win is not None and win < price + RANGE_CALL_MARGIN:
         return None
     return f" allin raise call price{price:.0%}"
@@ -3164,7 +3165,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     )
 
 
-def range_equity(result, hole, board):
+def range_equity(result, hole, board, *, chip_error=False):
     """Our equity against the range model less two standard errors, or None. Only when every opponent's
     range already applied a bet or call on this street and skipped none: without that it is close to
     random hands (10:27 AhJc's 43.9% had no villain action)."""
@@ -3178,7 +3179,7 @@ def range_equity(result, hole, board):
         for a in seen.values()
     ):
         return None
-    return _model_low(result, hole, board)
+    return _model_low(result, hole, board, chip_error=chip_error)
 
 
 def would_bet_first(hole, board, aggressor, opponents, ctx=None):
