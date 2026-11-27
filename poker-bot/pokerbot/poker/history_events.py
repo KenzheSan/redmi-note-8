@@ -330,45 +330,83 @@ def _unordered_wager_frames(events, street):
 
 
 def bet_call_before_hero(events, street):
-    """Return the current opponent bettor/caller pair; lost evidence stays unknown."""
+    """Return the current opponent bettor/caller pair; lost evidence stays unknown.
+
+    Two gaps of a third seat keep the pair (fix 2026-11-27, 25.11 Qc9c paid 9420 into a bet and a
+    call): its cards vanishing waits for its observed fold (a vanished card may be an OCR miss), and
+    a partial chip move below the price (a call still counting up) is pending until that seat calls
+    the price exactly; either one left open proves nothing, and cards vanishing from a pending seat
+    reset the pair. Any other gap, a gap of ours, the bettor or a caller, and a contribution at or
+    above the price reset the pair as before."""
     events = list(events)
     unordered = _unordered_wager_frames(events, street)
-    bettor, price, callers = None, None, []
+    bettor, price, callers, pending, vanished = None, None, [], set(), set()
     for event in ordered_wagers(events):
         kind = event.get("type")
-        if kind == "street" or is_observation_gap(event):
-            bettor, price, callers = None, None, []
+        if kind == "street":
+            bettor, price, callers, pending, vanished = None, None, [], set(), set()
         if event.get("street") != street:
             continue
+        if is_observation_gap(event):
+            seat, reason = event.get("seat"), event.get("reason")
+            third = bettor is not None and seat not in (None, "ME", bettor, *callers)
+            if third and reason == "cards_disappeared" and seat not in pending:
+                vanished.add(seat)
+                continue
+            if third and reason == "unknown_action" and _below(event, price):
+                pending.add(seat)
+                continue
+            bettor, price, callers, pending, vanished = None, None, [], set(), set()
+            continue
         if kind == "input_sent":
-            bettor, price, callers = None, None, []
+            bettor, price, callers, pending, vanished = None, None, [], set(), set()
         if kind != "action":
             continue
         seat, action = event.get("seat"), event.get("action")
+        if (
+            action == "contribution"
+            and seat in pending
+            and event.get("frame") not in unordered
+            and _below(event, price)
+        ):
+            continue
         if (
             event.get("frame") in unordered
             or event.get("certainty") not in ("observed", "inferred")
             or action in ("contribution", "raise")
             or seat in (None, "ME")
         ):
-            bettor, price, callers = None, None, []
+            bettor, price, callers, pending, vanished = None, None, [], set(), set()
             continue
         if action == "bet":
             value = amounts.bounds(event.get("to"), 1)
-            bettor, price, callers = (
-                (seat, value[0], []) if value and value[0] > 0 else (None, None, [])
+            bettor, price, callers, pending, vanished = (
+                (seat, value[0], [], set(), set())
+                if value and value[0] > 0
+                else (None, None, [], set(), set())
             )
         elif action == "call":
             if bettor is None or seat == bettor or event.get("to") != price:
-                bettor, price, callers = None, None, []
+                bettor, price, callers, pending, vanished = None, None, [], set(), set()
             elif seat not in callers:
                 callers.append(seat)
+                pending.discard(seat)
         elif action == "fold":
             if seat == bettor:
-                bettor, price, callers = None, None, []
+                bettor, price, callers, pending, vanished = None, None, [], set(), set()
             elif seat in callers:
                 callers.remove(seat)
+            pending.discard(seat)
+            vanished.discard(seat)
+    if pending or vanished:
+        return None
     return (bettor, callers[0]) if bettor and callers else None
+
+
+def _below(event, price):
+    """A positive chip total strictly below the bet's price (a call still counting up)."""
+    value = amounts.bounds(event.get("to"), 1)
+    return value is not None and price is not None and 0 < value[1] < price
 
 
 def dealt_seats(events):
