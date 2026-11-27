@@ -60,6 +60,8 @@ class HandState:
     capped_pair_bet_board: Optional[Tuple[str, ...]] = None
     # Board of the last postflop street where our bet or raise left the panel.
     bet_delivered_board: Optional[Tuple[str, ...]] = None
+    # Board of a submitted flop bet from the extended heads-up air c-bet.
+    flop_air_cbet_board: Optional[Tuple[str, ...]] = None
     # Target of our delivered bigger-than-3bb preflop open (loose table/callers), else None:
     # strategy.open_scale scales the 3-bet answer only for that open (review 2026-11-18).
     open_to: Optional[int] = None

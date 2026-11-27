@@ -359,6 +359,12 @@ def execute(
             )
     if delivered and board:
         session.hand.bet_delivered_board = tuple(board)
+        if len(board) == 3:
+            session.hand.flop_air_cbet_board = (
+                tuple(board)
+                if call == 0 and strategy.BLUFF_CBET + strategy.AIR_CBET_FLOOR in why
+                else None
+            )
     if session.history is not None:
         session.action_ready_at = (
             time.monotonic() + 2.5

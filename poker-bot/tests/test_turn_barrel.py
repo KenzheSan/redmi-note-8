@@ -46,6 +46,14 @@ class TestTurnBarrel(unittest.TestCase):
                 self.assertEqual(action, "raise")
                 self.assertIn("bluff", why)
 
+    def test_air_cbet_on_connected_low_flop_does_not_barrel_without_a_draw(self):
+        # 27.11 16:17:04, a5fa7d940f03:4: new 4,706 c-bet was called, then 11,662 with air.
+        hole, board = ["Ad", "4d"], ["3d", "7h", "8s", "Qs"]
+        context = dict(eff=38950, flop_air_cbet=True)
+        self.assertEqual(turn(hole, board, 15550, **context)[0], "check")
+        self.assertEqual(turn(hole, board, 15550, eff=38950)[0], "raise")
+        self.assertEqual(turn(hole, board[:3] + ["Qd"], 15550, **context)[0], "raise")
+
     def test_bricks_pairs_and_flush_cards_keep_checking_air(self):
         for hole, board in (
             (["As", "Jd"], ["Qh", "8c", "2d", "7c"]),  # 09.11 16:20 brick

@@ -2929,6 +2929,13 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
             return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
         barrel = turn_barrel(board, kind, n_outs, prev, loose, ctx)
         if barrel is not None:
+            if (
+                n_outs == 0
+                and villain is None
+                and ctx.get("flop_air_cbet")
+                and draw_board(board[:3])
+            ):
+                return "check", why + " no second bluff after air c-bet", 0
             size = int(pot * hu_bet_share(board))
             return bounded_bluff(why, size, barrel, barrel, eff, bb, ctx)
     return "check", why, 0

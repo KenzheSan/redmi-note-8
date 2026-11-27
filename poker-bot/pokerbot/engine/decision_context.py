@@ -39,6 +39,8 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         and history_events.preflop_raiser_in_hand(history_hand.events, in_hand),
         "flop_bet_delivered": bool(board)
         and hand.bet_delivered_board == tuple(board[:3]),
+        "flop_air_cbet": len(board) == 4
+        and hand.flop_air_cbet_board == tuple(board[:3]),
         # Our turn bet left the panel and the turn ended on it (strategy.spr_commit_allin river).
         "turn_bet_delivered": len(board) == 5
         and earlier_bet_delivered

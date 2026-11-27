@@ -209,6 +209,64 @@ class TestHuCbetDryFlop(unittest.TestCase):
             500,
         )
 
+    def test_air_cbet_marker_follows_only_the_submitted_flop(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from pokerbot.engine import decision_context, turn_execution
+        from pokerbot.engine.state import SessionState
+        from pokerbot.engine.turn_policies import TurnDecision
+
+        # a5fa7d940f03:4, 27.11 at 16:16:55.
+        hole, flop = ["Ad", "4d"], ["3d", "7h", "8s"]
+        action = TurnDecision(*decide(hole, flop, 6275, 500, None, eff=43650))
+        self.assertEqual((action.action, action.amount), ("raise", 4706))
+        for result, call, submitted in (
+            ("raised via slider=4706", 0, True),
+            ("cancelled", 0, False),
+            ("raised via slider=4706", 500, False),
+        ):
+            with self.subTest(result=result, call=call):
+                session = SessionState(history=SimpleNamespace(hand=None))
+                with (
+                    mock.patch.object(
+                        turn_execution.actions, "do_raise", return_value=result
+                    ),
+                    mock.patch.object(turn_execution.logger, "safe_log"),
+                ):
+                    turn_execution.execute(
+                        session,
+                        SimpleNamespace(dry_run=False),
+                        {},
+                        hole,
+                        flop,
+                        {"call": call},
+                        action,
+                        button=None,
+                        final="raise",
+                        call=call,
+                        bb=500,
+                        eff=43650,
+                        raise_checks_freshness=False,
+                        float_applied=False,
+                    )
+                for turn_board, expected in (
+                    (flop + ["Qs"], submitted),
+                    (["2c", *flop[1:], "Qs"], False),
+                ):
+                    ctx, _, _ = decision_context.build(
+                        session,
+                        SimpleNamespace(),
+                        turn_board,
+                        {"call": 0, "pot": 15550},
+                        history_hand=None,
+                        seat_info={},
+                        in_hand=["BL"],
+                        eff=38950,
+                        bb=500,
+                    )
+                    self.assertEqual(ctx["flop_air_cbet"], expected)
+
     def test_wet_flop_air_still_checks(self):
         # 35% folds to 2/3-3/4 on wet flops (62 bets): air keeps checking there.
         action, _, _ = decide(
