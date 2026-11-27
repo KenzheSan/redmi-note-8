@@ -227,6 +227,7 @@ snapshot не подменяет это доказательство. Если �
 |---|---|
 | [main.py](../pokerbot/main.py), [settings.py](../pokerbot/settings.py) | Точка сборки; замороженный `Settings` с `--dry-run`, `--collect`, `--bb`, `--varied-lines`; пути и интервалы |
 | [engine/loop.py](../pokerbot/engine/loop.py) | Обработка кадра, ожидание хода, сбор символов и вызов стратегии |
+| [engine/decision_context.py](../pokerbot/engine/decision_context.py) | Контекст стратегии из текущего кадра и принятой истории. Расчёт банка и эквити, запись `pot_context` и `equity_context` |
 | [engine/timings.py](../pokerbot/engine/timings.py) | Необязательные замеры этапов одного шага (`--timings`); явный recorder сессии и Screen, итоговый текстовый лог после шага |
 | [engine/state.py](../pokerbot/engine/state.py), [tracking.py](../pokerbot/engine/tracking.py) | `SessionState`, `HandState`, границы раздач, стартовый стек, эффективный стек, наблюдение соперников |
 | [engine/observations.py](../pokerbot/engine/observations.py), [events.py](../pokerbot/engine/events.py) | Одно OCR-чтение кадра для решения и истории, снимок наблюдений, время и события журнала |

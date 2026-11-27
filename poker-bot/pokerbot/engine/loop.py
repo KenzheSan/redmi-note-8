@@ -8,6 +8,7 @@ from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, table
 from pokerbot.engine import (
     actions,
+    decision_context,
     events,
     observations,
     player_notes,
@@ -25,7 +26,6 @@ from pokerbot.poker import (
     hand_codes,
     history_events,
     opponent_responses,
-    players,
     regular_lines,
     strategy,
     turn_value_policy,
@@ -309,24 +309,6 @@ def decision_still_current(session, templates, hole, board):
     return COVERED if fresh is COVERED else fresh is not None
 
 
-def _all_in_signal(history_hand, seat_info, in_hand):
-    """Any explicit sign that someone in the hand is all-in; an unread stack alone is not one."""
-    if any(
-        (seat_info.get(name) or {}).get("badge") == "allin" for name in ("ME", *in_hand)
-    ):
-        return True
-    if history_hand is None:
-        return False
-    ledger = history_hand.pot_ledger
-    tracker = getattr(ledger, "all_in_status", None)
-    return bool(
-        getattr(ledger, "all_in", False)
-        or getattr(ledger, "required", False)
-        or getattr(tracker, "seen_hint", False)
-        or (getattr(history_hand, "previous", None) or {}).get("side_pots")
-    )
-
-
 def raise_minimum(action, raise_to, bb, why, capped_pair_bet):
     """The smallest amount the executor may send: 90% of the target for protected raises (a capped
     one-pair bet, a strong value raise to the pot floor, the 27.11 air c-bet), else one big blind."""
@@ -376,16 +358,6 @@ def _timed_out_raise_result(action):
     return f"{action} input timed out; waiting"
 
 
-def _table_read(session, board, info, seat_info, in_hand):
-    """The table read only where our open or isolation may follow: preflop, at most a big blind due."""
-    call, bb = info.get("call"), info.get("bb")
-    if board or not strategy.valid_amount(bb, positive=True):
-        return None
-    if not strategy.valid_amount(call) or call > bb:
-        return None
-    return tracking.table_read(session, seat_info, in_hand)
-
-
 def _raiser_to_act(session, history_hand, board, order, dealer, in_hand):
     """On the flop, after we called a preflop raise, that raiser is still in and acts after us
     (strategy.CHECK_TO_RAISER, agreed with the user 2026-11-17). Unknown order proves nothing."""
@@ -401,17 +373,6 @@ def _raiser_to_act(session, history_hand, board, order, dealer, in_hand):
     return bool(after) and raiser in after
 
 
-def _earlier_bet_delivered(delivered_board, board, street_actions):
-    """True when our last delivered bet was on an earlier street of this board and stood: that
-    street ended on our bet, not on a call of a raise over it (review 2026-11-16)."""
-    return bool(
-        delivered_board
-        and len(delivered_board) < len(board)
-        and tuple(board[: len(delivered_board)]) == tuple(delivered_board)
-        and street_actions.get(len(delivered_board)) in ("raise", "allin")
-    )
-
-
 def _restore_unattempted_raise(session, board, raised_board, street_action):
     """A failed pre-input freshness check must not consume a street attempt."""
     session.hand.raised_board = raised_board
@@ -419,31 +380,6 @@ def _restore_unattempted_raise(session, board, raised_board, street_action):
         session.hand.street_actions.pop(len(board), None)
     else:
         session.hand.street_actions[len(board)] = street_action
-
-
-def _equity_note(result):
-    """Format the equity diagnostic appended to a decision in the text log."""
-    note = ""
-    if result.get("range_version"):
-        reasons = (result.get("range_selection") or {}).get("reasons", [])
-        note = f" model={result['range_version']} model_reason={','.join(reasons)}"
-    if not result["known"]:
-        return note + f" equity=unknown[{','.join(result['reasons'])}]"
-    if result.get("scope") == "bounded_call":
-        return note + (
-            f" equity={result['equity']:.1%} price<={result['pot_odds']:.1%}"
-            f" EV>={result['call_ev']:.1f} n={result['samples']} [closing,bounds]"
-        )
-    if result.get("scope") == "showdown":
-        return note + (
-            f" equity={result['equity']:.1%} n={result['samples']}"
-            f" [showdown; EV=unknown:{','.join(result['money_reasons'])}]"
-        )
-    return note + (
-        f" equity={result['equity']:.1%} price={result['pot_odds']:.1%}"
-        f" EV={result['call_ev']:.1f} n={result['samples']}"
-        + (" [closing]" if result["required"] else " [estimate]")
-    )
 
 
 def _turn_step(session, args, templates):
@@ -631,128 +567,21 @@ def _turn_step(session, args, templates):
     elif session.hand.start_pending and not strategy.valid_cards(hole, board):
         # An unsure check/fold also closes the window for measuring the initial stack.
         tracking.commit_start(session)
-    current_history = (
-        history_hand is not None
-        and history_hand.previous is not None
-        and history_hand.previous.get("time") == getattr(s, "_history_time", None)
-        and history_hand.previous.get("board") == board
-        and getattr(history_hand, "pending_pot_snapshot", None) is None
+    ctx, villain_info, call = decision_context.build(
+        session,
+        s,
+        board,
+        info,
+        history_hand=history_hand,
+        seat_info=seat_info,
+        in_hand=in_hand,
+        eff=eff,
+        bb=bb,
     )
-    ctx = {
-        "eff": eff,
-        "eff_low": session.hand.depth_low,
-        "limped_preflop": session.hand.preflop_limp,
-        "small_pair_limp": session.hand.small_pair_limp,
-        "villain": tracking.villain_kind(session, board, seat_info, in_hand),
-        "raised_this_street": bool(board) and session.hand.raised_board == tuple(board),
-        "checked_this_street": session.hand.street_actions.get(len(board)) == "check",
-        "bet_delivered_this_street": bool(board)
-        and session.hand.bet_delivered_board == tuple(board),
-        "history_events": history_hand.events if history_hand is not None else (),
-        "history_profile_ids": (
-            history_hand.profile_ids if history_hand is not None else None
-        ),
-        "four_bet_current": current_history,
-        "prev_street_action": session.hand.street_actions.get(
-            {4: 3, 5: 4}.get(len(board))
-        ),
-        "pusher": tracking.villain_pusher(session, board, seat_info, in_hand),
-        "villain_raised_preflop": history_hand is not None
-        and history_events.preflop_raiser_in_hand(history_hand.events, in_hand),
-        "flop_bet_delivered": bool(board)
-        and session.hand.bet_delivered_board == tuple(board[:3]),
-        # Our turn bet left the panel and the turn ended on it (strategy.spr_commit_allin river).
-        "turn_bet_delivered": len(board) == 5
-        and _earlier_bet_delivered(
-            session.hand.bet_delivered_board, board, session.hand.street_actions
-        )
-        and session.hand.bet_delivered_board == tuple(board[:4]),
-        # One of our bets on an earlier postflop street was delivered (strategy.river_bluff).
-        "earlier_bet_delivered": _earlier_bet_delivered(
-            session.hand.bet_delivered_board, board, session.hand.street_actions
-        ),
-        "hero_stack_low": tracking.hero_stack_low(seat_info),
-        # Preflop with an open/isolation possible: the table read sizes it (table_raise_size).
-        "table_read": _table_read(session, board, info, seat_info, in_hand),
-    }
-    villain_info = tracking.villain_diagnostics(
-        session, board, seat_info, in_hand, ctx["villain"]
+    current_history = ctx["four_bet_current"]
+    equity_result, profiles, money_note = decision_context.record_equity(
+        session, s, hole, board, call, seats, displayed, ctx
     )
-    # Why the villain is unknown: only a confirmed unclassified player gets the 27.11 air c-bet.
-    ctx["villain_reason"] = villain_info.get("reason")
-    # A station that raises preflop like a maniac gets no 27.11 air c-bet.
-    ctx["villain_aggressive_preflop"] = players.aggressive_preflop(
-        session.players, villain_info.get("profile_id")
-    )
-    call = tracking.call_increment(info["call"], seat_info.get("ME"))
-    label = (
-        (info["call"], info.get("call_step", 1))
-        if info.get("call_known", True)
-        else None
-    )
-    if len(board) == 3 and label is not None:
-        interval = call_bounds.interval(info, "call")
-        # Carry the label's rounding error into the increment, which already deducts our bet.
-        ctx["call_upper"] = call + interval[1] - label[0] if interval else None
-    pot_label = (
-        (info["pot"], info.get("pot_step", 1))
-        if strategy.valid_amount(info.get("pot"), positive=True)
-        else None
-    )
-    ctx.update(
-        tracking.allin_call_context(
-            session, s, call, bb, shown=label, pot=pot_label, preflop=not board
-        )
-    )
-    # villain_allin needs every bet read; a badge or ledger hint alone still blocks the unproven
-    # cheap re-raise call (review 2026-11-18: an unread all-in bet is not counted in live_behind).
-    ctx["all_in_signal"] = _all_in_signal(history_hand, seat_info, in_hand)
-    ctx["shown_call"] = info["call"]
-    ctx["hero_open_to"] = session.hand.open_to
-    ctx["called_this_street"] = tracking.called_this_street(
-        session.hand.called_to, board, call, info["call"]
-    )
-    money_note = f" shown_call={info['call']}" if call != info["call"] else ""
-    equity_result = None
-    profiles = {}
-    if (
-        session.history is not None
-        and session.history.hand is not None
-        and session.history.key == session.hand.history_id
-    ):
-        money = session.history.hand.pot_ledger.context(call)
-        ctx["pots"] = money
-        events.emit_history(session, "pot_context", **money)
-        if money["required"]:
-            money_note = (
-                f" eligible={money['eligible_pot_after_call']} cost={money['call_cost']}"
-                if money["known"]
-                else f" sidepots=unknown[{','.join(money['reasons'])}]"
-            )
-        profiles = {
-            n: players.kind(session.players, session.history.hand.profile_ids.get(n))
-            for n in (
-                hand_analysis.showdown_opponents(session.history.hand)
-                or money["obligations"]
-            )
-        }
-        equity_result = timings.call(
-            session,
-            "analysis",
-            hand_analysis.context,
-            session.history.hand,
-            hole,
-            board,
-            call,
-            profiles,
-            [n for n, _, _ in seats],
-            displayed=displayed,
-            observed_at=getattr(s, "__dict__", {}).get("_history_time"),
-        )
-        if equity_result is not None:
-            ctx["equity"] = equity_result
-            events.emit_history(session, "equity_context", **equity_result)
-            money_note += _equity_note(equity_result)
     if unknown:
         storage.save_unknown(unknown)
     call_unread = (
@@ -1001,7 +830,7 @@ def _turn_step(session, args, templates):
                 varied_base.update(
                     snapshot_time=snapshot["time"],
                     opponents=list(in_hand),
-                    trap_possible_all_in=_all_in_signal(
+                    trap_possible_all_in=decision_context.all_in_signal(
                         history_hand, seat_info, in_hand
                     ),
                     trap_money_conflicts=sorted(
@@ -1092,7 +921,7 @@ def _turn_step(session, args, templates):
                 bb=bb,
                 attempted=ctx["raised_this_street"],
                 checked=session.hand.street_actions.get(len(board)) == "check",
-                all_in=_all_in_signal(history_hand, seat_info, in_hand),
+                all_in=decision_context.all_in_signal(history_hand, seat_info, in_hand),
             )
             if value_policy["action"] == "raise":
                 action, raise_to = "raise", value_policy["amount"]
@@ -1120,7 +949,7 @@ def _turn_step(session, args, templates):
                 opponents=len(in_hand),
                 attempted=ctx["raised_this_street"],
                 checked=session.hand.street_actions.get(len(board)) == "check",
-                all_in=_all_in_signal(history_hand, seat_info, in_hand),
+                all_in=decision_context.all_in_signal(history_hand, seat_info, in_hand),
                 limit=strategy.bluff_limit(
                     ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
                 ),

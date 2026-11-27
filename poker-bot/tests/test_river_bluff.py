@@ -6,7 +6,7 @@ bluff; ace-high keeps its showdown check; stations and maniacs call, so they get
 
 import unittest
 
-from pokerbot.engine import loop
+from pokerbot.engine import decision_context
 from pokerbot.poker import strategy as st
 
 BB = 500
@@ -73,18 +73,24 @@ class TestEarlierBetDelivered(unittest.TestCase):
     def test_only_an_earlier_bet_of_this_board_that_stood_counts(self):
         board = ["8h", "9s", "7d", "7c", "Kh"]
         bet = {3: "raise", 4: "check"}
-        self.assertTrue(loop._earlier_bet_delivered(tuple(board[:3]), board, bet))
         self.assertTrue(
-            loop._earlier_bet_delivered(
+            decision_context._earlier_bet_delivered(tuple(board[:3]), board, bet)
+        )
+        self.assertTrue(
+            decision_context._earlier_bet_delivered(
                 tuple(board[:4]), board, {3: "raise", 4: "allin"}
             )
         )
-        self.assertFalse(loop._earlier_bet_delivered(tuple(board), board, bet))
-        self.assertFalse(loop._earlier_bet_delivered(None, board, bet))
-        self.assertFalse(loop._earlier_bet_delivered(("2c", "3d", "4h"), board, bet))
+        self.assertFalse(
+            decision_context._earlier_bet_delivered(tuple(board), board, bet)
+        )
+        self.assertFalse(decision_context._earlier_bet_delivered(None, board, bet))
+        self.assertFalse(
+            decision_context._earlier_bet_delivered(("2c", "3d", "4h"), board, bet)
+        )
         # Review 2026-11-16: our flop c-bet was raised and we called it.
         self.assertFalse(
-            loop._earlier_bet_delivered(
+            decision_context._earlier_bet_delivered(
                 tuple(board[:3]), board, {3: "call", 4: "check"}
             )
         )

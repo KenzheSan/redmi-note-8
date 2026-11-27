@@ -103,7 +103,7 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
         self.assertEqual(action, "fold")
 
     def test_the_engine_passes_a_badge_with_an_unread_bet(self):
-        from pokerbot.engine import loop, tracking
+        from pokerbot.engine import decision_context, tracking
 
         raw = {
             "ME": {"stack": 100000, "stack_step": 1, "bet": 4000, "cards": True},
@@ -111,7 +111,7 @@ class UnprovenCheapReraiseTest(unittest.TestCase):
         }
         self.assertFalse(tracking.allin_call_values(raw, 3245, 500)["villain_allin"])
         self.assertEqual(tracking.allin_call_values(raw, 3245, 500)["live_behind"], 0)
-        self.assertTrue(loop._all_in_signal(None, raw, ["BL"]))
+        self.assertTrue(decision_context.all_in_signal(None, raw, ["BL"]))
 
     def test_a_four_bet_of_our_three_bet_is_not_this_rule(self):
         # Review 2026-11-18: an opponent raised before us, so our raise was a 3-bet.

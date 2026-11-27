@@ -10,7 +10,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from pokerbot.engine import loop, tracking
+from pokerbot.engine import decision_context, tracking
 from pokerbot.poker import session_report
 from pokerbot.poker import strategy as st
 
@@ -252,16 +252,19 @@ class TestTableRead(unittest.TestCase):
     def test_loop_reads_the_table_only_where_an_open_may_follow(self):
         with mock.patch.object(tracking, "table_read", return_value="read") as table:
             self.assertEqual(
-                loop._table_read(None, [], dict(call=500, bb=500), {}, []), "read"
+                decision_context._table_read(None, [], dict(call=500, bb=500), {}, []),
+                "read",
             )
             self.assertIsNone(
-                loop._table_read(None, ["Ah", "Kd", "2c"], dict(call=0, bb=500), {}, [])
+                decision_context._table_read(
+                    None, ["Ah", "Kd", "2c"], dict(call=0, bb=500), {}, []
+                )
             )
             self.assertIsNone(
-                loop._table_read(None, [], dict(call=1500, bb=500), {}, [])
+                decision_context._table_read(None, [], dict(call=1500, bb=500), {}, [])
             )
             self.assertIsNone(
-                loop._table_read(None, [], dict(call=None, bb=500), {}, [])
+                decision_context._table_read(None, [], dict(call=None, bb=500), {}, [])
             )
         table.assert_called_once()
 
