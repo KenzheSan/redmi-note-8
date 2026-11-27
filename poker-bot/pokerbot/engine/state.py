@@ -113,7 +113,7 @@ class SessionState:
     start_wait_reason: Optional[str] = None
     # One note workflow and at most four current-seat visits; no cross-session cache.
     player_notes: dict = field(default_factory=dict)
-    # Monotonic times of recent timed-out game inputs (bounded by loop.INPUT_TIMEOUT_WINDOW).
+    # Monotonic times of recent timed-out game inputs (bounded by input_recovery.INPUT_TIMEOUT_WINDOW).
     input_timeouts: list = field(default_factory=list)
     # A timed-out game input blocks game input until a fresh frame shows our turn has passed.
     input_block: Optional[dict] = None

@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from pokerbot import main
-from pokerbot.engine import actions, events, loop
+from pokerbot.engine import actions, events, input_recovery, loop, turn_execution
 from pokerbot.engine.state import SessionState
 from tests import test_io_safety as scenes
 
@@ -45,29 +45,35 @@ class TestRecovery(unittest.TestCase):
             self.addCleanup(target.stop)
 
     def test_first_timeout_blocks_input_without_retry(self):
-        loop.recover_input_timeout(self.session, timed_out("fold"))
+        input_recovery.recover_input_timeout(self.session, timed_out("fold"))
         self.assertEqual(self.session.input_block["action"], "fold")
         self.assertEqual(self.emit.call_args.kwargs["reason"], "input_timeout")
         self.assertFalse(self.session.hand.raise_panel_pending)
 
     def test_timed_out_panel_opening_marks_the_panel_as_ours(self):
         # 13.11 17:11:36: open_raise_panel timed out; a late panel must be cancelled as ours.
-        loop.recover_input_timeout(self.session, timed_out("open_raise_panel"))
+        input_recovery.recover_input_timeout(
+            self.session, timed_out("open_raise_panel")
+        )
         self.assertTrue(self.session.hand.raise_panel_pending)
 
     def test_second_timeout_within_ten_minutes_stops(self):
-        loop.recover_input_timeout(self.session, timed_out("open_raise_panel"))
+        input_recovery.recover_input_timeout(
+            self.session, timed_out("open_raise_panel")
+        )
         self.clock.return_value = 1000.0 + 9 * 60
         with self.assertRaises(actions.InputUncertain) as caught:
-            loop.recover_input_timeout(self.session, timed_out("fold"))
+            input_recovery.recover_input_timeout(self.session, timed_out("fold"))
         self.assertNotIsInstance(caught.exception, actions.InputTimedOut)
 
     def test_timeouts_further_apart_keep_running(self):
         # 17:11 and 21:16 on 13.11 were four hours apart.
-        loop.recover_input_timeout(self.session, timed_out("open_raise_panel"))
+        input_recovery.recover_input_timeout(
+            self.session, timed_out("open_raise_panel")
+        )
         self.session.input_block = None
         self.clock.return_value = 1000.0 + 4 * 3600
-        loop.recover_input_timeout(self.session, timed_out("fold"))
+        input_recovery.recover_input_timeout(self.session, timed_out("fold"))
         self.assertEqual(len(self.session.input_timeouts), 1)
 
     def test_note_input_timeout_ends_the_note_attempt_and_keeps_playing(self):
@@ -79,7 +85,7 @@ class TestRecovery(unittest.TestCase):
             "stage": "uncertain",
         }
         with mock.patch.object(loop.player_notes.logger, "safe_log"):
-            loop.recover_input_timeout(self.session, timed_out("note_save"))
+            input_recovery.recover_input_timeout(self.session, timed_out("note_save"))
         notes = self.session.player_notes
         self.assertNotIn("attempt", notes)
         self.assertTrue(notes["disabled"])
@@ -89,14 +95,14 @@ class TestRecovery(unittest.TestCase):
         self.assertIn("window_unverified", statuses)
 
     def test_note_timeout_counts_toward_the_stop_limit(self):
-        loop.recover_input_timeout(self.session, timed_out("note_close"))
+        input_recovery.recover_input_timeout(self.session, timed_out("note_close"))
         self.clock.return_value = 1000.0 + 60
         with self.assertRaises(actions.InputUncertain):
-            loop.recover_input_timeout(self.session, timed_out("fold"))
+            input_recovery.recover_input_timeout(self.session, timed_out("fold"))
 
     def test_action_less_timeout_still_stops(self):
         with self.assertRaises(actions.InputTimedOut):
-            loop.recover_input_timeout(
+            input_recovery.recover_input_timeout(
                 self.session, actions.InputTimedOut("input timed out")
             )
 
@@ -121,13 +127,13 @@ class TestBlockedTurn(unittest.TestCase):
             self.addCleanup(target.stop)
 
     def blocked(self, board=()):
-        return loop._input_blocked(self.session, {}, list(board))
+        return input_recovery.input_blocked(self.session, {}, list(board))
 
     def test_waits_while_a_late_delivery_may_still_land(self):
         self.clock.return_value = 1001.0
         self.state.return_value = "pre"
         self.assertTrue(self.blocked())
-        self.assertTrue(loop._input_settling(self.session))
+        self.assertTrue(input_recovery.input_settling(self.session))
 
     def test_still_active_turn_keeps_waiting(self):
         self.clock.return_value = 1010.0
@@ -165,7 +171,7 @@ class TestBlockedTurn(unittest.TestCase):
         self.state.return_value = "active"
         self.clock.return_value = 1001.0
         self.assertTrue(self.blocked())
-        self.clock.return_value = 1000.0 + loop.INPUT_TIMEOUT_SETTLE
+        self.clock.return_value = 1000.0 + input_recovery.INPUT_TIMEOUT_SETTLE
         self.assertFalse(self.blocked())
         self.assertIsNone(self.session.input_block)
 
@@ -187,18 +193,18 @@ class TestTimedOutRaise(unittest.TestCase):
     def test_amount_input_counts_like_an_unconfirmed_raise(self):
         for action in ("raise", "allin"):
             self.assertTrue(
-                loop._timed_out_raise_result(action).startswith(
+                turn_execution._timed_out_raise_result(action).startswith(
                     "raise input unconfirmed"
                 )
             )
 
     def test_redirected_button_marks_its_street_action(self):
         self.assertEqual(
-            loop._timed_out_raise_result("call"), "raise unavailable -> call"
+            turn_execution._timed_out_raise_result("call"), "raise unavailable -> call"
         )
 
     def test_panel_opening_sent_no_amount(self):
-        result = loop._timed_out_raise_result("open_raise_panel")
+        result = turn_execution._timed_out_raise_result("open_raise_panel")
         self.assertFalse(result.startswith(("raised", "raise input unconfirmed")))
 
     def test_exception_survives_copy(self):

@@ -8,7 +8,7 @@ from pokerbot import settings
 from pokerbot.adapters import android, journal, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards
-from pokerbot.engine import actions, events, loop, tracking
+from pokerbot.engine import actions, events, input_recovery, loop, tracking
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import session_report
 
@@ -76,7 +76,7 @@ def _run(args) -> int:
                 try:
                     acted = loop.turn_step(session, args, templates)
                 except actions.InputTimedOut as exc:
-                    loop.recover_input_timeout(session, exc)
+                    input_recovery.recover_input_timeout(session, exc)
                     continue
                 except IOError as e:
                     events.emit_history(

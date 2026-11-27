@@ -5,9 +5,14 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import mock
 
-from pokerbot.engine import loop
+from pokerbot.engine import loop, turn_execution
 from pokerbot.engine.state import HandState, SessionState
-from pokerbot.poker import opponent_ranges, session_report, turn_value_policy
+from pokerbot.poker import (
+    cbet_policy,
+    opponent_ranges,
+    session_report,
+    turn_value_policy,
+)
 from tests.test_cbet_context import current_hand
 
 HOLE = ["Qh", "Qc"]
@@ -300,7 +305,7 @@ class TestRuntime(unittest.TestCase):
             patch(loop.range_diagnostics, "record")
             patch(loop.logger, "log")
             patch(loop.logger, "safe_log")
-            patch(loop, "decision_still_current", return_value=fresh)
+            patch(turn_execution, "decision_still_current", return_value=fresh)
             decide = patch(
                 loop.strategy,
                 "decide",
@@ -308,7 +313,7 @@ class TestRuntime(unittest.TestCase):
             )
             if handled:
                 patch(
-                    loop.cbet_policy,
+                    cbet_policy,
                     "evaluate",
                     return_value={
                         "handled": True,

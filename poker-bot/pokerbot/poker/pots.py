@@ -307,41 +307,53 @@ class PotLedger:
             if board:
                 self._mark("late_start")
         elif new_street:
-            if self.awaiting_close:
-                self._mark("missing_street_data")
-            price = max(self.bets.values(), default=0)
-            old_seats = self.last_good["seats"] if self.last_good else {}
-            closing_folds = {
-                n
-                for n, rec in seats.items()
-                if rec.get("badge") == "fold" and rec.get("cards") is False
-            }
-            short = {
-                n
-                for n, rec in old_seats.items()
-                if n in self.bets
-                and n not in self.folded | closing_folds
-                and (rec.get("cards") is True or n in self.street_all_in_participants)
-                and self.bets[n] < price
-            }
-            self.all_in_closures.update(short & self.all_in)
-            if short - self.all_in:
-                self._mark("missing_street_action", short - self.all_in)
-            if not self.initialized:
-                self._mark("missing_street_data")
-            if len(board) - len(self.board) != (3 if not self.board else 1):
-                self._mark("skipped_street")
-            if not all(self.precise.values()):
-                self._mark("imprecise_contribution")
-            close_proof = street_closure.prove(self, snapshot)
-            self.prior = self._totals()
-            self.bets = {n: 0 for n in self.bets}
-            self.precise = {n: True for n in self.bets}
-            self.last_good = None
-            self.last_good_raw = None
-            self.street_all_in_participants = set()
-            self.awaiting_close = True
+            close_proof = self._close_street(snapshot, board, seats)
         self.board = list(board)
+        self._track_seat_changes(seats)
+        resolved = self._recover_amounts(s, close_proof)
+        if resolved is not None:
+            self._reconcile_bets(
+                snapshot, resolved, new_street=new_street, close_proof=close_proof
+            )
+
+    def _close_street(self, snapshot, board, seats):
+        if self.awaiting_close:
+            self._mark("missing_street_data")
+        price = max(self.bets.values(), default=0)
+        old_seats = self.last_good["seats"] if self.last_good else {}
+        closing_folds = {
+            n
+            for n, rec in seats.items()
+            if rec.get("badge") == "fold" and rec.get("cards") is False
+        }
+        short = {
+            n
+            for n, rec in old_seats.items()
+            if n in self.bets
+            and n not in self.folded | closing_folds
+            and (rec.get("cards") is True or n in self.street_all_in_participants)
+            and self.bets[n] < price
+        }
+        self.all_in_closures.update(short & self.all_in)
+        if short - self.all_in:
+            self._mark("missing_street_action", short - self.all_in)
+        if not self.initialized:
+            self._mark("missing_street_data")
+        if len(board) - len(self.board) != (3 if not self.board else 1):
+            self._mark("skipped_street")
+        if not all(self.precise.values()):
+            self._mark("imprecise_contribution")
+        close_proof = street_closure.prove(self, snapshot)
+        self.prior = self._totals()
+        self.bets = {n: 0 for n in self.bets}
+        self.precise = {n: True for n in self.bets}
+        self.last_good = None
+        self.last_good_raw = None
+        self.street_all_in_participants = set()
+        self.awaiting_close = True
+        return close_proof
+
+    def _track_seat_changes(self, seats):
         for n in seats.keys() - self.bets.keys():
             # Someone sitting down without cards or chips in front takes no part in this hand.
             if seats[n].get("cards") is not False or (seats[n].get("bet") or 0) > 0:
@@ -351,30 +363,36 @@ class PotLedger:
             if n not in self.folded:
                 self.errors.add("seat_missing")
             self.stacks[n] = None
+
+    def _recover_amounts(self, s, close_proof):
         if self.permanent:
             self.amounts.clear()
-        else:
-            blind_recoveries = []
-            if not self.initialized:
-                s, blind_recoveries = forced_bets.recover(s)
-            if close_proof is not None:
-                s.update(pot=close_proof["value"], pot_step=1, pot_exact=True)
-            prior = (
-                self.prior
-                if self.initialized
-                and not self.awaiting_close
-                and all(self.precise.values())
-                and self.prior.keys() == seats.keys()
-                else None
-            )
-            s, self.amount_recovery = self.amounts.resolve(s, prior)
-            self.amount_recovery["recoveries"].extend(blind_recoveries)
-            if close_proof is not None:
-                self.amount_recovery["recoveries"].append(close_proof)
-            if self.amount_recovery["conflicts"]:
-                self.errors.add("amount_conflict")
-                return
-            seats = s.get("seats", {})
+            return s
+        seats = s.get("seats", {})
+        blind_recoveries = []
+        if not self.initialized:
+            s, blind_recoveries = forced_bets.recover(s)
+        if close_proof is not None:
+            s.update(pot=close_proof["value"], pot_step=1, pot_exact=True)
+        prior = (
+            self.prior
+            if self.initialized
+            and not self.awaiting_close
+            and all(self.precise.values())
+            and self.prior.keys() == seats.keys()
+            else None
+        )
+        s, self.amount_recovery = self.amounts.resolve(s, prior)
+        self.amount_recovery["recoveries"].extend(blind_recoveries)
+        if close_proof is not None:
+            self.amount_recovery["recoveries"].append(close_proof)
+        if self.amount_recovery["conflicts"]:
+            self.errors.add("amount_conflict")
+            return None
+        return s
+
+    def _reconcile_bets(self, raw, resolved, *, new_street, close_proof):
+        seats = resolved.get("seats", {})
         for n, rec in seats.items():
             if rec.get("badge") == "fold" and rec.get("cards") is False:
                 self.folded.add(n)
@@ -385,55 +403,31 @@ class PotLedger:
         if not seats or any(not amount(rec.get("bet")) for rec in seats.values()):
             self.errors.add("unread_bet")
             return
-        raw = {n: seats[n]["bet"] if n in seats else self.bets[n] for n in self.bets}
-        decreased = any(raw[n] < self.bets[n] for n in raw)
+        observed_bets = {
+            n: seats[n]["bet"] if n in seats else self.bets[n] for n in self.bets
+        }
+        decreased = any(observed_bets[n] < self.bets[n] for n in observed_bets)
         refunded = False
-        pending_return = False
         if decreased and not new_street:
-            refunded = self._refund(s, raw)
+            refunded = self._refund(resolved, observed_bets)
             if not refunded:
                 self.errors.add("bet_regressed")
         candidate = (
-            raw if refunded else {n: max(b, raw[n]) for n, b in self.bets.items()}
+            observed_bets
+            if refunded
+            else {n: max(b, observed_bets[n]) for n, b in self.bets.items()}
         )
-        total = sum(self._totals(candidate).values())
-        if not self.initialized and s.get("pot_step", 1) > 1 and not s.get("at_start"):
-            self.errors.add("initial_pot_rounded")
-            return
-        if not self._matches(total, s):
-            if amount(s.get("pot")):
-                self.errors.add("pot_mismatch")
-                # A partial ledger can miss earlier chips. Only a tracked, exact contribution
-                # total can disprove the displayed pot for local betting-line evidence.
-                if (
-                    self.initialized
-                    and not self.permanent
-                    and all(self.precise.values())
-                    and all(rec.get("bet_exact", True) for rec in seats.values())
-                ):
-                    self.resolved["pot_conflict"] = True
-            else:
-                self.errors.add("pot_unread")
+        if not self._pot_matches_bets(resolved, candidate):
             return
         if self.awaiting_close and (
-            snapshot.get("pot_step", 1) == 1 or close_proof is not None
+            raw.get("pot_step", 1) == 1 or close_proof is not None
         ):
             self.awaiting_close = False
+        pending_return = False
         if not decreased or refunded:
-            pending_return = not refunded and self._pending_return(s, candidate)
-            self.bets = candidate
-            for n, rec in seats.items():
-                if rec["bet"] >= candidate[n]:
-                    self.precise[n] = rec.get("bet_exact", True)
-            self.initialized = True
-            self.all_in_status.accept(
-                snapshot, self._totals(), {self.returns[-1]["seat"]} if refunded else ()
+            pending_return = self._accept_bets(
+                raw, resolved, candidate, refunded=refunded
             )
-            # A later unread card display cannot erase accepted participation on this street.
-            self.street_all_in_participants.update(self.all_in)
-            if not pending_return:
-                self.last_good = s
-                self.last_good_raw = deepcopy(snapshot)
         if any(
             rec.get("cards") is not True
             and n not in self.folded
@@ -445,8 +439,54 @@ class PotLedger:
             self.errors.add("imprecise_contribution")
         if not self.errors and not self.permanent and not self.awaiting_close:
             if not pending_return:
-                self.amounts.accept(snapshot)
-            self.resolved = deepcopy(s)
+                self.amounts.accept(raw)
+            self.resolved = deepcopy(resolved)
+
+    def _pot_matches_bets(self, resolved, candidate):
+        total = sum(self._totals(candidate).values())
+        if (
+            not self.initialized
+            and resolved.get("pot_step", 1) > 1
+            and not resolved.get("at_start")
+        ):
+            self.errors.add("initial_pot_rounded")
+            return False
+        if self._matches(total, resolved):
+            return True
+        if amount(resolved.get("pot")):
+            self.errors.add("pot_mismatch")
+            # A partial ledger can miss earlier chips. Only a tracked, exact contribution
+            # total can disprove the displayed pot for local betting-line evidence.
+            if (
+                self.initialized
+                and not self.permanent
+                and all(self.precise.values())
+                and all(
+                    rec.get("bet_exact", True)
+                    for rec in resolved.get("seats", {}).values()
+                )
+            ):
+                self.resolved["pot_conflict"] = True
+        else:
+            self.errors.add("pot_unread")
+        return False
+
+    def _accept_bets(self, raw, resolved, candidate, *, refunded):
+        pending_return = not refunded and self._pending_return(resolved, candidate)
+        self.bets = candidate
+        for n, rec in resolved.get("seats", {}).items():
+            if rec["bet"] >= candidate[n]:
+                self.precise[n] = rec.get("bet_exact", True)
+        self.initialized = True
+        self.all_in_status.accept(
+            raw, self._totals(), {self.returns[-1]["seat"]} if refunded else ()
+        )
+        # A later unread card display cannot erase accepted participation on this street.
+        self.street_all_in_participants.update(self.all_in)
+        if not pending_return:
+            self.last_good = resolved
+            self.last_good_raw = deepcopy(raw)
+        return pending_return
 
     def context(self, displayed_call, hero="ME"):
         totals = self._totals()

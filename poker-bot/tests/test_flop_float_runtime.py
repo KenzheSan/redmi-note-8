@@ -6,7 +6,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pokerbot.engine import loop, tracking
+from pokerbot.engine import loop, tracking, turn_execution
 from pokerbot.engine.state import HandState, SessionState
 from tests.test_flop_float import attempted, recorded_hand
 
@@ -113,7 +113,9 @@ class TestFlopFloatRuntime(unittest.TestCase):
                 return_value=dict(reason="too_few_known_hands"),
             )
             analysis = mocked(loop.hand_analysis, "context", return_value=equity)
-            fresh = mocked(loop, "decision_still_current", return_value=not stale)
+            fresh = mocked(
+                turn_execution, "decision_still_current", return_value=not stale
+            )
             mocked(loop.range_diagnostics, "prepare", return_value=None)
             mocked(loop.range_diagnostics, "record")
             mocked(loop.logger, "log")

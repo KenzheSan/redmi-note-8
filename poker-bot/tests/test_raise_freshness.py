@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from pokerbot.engine import actions, loop, timings
+from pokerbot.engine import actions, loop, timings, turn_execution
 from pokerbot.poker import strategy, varied_lines
 from tests import test_cbet_runtime as scenes
 from tests.test_varied_lines import context
@@ -100,7 +100,9 @@ class TestRaiseFreshness(unittest.TestCase):
         with (
             mock.patch.object(loop.table, "our_turn", return_value=True),
             mock.patch.object(
-                loop, "decision_still_current", wraps=loop.decision_still_current
+                turn_execution,
+                "decision_still_current",
+                wraps=turn_execution.decision_still_current,
             ) as fresh,
         ):
             result = scenes.TestCbetRuntime().run_turn(
@@ -197,7 +199,7 @@ class TestRaiseFreshness(unittest.TestCase):
             with (
                 self.subTest(action=action),
                 mock.patch.object(
-                    loop, "decision_still_current", return_value=True
+                    turn_execution, "decision_still_current", return_value=True
                 ) as fresh,
             ):
                 _, bet, _, _ = scenes.TestCbetRuntime().run_turn(

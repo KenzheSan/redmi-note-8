@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from pokerbot.engine import loop
+from pokerbot.engine import loop, turn_execution
 from tests import test_cbet_runtime as scenes
 
 
@@ -15,12 +15,12 @@ class TestThinkPause(unittest.TestCase):
             mock.patch.object(loop.time, "sleep") as sleep,
             mock.patch.object(loop.table, "our_turn", return_value=True),
             mock.patch.object(
-                loop,
+                turn_execution,
                 "_fresh_decision_frame",
                 **(
                     dict(side_effect=fresh)
                     if fresh is not None
-                    else dict(wraps=loop._fresh_decision_frame)
+                    else dict(wraps=turn_execution._fresh_decision_frame)
                 ),
             ) as current,
         ):
@@ -37,10 +37,12 @@ class TestThinkPause(unittest.TestCase):
 
     def test_seconds_stay_up_to_one(self):
         rng = random.Random(7)
-        values = [loop.think_pause_seconds(rng) for _ in range(500)]
-        self.assertGreaterEqual(min(values), loop.THINK_PAUSE_MIN)
-        self.assertLessEqual(max(values), loop.THINK_PAUSE_MAX)
-        self.assertEqual((loop.THINK_PAUSE_MIN, loop.THINK_PAUSE_MAX), (0.0, 1.0))
+        values = [turn_execution.think_pause_seconds(rng) for _ in range(500)]
+        self.assertGreaterEqual(min(values), turn_execution.THINK_PAUSE_MIN)
+        self.assertLessEqual(max(values), turn_execution.THINK_PAUSE_MAX)
+        self.assertEqual(
+            (turn_execution.THINK_PAUSE_MIN, turn_execution.THINK_PAUSE_MAX), (0.0, 1.0)
+        )
         self.assertGreater(max(values) - min(values), 0.8)
 
     def test_check_waits_then_confirms_a_fresh_frame_before_the_tap(self):
@@ -51,7 +53,7 @@ class TestThinkPause(unittest.TestCase):
         )
         sleep.assert_called_once()
         seconds = sleep.call_args.args[0]
-        self.assertEqual(seconds, loop.think_pause_seconds(random.Random(1)))
+        self.assertEqual(seconds, turn_execution.think_pause_seconds(random.Random(1)))
         # The pause's fresh frame replaces the post-equity check: one extra capture, not two.
         current.assert_called_once()
         tap.assert_called_once()
@@ -130,13 +132,15 @@ class TestThinkPause(unittest.TestCase):
         session = SimpleNamespace(pause_rng=random.Random(5), timings=None)
         with (
             mock.patch.object(loop.time, "sleep"),
-            mock.patch.object(loop, "_fresh_decision_frame", return_value=object()),
+            mock.patch.object(
+                turn_execution, "_fresh_decision_frame", return_value=object()
+            ),
             mock.patch.object(
                 loop.observations, "read_frame_table", side_effect=[new, old]
             ),
         ):
-            self.assertFalse(loop.think_pause(session, [], [], [], old))
-            self.assertTrue(loop.think_pause(session, [], [], [], old))
+            self.assertFalse(turn_execution.think_pause(session, [], [], [], old))
+            self.assertTrue(turn_execution.think_pause(session, [], [], [], old))
 
     def test_unsure_safe_check_is_not_paused(self):
         # Review 2026-11-18: unread cards can never pass the pause's card check, so the safe check

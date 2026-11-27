@@ -18,7 +18,7 @@ from pokerbot.adapters.vision import image as screen_image
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.cli import history as history_cli
-from pokerbot.engine import actions, loop, observations, tracking
+from pokerbot.engine import actions, loop, observations, tracking, turn_execution
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import opponent_ranges, range_lines, strategy
 from tests.raise_fixtures import raise_frame_patch
@@ -647,7 +647,7 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(actions, "tap") as tap,
         ):
             self.assertFalse(
-                loop.decision_still_current(
+                turn_execution.decision_still_current(
                     SessionState(), [], ["As", "Ad"], ["Ac", "7d", "2s"]
                 )
             )
@@ -664,7 +664,7 @@ class TestHistoryBot(unittest.TestCase):
             ),
         ):
             self.assertFalse(
-                loop.decision_still_current(
+                turn_execution.decision_still_current(
                     SessionState(), [], ["As", "Ad"], ["Ac", "7d", "2s"]
                 )
             )
@@ -724,7 +724,7 @@ class TestHistoryBot(unittest.TestCase):
 
         with (
             mock.patch.object(
-                loop,
+                turn_execution,
                 "decision_still_current",
                 side_effect=AssertionError("extra preflop capture"),
             ),

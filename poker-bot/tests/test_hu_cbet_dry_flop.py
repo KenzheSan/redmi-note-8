@@ -195,15 +195,15 @@ class TestHuCbetDryFlop(unittest.TestCase):
         self.assertEqual(action, "raise")
 
     def test_the_loop_asks_the_executor_for_the_floor(self):
-        from pokerbot.engine import actions, loop
+        from pokerbot.engine import actions, turn_execution
 
         why = "weak flop dry vs1" + strategy.BLUFF_CBET + strategy.AIR_CBET_FLOOR
         self.assertEqual(
-            loop.raise_minimum("raise", 4000, 500, why, False),
+            turn_execution.raise_minimum("raise", 4000, 500, why, False),
             4000 * actions.VALUE_RAISE_MIN_PERCENT // 100,
         )
         self.assertEqual(
-            loop.raise_minimum(
+            turn_execution.raise_minimum(
                 "raise", 4000, 500, "weak flop dry vs1 bluff c-bet", False
             ),
             500,

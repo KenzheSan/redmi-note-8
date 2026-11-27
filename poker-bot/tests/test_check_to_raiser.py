@@ -7,7 +7,7 @@ value raise with a strong hand, a call with a pair). Replay 13-17.11: 5 flop bet
 import unittest
 from types import SimpleNamespace
 
-from pokerbot.engine import loop
+from pokerbot.engine import turn_policies
 from pokerbot.poker import session_report
 from pokerbot.poker import strategy as st
 
@@ -135,7 +135,7 @@ class TestRaiserToAct(unittest.TestCase):
         args.update(changes)
         session = SimpleNamespace(hand=SimpleNamespace(aggressor=aggressor))
         ledger = SimpleNamespace(all_in=set(args.get("all_in", ())))
-        return loop._raiser_to_act(
+        return turn_policies._raiser_to_act(
             session,
             SimpleNamespace(events=events, pot_ledger=ledger),
             list(board),
@@ -328,7 +328,9 @@ class TestRaiserToAct(unittest.TestCase):
     def test_without_history_nothing_is_proven(self):
         session = SimpleNamespace(hand=SimpleNamespace(aggressor=False))
         self.assertFalse(
-            loop._raiser_to_act(session, None, ["Kc", "7d", "7c"], ORDER, "TR", ["BL"])
+            turn_policies._raiser_to_act(
+                session, None, ["Kc", "7d", "7c"], ORDER, "TR", ["BL"]
+            )
         )
 
 

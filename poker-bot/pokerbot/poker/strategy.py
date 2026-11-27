@@ -2,7 +2,7 @@
 
 import math
 from itertools import combinations
-from typing import Sequence
+from typing import NamedTuple, Optional, Sequence
 
 from pokerbot.poker import (
     amounts,
@@ -1408,7 +1408,7 @@ RIVER_BLUFF = " river bluff"
 RIVER_BLUFF_POT_SHARE = 0.5
 # After we called a preflop raise, a flop hit checks to the raiser who acts after us (agreed with the
 # user 2026-11-17): 13 of 14 such raisers 7-17 Nov bet after our check, and the usual answers to a
-# bet (a value raise with a strong hand, a call with a pair) follow (loop._raiser_to_act).
+# bet (a value raise with a strong hand, a call with a pair) follow (turn_policies._raiser_to_act).
 CHECK_TO_RAISER = " check to raiser"
 
 
@@ -2655,29 +2655,17 @@ def spr_commit_allin(hole, board, pot, opponents, kind, ctx):
     return "allin", f"pair_top {street} vs1{SPR_COMMIT} value allin", eff
 
 
-def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
-    """Returns (action, why, bet_to). bet_to is the bet/raise size in chips.
+class _PostflopAssessment(NamedTuple):
+    kind: str
+    street: str
+    texture: str
+    n_outs: int
+    straight: Optional[dict]
+    why: str
 
-    ctx (optional): {"eff": effective stack behind in chips, "villain": "station" | "nit" | "maniac" | None,
-    "eff_low": a proven lower bound of that stack when badges hide it}.
-    """
-    ctx = ctx or {}
-    veto = small_pair_limp_no_set(hole, board, call, ctx)
-    if veto is not None:
-        return veto
-    veto = _river_fold_veto(
-        hole, board, call, pot, ctx, check_made=not ctx.get("river_raise_made_checked")
-    )
-    if veto is not None:
-        return veto
-    eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
-    # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
-    cap_eff = eff if eff else ctx.get("eff_low")
-    # Our own pair is bounded by limit_depth: a short lower bound counts as an unknown depth
-    # (2026-11-18). Other bets keep cap_eff.
-    pair_depth = limit_depth(
-        eff if eff else None, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
-    )
+
+def _assess_postflop(hole, board, opponents, villain):
+    """Classify the observed hand once for both postflop decision paths."""
     kind = classify(hole, board)
     street = {3: "flop", 4: "turn", 5: "river"}.get(len(board), "?")
     tex = texture(board)
@@ -2712,18 +2700,57 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if straight:
         level = "top" if straight["top"] else "low"
         why += f" one-card straight {level} threat={straight['threat']}"
-    # A maniac pays like a station (vasya calls shoves, agreed with the user 2026-10-26).
-    loose = villain in ("station", "maniac")
-    value_frac = 0.75 if loose else 0.5
-    # Play-money tables are mostly loose: unknown opponents pay 3/4 on the flop/turn like stations. The river
-    # keeps value_frac, since only made hands call there (agreed with the user).
-    early_value_frac = 0.5 if villain == "nit" else 0.75
+    return _PostflopAssessment(kind, street, tex, n_outs, straight, why)
+
+
+def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
+    """Returns (action, why, bet_to). bet_to is the bet/raise size in chips.
+
+    ctx (optional): {"eff": effective stack behind in chips, "villain": "station" | "nit" | "maniac" | None,
+    "eff_low": a proven lower bound of that stack when badges hide it}.
+    """
+    ctx = ctx or {}
+    veto = small_pair_limp_no_set(hole, board, call, ctx)
+    if veto is not None:
+        return veto
+    veto = _river_fold_veto(
+        hole, board, call, pot, ctx, check_made=not ctx.get("river_raise_made_checked")
+    )
+    if veto is not None:
+        return veto
+    eff = ctx.get("eff")
+    assessment = _assess_postflop(hole, board, opponents, ctx.get("villain"))
 
     def bet(reason, size):
         """A bet/raise of `size`; anything above half the stack goes All-in instead."""
         if eff and size > eff / 2:
             return "allin", reason + " allin", eff
         return "raise", reason, size
+
+    if call == 0:
+        return _postflop_free(
+            hole, board, pot, aggressor, opponents, ctx, assessment, bet
+        )
+    return _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet)
+
+
+def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet):
+    """Choose the first action when there is no bet to call."""
+    kind, street, tex, n_outs, straight, why = assessment
+    eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
+    # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
+    cap_eff = eff if eff else ctx.get("eff_low")
+    # Our own pair is bounded by limit_depth: a short lower bound counts as an unknown depth
+    # (2026-11-18). Other bets keep cap_eff.
+    pair_depth = limit_depth(
+        eff if eff else None, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+    )
+    # A maniac pays like a station (vasya calls shoves, agreed with the user 2026-10-26).
+    loose = villain in ("station", "maniac")
+    value_frac = 0.75 if loose else 0.5
+    # Play-money tables are mostly loose: unknown opponents pay 3/4 on the flop/turn like stations. The river
+    # keeps value_frac, since only made hands call there (agreed with the user).
+    early_value_frac = 0.5 if villain == "nit" else 0.75
 
     def one_pair_size(size, *, bound_low_spr=True):
         """Ordinary one-pair value never shoves solely because of the remaining SPR."""
@@ -2738,181 +2765,180 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             return min(size, depth // 2)
         return size
 
-    if call == 0:
-        if ctx.get("raiser_to_act") and street == "flop":
-            return check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why)
-        if straight and kind != "strong":
-            if straight["severe"]:
-                return "check", why, 0
-            frac = 0.5 if straight["top"] or straight["threat"] == "none" else 0.4
-            return bet(why + " value", one_pair_size(int(pot * frac)))
-        if kind == "strong":
-            # Heads-up flop/turn value need not force a deep stack in immediately (17 Nov).
-            # A read SPR <= 1 retains the old push; a lower bound never proves that commitment.
-            # A preflop loose profile alone does not prove large postflop payments.
-            # One size with top pair and bluffs: hu_bet_share (2/3 dry, 3/4 draw board; 18 Nov).
-            # Multiway pots, the river and one-card straights keep their separate rules.
-            if (
-                opponents == 1
-                and street in ("flop", "turn")
-                and not straight
-                and not (valid_amount(eff, positive=True) and eff <= pot)
-            ):
-                size = int(pot * hu_bet_share(board))
-                if valid_amount(eff, positive=True):
-                    size = min(size, eff // 2)
-                return bet(why + " value sized", size)
-            # Loose callers pay a pot-sized bet as often as 3/4; a station gets a 1.25 pot river overbet.
-            # Scary boards keep 3/4: there mostly better hands call (agreed with the user).
-            # Multiway flop/turn value bets 3/4 like top pair and bluffs, so a pot-sized bet no longer
-            # shows a set (agreed 2026-11-18; the pool folds 75% to bets above 80% pot, 50% at
-            # 56-80%). A read eff below two pots keeps the pot-sized bet, which bet() turns into
-            # the old All-in (review 2026-11-18: 3/4 there left a 0.25-0.5 SPR behind).
-            # Heads-up the river bets RIVER_HU_VALUE_SHARE like top pair and the bluff, a scary
-            # board included (agreed 2026-11-18); a station/maniac keeps the old sizes below. A
-            # read eff below two pots keeps the old bet, which bet() turns into the All-in
-            # (review 2026-11-18: half pot there left SPR 0.5 behind with the nuts).
-            if (
-                street == "river"
-                and opponents == 1
-                and not loose
-                and not (valid_amount(eff, positive=True) and eff < 2 * pot)
-            ):
-                frac = RIVER_HU_VALUE_SHARE
-            elif scary(board):
-                frac = 0.75
-            elif street == "river" and loose:
-                frac = 1.25
-            elif street in ("flop", "turn") and not (
-                valid_amount(eff, positive=True) and eff < 2 * pot
-            ):
-                frac = STRONG_MULTIWAY_BET_SHARE
-            else:
-                frac = 1.0
-            return bet(why + " value", int(pot * frac))
-        commit = spr_commit_allin(hole, board, pot, opponents, kind, ctx)
-        if commit is not None:
-            return commit
-        # The preflop raiser's calls soon mean a better kicker, and worse hands stop paying: 23:25 AdTs
-        # bet 3/4 twice into AcQc on A-9-2-3 from the big blind (agreed with the user 2026-11-06).
+    if ctx.get("raiser_to_act") and street == "flop":
+        return check_to_raiser(hole, board, pot, aggressor, opponents, ctx, why)
+    if straight and kind != "strong":
+        if straight["severe"]:
+            return "check", why, 0
+        frac = 0.5 if straight["top"] or straight["threat"] == "none" else 0.4
+        return bet(why + " value", one_pair_size(int(pot * frac)))
+    if kind == "strong":
+        # Heads-up flop/turn value need not force a deep stack in immediately (17 Nov).
+        # A read SPR <= 1 retains the old push; a lower bound never proves that commitment.
+        # A preflop loose profile alone does not prove large postflop payments.
+        # One size with top pair and bluffs: hu_bet_share (2/3 dry, 3/4 draw board; 18 Nov).
+        # Multiway pots, the river and one-card straights keep their separate rules.
         if (
-            kind == "pair_top"
-            and not aggressor
+            opponents == 1
+            and street in ("flop", "turn")
+            and not straight
+            and not (valid_amount(eff, positive=True) and eff <= pot)
+        ):
+            size = int(pot * hu_bet_share(board))
+            if valid_amount(eff, positive=True):
+                size = min(size, eff // 2)
+            return bet(why + " value sized", size)
+        # Loose callers pay a pot-sized bet as often as 3/4; a station gets a 1.25 pot river overbet.
+        # Scary boards keep 3/4: there mostly better hands call (agreed with the user).
+        # Multiway flop/turn value bets 3/4 like top pair and bluffs, so a pot-sized bet no longer
+        # shows a set (agreed 2026-11-18; the pool folds 75% to bets above 80% pot, 50% at
+        # 56-80%). A read eff below two pots keeps the pot-sized bet, which bet() turns into
+        # the old All-in (review 2026-11-18: 3/4 there left a 0.25-0.5 SPR behind).
+        # Heads-up the river bets RIVER_HU_VALUE_SHARE like top pair and the bluff, a scary
+        # board included (agreed 2026-11-18); a station/maniac keeps the old sizes below. A
+        # read eff below two pots keeps the old bet, which bet() turns into the All-in
+        # (review 2026-11-18: half pot there left SPR 0.5 behind with the nuts).
+        if (
+            street == "river"
+            and opponents == 1
+            and not loose
+            and not (valid_amount(eff, positive=True) and eff < 2 * pot)
+        ):
+            frac = RIVER_HU_VALUE_SHARE
+        elif scary(board):
+            frac = 0.75
+        elif street == "river" and loose:
+            frac = 1.25
+        elif street in ("flop", "turn") and not (
+            valid_amount(eff, positive=True) and eff < 2 * pot
+        ):
+            frac = STRONG_MULTIWAY_BET_SHARE
+        else:
+            frac = 1.0
+        return bet(why + " value", int(pot * frac))
+    commit = spr_commit_allin(hole, board, pot, opponents, kind, ctx)
+    if commit is not None:
+        return commit
+    # The preflop raiser's calls soon mean a better kicker, and worse hands stop paying: 23:25 AdTs
+    # bet 3/4 twice into AcQc on A-9-2-3 from the big blind (agreed with the user 2026-11-06).
+    if (
+        kind == "pair_top"
+        and not aggressor
+        and ctx.get("villain_raised_preflop")
+        and weak_top_pair(hole, board)
+    ):
+        capped = why + " weak kicker vs raiser"
+        if street == "river" or (street == "turn" and ctx.get("flop_bet_delivered")):
+            return "check", capped, 0
+        if street == "flop" and (opponents <= 2 or (opponents == 3 and tex == "dry")):
+            return bet(capped, one_pair_size(int(pot / 3)))
+        # The 2026-11-13 wet three-way bet is not for a weak kicker against the raiser.
+        if opponents >= 3 and tex != "dry":
+            return "check", capped, 0
+    if kind == "pair_top" and opponents <= 2 and street != "river":
+        return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
+    # Three loose callers still pay top pair: 10:02 KdTc on 2-Q-K checked flop and turn of a
+    # 102500 pot (agreed with the user 2026-10-26). A wet board needs the bet even more: 13.11
+    # 21:33 QdQc checked 9-8-3 and 9-8-3-2 four-way (agreed 2026-11-13; scary boards are pair_scary).
+    # Where three board cards already make a straight (J-T-9, 3-6-2), only an overpair bets:
+    # guides check top pair multiway there (agreed with the user 2026-11-13, variant 2).
+    if (
+        kind == "pair_top"
+        and opponents == 3
+        and street != "river"
+        and (tex == "dry" or not straighty(board, 3) or is_overpair(hole, board))
+    ):
+        return bet(why + " value", one_pair_size(int(pot / 2)))
+    # Two loose callers on the river still pay top pair: 13:25 JdTc checked a T river three-way
+    # (agreed with the user 2026-10-26). A regular calls the river only with better (2026-10-26).
+    if kind == "pair_top" and opponents <= 2 and villain != "reg":
+        return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
+    # A low card pairing on the river is a blank for an overpair two-way: 13.11 21:34 QdQc
+    # checked 9-8-3-2-2 at 80% (agreed with the user 2026-11-13). Heads-up keeps the 2026-11-07
+    # rule below; multiway the villain type is unknown, so no reg/nit exception can apply.
+    if (
+        kind == "pair_scary"
+        and street == "river"
+        and opponents == 2
+        and low_paired_river(hole, board)
+    ):
+        return bet(why + " low paired river thin value", one_pair_size(int(pot / 2)))
+    # A paired river alone does not make top pair worse heads-up: 10:51 Ac9d checked A-7-7 at 84%
+    # against the range model (agreed with the user 2026-11-07). A flush or straight board still checks.
+    if (
+        kind == "pair_scary"
+        and street == "river"
+        and opponents == 1
+        and villain not in ("nit", "reg")
+        and suits_on(board) < 3
+        and not straighty(board, 4)
+        and not (
+            not aggressor
             and ctx.get("villain_raised_preflop")
             and weak_top_pair(hole, board)
-        ):
-            capped = why + " weak kicker vs raiser"
-            if street == "river" or (
-                street == "turn" and ctx.get("flop_bet_delivered")
+        )
+    ):
+        return bet(why + " thin value", one_pair_size(int(pot / 2)))
+    # A station pays a small river bet with ace-high and missed draws: thin value heads-up with
+    # middle pair (scary boards already made it weak; agreed 2026-10-26).
+    if (
+        kind == "pair_mid"
+        and street == "river"
+        and opponents == 1
+        and villain == "station"
+    ):
+        return bet(why + " thin value", one_pair_size(int(pot / 3)))
+    if aggressor and street == "flop" and opponents == 1:
+        cbet = _heads_up_flop_cbet(
+            hole,
+            board,
+            pot,
+            kind,
+            tex,
+            n_outs,
+            why,
+            ctx,
+            bet=bet,
+            one_pair_size=one_pair_size,
+        )
+        if cbet is not None:
+            return cbet
+    bluff = river_bluff(hole, board, kind, opponents, loose, ctx)
+    if bluff is not None:
+        size = int(pot * RIVER_BLUFF_POT_SHARE)
+        return bounded_bluff(why, size, bluff, bluff, eff, bb, ctx)
+    probe = turn_probe(board, kind, n_outs, aggressor, opponents, loose, ctx)
+    if probe is not None:
+        size = int(pot * hu_bet_share(board))
+        return bounded_bluff(why, size, probe, probe, eff, bb, ctx)
+    prev = ctx.get("prev_street_action")
+    if aggressor and street == "turn" and opponents == 1:
+        # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
+        # delayed c-bet with middle pair or a draw. Bluffs without equity stay checks.
+        if prev in ("raise", "allin") and n_outs >= COMBO_DRAW_OUTS:
+            size = one_pair_size(int(pot * 2 / 3), bound_low_spr=False)
+            # A flop bluff into an unknown depth may be called: the barrel keeps its cap.
+            if depth_unknown(
+                eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+            ) and not fits_unknown_depth(
+                size, unknown_depth_cap(bb, ctx.get("hero_stack_low"))
             ):
-                return "check", capped, 0
-            if street == "flop" and (
-                opponents <= 2 or (opponents == 3 and tex == "dry")
-            ):
-                return bet(capped, one_pair_size(int(pot / 3)))
-            # The 2026-11-13 wet three-way bet is not for a weak kicker against the raiser.
-            if opponents >= 3 and tex != "dry":
-                return "check", capped, 0
-        if kind == "pair_top" and opponents <= 2 and street != "river":
-            return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
-        # Three loose callers still pay top pair: 10:02 KdTc on 2-Q-K checked flop and turn of a
-        # 102500 pot (agreed with the user 2026-10-26). A wet board needs the bet even more: 13.11
-        # 21:33 QdQc checked 9-8-3 and 9-8-3-2 four-way (agreed 2026-11-13; scary boards are pair_scary).
-        # Where three board cards already make a straight (J-T-9, 3-6-2), only an overpair bets:
-        # guides check top pair multiway there (agreed with the user 2026-11-13, variant 2).
-        if (
-            kind == "pair_top"
-            and opponents == 3
-            and street != "river"
-            and (tex == "dry" or not straighty(board, 3) or is_overpair(hole, board))
-        ):
-            return bet(why + " value", one_pair_size(int(pot / 2)))
-        # Two loose callers on the river still pay top pair: 13:25 JdTc checked a T river three-way
-        # (agreed with the user 2026-10-26). A regular calls the river only with better (2026-10-26).
-        if kind == "pair_top" and opponents <= 2 and villain != "reg":
-            return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
-        # A low card pairing on the river is a blank for an overpair two-way: 13.11 21:34 QdQc
-        # checked 9-8-3-2-2 at 80% (agreed with the user 2026-11-13). Heads-up keeps the 2026-11-07
-        # rule below; multiway the villain type is unknown, so no reg/nit exception can apply.
-        if (
-            kind == "pair_scary"
-            and street == "river"
-            and opponents == 2
-            and low_paired_river(hole, board)
-        ):
-            return bet(
-                why + " low paired river thin value", one_pair_size(int(pot / 2))
-            )
-        # A paired river alone does not make top pair worse heads-up: 10:51 Ac9d checked A-7-7 at 84%
-        # against the range model (agreed with the user 2026-11-07). A flush or straight board still checks.
-        if (
-            kind == "pair_scary"
-            and street == "river"
-            and opponents == 1
-            and villain not in ("nit", "reg")
-            and suits_on(board) < 3
-            and not straighty(board, 4)
-            and not (
-                not aggressor
-                and ctx.get("villain_raised_preflop")
-                and weak_top_pair(hole, board)
-            )
-        ):
-            return bet(why + " thin value", one_pair_size(int(pot / 2)))
-        # A station pays a small river bet with ace-high and missed draws: thin value heads-up with
-        # middle pair (scary boards already made it weak; agreed 2026-10-26).
-        if (
-            kind == "pair_mid"
-            and street == "river"
-            and opponents == 1
-            and villain == "station"
-        ):
-            return bet(why + " thin value", one_pair_size(int(pot / 3)))
-        if aggressor and street == "flop" and opponents == 1:
-            cbet = _heads_up_flop_cbet(
-                hole,
-                board,
-                pot,
-                kind,
-                tex,
-                n_outs,
-                why,
-                ctx,
-                bet=bet,
-                one_pair_size=one_pair_size,
-            )
-            if cbet is not None:
-                return cbet
-        bluff = river_bluff(hole, board, kind, opponents, loose, ctx)
-        if bluff is not None:
-            size = int(pot * RIVER_BLUFF_POT_SHARE)
-            return bounded_bluff(why, size, bluff, bluff, eff, bb, ctx)
-        probe = turn_probe(board, kind, n_outs, aggressor, opponents, loose, ctx)
-        if probe is not None:
+                return "check", why + SEMI_BLUFF + " over unknown-depth cap", 0
+            return bet(why + SEMI_BLUFF, size)
+        if prev == "check" and (kind in ("pair_mid", "draw") or n_outs >= 8):
+            return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
+        barrel = turn_barrel(board, kind, n_outs, prev, loose, ctx)
+        if barrel is not None:
             size = int(pot * hu_bet_share(board))
-            return bounded_bluff(why, size, probe, probe, eff, bb, ctx)
-        prev = ctx.get("prev_street_action")
-        if aggressor and street == "turn" and opponents == 1:
-            # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
-            # delayed c-bet with middle pair or a draw. Bluffs without equity stay checks.
-            if prev in ("raise", "allin") and n_outs >= COMBO_DRAW_OUTS:
-                size = one_pair_size(int(pot * 2 / 3), bound_low_spr=False)
-                # A flop bluff into an unknown depth may be called: the barrel keeps its cap.
-                if depth_unknown(
-                    eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
-                ) and not fits_unknown_depth(
-                    size, unknown_depth_cap(bb, ctx.get("hero_stack_low"))
-                ):
-                    return "check", why + SEMI_BLUFF + " over unknown-depth cap", 0
-                return bet(why + SEMI_BLUFF, size)
-            if prev == "check" and (kind in ("pair_mid", "draw") or n_outs >= 8):
-                return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
-            barrel = turn_barrel(board, kind, n_outs, prev, loose, ctx)
-            if barrel is not None:
-                size = int(pot * hu_bet_share(board))
-                return bounded_bluff(why, size, barrel, barrel, eff, bb, ctx)
-        return "check", why, 0
+            return bounded_bluff(why, size, barrel, barrel, eff, bb, ctx)
+    return "check", why, 0
 
+
+def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet):
+    """Respond to a wager using the call price, depth limits and hand strength."""
+    kind, street, _, n_outs, straight, why = assessment
+    eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
+    cap_eff = eff if eff else ctx.get("eff_low")
     # The displayed pot already contains the bet we face: size limits compare against the pot before it,
     # while the price of a call is our share of the final pot.
     # Re-raises size from the opponent's total (the Call button), prices from our increment; the pot

@@ -130,6 +130,9 @@ poker-bot/
 | Диагностика линии соперника, срезы и офлайн-проверка вскрытий | [poker/range_lines.py](pokerbot/poker/range_lines.py), [poker/range_sizing.py](pokerbot/poker/range_sizing.py), [poker/range_predictions.py](pokerbot/poker/range_predictions.py), [poker/range_replay.py](pokerbot/poker/range_replay.py), [engine/range_diagnostics.py](pokerbot/engine/range_diagnostics.py), [cli/ranges.py](pokerbot/cli/ranges.py) |
 | Порядок обработки кадра и ожидания | [engine/loop.py](pokerbot/engine/loop.py), [engine/observations.py](pokerbot/engine/observations.py) |
 | Сбор контекста стратегии, запись данных о банке и эквити | [engine/decision_context.py](pokerbot/engine/decision_context.py) |
+| Выборочное окно контбета и его доказательства | [engine/cbet_runtime.py](pokerbot/engine/cbet_runtime.py), [poker/cbet_context.py](pokerbot/poker/cbet_context.py), [poker/cbet_policy.py](pokerbot/poker/cbet_policy.py) |
+| Приоритеты политик и окончательные лимиты ставки | [engine/turn_policies.py](pokerbot/engine/turn_policies.py) |
+| Запись решения, свежесть кадра, выполнение и таймауты | [engine/turn_reporting.py](pokerbot/engine/turn_reporting.py), [engine/turn_execution.py](pokerbot/engine/turn_execution.py), [engine/input_recovery.py](pokerbot/engine/input_recovery.py) |
 | Замеры захвата/OCR/расчёта/ввода (`--timings`) | [engine/timings.py](pokerbot/engine/timings.py), [формат и ограничения](docs/development.md#замеры-времени-ответа) |
 | Новая раздача, стартовый стек, профили; состояние сессии | [engine/tracking.py](pokerbot/engine/tracking.py), [engine/state.py](pokerbot/engine/state.py) |
 | Безопасность нажатий и работа с панелью ставки | [engine/actions.py](pokerbot/engine/actions.py) |

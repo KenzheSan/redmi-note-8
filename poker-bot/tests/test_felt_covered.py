@@ -21,7 +21,7 @@ from unittest import mock
 from pokerbot.adapters import journal
 from pokerbot.adapters.vision import layout, table
 from pokerbot.adapters.vision.image import Screen
-from pokerbot.engine import loop, observations
+from pokerbot.engine import input_recovery, loop, observations, turn_execution
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import history
 from tests.test_amount_accounting import opening
@@ -276,7 +276,7 @@ class CoveredTurnTests(unittest.TestCase):
             (loop.tracking, "observe_depth", {}),
             (loop.observations, "observe_shown", {}),
             (loop, "pre_step", {}),
-            (loop, "_input_blocked", dict(return_value=False)),
+            (input_recovery, "input_blocked", dict(return_value=False)),
             (loop.player_notes, "maybe_start", dict(return_value=False)),
             (loop.table, "button_state", dict(return_value="active")),
             (
@@ -285,7 +285,7 @@ class CoveredTurnTests(unittest.TestCase):
                 dict(side_effect=lambda *a, **k: emitted.append(k)),
             ),
             (loop.logger, "safe_log", {}),
-            (loop, "mark_covered", {}),
+            (turn_execution, "mark_covered", {}),
             (loop.tracking, "hand_position", dict(side_effect=_Decided)),
         ]
         with contextlib.ExitStack() as stack:
@@ -340,8 +340,10 @@ class CoveredTurnTests(unittest.TestCase):
             ),
         ):
             self.assertIs(
-                loop._fresh_decision_frame(SessionState(), [], ["Ah", "Kd"], []),
-                loop.COVERED,
+                turn_execution._fresh_decision_frame(
+                    SessionState(), [], ["Ah", "Kd"], []
+                ),
+                turn_execution.COVERED,
             )
             self.assertEqual(
                 loop.actions.do_raise(
@@ -367,8 +369,8 @@ class CoveredTurnTests(unittest.TestCase):
             mock.patch.object(loop.events, "emit_history") as emit,
             mock.patch.object(loop.logger, "safe_log") as log,
         ):
-            loop.felt_wait(session)
-            loop.felt_wait(session)
+            turn_execution.felt_wait(session)
+            turn_execution.felt_wait(session)
         emit.assert_called_once_with(session, "decision_wait", reason="felt_covered")
         log.assert_called_once()
         # The hand's journal marks the skip on every wait (review 2026-11-22).
@@ -377,7 +379,7 @@ class CoveredTurnTests(unittest.TestCase):
         session.start_wait_reason = None
         with mock.patch.object(loop.events, "emit_history") as emit:
             with mock.patch.object(loop.logger, "safe_log"):
-                loop.felt_wait(session)
+                turn_execution.felt_wait(session)
         emit.assert_not_called()
 
     def test_cover_on_the_fresh_frame_is_a_wait_not_a_stale_decision(self):
@@ -391,10 +393,12 @@ class CoveredTurnTests(unittest.TestCase):
             session = SessionState()
             session.pause_rng = SimpleNamespace(uniform=lambda a, b: 0)
             self.assertIs(
-                loop.think_pause(session, [], ["Ah", "Kd"], [], {}), loop.COVERED
+                turn_execution.think_pause(session, [], ["Ah", "Kd"], [], {}),
+                turn_execution.COVERED,
             )
             self.assertIs(
-                loop.decision_still_current(session, [], ["Ah", "Kd"], []), loop.COVERED
+                turn_execution.decision_still_current(session, [], ["Ah", "Kd"], []),
+                turn_execution.COVERED,
             )
 
     def test_clean_turn_goes_on_to_the_decision(self):
@@ -412,7 +416,10 @@ class CoveredTurnTests(unittest.TestCase):
             ),
         ):
             self.assertIs(
-                loop._fresh_decision_frame(SessionState(), [], ["Ah", "Kd"], []), None
+                turn_execution._fresh_decision_frame(
+                    SessionState(), [], ["Ah", "Kd"], []
+                ),
+                None,
             )
 
     def test_covered_frame_measures_no_hand_start(self):
@@ -451,7 +458,7 @@ class CoveredTurnTests(unittest.TestCase):
                         loop.cards, "read_cards", return_value=(["Ah", "Kd"], [], [])
                     ),
                 ):
-                    found = loop._fresh_decision_frame(
+                    found = turn_execution._fresh_decision_frame(
                         SessionState(), [], ["Ah", "Kd"], []
                     )
                 self.assertIs(found is s, fresh)

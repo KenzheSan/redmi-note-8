@@ -7,6 +7,7 @@ from unittest import mock
 from pokerbot.engine import actions, loop, tracking
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import strategy as st
+from pokerbot.poker import varied_lines
 from tests import test_cbet_runtime as scenes
 
 
@@ -205,7 +206,7 @@ class TestLimpRuntime(unittest.TestCase):
         with (
             mock.patch.object(scenes, "SessionState", side_effect=session_factory),
             mock.patch.object(
-                loop.varied_lines,
+                varied_lines,
                 "evaluate",
                 return_value={"handled": False, "reasons": []},
             ) as varied,

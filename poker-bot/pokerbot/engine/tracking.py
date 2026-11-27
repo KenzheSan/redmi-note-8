@@ -495,10 +495,20 @@ def called_this_street(called_to, board, call, shown_call):
 def table_context(session, s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
     seats = table.table_layout(s)
-    info = table.read_seats(items, seats, s, precision=True)
-    # Display-rounded chips (three significant digits) for results and balance checks: a K/M stack is
-    # never exact, and requiring it recorded no hand at all on K tables. Badge-covered stays None.
-    info = {seat: _depth_view(rec) for seat, rec in info.items()}
+    info = _read_table_amounts(session, s, seats, items)
+    reject_impossible_own_stack(session, info.get("ME"))
+    depth_info = _prepare_depth_reads(session, info)
+    in_hand = table.in_hand_seats(s, seats)
+    session.hand.depth_low = remembered_depth_low(
+        session.hand.depth_reads, info, in_hand
+    )
+    return seats, info, in_hand, effective_stack(depth_info, in_hand)
+
+
+def _read_table_amounts(session, s, seats, items):
+    """Keep displayed amounts for balance and use accepted same-frame amounts for exact fields."""
+    raw_info = table.read_seats(items, seats, s, precision=True)
+    info = {seat: _depth_view(rec) for seat, rec in raw_info.items()}
     captured = observations.current_amounts(session, s)
     if captured is not None and isinstance(captured["snapshot"], dict):
         for seat, raw in captured["snapshot"].get("seats", {}).items():
@@ -508,20 +518,24 @@ def table_context(session, s, items):
                 info[seat][field] = (
                     raw.get(field) if raw.get(field + "_exact", True) else None
                 )
-    reject_impossible_own_stack(session, info.get("ME"))
-    # Cached totals are conservative depth bounds, never observations of the current bet or stack.
+    return info
+
+
+def _current_history_hand(session):
+    """Use journal evidence only while it belongs to the active hand."""
+    if session.history is None or session.history.key != session.hand.history_id:
+        return None
+    return session.history.hand
+
+
+def _prepare_depth_reads(session, info):
+    """Update depth memory and build the separate view used to estimate effective stack."""
     cache = session.hand.stacks
     # Participant changes revoke cached depth even when this frame's money is deferred.
-    hand = (
-        session.history.hand
-        if session.history is not None
-        and session.history.key == session.hand.history_id
-        else None
-    )
+    hand = _current_history_hand(session)
     ledger = hand.pot_ledger if hand is not None else None
-    # The exact stack+bet cache never subtracts later chips: after any participant change or missed
-    # street action it stays empty for the rest of the hand, so eff cannot be overstated (review
-    # 2026-11-14: 60000 cached against a real 30000).
+    # Clear cached exact totals before each frame after a participant change or missed street
+    # action because the cache cannot account for chips paid since the read (review 2026-11-14).
     if ledger is not None and ledger.permanent & pots.PARTICIPANT_RESET_REASONS:
         cache.clear()
     # The remembered lower bound subtracts our own drop, so reads taken after the event stay valid:
@@ -540,11 +554,7 @@ def table_context(session, s, items):
             # within 1%, never cached as exact (agreed with the user).
             depth_info[seat]["stack"] = _depth_amount(rec, "stack")
             depth_info[seat]["bet"] = _depth_amount(rec, "bet")
-    in_hand = table.in_hand_seats(s, seats)
-    session.hand.depth_low = remembered_depth_low(
-        session.hand.depth_reads, info, in_hand
-    )
-    return seats, info, in_hand, effective_stack(depth_info, in_hand)
+    return depth_info
 
 
 def _total_bounds(rec):
@@ -1175,50 +1185,64 @@ def _commit_start(session, now, bb, pos, persist, bounds):
 
 def observe_opponents(session, s, seats, info, in_hand, bb):
     """Register each opponent's proven and unknown observations once per preflop hand."""
-    hand = (
-        session.history.hand
-        if session.history is not None
-        and session.history.key == session.hand.history_id
-        else None
-    )
+    hand = _current_history_hand(session)
     prefix = hand.events if hand is not None else ()
+    samples, occupied, button, unclear_order = _collect_opponent_samples(
+        session, s, seats, info, in_hand, bb, prefix
+    )
+    observations.flush_deferred(session)
+    # Deferral needs proven blinds and the dealt order (review 2026-11-16): otherwise a posted blind
+    # would read as an entry, as collect() already guards.
+    # Nothing waits on doubtful blinds, nor heads-up where the app posts the BB from the button.
+    posted = (
+        None
+        if unclear_order or len(occupied) == 2
+        else opponent_samples.posted_blinds(occupied, button, bb)
+    )
+    _record_opponent_samples(session, info, samples, hand, prefix, occupied, posted)
+
+
+def _collect_opponent_samples(session, s, seats, info, in_hand, bb, prefix):
+    """Collect VPIP/PFR and retain the seat order evidence needed for deferral."""
     # Proven posted blinds name the button better than this frame's chip read (review 2026-11-22).
     proven = history_events.proven_button(prefix)
-    btn = proven or table.dealer_seat(s, seats)
+    button = proven or table.dealer_seat(s, seats)
     # A seated player without cards takes no position (journal 18-22.11: the occupied order put the
     # blinds on a sitting-out seat; 63 posted blinds read as entries). Proven sit-outs leave the
     # order. A seat without cards that may also have folded unseen is unclear: a metric is kept
     # only if every choice of which unclear seats were dealt agrees, and nothing is deferred
     # (reviews 2026-11-22).
-    out = history_events.sitting_out_seats(prefix)
-    occ = [n for n in table.occupied(s, seats) if n not in out]
+    sitting_out = history_events.sitting_out_seats(prefix)
+    occupied = [seat for seat in table.occupied(s, seats) if seat not in sitting_out]
     dealt = dealt_seats(session)
     unclear = [
-        n
-        for n in occ
+        seat
+        for seat in occupied
         if dealt is not None
-        and n not in dealt
-        and n not in in_hand  # cards seen first on this held-back frame
-        and n not in ("ME", btn)
+        and seat not in dealt
+        and seat not in in_hand  # cards seen first on this held-back frame
+        and seat not in ("ME", button)
     ]
     # An unproven chip read on a seat without cards (32 first frames of 18-22.11 read it on a
     # leaving seat) may put every blind one seat off (review 2026-11-22).
     button_unclear = (
         proven is None
         and dealt is not None
-        and btn not in dealt
-        and btn not in in_hand
-        and btn != "ME"
+        and button not in dealt
+        and button not in in_hand
+        and button != "ME"
     )
-    samples = opponent_samples.collect(info, occ, btn, in_hand, bb, events=prefix)
+    samples = opponent_samples.collect(
+        info, occupied, button, in_hand, bb, events=prefix
+    )
     if button_unclear or len(unclear) > UNCLEAR_SEATS_MAX:
         samples = {seat: dict(vpip=None, pfr=None) for seat in samples}
     elif unclear:
         readings = [
             opponent_samples.collect(
                 info,
-                [n for n in occ if n not in absent],
-                btn,
+                [seat for seat in occupied if seat not in absent],
+                button,
                 in_hand,
                 bb,
                 events=prefix,
@@ -1229,28 +1253,27 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
         samples = {
             seat: {
                 metric: value
-                if all(r.get(seat, {}).get(metric, "absent") == value for r in readings)
+                if all(
+                    reading.get(seat, {}).get(metric, "absent") == value
+                    for reading in readings
+                )
                 else None
                 for metric, value in sample.items()
             }
             for seat, sample in samples.items()
         }
-    observations.flush_deferred(session)
-    # Deferral needs proven blinds and the dealt order (review 2026-11-16): otherwise a posted blind
-    # would read as an entry, as collect() already guards.
-    # Nothing waits on doubtful blinds, nor heads-up where the app posts the BB from the button.
-    posted = (
-        None
-        if unclear or button_unclear or len(occ) == 2
-        else opponent_samples.posted_blinds(occ, btn, bb)
-    )
+    return samples, occupied, button, bool(unclear) or button_unclear
+
+
+def _record_opponent_samples(session, info, samples, hand, prefix, occupied, posted):
+    """Record samples for confirmed identities and keep untouched seats pending when proven."""
     defer = (
         hand is not None
         and bool(prefix)
         and posted is not None
         and not opponent_samples.seat_changed(prefix)
     )
-    clean = opponent_samples.untouched(prefix, occ, posted) if defer else set()
+    clean = opponent_samples.untouched(prefix, occupied, posted) if defer else set()
     deferred = {}
     recorded = {}
     for seat, sample in samples.items():

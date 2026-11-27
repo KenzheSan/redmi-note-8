@@ -379,73 +379,15 @@ class HandHistory:
             return []
         start = len(self.events)
         pending = self.pending_pot_snapshot
-        board = snapshot.get("board", [])
         candidates = set(self.pending_pot_seats)
         restored = set()
-        collected = False
-        decreased = False
         unread = False
         for seat in candidates:
             current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
             unread = unread or current is None
-        if pending is not None:
-            for seat, rec in pending.get("seats", {}).items():
-                observed = _bet_bounds(rec)
-                current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
-                decreased = decreased or (
-                    observed is not None
-                    and current is not None
-                    and current[1] < observed[0]
-                )
-                collected = collected or (
-                    observed is not None and observed[0] > 0 and current == (0, 0)
-                )
-        if (
-            pending is not None
-            and len(board) in STREETS
-            and (len(board) > len(pending["board"]) or decreased)
-            and len(board) >= len(pending["board"])
-            and board[: len(pending["board"])] == pending["board"]
-            and all(
-                isinstance(c, str)
-                and len(c) == 2
-                and c[0] in "23456789TJQKA"
-                and c[1] in "hdcs"
-                for c in board
-            )
-            and len(set(board)) == len(board)
+        if pending is not None and self._restore_pending_bets(
+            snapshot, pending, candidates
         ):
-            self.pending_pot_snapshot = None
-            self.pending_pot_seats = set()
-            self.price_unconfirmed = True
-            # Collection or a refund proves neither the final wager nor a missed call.
-            # Preserve unknown contributions and the raw evidence without publishing them twice.
-            self.record(
-                "observation_restored",
-                snapshot["time"],
-                reason="street_transition"
-                if len(board) > len(pending["board"])
-                else "bet_collected"
-                if collected
-                else "bet_decreased",
-                snapshot=deepcopy(pending),
-            )
-            for seat in sorted(candidates):
-                self._gap(snapshot["time"], "deferred_amount_unconfirmed", seat=seat)
-                self.record(
-                    "action",
-                    snapshot["time"],
-                    seat=seat,
-                    name=pending["seats"][seat].get("name"),
-                    action="contribution",
-                    amount=None,
-                    to=None,
-                    observed_to=pending["seats"][seat].get("bet"),
-                    allin=None,
-                    certainty="unknown",
-                    source="deferred_bet_observation",
-                    sizing={"known": False, "reasons": ["deferred_amount_unconfirmed"]},
-                )
             restored = candidates
             pending = None
         self._observe(snapshot, restored)
@@ -463,6 +405,70 @@ class HandHistory:
             self.pot_counting = True
         return self.events[start:]
 
+    def _restore_pending_bets(self, snapshot, pending, candidates):
+        board = snapshot.get("board", [])
+        collected = False
+        decreased = False
+        for seat, rec in pending.get("seats", {}).items():
+            observed = _bet_bounds(rec)
+            current = _bet_bounds(snapshot.get("seats", {}).get(seat, {}))
+            decreased = decreased or (
+                observed is not None
+                and current is not None
+                and current[1] < observed[0]
+            )
+            collected = collected or (
+                observed is not None and observed[0] > 0 and current == (0, 0)
+            )
+        if not (
+            len(board) in STREETS
+            and (len(board) > len(pending["board"]) or decreased)
+            and len(board) >= len(pending["board"])
+            and board[: len(pending["board"])] == pending["board"]
+            and all(
+                isinstance(c, str)
+                and len(c) == 2
+                and c[0] in "23456789TJQKA"
+                and c[1] in "hdcs"
+                for c in board
+            )
+            and len(set(board)) == len(board)
+        ):
+            return False
+        self.pending_pot_snapshot = None
+        self.pending_pot_seats = set()
+        self.price_unconfirmed = True
+        # Collection or a refund proves neither the final wager nor a missed call.
+        # Preserve unknown contributions and the raw evidence without publishing them twice.
+        reason = "bet_decreased"
+        if len(board) > len(pending["board"]):
+            reason = "street_transition"
+        elif collected:
+            reason = "bet_collected"
+        self.record(
+            "observation_restored",
+            snapshot["time"],
+            reason=reason,
+            snapshot=deepcopy(pending),
+        )
+        for seat in sorted(candidates):
+            self._gap(snapshot["time"], "deferred_amount_unconfirmed", seat=seat)
+            self.record(
+                "action",
+                snapshot["time"],
+                seat=seat,
+                name=pending["seats"][seat].get("name"),
+                action="contribution",
+                amount=None,
+                to=None,
+                observed_to=pending["seats"][seat].get("bet"),
+                allin=None,
+                certainty="unknown",
+                source="deferred_bet_observation",
+                sizing={"known": False, "reasons": ["deferred_amount_unconfirmed"]},
+            )
+        return True
+
     def _observe(self, snapshot, restored):
         deferred = self._counting_up(snapshot)
         identity_changes = self._identity_changes(
@@ -472,39 +478,9 @@ class HandHistory:
             if change["money_reason"]:
                 # Identity evidence must revoke anchors even on a deferred frame.
                 self.pot_ledger.invalidate(change["money_reason"], seat)
-        if deferred and self.awaiting_blinds:
-            out = self.sat_out | sat_out_before_blinds(snapshot)
-            if (
-                _table_key(snapshot) != self.start_table
-                or not self.wait_dealt <= _dealt(snapshot)
-                or not blind_wait_frame(snapshot, out)
-            ):
-                # The dealer, seat order or blind changed on a held-back frame, or a seat lost its
-                # cards: positions in hand_start are no longer proven (reviews 2026-11-22).
-                self.awaiting_blinds = False
-            else:
-                self.sat_out = out
-                self.wait_dealt |= _dealt(snapshot)
         if deferred:
-            # Participation shows on a held-back frame too; its amounts stay unaccepted. Checked
-            # before this frame records its own gaps (review 2026-11-22).
-            self._sit_out_contradicted(snapshot, snapshot["time"])
-            # A duplicate can invalidate a profile without changing the occupant of any seat.
-            replaced = (
-                self._identities(snapshot, identity_changes, changed_only=True)
-                if identity_changes
-                or players.duplicate_labels(snapshot.get("seats", {}))
-                else set()
-            )
-            previous_states = dict(self.pot_ledger.all_in_status.states)
-            self.pot_ledger.observe_status(snapshot, observe_folds=False)
-            self.pot_ledger.defer()
-            self._deferred_folds(snapshot, replaced)
-            self._record_all_in_changes(
-                snapshot["time"], previous_states, source="raw_deferred_frame"
-            )
-            return []
-        start = len(self.events)
+            self._defer_frame(snapshot, identity_changes)
+            return
         # Before any return or gap of this frame (unread board, collection animation, a repeat):
         # participation at a sit-out seat counts on every frame (reviews 2026-11-22).
         self._sit_out_contradicted(snapshot, snapshot["time"])
@@ -518,132 +494,18 @@ class HandHistory:
             s["amount_recovery"] = deepcopy(self.pot_ledger.amount_recovery)
         refunds = self.pot_ledger.returns[returns_before:]
         now, board = s["time"], s.get("board", [])
-        valid = (
-            len(board) in STREETS
-            and len(set(board)) == len(board)
-            and all(
-                len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs"
-                for c in board
-            )
-        )
-        old_board = self.previous["board"] if self.previous is not None else []
-        if not valid or board[: len(old_board)] != old_board:
-            # Rejected money is unusable, but complete contradictory notes still revoke identity.
-            self.pot_ledger.resolved = None
-            if not valid:
-                signature = tuple(board)
-                if signature != self.invalid:
-                    self._gap(now, "unread_board", board=board)
-                    self.invalid = signature
-            else:
-                self.invalid = None
-            seats = s.get("seats", {})
-            for seat, change in identity_changes.items():
-                if change["reason"] == "player_changed" and players.label_changed(
-                    self.labels.get(seat), seats.get(seat, {}).get("label")
-                ):
-                    self._record_identity_change(
-                        now, seats, seat, "player_changed", "label_changed"
-                    )
-                    self.profile_ids.pop(seat, None)
-            duplicates = players.duplicate_labels(seats)
-            self.ambiguous_labels.update(duplicates)
-            ambiguous_ids = {players.profile_id(label) for label in duplicates}
-            for seat, identity in list(self.profile_ids.items()):
-                if identity in ambiguous_ids:
-                    self.profile_ids.pop(seat)
-                    self.record("identity_unavailable", now, seat=seat)
-            return self.events[start:]
-        self.invalid = None
-        signature = json.dumps(
-            {k: v for k, v in s.items() if k != "time"}, sort_keys=True
-        )
-        if signature == self.fingerprint:
-            # The same state as the last accepted frame: nothing hid under a cover in between.
-            self.covered = False
-            return []
-        self.fingerprint = signature
-        self.frame += 1
+        if not self._accept_frame(s, board, identity_changes):
+            return
+
         street = STREETS[len(board)]
-        seats = s.setdefault("seats", {})
-        for rec in seats.values():
-            rec["bet"], rec["stack"] = (
-                _amount(rec.get("bet")),
-                _amount(rec.get("stack")),
-            )
         first = self.previous is None
         new_street = street != self.street
         replaced = self._identities(s, identity_changes) if not first else set()
         self.street = street
         if first:
-            self.partial = (
-                bool(board)
-                or not s.get("at_start", False)
-                or any(history_events.is_observation_gap(e) for e in self.events)
-            )
-            self.sat_out = sat_out_before_blinds(snapshot)
-            self.awaiting_blinds = (
-                self.partial
-                and not any(history_events.is_observation_gap(e) for e in self.events)
-                and blind_wait_frame(snapshot, self.sat_out)
-            )
-            self.record(
-                "hand_start",
-                now,
-                hole=self.hole,
-                bb=s.get("bb"),
-                dealer=s.get("dealer"),
-                table_size=s.get("table_size"),
-                players=seats,
-                partial=self.partial,
-                **({"awaiting_blinds": True} if self.awaiting_blinds else {}),
-            )
-            self.start_table = _table_key(snapshot)
-            self.wait_dealt = _dealt(snapshot)
-            self.names = {
-                n: rec.get("name") for n, rec in seats.items() if rec.get("name")
-            }
-            self.ambiguous_labels.update(players.duplicate_labels(seats))
-            self.labels = {
-                n: seats[n]["label"]
-                for n in players.unique_labels(seats, self.ambiguous_labels)
-            }
-        if first:
-            self.profile_ids = players.identities(seats, self.ambiguous_labels)
-            self.identity_history = dict(self.profile_ids)
+            self._start_hand(snapshot, s, board)
         if new_street:
-            self.price_unconfirmed = False
-            if not first:
-                price = max((v for v in self.bets.values() if v is not None), default=0)
-                closing_all_in = previous_all_in & self.pot_ledger.all_in
-                missing = [
-                    n
-                    for n, rec in self.previous["seats"].items()
-                    if rec.get("cards") is True
-                    and n not in self.folded | self.pot_ledger.folded
-                    and n not in closing_all_in
-                    and (self.bets.get(n) is None or self.bets[n] < price)
-                ]
-                if missing:
-                    self._gap(now, "street_end_unobserved", seats=missing)
-            self.record("street", now, board=board)
-            if not first and len(board) - len(self.previous["board"]) > (
-                3 if len(board) == 3 else 1
-            ):
-                self._gap(now, "skipped_street")
-            self.bets = {n: rec["bet"] for n, rec in seats.items()}
-            self.bounds = {n: _bet_bounds(rec) for n, rec in seats.items()}
-            self.uncertain = {
-                n
-                for n, bet in self.bets.items()
-                if bet is None or not seats[n].get("bet_exact", True)
-            }
-            # An already visible action belongs to an unobserved part of the new street.
-            for n, rec in seats.items():
-                if rec.get("badge") == "fold" and rec.get("cards") is False:
-                    self.folded.add(n)
-            if not first and any((rec["bet"] or 0) > 0 for rec in seats.values()):
-                self._gap(now, "street_started_before_capture")
+            self._start_street(s, board, previous_all_in)
         elif not self._blinds_progress(snapshot, s, replaced or refunds):
             self._changes(
                 s,
@@ -664,12 +526,177 @@ class HandHistory:
                 source="balanced_chip_movements",
             )
         self._record_all_in_changes(now, previous_states)
+        self._record_snapshot(snapshot, s, board)
+
+    def _defer_frame(self, snapshot, identity_changes):
+        if self.awaiting_blinds:
+            out = self.sat_out | sat_out_before_blinds(snapshot)
+            if (
+                _table_key(snapshot) != self.start_table
+                or not self.wait_dealt <= _dealt(snapshot)
+                or not blind_wait_frame(snapshot, out)
+            ):
+                # The dealer, seat order or blind changed on a held-back frame, or a seat lost its
+                # cards: positions in hand_start are no longer proven (reviews 2026-11-22).
+                self.awaiting_blinds = False
+            else:
+                self.sat_out = out
+                self.wait_dealt |= _dealt(snapshot)
+        # Participation shows on a held-back frame too; its amounts stay unaccepted. Checked
+        # before this frame records its own gaps (review 2026-11-22).
+        self._sit_out_contradicted(snapshot, snapshot["time"])
+        # A duplicate can invalidate a profile without changing the occupant of any seat.
+        replaced = (
+            self._identities(snapshot, identity_changes, changed_only=True)
+            if identity_changes or players.duplicate_labels(snapshot.get("seats", {}))
+            else set()
+        )
+        previous_states = dict(self.pot_ledger.all_in_status.states)
+        self.pot_ledger.observe_status(snapshot, observe_folds=False)
+        self.pot_ledger.defer()
+        self._deferred_folds(snapshot, replaced)
+        self._record_all_in_changes(
+            snapshot["time"], previous_states, source="raw_deferred_frame"
+        )
+
+    def _accept_frame(self, s, board, identity_changes):
+        """Accept a distinct frame as evidence for the journal's betting line."""
+        valid = (
+            len(board) in STREETS
+            and len(set(board)) == len(board)
+            and all(
+                len(c) == 2 and c[0] in "23456789TJQKA" and c[1] in "hdcs"
+                for c in board
+            )
+        )
+        old_board = self.previous["board"] if self.previous is not None else []
+        if not valid or board[: len(old_board)] != old_board:
+            self._reject_board(s, board, identity_changes, unread=not valid)
+            return False
+        self.invalid = None
+        signature = json.dumps(
+            {k: v for k, v in s.items() if k != "time"}, sort_keys=True
+        )
+        if signature == self.fingerprint:
+            # The same state as the last accepted frame: nothing hid under a cover in between.
+            self.covered = False
+            return False
+        self.fingerprint = signature
+        self.frame += 1
+        seats = s.setdefault("seats", {})
+        for rec in seats.values():
+            rec["bet"], rec["stack"] = (
+                _amount(rec.get("bet")),
+                _amount(rec.get("stack")),
+            )
+        return True
+
+    def _reject_board(self, s, board, identity_changes, *, unread):
+        # Rejected money is unusable, but complete contradictory notes still revoke identity.
+        now = s["time"]
+        self.pot_ledger.resolved = None
+        if unread:
+            signature = tuple(board)
+            if signature != self.invalid:
+                self._gap(now, "unread_board", board=board)
+                self.invalid = signature
+        else:
+            self.invalid = None
+        seats = s.get("seats", {})
+        for seat, change in identity_changes.items():
+            if change["reason"] == "player_changed" and players.label_changed(
+                self.labels.get(seat), seats.get(seat, {}).get("label")
+            ):
+                self._record_identity_change(
+                    now, seats, seat, "player_changed", "label_changed"
+                )
+                self.profile_ids.pop(seat, None)
+        duplicates = players.duplicate_labels(seats)
+        self.ambiguous_labels.update(duplicates)
+        ambiguous_ids = {players.profile_id(label) for label in duplicates}
+        for seat, identity in list(self.profile_ids.items()):
+            if identity in ambiguous_ids:
+                self.profile_ids.pop(seat)
+                self.record("identity_unavailable", now, seat=seat)
+
+    def _start_hand(self, raw, s, board):
+        seats = s["seats"]
+        self.partial = (
+            bool(board)
+            or not s.get("at_start", False)
+            or any(history_events.is_observation_gap(e) for e in self.events)
+        )
+        self.sat_out = sat_out_before_blinds(raw)
+        self.awaiting_blinds = (
+            self.partial
+            and not any(history_events.is_observation_gap(e) for e in self.events)
+            and blind_wait_frame(raw, self.sat_out)
+        )
+        self.record(
+            "hand_start",
+            s["time"],
+            hole=self.hole,
+            bb=s.get("bb"),
+            dealer=s.get("dealer"),
+            table_size=s.get("table_size"),
+            players=seats,
+            partial=self.partial,
+            **({"awaiting_blinds": True} if self.awaiting_blinds else {}),
+        )
+        self.start_table = _table_key(raw)
+        self.wait_dealt = _dealt(raw)
+        self.names = {n: rec.get("name") for n, rec in seats.items() if rec.get("name")}
+        self.ambiguous_labels.update(players.duplicate_labels(seats))
+        self.labels = {
+            n: seats[n]["label"]
+            for n in players.unique_labels(seats, self.ambiguous_labels)
+        }
+        self.profile_ids = players.identities(seats, self.ambiguous_labels)
+        self.identity_history = dict(self.profile_ids)
+
+    def _start_street(self, s, board, previous_all_in):
+        now, seats = s["time"], s["seats"]
+        first = self.previous is None
+        self.price_unconfirmed = False
+        if not first:
+            price = max((v for v in self.bets.values() if v is not None), default=0)
+            closing_all_in = previous_all_in & self.pot_ledger.all_in
+            missing = [
+                n
+                for n, rec in self.previous["seats"].items()
+                if rec.get("cards") is True
+                and n not in self.folded | self.pot_ledger.folded
+                and n not in closing_all_in
+                and (self.bets.get(n) is None or self.bets[n] < price)
+            ]
+            if missing:
+                self._gap(now, "street_end_unobserved", seats=missing)
+        self.record("street", now, board=board)
+        if not first and len(board) - len(self.previous["board"]) > (
+            3 if len(board) == 3 else 1
+        ):
+            self._gap(now, "skipped_street")
+        self.bets = {n: rec["bet"] for n, rec in seats.items()}
+        self.bounds = {n: _bet_bounds(rec) for n, rec in seats.items()}
+        self.uncertain = {
+            n
+            for n, bet in self.bets.items()
+            if bet is None or not seats[n].get("bet_exact", True)
+        }
+        # An already visible action belongs to an unobserved part of the new street.
+        for n, rec in seats.items():
+            if rec.get("badge") == "fold" and rec.get("cards") is False:
+                self.folded.add(n)
+        if not first and any((rec["bet"] or 0) > 0 for rec in seats.values()):
+            self._gap(now, "street_started_before_capture")
+
+    def _record_snapshot(self, raw, s, board):
         # A usable frame of this hand supersedes skipped covered frames; a rejected one (unread or
         # shortened board, card collection) does not (review 2026-11-22).
         self.covered = False
         self.record(
             "snapshot",
-            now,
+            s["time"],
             board=board,
             pot=s.get("pot"),
             pot_step=s.get("pot_step", 1),
@@ -679,7 +706,7 @@ class HandHistory:
             actor=s.get("actor"),
             table_size=s.get("table_size"),
             **({"seat_order": list(s["seat_order"])} if "seat_order" in s else {}),
-            seats=seats,
+            seats=s["seats"],
             all_in=sorted(self.pot_ledger.all_in),
             all_in_states=dict(self.pot_ledger.all_in_status.states),
             **({"pot_conflict": True} if s.get("pot_conflict") else {}),
@@ -690,11 +717,10 @@ class HandHistory:
             ),
         )
         self.previous = s
-        self.previous_raw = deepcopy(snapshot)
+        self.previous_raw = deepcopy(raw)
         self.pot_counting = False
         self.pending_pot_snapshot = None
         self.pending_pot_seats = set()
-        return self.events[start:]
 
     def _blinds_progress(self, raw, s, disturbed):
         """Handle a frame while the journal awaits the blinds; False lets _changes classify it.
