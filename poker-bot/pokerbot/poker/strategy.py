@@ -73,6 +73,9 @@ BLUFF_POT_SHARE = 0.75
 # bet 1/2, top pair 2/3 and bluffs 3/4 on dry boards, so the size showed the hand backwards. A
 # draw board keeps 3/4 for all of them (strong, pot-control top pair, bluffs).
 DRY_BOARD_BET_SHARE = 2 / 3
+# Marks the new air c-bet (agreed 2026-11-27): the loop asks the executor for the 90% size floor, so a
+# smaller preset is cancelled instead of sent (review 2026-11-27).
+AIR_CBET_FLOOR = " size floor"
 # villain_diagnostics reasons of a confirmed player without a class (air c-bet, agreed 2026-11-27).
 AIR_CBET_UNKNOWN_REASONS = ("too_few_known_hands", "unclassified_statistics")
 # The heads-up river value bet matches top pair's thin value and the river bluff (agreed
@@ -2820,9 +2823,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # nits and maniacs keep the board-height rule. "Unknown" is a confirmed player without a
             # class: an unread label or an unconfirmed identity may hide a regular (review 2026-11-27).
             # A pair keeps its showdown value and checks, as in the bluff fallback.
+            # An all-in player whose card backs are no longer read still shares the pot (pot ledger).
             air_cbet = (
                 kind == "weak"
                 and not own_pair_card(hole, board)
+                and not (ctx.get("pots") or {}).get("all_in")
                 and (
                     # A station raising preflop like a maniac before his maniac label (agreed
                     # 2026-11-27, about 15% of the station spots) keeps the check.
@@ -2856,7 +2861,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                     return bounded_bluff(
                         why,
                         size,
-                        BLUFF_CBET,
+                        BLUFF_CBET if board_path else BLUFF_CBET + AIR_CBET_FLOOR,
                         " bluff",
                         eff,
                         bb,

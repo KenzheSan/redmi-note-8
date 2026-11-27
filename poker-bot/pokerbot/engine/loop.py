@@ -327,6 +327,18 @@ def _all_in_signal(history_hand, seat_info, in_hand):
     )
 
 
+def raise_minimum(action, raise_to, bb, why, capped_pair_bet):
+    """The smallest amount the executor may send: 90% of the target for protected raises (a capped
+    one-pair bet, a strong value raise to the pot floor, the 27.11 air c-bet), else one big blind."""
+    protected = capped_pair_bet or any(
+        marker in why
+        for marker in (strategy.STRONG_VALUE_RAISE_FLOOR, strategy.AIR_CBET_FLOOR)
+    )
+    if action == "raise" and protected:
+        return max(bb or 0, raise_to * actions.VALUE_RAISE_MIN_PERCENT // 100)
+    return bb
+
+
 def turn_step(session, args, templates):
     if getattr(args, "timings", False) is not True or player_notes.active(session):
         return _turn_step(session, args, templates)
@@ -1418,11 +1430,8 @@ def _turn_step(session, args, templates):
                     if policy_max_amount is not None
                     else {}
                 ),
-                minimum_amount=(
-                    max(bb or 0, raise_to * actions.VALUE_RAISE_MIN_PERCENT // 100)
-                    if action == "raise"
-                    and (capped_pair_bet or strategy.STRONG_VALUE_RAISE_FLOOR in why)
-                    else bb
+                minimum_amount=raise_minimum(
+                    action, raise_to, bb, why, capped_pair_bet
                 ),
                 **(
                     {"preset_only": True}

@@ -25,6 +25,7 @@ def decide(
     hero_stack_low=None,
     villain_reason=None,
     villain_aggressive_preflop=False,
+    pots=None,
 ):
     # A confirmed opponent: an unclassified one has too few hands, a station is classified.
     if villain_reason is None:
@@ -35,6 +36,7 @@ def decide(
         "villain": villain,
         "villain_reason": villain_reason,
         "villain_aggressive_preflop": villain_aggressive_preflop,
+        **({"pots": pots} if pots is not None else {}),
         "hero_stack_low": hero_stack_low,
         "equity": {"known": False},
     }
@@ -167,6 +169,45 @@ class TestHuCbetDryFlop(unittest.TestCase):
         db["label:bot1"]["pfr"] = 2
         self.assertFalse(players.aggressive_preflop(db, "label:bot1"))
         self.assertFalse(players.aggressive_preflop(db, "label:none"))
+
+    def test_new_air_cbet_carries_the_size_floor_marker(self):
+        # Review 2026-11-27 (P2): the executor must not send a smaller preset for the new spots; the
+        # marker asks the loop for the 90% floor (old path bluffs keep their plain minimum).
+        hole, board, pot, bb = KJ_LOW
+        _, why, _ = decide(hole, board, pot, bb, None, eff_low=33101)
+        self.assertIn(strategy.AIR_CBET_FLOOR, why)
+        _, why, _ = decide(
+            ["Kh", "Js"], ["Qs", "7h", "2d"], 3495, 500, "reg", eff_low=33101
+        )
+        self.assertIn(strategy.BLUFF_CBET, why)
+        self.assertNotIn(strategy.AIR_CBET_FLOOR, why)
+
+    def test_a_ledger_all_in_seat_keeps_the_check(self):
+        # Review 2026-11-27 (P3): an all-in player whose card backs are lost still shares the pot.
+        hole, board, pot, bb = KJ_LOW
+        action, _, _ = decide(
+            hole, board, pot, bb, None, eff_low=33101, pots={"all_in": ["TR"]}
+        )
+        self.assertEqual(action, "check")
+        action, _, _ = decide(
+            hole, board, pot, bb, None, eff_low=33101, pots={"all_in": []}
+        )
+        self.assertEqual(action, "raise")
+
+    def test_the_loop_asks_the_executor_for_the_floor(self):
+        from pokerbot.engine import actions, loop
+
+        why = "weak flop dry vs1" + strategy.BLUFF_CBET + strategy.AIR_CBET_FLOOR
+        self.assertEqual(
+            loop.raise_minimum("raise", 4000, 500, why, False),
+            4000 * actions.VALUE_RAISE_MIN_PERCENT // 100,
+        )
+        self.assertEqual(
+            loop.raise_minimum(
+                "raise", 4000, 500, "weak flop dry vs1 bluff c-bet", False
+            ),
+            500,
+        )
 
     def test_wet_flop_air_still_checks(self):
         # 35% folds to 2/3-3/4 on wet flops (62 bets): air keeps checking there.
