@@ -352,6 +352,23 @@ class HandHistory:
     def _gap(self, time, reason, **fields):
         return self.record("gap", time, reason=reason, certainty="unknown", **fields)
 
+    def _record_all_in_changes(self, time, previous_states, *, source=None):
+        status = self.pot_ledger.all_in_status
+        changed = {
+            seat: state
+            for seat, state in status.states.items()
+            if previous_states.get(seat) != state
+        }
+        if changed:
+            self.record(
+                "all_in_status",
+                time,
+                states=changed,
+                reasons={seat: status.reasons[seat] for seat in changed},
+                confirmed=sorted(self.pot_ledger.all_in),
+                **({"source": source} if source is not None else {}),
+            )
+
     def observe(self, snapshot):
         if snapshot.get("felt_covered") is True:
             self.skip_covered()
@@ -483,22 +500,9 @@ class HandHistory:
             self.pot_ledger.observe_status(snapshot, observe_folds=False)
             self.pot_ledger.defer()
             self._deferred_folds(snapshot, replaced)
-            changed = {
-                n: state
-                for n, state in self.pot_ledger.all_in_status.states.items()
-                if previous_states.get(n) != state
-            }
-            if changed:
-                self.record(
-                    "all_in_status",
-                    snapshot["time"],
-                    states=changed,
-                    reasons={
-                        n: self.pot_ledger.all_in_status.reasons[n] for n in changed
-                    },
-                    confirmed=sorted(self.pot_ledger.all_in),
-                    source="raw_deferred_frame",
-                )
+            self._record_all_in_changes(
+                snapshot["time"], previous_states, source="raw_deferred_frame"
+            )
             return []
         start = len(self.events)
         # Before any return or gap of this frame (unread board, collection animation, a repeat):
@@ -659,20 +663,7 @@ class HandHistory:
                 certainty="inferred",
                 source="balanced_chip_movements",
             )
-        states = self.pot_ledger.all_in_status.states
-        changed_states = {
-            n: state for n, state in states.items() if previous_states.get(n) != state
-        }
-        if changed_states:
-            self.record(
-                "all_in_status",
-                now,
-                states=changed_states,
-                reasons={
-                    n: self.pot_ledger.all_in_status.reasons[n] for n in changed_states
-                },
-                confirmed=sorted(self.pot_ledger.all_in),
-            )
+        self._record_all_in_changes(now, previous_states)
         # A usable frame of this hand supersedes skipped covered frames; a rejected one (unread or
         # shortened board, card collection) does not (review 2026-11-22).
         self.covered = False
@@ -690,7 +681,7 @@ class HandHistory:
             **({"seat_order": list(s["seat_order"])} if "seat_order" in s else {}),
             seats=seats,
             all_in=sorted(self.pot_ledger.all_in),
-            all_in_states=dict(states),
+            all_in_states=dict(self.pot_ledger.all_in_status.states),
             **({"pot_conflict": True} if s.get("pot_conflict") else {}),
             **(
                 {"amount_recovery": deepcopy(self.pot_ledger.amount_recovery)}

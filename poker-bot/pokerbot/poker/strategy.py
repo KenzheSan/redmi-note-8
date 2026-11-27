@@ -65,9 +65,9 @@ MULTIWAY_RAISE_FOLD_MIN_PRICE = 0.15
 PAIR_TOP_MAX_POT_SHARE = 1.05
 # On the old board-height path (regulars, nits, unconfirmed opponents) air c-bets only on dry boards
 # topped by this rank or higher (agreed with the user); since 2026-11-27 a confirmed unknown player and
-# a station get the air c-bet on any dry flop (air_cbet in postflop).
+# a station get the air c-bet on any dry flop (_heads_up_flop_cbet).
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
-# Bluffs and semi-bluffs bet this share of the pot: see the c-bet branch of postflop and cbet_policy.
+# Bluffs and semi-bluffs bet this share of the pot: see hu_bet_share and cbet_policy.
 BLUFF_POT_SHARE = 0.75
 # One heads-up flop/turn bet size per board, whatever the hand (agreed 2026-11-18): strong hands
 # bet 1/2, top pair 2/3 and bluffs 3/4 on dry boards, so the size showed the hand backwards. A
@@ -2071,6 +2071,17 @@ def river_raise_made_fold(hole, board, call, pot, ctx):
     )
 
 
+def _river_fold_veto(hole, board, call, pot, ctx, *, check_made=True):
+    """Apply the river vetoes in the same order for decide and postflop."""
+    return (
+        river_raise_one_pair_fold(hole, board, call, pot, ctx)
+        or river_raise_non_nut_fold(hole, board, call, pot, ctx)
+        or river_overcall_one_pair_fold(hole, board, call, pot, ctx)
+        or river_raise_board_beats_fold(hole, board, call, ctx)
+        or (river_raise_made_fold(hole, board, call, pot, ctx) if check_made else None)
+    )
+
+
 def one_card_straight(hole, board):
     """Describe a straight improved by one hole card, comparing only straight ranks.
 
@@ -2433,6 +2444,67 @@ def bounded_bluff(why, size, marker, refusal, eff, bb, ctx):
     return "raise", why + marker, min(size, limit)
 
 
+def _heads_up_flop_cbet(
+    hole, board, pot, kind, tex, n_outs, why, ctx, *, bet, one_pair_size
+):
+    """Return a heads-up flop c-bet decision, or None if no rule applies."""
+    has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
+    if tex == "dry":
+        villain = ctx.get("villain")
+        board_top = max(hand_codes.RV[c[0]] for c in board)
+        # Paired flops favour the preflop raiser even when low. An ace with two overcards
+        # also c-bets a low dry board (AhKd on 9-9-3, 2026-10-26).
+        high = board_top >= CBET_AIR_MIN_RANK or paired(board)
+        hole_ranks = [hand_codes.RV[c[0]] for c in hole]
+        overcards = hand_codes.RV["A"] in hole_ranks and min(hole_ranks) > board_top
+        board_path = villain not in ("station", "maniac") and (
+            high or has_something or overcards
+        )
+        # Middle pair bets for protection and thin value, including against a station (2026-10-26).
+        if kind == "pair_mid" or (board_path and kind not in ("weak", "draw")):
+            return "raise", why + " c-bet", one_pair_size(int(pot / 3))
+
+        # The 2026-11-27 extension applies to air against a confirmed unclassified opponent
+        # or a station without a high preflop raise rate. An all-in player can share the pot
+        # even after their card backs disappear, so the extension checks the ledger too.
+        air_cbet = (
+            not board_path
+            and kind == "weak"
+            and not own_pair_card(hole, board)
+            and not (ctx.get("pots") or {}).get("all_in")
+            and (
+                (villain == "station" and not ctx.get("villain_aggressive_preflop"))
+                or (
+                    villain is None
+                    and ctx.get("villain_reason") in AIR_CBET_UNKNOWN_REASONS
+                )
+            )
+        )
+        if board_path or air_cbet:
+            # A cancelled bet panel still counts as an attempt.
+            if ctx.get("raised_this_street"):
+                return "check", why + " bluff after attempt", 0
+            size = int(pot * hu_bet_share(board))
+            eff, bb = ctx.get("eff"), ctx.get("bb")
+            marker = BLUFF_CBET
+            if air_cbet:
+                # Headroom keeps the executor from sending a smaller preset (2026-11-27).
+                limit = bluff_limit(
+                    eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+                )
+                if limit and not fits_unknown_depth(size, limit):
+                    return "check", why + " bluff cut by depth", 0
+                marker += AIR_CBET_FLOOR
+            return bounded_bluff(why, size, marker, " bluff", eff, bb, ctx)
+
+    if not has_something:
+        return None
+    size = int(pot * 2 / 3)
+    if own_one_pair(hole, board):
+        size = one_pair_size(size)
+    return bet(why + " c-bet", size)
+
+
 def river_bluff(hole, board, kind, opponents, loose, ctx):
     """RIVER_BLUFF when heads-up we hold no pair of ours after a called postflop bet, else None.
 
@@ -2593,22 +2665,11 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     veto = small_pair_limp_no_set(hole, board, call, ctx)
     if veto is not None:
         return veto
-    veto = river_raise_one_pair_fold(hole, board, call, pot, ctx)
+    veto = _river_fold_veto(
+        hole, board, call, pot, ctx, check_made=not ctx.get("river_raise_made_checked")
+    )
     if veto is not None:
         return veto
-    veto = river_raise_non_nut_fold(hole, board, call, pot, ctx)
-    if veto is not None:
-        return veto
-    veto = river_overcall_one_pair_fold(hole, board, call, pot, ctx)
-    if veto is not None:
-        return veto
-    veto = river_raise_board_beats_fold(hole, board, call, ctx)
-    if veto is not None:
-        return veto
-    if not ctx.get("river_raise_made_checked"):
-        veto = river_raise_made_fold(hole, board, call, pot, ctx)
-        if veto is not None:
-            return veto
     eff, villain, bb = ctx.get("eff"), ctx.get("villain"), ctx.get("bb")
     # One-pair caps may use a remembered lower bound; All-in decisions still need the read depth.
     cap_eff = eff if eff else ctx.get("eff_low")
@@ -2807,75 +2868,21 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             and villain == "station"
         ):
             return bet(why + " thin value", one_pair_size(int(pot / 3)))
-        if aggressor and street == "flop" and opponents == 1:  # c-bet heads-up
-            has_something = kind in ("pair_top", "pair_scary", "draw") or n_outs >= 8
-            board_top = max(hand_codes.RV[c[0]] for c in board)
-            # A paired flop favours the preflop raiser at any height: 15:55 KhTh checked 2-7-2 through
-            # heads-up after opening (agreed 2026-10-26).
-            high = board_top >= CBET_AIR_MIN_RANK or paired(board)
-            # Ace with two overcards (AK, AQ on 9-9-3) still c-bets small on a low dry board: 09:57 AhKd
-            # checked a 3-bet pot there and folded the turn (agreed with the user).
-            hole_ranks = [hand_codes.RV[c[0]] for c in hole]
-            overcards = hand_codes.RV["A"] in hole_ranks and min(hole_ranks) > board_top
-            # Air on any dry flop against an unknown player or a station (agreed with the user
-            # 2026-11-27): 13-26.11 heads-up c-bets folded 52% on low dry flops (30 of 58), 51% on Q+
-            # (31 of 61) and 50% against stations on dry flops (22 of 44); 2/3 pot needs 40%. Regulars,
-            # nits and maniacs keep the board-height rule. "Unknown" is a confirmed player without a
-            # class: an unread label or an unconfirmed identity may hide a regular (review 2026-11-27).
-            # A pair keeps its showdown value and checks, as in the bluff fallback.
-            # An all-in player whose card backs are no longer read still shares the pot (pot ledger).
-            air_cbet = (
-                kind == "weak"
-                and not own_pair_card(hole, board)
-                and not (ctx.get("pots") or {}).get("all_in")
-                and (
-                    # A station raising preflop like a maniac before his maniac label (agreed
-                    # 2026-11-27, about 15% of the station spots) keeps the check.
-                    (villain == "station" and not ctx.get("villain_aggressive_preflop"))
-                    or (
-                        villain is None
-                        and ctx.get("villain_reason") in AIR_CBET_UNKNOWN_REASONS
-                    )
-                )
+        if aggressor and street == "flop" and opponents == 1:
+            cbet = _heads_up_flop_cbet(
+                hole,
+                board,
+                pot,
+                kind,
+                tex,
+                n_outs,
+                why,
+                ctx,
+                bet=bet,
+                one_pair_size=one_pair_size,
             )
-            # The old board-height path never bets into a station or a maniac (a maniac raises a
-            # c-bet without a hand, agreed 2026-10-26); a station gets air only through air_cbet.
-            board_path = not loose and (high or has_something or overcards)
-            if tex == "dry" and (air_cbet or board_path):
-                # This pool calls small bets and folds to big ones (pots we were out of, heads-up:
-                # 4 of 20 folds to at most half pot, 11 of 17 above it), so a hand with nothing to
-                # show down bets 3/4, at most half the stack and never All-in (agreed 2026-11-07).
-                if kind in ("weak", "draw"):
-                    # The executor's stack limit can cancel the panel: a bluff does not try twice.
-                    if ctx.get("raised_this_street"):
-                        return "check", why + " bluff after attempt", 0
-                    size = int(pot * hu_bet_share(board))
-                    # A new air c-bet is never cut below the board size: a station calls a small bet
-                    # at a low SPR, and without the preset headroom the executor's cap may send the
-                    # half-pot preset (reviews 2026-11-27); the old path keeps bounded_bluff as it was.
-                    limit = bluff_limit(
-                        eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
-                    )
-                    if not board_path and limit and not fits_unknown_depth(size, limit):
-                        return "check", why + " bluff cut by depth", 0
-                    return bounded_bluff(
-                        why,
-                        size,
-                        BLUFF_CBET if board_path else BLUFF_CBET + AIR_CBET_FLOOR,
-                        " bluff",
-                        eff,
-                        bb,
-                        ctx,
-                    )
-                return "raise", why + " c-bet", one_pair_size(int(pot / 3))
-            # Middle pair on any dry flop: protection and thin value, a station included (2026-10-26).
-            if tex == "dry" and kind == "pair_mid":
-                return "raise", why + " c-bet", one_pair_size(int(pot / 3))
-            if has_something:
-                size = int(pot * 2 / 3)
-                if own_one_pair(hole, board):
-                    size = one_pair_size(size)
-                return bet(why + " c-bet", size)
+            if cbet is not None:
+                return cbet
         bluff = river_bluff(hole, board, kind, opponents, loose, ctx)
         if bluff is not None:
             size = int(pot * RIVER_BLUFF_POT_SHARE)
@@ -3282,19 +3289,7 @@ def decide(
     commit = four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx)
     if commit is not None:
         return sub_bb_check(commit[0], call, ctx.get("eff"), bb) or commit
-    veto = river_raise_one_pair_fold(hole, board, call, pot, ctx)
-    if veto is not None:
-        return veto
-    veto = river_raise_non_nut_fold(hole, board, call, pot, ctx)
-    if veto is not None:
-        return veto
-    veto = river_overcall_one_pair_fold(hole, board, call, pot, ctx)
-    if veto is not None:
-        return veto
-    veto = river_raise_board_beats_fold(hole, board, call, ctx)
-    if veto is not None:
-        return veto
-    veto = river_raise_made_fold(hole, board, call, pot, ctx)
+    veto = _river_fold_veto(hole, board, call, pot, ctx)
     if veto is not None:
         return veto
     # The baseline postflop() below gets this ctx: skip the second combo count there.

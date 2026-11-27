@@ -421,6 +421,31 @@ def _restore_unattempted_raise(session, board, raised_board, street_action):
         session.hand.street_actions[len(board)] = street_action
 
 
+def _equity_note(result):
+    """Format the equity diagnostic appended to a decision in the text log."""
+    note = ""
+    if result.get("range_version"):
+        reasons = (result.get("range_selection") or {}).get("reasons", [])
+        note = f" model={result['range_version']} model_reason={','.join(reasons)}"
+    if not result["known"]:
+        return note + f" equity=unknown[{','.join(result['reasons'])}]"
+    if result.get("scope") == "bounded_call":
+        return note + (
+            f" equity={result['equity']:.1%} price<={result['pot_odds']:.1%}"
+            f" EV>={result['call_ev']:.1f} n={result['samples']} [closing,bounds]"
+        )
+    if result.get("scope") == "showdown":
+        return note + (
+            f" equity={result['equity']:.1%} n={result['samples']}"
+            f" [showdown; EV=unknown:{','.join(result['money_reasons'])}]"
+        )
+    return note + (
+        f" equity={result['equity']:.1%} price={result['pot_odds']:.1%}"
+        f" EV={result['call_ev']:.1f} n={result['samples']}"
+        + (" [closing]" if result["required"] else " [estimate]")
+    )
+
+
 def _turn_step(session, args, templates):
     if player_notes.active(session):
         return player_notes.step(session, args, templates)
@@ -727,29 +752,7 @@ def _turn_step(session, args, templates):
         if equity_result is not None:
             ctx["equity"] = equity_result
             events.emit_history(session, "equity_context", **equity_result)
-            if equity_result.get("range_version"):
-                reasons = (equity_result.get("range_selection") or {}).get(
-                    "reasons", []
-                )
-                money_note += f" model={equity_result['range_version']} model_reason={','.join(reasons)}"
-            if equity_result["known"] and equity_result.get("scope") == "bounded_call":
-                money_note += (
-                    f" equity={equity_result['equity']:.1%} price<={equity_result['pot_odds']:.1%}"
-                    f" EV>={equity_result['call_ev']:.1f} n={equity_result['samples']} [closing,bounds]"
-                )
-            elif equity_result["known"] and equity_result.get("scope") == "showdown":
-                money_note += (
-                    f" equity={equity_result['equity']:.1%} n={equity_result['samples']}"
-                    f" [showdown; EV=unknown:{','.join(equity_result['money_reasons'])}]"
-                )
-            elif equity_result["known"]:
-                money_note += (
-                    f" equity={equity_result['equity']:.1%} price={equity_result['pot_odds']:.1%}"
-                    f" EV={equity_result['call_ev']:.1f} n={equity_result['samples']}"
-                    + (" [closing]" if equity_result["required"] else " [estimate]")
-                )
-            else:
-                money_note += f" equity=unknown[{','.join(equity_result['reasons'])}]"
+            money_note += _equity_note(equity_result)
     if unknown:
         storage.save_unknown(unknown)
     call_unread = (

@@ -398,6 +398,23 @@ def read_panel(png: str) -> Dict[str, PanelPreset]:
     return panel_from_items(android.ocr(png, layout.PANEL))
 
 
+def _panel_amount_upper(value, step):
+    return int((value + step - 1).to_integral_value(rounding=ROUND_CEILING))
+
+
+def _panel_amount(items):
+    """Keep the nominal amount only when every token agrees, and use the largest upper bound."""
+    readings = [_amount_value(item["t"]) for item in items]
+    if not readings or None in readings:
+        return None, None
+    values = {round(value) for value, _ in readings}
+    if len(values) != 1:
+        return None, None
+    return values.pop(), max(
+        _panel_amount_upper(value, step) for value, step in readings
+    )
+
+
 def panel_from_items(items) -> Dict[str, PanelPreset]:
     """Parse the calibrated panel region from a shared full-frame OCR result."""
     x, y, w, h = layout.PANEL
@@ -463,21 +480,7 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
             and abs((o["x"] + o["w"] // 2) - cx) < layout.PANEL_AMOUNT_X_TOLERANCE
             and key_of(o["t"]) is None
         ]
-        values = [parse_amount(o["t"]) for o in below]
-        amount = (
-            values[0]
-            if values and None not in values and len(set(values)) == 1
-            else None
-        )
-        raw_amounts = [_amount_value(o["t"]) for o in below]
-        upper = (
-            max(
-                int((value + step - 1).to_integral_value(rounding=ROUND_CEILING))
-                for value, step in raw_amounts
-            )
-            if amount is not None
-            else None
-        )
+        amount, upper = _panel_amount(below)
         if key in found and found[key][0] != amount:
             amount, upper = None, None
         elif key in found and amount is not None:
@@ -497,10 +500,12 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
     raw = _amount_value(marks[0]["t"]) if len(marks) == 1 else None
     if raw is not None:
         value, step = raw
-        upper = int((value + step - 1).to_integral_value(rounding=ROUND_CEILING))
         it = marks[0]
         found["slider"] = PanelPreset(
-            parse_amount(it["t"]), it["x"] + it["w"] // 2, it["y"] + it["h"] // 2, upper
+            round(value),
+            it["x"] + it["w"] // 2,
+            it["y"] + it["h"] // 2,
+            _panel_amount_upper(value, step),
         )
     return found
 

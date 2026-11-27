@@ -17,6 +17,43 @@ from pokerbot.poker import (
 )
 
 
+def _equity_lines(event):
+    scope = "решение" if event.get("required") else "диагностика"
+    if not event.get("known"):
+        return [
+            f"    ? шансы неизвестны ({scope}): {', '.join(event.get('reasons', []))}"
+        ]
+    if event.get("scope") == "bounded_call":
+        summary = (
+            f"    Шансы ({scope}, границы сумм): доля {event['equity']:.1%}; "
+            f"цена не выше {event['pot_odds']:.1%}; EV не ниже {event['call_ev']:.1f}; "
+            f"погрешность выплаты {event['stderr_return']:.1f}; "
+            f"{event['method']} n={event['samples']}"
+        )
+    elif event.get("scope") == "showdown":
+        summary = (
+            f"    Шансы ({scope}, вскрытие): доля {event['equity']:.1%}; "
+            f"EV неизвестен ({', '.join(event.get('money_reasons', []))}); "
+            f"погрешность доли {event['stderr_equity']:.1%}; "
+            f"{event['method']} n={event['samples']}"
+        )
+    else:
+        summary = (
+            f"    Шансы ({scope}): доля {event['equity']:.1%}; цена {event['pot_odds']:.1%}; "
+            f"EV {event['call_ev']:.1f}; погрешность выплаты {event['stderr_return']:.1f}; "
+            f"{event['method']} n={event['samples']}"
+        )
+    lines = [summary]
+    for pot in event["per_pot"]:
+        lines.append(
+            f"      {pot['amount']}: {', '.join(pot['eligible'])}; победа {pot['win']:.1%}; "
+            f"делёж {pot['tie']:.1%}; доля {pot['equity']:.1%}"
+        )
+    for seat, assumption in event.get("assumptions", {}).items():
+        lines.append(f"      {seat}: предположение {assumption}")
+    return lines
+
+
 def render(rows):
     streets = {"preflop": "префлоп", "flop": "флоп", "turn": "тёрн", "river": "ривер"}
     names = {
@@ -94,39 +131,7 @@ def render(rows):
                     f"    {seat}: статус All-in — {labels.get(state, state)} ({e.get('reasons', {}).get(seat, '')})"
                 )
         elif kind == "equity_context":
-            scope = "решение" if e.get("required") else "диагностика"
-            if e.get("known"):
-                if e.get("scope") == "bounded_call":
-                    lines.append(
-                        f"    Шансы ({scope}, границы сумм): доля {e['equity']:.1%}; "
-                        f"цена не выше {e['pot_odds']:.1%}; EV не ниже {e['call_ev']:.1f}; "
-                        f"погрешность выплаты {e['stderr_return']:.1f}; "
-                        f"{e['method']} n={e['samples']}"
-                    )
-                elif e.get("scope") == "showdown":
-                    lines.append(
-                        f"    Шансы ({scope}, вскрытие): доля {e['equity']:.1%}; "
-                        f"EV неизвестен ({', '.join(e.get('money_reasons', []))}); "
-                        f"погрешность доли {e['stderr_equity']:.1%}; "
-                        f"{e['method']} n={e['samples']}"
-                    )
-                else:
-                    lines.append(
-                        f"    Шансы ({scope}): доля {e['equity']:.1%}; цена {e['pot_odds']:.1%}; "
-                        f"EV {e['call_ev']:.1f}; погрешность выплаты {e['stderr_return']:.1f}; "
-                        f"{e['method']} n={e['samples']}"
-                    )
-                for p in e["per_pot"]:
-                    lines.append(
-                        f"      {p['amount']}: {', '.join(p['eligible'])}; победа {p['win']:.1%}; "
-                        f"делёж {p['tie']:.1%}; доля {p['equity']:.1%}"
-                    )
-                for seat, assumption in e.get("assumptions", {}).items():
-                    lines.append(f"      {seat}: предположение {assumption}")
-            else:
-                lines.append(
-                    f"    ? шансы неизвестны ({scope}): {', '.join(e.get('reasons', []))}"
-                )
+            lines.extend(_equity_lines(e))
         elif kind in ("range_prediction", "range_replay"):
             lines.append(ranges.describe(e))
         elif kind == "range_request":
