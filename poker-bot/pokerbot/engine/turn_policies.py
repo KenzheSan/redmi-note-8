@@ -1,7 +1,7 @@
 """Apply the game policies in priority order and collect their effects on the decision."""
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters import storage
@@ -33,6 +33,7 @@ class TurnDecision:
     policy_events: tuple = ()
     float_policy: Optional[dict] = None
     preset_only: bool = False
+    block_bet_pot_bounds: Optional[Tuple[int, int]] = None
 
     @property
     def aggressive(self):
@@ -241,6 +242,7 @@ def decide(
     value_policy = None
     bluff_policy = None
     float_policy = None
+    block_bet = None
     policy_dealer = tracking.blind_button(session)
     if policy_dealer is None and session.hand.dealer_confirmed:
         policy_dealer = session.hand.dealer
@@ -514,7 +516,8 @@ def decide(
             action, why, raise_to, policy_max_amount = regular
             capped_pair_bet = policy_max_amount is not None
     if (
-        len(board) == 5
+        getattr(args, "river_block_bet", True)
+        and len(board) == 5
         and action == rule[0] == "check"
         and call == 0
         and info.get("call_known") is True
@@ -544,7 +547,7 @@ def decide(
             ),
         )
         if block_bet is not None:
-            raise_to, policy_max_amount = block_bet
+            raise_to, policy_max_amount = block_bet.amount, block_bet.max_amount
             action, why = "raise", f"{why} {river_block_bet.REASON}"
             capped_pair_bet = True
     action, why, raise_to, policy_max_amount, capped_pair_bet = _limit_bet(
@@ -584,4 +587,7 @@ def decide(
             varied_policy is not None
             and "below_minimum_value_allin" in varied_policy["reasons"]
         ),
+        block_bet_pot_bounds=block_bet.pot_bounds
+        if block_bet is not None and action == "raise"
+        else None,
     )

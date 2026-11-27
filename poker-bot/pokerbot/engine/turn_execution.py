@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, table
 from pokerbot.engine import actions, events, input_recovery, observations, timings
-from pokerbot.poker import hand_codes, river_block_bet, strategy
+from pokerbot.poker import hand_codes, strategy
 
 # Pause before a one-tap Check/Call (agreed 2026-11-18). Measured bot.log --timings: frame to
 # last input fold 1.72 s, check 2.24 s, call 2.13 s, raise 4.75 s (p10-p90 4.36-5.13). A fast
@@ -277,7 +277,11 @@ def execute(
                     action, raise_to, bb, why, decision.capped_pair_bet
                 ),
                 **({"preset_only": True} if decision.preset_only else {}),
-                **({"free_only": True} if why.endswith(river_block_bet.REASON) else {}),
+                **(
+                    {"block_bet_pot_bounds": decision.block_bet_pot_bounds}
+                    if decision.block_bet_pot_bounds is not None
+                    else {}
+                ),
             )
         except OSError:
             # do_raise converts post-input OSError to InputUncertain. Pre-input
@@ -309,7 +313,13 @@ def execute(
             )
             events.emit_history(session, "gap", reason="decision_stale_after_equity")
             return False
-        if decision.capped_pair_bet and not result.startswith(
+        block_bet_checked = (
+            decision.block_bet_pot_bounds is not None
+            and result == "raise unavailable -> check"
+        )
+        if block_bet_checked:
+            session.hand.raised_board = raised_board_before
+        elif decision.capped_pair_bet and not result.startswith(
             ("raise state changed;", "invalid raise target;")
         ):
             session.hand.capped_pair_bet_board = tuple(board)

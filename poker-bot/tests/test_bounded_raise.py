@@ -69,26 +69,54 @@ class TestBoundedRaise(unittest.TestCase):
         frame["call"] = 46_200
         frame["buttons"][1] = ("Call 46.2K", 509, 2132)
         with mock.patch.object(observations, "read_frame_table", return_value=frame):
-            result = self.raise_with({}, 9487, 9987, free_only=True)
+            result = self.raise_with(
+                {}, 9487, 9987, block_bet_pot_bounds=(39950, 40099)
+            )
         self.assertTrue(result.startswith("raise state changed; waiting;"))
         self.open.assert_not_called()
         self.tap.assert_not_called()
 
-    def test_free_only_bet_waits_if_fresh_pot_cannot_support_its_cap(self):
+    def test_block_bet_checks_if_fresh_pot_is_larger_than_the_proof(self):
         frame = active_raise_frame()
-        frame.update(pot=20_000, pot_step=100)
+        frame.update(pot=60_000, pot_step=100, call_known=True)
         with mock.patch.object(observations, "read_frame_table", return_value=frame):
-            result = self.raise_with({}, 9487, 9987, free_only=True)
-        self.assertTrue(result.startswith("raise state changed; waiting;"))
-        self.open.assert_not_called()
+            result = self.raise_with(
+                {}, 9487, 9987, block_bet_pot_bounds=(39950, 40099)
+            )
+        self.assertEqual(result, "raise unavailable -> check")
+        self.open.assert_called_once_with(self.session, "mid", action="check")
+
+    def test_block_bet_checks_if_the_right_button_is_unreadable(self):
+        frame = active_raise_frame()
+        frame["buttons"].pop()
+        frame.update(pot=40_000, pot_step=100, call_known=True)
+        with mock.patch.object(observations, "read_frame_table", return_value=frame):
+            result = self.raise_with(
+                {}, 9487, 9987, block_bet_pot_bounds=(39950, 40099)
+            )
+        self.assertEqual(result, "raise unavailable -> check")
+        self.open.assert_called_once_with(self.session, "mid", action="check")
+
+    def test_block_bet_checks_if_fresh_pot_cannot_support_its_cap(self):
+        frame = active_raise_frame()
+        frame.update(pot=20_000, pot_step=100, call_known=True)
+        with mock.patch.object(observations, "read_frame_table", return_value=frame):
+            result = self.raise_with(
+                {}, 9487, 9987, block_bet_pot_bounds=(39950, 40099)
+            )
+        self.assertEqual(result, "raise unavailable -> check")
+        self.open.assert_called_once_with(self.session, "mid", action="check")
         self.tap.assert_not_called()
 
     def test_free_only_bet_accepts_fresh_pot_with_matching_rounding(self):
         frame = active_raise_frame()
-        frame.update(pot=40_000, pot_step=100)
+        frame.update(pot=40_000, pot_step=100, call_known=True)
         with mock.patch.object(observations, "read_frame_table", return_value=frame):
             result = self.raise_with(
-                {"small": (9487, 712, 1551)}, 9487, 9987, free_only=True
+                {"small": (9487, 712, 1551)},
+                9487,
+                9987,
+                block_bet_pot_bounds=(39950, 40099),
             )
         self.assertFalse(result.startswith("raise state changed; waiting;"))
         self.open.assert_called_once()

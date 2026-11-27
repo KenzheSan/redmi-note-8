@@ -1,8 +1,16 @@
 """A bounded opening bet on a newly dangerous heads-up river."""
 
+from typing import NamedTuple, Tuple
+
 from pokerbot.poker import amounts, analysis, opponent_responses, strategy, varied_lines
 
 REASON = "river block bet"
+
+
+class BlockBet(NamedTuple):
+    amount: int
+    max_amount: int
+    pot_bounds: Tuple[int, int]
 
 
 def _bet(seat):
@@ -44,7 +52,9 @@ def opponent_allowed(villain, info, opponent, identities):
     )
 
 
-def _opened_street(events, street, board, next_board, current_pot=None):
+def _pot_after_opening(
+    events, street, board, next_board, *, prior_pot=None, current_pot=None
+):
     inputs = [
         i
         for i, event in enumerate(events)
@@ -53,7 +63,7 @@ def _opened_street(events, street, board, next_board, current_pot=None):
         and event.get("action") in ("raise", "allin", "call")
     ]
     if len(inputs) != 1 or events[inputs[0]].get("action") != "raise":
-        return False
+        return None
     sent = inputs[0]
     # A stale no-input decision remains in the journal. Only the decision that sent the wager counts.
     index = next(
@@ -61,14 +71,14 @@ def _opened_street(events, street, board, next_board, current_pot=None):
         None,
     )
     if index is None:
-        return False
+        return None
     decision = events[index]
     if (
         decision.get("action") != "raise"
         or decision.get("call") != 0
         or decision.get("board") != board
     ):
-        return False
+        return None
     before = next(
         (
             event
@@ -83,7 +93,7 @@ def _opened_street(events, street, board, next_board, current_pot=None):
         or (before.get("seats", {}).get("ME") or {}).get("cards") is not True
         or not _live_bets_zero(before)
     ):
-        return False
+        return None
     command = events[sent]
     target = command.get("actual_to")
     upper = command.get("max_actual_to", target)
@@ -92,7 +102,7 @@ def _opened_street(events, street, board, next_board, current_pot=None):
         or not strategy.valid_amount(upper, positive=True)
         or upper < target
     ):
-        return False
+        return None
     # Use the executor's error band only to associate the visible wager with our input.
     # A preliminary chip animation can be much smaller than the delivered wager.
     lower = max(1, 2 * target - upper)
@@ -109,11 +119,17 @@ def _opened_street(events, street, board, next_board, current_pot=None):
         None,
     )
     if start_pot is None or next_pot is None:
-        return False
+        return None
+    if prior_pot is not None:
+        start_pot = max(start_pot[0], prior_pot[0]), min(start_pot[1], prior_pot[1])
+        if start_pot[0] > start_pot[1]:
+            return None
     end_low, end_high = next_pot
     if current_pot is not None:
         end_low = max(end_low, current_pot[0])
         end_high = min(end_high, current_pot[1])
+    if end_low > end_high:
+        return None
     players = sum(seat.get("cards") is True for seat in before["seats"].values())
     for frame in events[sent + 1 :]:
         if frame.get("type") != "snapshot":
@@ -126,16 +142,19 @@ def _opened_street(events, street, board, next_board, current_pot=None):
         if own is None:
             continue
         wager_low, wager_high = max(own[0], lower), min(own[1], upper)
-        # One or more live opponents matched the opening wager. A larger pot needs a different
-        # line or a bad read. The current river read must fit that same transition.
-        if (
-            players >= 2
-            and wager_low <= wager_high
-            and max(end_low, start_pot[0] + 2 * wager_low)
-            <= min(end_high, start_pot[1] + players * wager_high)
-        ):
-            return True
-    return False
+        # Count our contribution plus an integer number of callers. Keep the wager integral,
+        # even when a rounded label leaves several possible chip values.
+        for contributors in range(2, players + 1):
+            low = max(
+                wager_low, (end_low - start_pot[1] + contributors - 1) // contributors
+            )
+            high = min(wager_high, (end_high - start_pot[0]) // contributors)
+            if low <= high:
+                return (
+                    max(end_low, start_pot[0] + contributors * low),
+                    min(end_high, start_pot[1] + contributors * high),
+                )
+    return None
 
 
 def sizing(hand, hole, board, *, dealer, opponent, pot, displayed, bb, pair_cap):
@@ -194,10 +213,17 @@ def sizing(hand, hole, board, *, dealer, opponent, pot, displayed, bb, pair_cap)
     if pair_cap is not None:
         ceiling = min(ceiling, pair_cap)
     target = ceiling * 95 // 100
-    if (
-        target < bb
-        or not _opened_street(hand.events, "flop", board[:3], board[:4])
-        or not _opened_street(hand.events, "turn", board[:4], board, pot_range)
-    ):
+    if target < bb:
         return None
-    return target, ceiling
+    turn_pot = _pot_after_opening(hand.events, "flop", board[:3], board[:4])
+    if turn_pot is None:
+        return None
+    proven = _pot_after_opening(
+        hand.events,
+        "turn",
+        board[:4],
+        board,
+        prior_pot=turn_pot,
+        current_pot=(max(pot_range[0], raw_pot[0]), min(pot_range[1], raw_pot[1])),
+    )
+    return BlockBet(target, ceiling, proven) if proven is not None else None

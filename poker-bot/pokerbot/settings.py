@@ -34,6 +34,7 @@ class Settings:
     varied_lines: bool = True
     auto_notes: bool = True
     timings: bool = False
+    river_block_bet: bool = True
 
 
 def positive_int(value: str) -> int:
@@ -58,6 +59,12 @@ def parse_args():
         "--varied-lines", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--bb", type=positive_int, default=None)
+    parser.add_argument(
+        "--river-block-bet",
+        action=argparse.BooleanOptionalAction,
+        default=Settings.river_block_bet,
+        help="use the river block bet (enabled by default)",
+    )
     parser.add_argument(
         "--timings",
         action=argparse.BooleanOptionalAction,

@@ -50,7 +50,7 @@ def _replay(hand_id, prefix, decision):
         hand,
         hole,
         board,
-        dealer=snapshot.get("dealer"),
+        dealer=decision.get("dealer", snapshot.get("dealer")),
         opponent=opponent,
         pot=pot,
         displayed=_displayed_pot(snapshot),
@@ -71,8 +71,24 @@ def render(rows):
     result = []
     for hand_id, events in hands.items():
         events = sorted(events, key=lambda event: event.get("seq", 0))
-        for index, decision in enumerate(events):
-            if (decision.get("type"), decision.get("street")) != ("decision", "river"):
+        decisions = [
+            i
+            for i, event in enumerate(events)
+            if (event.get("type"), event.get("street")) == ("decision", "river")
+        ]
+        for index, next_index in zip(decisions, decisions[1:] + [len(events)]):
+            decision = events[index]
+            outcome = events[index + 1 : next_index]
+            submitted = any(
+                e.get("type") == "input_sent" and e.get("street") == "river"
+                for e in outcome
+            )
+            if not submitted and any(
+                e.get("type") == "gap"
+                and e.get("reason")
+                in ("decision_stale_after_equity", "decision_stale_after_pause")
+                for e in outcome
+            ):
                 continue
             if decision.get("call") == 0 and (
                 decision.get("action") == "check"
@@ -82,7 +98,9 @@ def render(rows):
                 if bet is None:
                     result.append(f"{hand_id} — чек, условий блок-бета не видно")
                 else:
-                    target, cap = bet
-                    result.append(f"{hand_id} — блок-бет {target}, потолок {cap}")
-            break
+                    result.append(
+                        f"{hand_id} — блок-бет {bet.amount}, потолок {bet.max_amount}"
+                    )
+            if submitted:
+                break
     return "\n".join(result) or "В выбранной истории нет подходящих риверных решений"
