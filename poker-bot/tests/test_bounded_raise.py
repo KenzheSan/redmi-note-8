@@ -76,26 +76,47 @@ class TestBoundedRaise(unittest.TestCase):
         self.open.assert_not_called()
         self.tap.assert_not_called()
 
-    def test_block_bet_checks_if_fresh_pot_is_larger_than_the_proof(self):
-        frame = active_raise_frame()
-        frame.update(pot=60_000, pot_step=100, call_known=True)
-        with mock.patch.object(observations, "read_frame_table", return_value=frame):
-            result = self.raise_with(
-                {}, 9487, 9987, block_bet_pot_bounds=(39950, 40099)
-            )
-        self.assertEqual(result, "raise unavailable -> check")
-        self.open.assert_called_once_with(self.session, "mid", action="check")
-
-    def test_block_bet_checks_if_the_right_button_is_unreadable(self):
-        frame = active_raise_frame()
-        frame["buttons"].pop()
-        frame.update(pot=40_000, pot_step=100, call_known=True)
-        with mock.patch.object(observations, "read_frame_table", return_value=frame):
-            result = self.raise_with(
-                {}, 9487, 9987, block_bet_pot_bounds=(39950, 40099)
-            )
-        self.assertEqual(result, "raise unavailable -> check")
-        self.open.assert_called_once_with(self.session, "mid", action="check")
+    def test_block_bet_records_the_fresh_refusal_before_checking(self):
+        for pot, unread, label, reason in (
+            (60_000, False, "raise", "block_bet_pot_mismatch"),
+            (40_000, True, None, "right_button_unreadable"),
+        ):
+            with self.subTest(reason=reason):
+                frame = active_raise_frame()
+                frame.update(pot=pot, pot_step=100, call_known=True)
+                if unread:
+                    frame["buttons"].pop()
+                order = mock.Mock()
+                order.attach_mock(actions.storage.keep_debug, "save")
+                order.attach_mock(self.open, "tap")
+                with (
+                    mock.patch.object(
+                        observations, "read_frame_table", return_value=frame
+                    ),
+                    mock.patch.object(actions.events, "emit_history") as emit,
+                ):
+                    order.attach_mock(emit, "event")
+                    result = self.raise_with(
+                        {}, 9487, 9987, block_bet_pot_bounds=(39950, 40099)
+                    )
+                self.assertEqual(result, "raise unavailable -> check")
+                self.assertEqual(
+                    order.mock_calls,
+                    [
+                        mock.call.save("raise-redirected"),
+                        mock.call.event(
+                            self.session,
+                            "raise_redirected",
+                            label=label,
+                            requested_to=9487,
+                            allin=False,
+                            action="check",
+                            reason=reason,
+                            shot="debug/bounded.png",
+                        ),
+                        mock.call.tap(self.session, "mid", action="check"),
+                    ],
+                )
 
     def test_block_bet_checks_if_fresh_pot_cannot_support_its_cap(self):
         frame = active_raise_frame()
@@ -160,7 +181,7 @@ class TestBoundedRaise(unittest.TestCase):
 
     def test_slider_cap_includes_rounded_endpoints_pixel_error_and_drift(self):
         presets = self.slider_presets()
-        _, upper = actions.slider_plan(20000, presets, presets["allin"])
+        upper = actions.slider_plan(20000, presets, presets["allin"]).upper
         self.assertGreater(upper, 20000)
         self.assertEqual(
             self.raise_with(presets, 20000, upper), "raised via slider=20000"
@@ -171,6 +192,17 @@ class TestBoundedRaise(unittest.TestCase):
             self.raise_with(presets, 20000, upper - 1), "raised via min=10000"
         )
         self.swipe.assert_not_called()
+
+    def test_slider_sends_the_aq_target_with_its_asymmetric_bounds(self):
+        presets = {
+            "min": (500, 712, 1910),
+            "slider": (500, 949, 1187),
+            "pot": (9000, 715, 1371),
+            "allin": (20000, 712, 1190),
+        }
+        self.assertEqual(self.raise_with(presets, 5208, 5288), "raised via slider=5208")
+        self.assertEqual(self.swipe.call_args.kwargs["min_actual_to"], 5108)
+        self.assertEqual(self.swipe.call_args.kwargs["max_actual_to"], 5288)
 
     def test_slider_at_target_cap_chooses_safe_preset(self):
         self.assertEqual(

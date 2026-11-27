@@ -500,10 +500,10 @@ class TestSlider(unittest.TestCase):
 
     def test_plan_logs_a_proven_upper_bound(self):
         top = table_vision.PanelPreset(37500, 712, 1190, 37599)  # "37.5K"
-        y, upper = actions.slider_plan(3000, self.panel(allin=top), top)
-        self.assertEqual(y, 1775)
-        self.assertGreaterEqual(upper, 3000)
-        self.assertLessEqual(upper, 3000 * (1 + actions.SLIDER_MAX_ERROR))
+        plan = actions.slider_plan(3000, self.panel(allin=top), top)
+        self.assertEqual(plan.finger_y, 1775)
+        self.assertGreaterEqual(plan.upper, 3000)
+        self.assertLessEqual(plan.upper, 3000 * (1 + actions.SLIDER_MAX_ERROR))
 
     def test_unproven_scale_or_unsafe_move_has_no_slider(self):
         top = exact(37500, y=1190)
@@ -539,10 +539,12 @@ class TestSlider(unittest.TestCase):
             min=rounded, slider=table_vision.PanelPreset(10000, 949, 1187, 10099)
         )
         top = table_vision.PanelPreset(204000, 712, 1190, 204999)
-        y, upper = actions.slider_plan(20000, panel, top)
-        self.assertEqual(y, table_vision.slider_finger_y(20000, 10000, 204000))
-        self.assertGreaterEqual(upper, 20000)
-        self.assertLessEqual(upper, 20000 * (1 + actions.SLIDER_MAX_ERROR))
+        plan = actions.slider_plan(20000, panel, top)
+        self.assertEqual(
+            plan.finger_y, table_vision.slider_finger_y(20000, 10000, 204000)
+        )
+        self.assertGreaterEqual(plan.upper, 20000)
+        self.assertLessEqual(plan.upper, 20000 * (1 + actions.SLIDER_MAX_ERROR))
 
     def test_a_coarse_min_or_a_different_thumb_label_blocks_the_slider(self):
         top = table_vision.PanelPreset(204000, 712, 1190, 204999)

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from pokerbot import settings
-from pokerbot.adapters.vision import cards, table
+from pokerbot.adapters.vision import cards, image, table
 from pokerbot.cli import history as history_cli
 from pokerbot.cli import river_block_bets
 from pokerbot.engine import (
@@ -22,7 +22,7 @@ from pokerbot.engine import (
     turn_policies,
 )
 from pokerbot.engine.state import HandState, SessionState
-from pokerbot.poker import strategy
+from pokerbot.poker import river_block_bet, strategy
 from pokerbot.poker.history import HandHistory
 from tests.raise_fixtures import active_raise_frame
 
@@ -254,6 +254,67 @@ class RiverBlockBetTests(unittest.TestCase):
     def test_kq_rejects_turn_pot_between_the_one_and_two_caller_totals(self):
         self.assertEqual(play_river(unexplained_turn_pot=True).action, "check")
 
+    def test_kq_requires_two_calls_when_both_opponents_reach_the_turn(self):
+        for first_seen, extra_pot, expected in (
+            (56, 0, "— чек"),
+            (57, 0, "— чек"),
+            (56, 3900, "— блок-бет 10413"),
+        ):
+            with self.subTest(first_seen=first_seen, extra_pot=extra_pot):
+                rows = recorded_rows()
+                for event in rows:
+                    if (event.get("type"), event.get("action"), event.get("seat")) == (
+                        "action",
+                        "fold",
+                        "BR",
+                    ):
+                        event.update(street="turn", seq=69)
+                    if (event.get("type"), event.get("street")) == (
+                        "snapshot",
+                        "turn",
+                    ) and first_seen <= event["seq"] < 69:
+                        event["seats"]["BR"].update(
+                            cards=True, badge=None, bet=0, bet_step=1, bet_exact=True
+                        )
+                    if (
+                        event.get("street") in ("turn", "river")
+                        and event.get("pot") is not None
+                    ):
+                        event["pot"] += extra_pot
+                self.assertIn(expected, river_block_bets.render(rows))
+
+    def test_aq_delivery_uses_the_slider_floor_from_input(self):
+        scene = recorded_scene(AQ_HAND)
+        board = scene["decision"]["board"]
+        events = scene["events"]
+        for event in events:
+            if (event.get("street"), event.get("type"), event.get("action")) == (
+                "turn",
+                "input_sent",
+                "raise",
+            ):
+                event.update(min_actual_to=5108, max_actual_to=5288, preset="slider")
+                command = event
+            if event["seq"] == 89:
+                event["seats"]["ME"].update(bet=5120, bet_step=1, bet_exact=True)
+            if (event.get("street"), event.get("type")) == ("river", "snapshot"):
+                event.update(pot=34240, pot_step=1)
+        turn_pot = river_block_bet._pot_after_opening(
+            events, "flop", board[:3], board[:4]
+        )
+        self.assertEqual(
+            river_block_bet._pot_after_opening(
+                events, "turn", board[:4], board, prior_pot=turn_pot
+            ),
+            (34240, 34240),
+        )
+        command["min_actual_to"] = 5121
+        self.assertIsNone(
+            river_block_bet._pot_after_opening(
+                events, "turn", board[:4], board, prior_pot=turn_pot
+            )
+        )
+
     def test_replay_rejects_conflicting_recorded_dealer(self):
         rows = recorded_rows()
         rows[-1]["dealer"] = "ME"
@@ -389,6 +450,8 @@ class RiverBlockBetTests(unittest.TestCase):
                 (table, "our_turn", True),
                 (observations, "felt_covered", False),
                 (observations, "read_frame_table", frame),
+                (image, "png_from", None),
+                (actions.storage, "keep_debug", "debug/river-block-bet.png"),
                 (turn_execution.time, "sleep", None),
             ):
                 patches.enter_context(

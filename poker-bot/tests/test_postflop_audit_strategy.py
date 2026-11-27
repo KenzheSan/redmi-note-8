@@ -594,7 +594,7 @@ class TestPostflopAuditSizing(unittest.TestCase):
         plan = actions.slider_plan(target, {"min": minimum, "slider": minimum}, shove)
         self.assertIsNotNone(plan)
         self.assertGreater(target, 10000)
-        self.assertLessEqual(plan[1], cap)
+        self.assertLessEqual(plan.upper, cap)
 
     def test_queens_cannot_send_one_blind_when_the_slider_is_unread(self):
         _, bet, _, _ = self.queens()

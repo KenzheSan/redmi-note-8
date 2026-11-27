@@ -103,18 +103,21 @@ def _pot_after_opening(
         or upper < target
     ):
         return None
-    # Use the executor's error band only to associate the visible wager with our input.
-    # A preliminary chip animation can be much smaller than the delivered wager.
-    lower = max(1, 2 * target - upper)
+    # Older inputs lack the slider's lower bound. Keep their original replay rule.
+    lower = command.get("min_actual_to", max(1, 2 * target - upper))
+    if not strategy.valid_amount(lower, positive=True) or lower > upper:
+        return None
     start_pot = _pot(before)
+    next_frames = [
+        frame
+        for frame in events[sent + 1 :]
+        if frame.get("type") == "snapshot" and frame.get("board") == next_board
+    ]
     next_pot = next(
         (
             interval
-            for frame in events[sent + 1 :]
-            if frame.get("type") == "snapshot"
-            and frame.get("board") == next_board
-            and _live_bets_zero(frame)
-            and (interval := _pot(frame)) is not None
+            for frame in next_frames
+            if _live_bets_zero(frame) and (interval := _pot(frame)) is not None
         ),
         None,
     )
@@ -130,7 +133,18 @@ def _pot_after_opening(
         end_high = min(end_high, current_pot[1])
     if end_low > end_high:
         return None
-    players = sum(seat.get("cards") is True for seat in before["seats"].values())
+    opening_players = {
+        seat for seat, view in before["seats"].items() if view.get("cards") is True
+    }
+    # A seat first read on a later frame of the new street paid to reach it too.
+    continuing_players = {"ME"} | {
+        seat
+        for frame in next_frames
+        for seat, view in frame.get("seats", {}).items()
+        if view.get("cards") is True
+    }
+    if not continuing_players <= opening_players:
+        return None
     for frame in events[sent + 1 :]:
         if frame.get("type") != "snapshot":
             continue
@@ -144,7 +158,9 @@ def _pot_after_opening(
         wager_low, wager_high = max(own[0], lower), min(own[1], upper)
         # Count our contribution plus an integer number of callers. Keep the wager integral,
         # even when a rounded label leaves several possible chip values.
-        for contributors in range(2, players + 1):
+        for contributors in range(
+            max(2, len(continuing_players)), len(opening_players) + 1
+        ):
             low = max(
                 wager_low, (end_low - start_pot[1] + contributors - 1) // contributors
             )

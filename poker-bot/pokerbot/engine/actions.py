@@ -4,7 +4,7 @@ import math
 import re
 import subprocess
 import time
-from typing import Optional, Sequence, Tuple
+from typing import NamedTuple, Optional, Sequence, Tuple
 
 from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
@@ -246,16 +246,14 @@ def do_raise(
                 and can_check(info)
             )
             if not state_changed:
-                pot = amounts.bounds(info.get("pot"), info.get("pot_step", 1))
-                low, high = block_bet_pot_bounds
-                if not (
-                    table.right_button_label(info) in ("raise", "bet")
-                    and not info.get("pot_conflict")
-                    and pot is not None
-                    and max(pot[0], low) <= min(pot[1], high)
-                    and max_amount is not None
-                    and max_amount <= pot[0] // 4
-                ):
+                label = table.right_button_label(info)
+                reason = _block_bet_refusal(
+                    info, label, block_bet_pot_bounds, max_amount
+                )
+                if reason:
+                    _diagnose_raise_redirect(
+                        session, before, label, raise_to, allin, "check", reason
+                    )
                     return _raise_fallback_input(session, "mid", "check")
     if state_changed:
         # Keep the frame: a lost turn ring after a fresh decision needs evidence, not a guess.
@@ -497,20 +495,14 @@ def _raise_from_open_panel(
     plan = (
         None if allin or near or preset_only else slider_plan(raise_to, presets, shove)
     )
-    if plan is not None and max_amount is not None and plan[1] > max_amount:
+    if plan is not None and max_amount is not None and plan.upper > max_amount:
         # Releasing the slider sends the bet: even its error bound must fit the cap.
         plan = None
-    if plan is not None and minimum_amount is not None:
+    if plan is not None and minimum_amount is not None and plan.lower < minimum_amount:
         # A protected value raise may not silently shrink into a cheap preset or swipe.
-        # Lower scale endpoints and downward drift bound the least that can be sent.
-        low, top = _span(presets.get("min")), _span(shove)
-        lower = math.floor(
-            table.slider_amount(plan[0] + 0.5, low[0], top[0]) * (1 - SLIDER_DRIFT)
-        )
-        if lower < minimum_amount:
-            plan = None
+        plan = None
     if plan is not None:
-        return slide_raise(session, raise_to, *plan)
+        return slide_raise(session, raise_to, plan)
     if not allin and not near:
         # A size between presets that still takes a preset: journal what the slider scale read as.
         labels = slider_labels(presets, shove)
@@ -594,6 +586,21 @@ def _proven_middle_call(session, before, info):
         and type(step) is int
         and (step == 1 or observations._precise_enough(value, step))
     )
+
+
+def _block_bet_refusal(info, label, pot_bounds, max_amount):
+    if label is None:
+        return "right_button_unreadable"
+    if label not in ("raise", "bet"):
+        return "right_button_unavailable"
+    pot = amounts.bounds(info.get("pot"), info.get("pot_step", 1))
+    if info.get("pot_conflict") or pot is None:
+        return "block_bet_pot_unproven"
+    if max(pot[0], pot_bounds[0]) > min(pot[1], pot_bounds[1]):
+        return "block_bet_pot_mismatch"
+    if max_amount is None or max_amount > pot[0] // 4:
+        return "block_bet_cap_unproven"
+    return None
 
 
 def _diagnose_raise_redirect(session, frame, label, raise_to, allin, action, reason):
@@ -691,8 +698,14 @@ def _span(preset) -> Optional[Tuple[int, int]]:
     return (preset[0], upper) if strategy.valid_amount(upper, positive=True) else None
 
 
-def slider_plan(raise_to: int, presets, shove) -> Optional[Tuple[int, int]]:
-    """(finger y, proven upper amount) for a slider bet, or None to keep the presets.
+class SliderPlan(NamedTuple):
+    finger_y: int
+    lower: int
+    upper: int
+
+
+def slider_plan(raise_to: int, presets, shove) -> Optional[SliderPlan]:
+    """The slider position and modeled chip bounds, or None to keep the presets.
 
     Releasing the thumb sends the bet, so everything is proven before the swipe: a read Min and
     the thumb's own label showing that same Min, a read top preset, a real upward drag, and an
@@ -718,7 +731,8 @@ def slider_plan(raise_to: int, presets, shove) -> Optional[Tuple[int, int]]:
     upper = table.slider_amount(finger_y - 0.5, lo_high, top_high) * (1 + SLIDER_DRIFT)
     if upper > raise_to * (1 + SLIDER_MAX_ERROR):
         return None
-    return finger_y, math.ceil(upper)
+    lower = table.slider_amount(finger_y + 0.5, lo, top_low) * (1 - SLIDER_DRIFT)
+    return SliderPlan(finger_y, math.floor(lower), math.ceil(upper))
 
 
 def slider_labels(presets, shove) -> dict:
@@ -746,7 +760,7 @@ def cover_raise(
     cover = math.ceil(raise_to * (1 + COVER_MARGIN))
     plan = None if preset_only else slider_plan(cover, presets, shove)
     if plan is not None:
-        return slide_raise(session, cover, *plan)
+        return slide_raise(session, cover, plan)
     floor = raise_to if preset_only else raise_to * (1 + ALLIN_DISPLAY_ERROR)
     covering = {
         k: v
@@ -799,19 +813,20 @@ def press_preset(session, key: str, selected, raise_to: int) -> str:
     return f"raised via {key}={amount}"
 
 
-def slide_raise(session, raise_to: int, finger_y: int, upper: int) -> str:
+def slide_raise(session, raise_to: int, plan: SliderPlan) -> str:
     """Drag the thumb from Min to the computed size; releasing it sends the bet."""
     x, y = layout.PANEL_CONFIRM
     result = swipe_at(
         session,
         (x, y),
-        (x, finger_y),
+        (x, plan.finger_y),
         layout.SLIDER_SWIPE_MS,
         "raise",
         requested_to=raise_to,
         actual_to=raise_to,
         actual_to_exact=False,
-        max_actual_to=upper,
+        min_actual_to=plan.lower,
+        max_actual_to=plan.upper,
         preset="slider",
     )
     if getattr(result, "returncode", None) != 0:
