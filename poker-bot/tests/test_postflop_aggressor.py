@@ -29,8 +29,19 @@ class TestFlopMiddlePair(unittest.TestCase):
             play(["9s", "9d"], ["Td", "6c", "2h"], opponents=2), ("check", 0)
         )
 
-    def test_air_on_a_low_dry_board_still_checks(self):
+    def test_air_on_a_low_dry_board_bets_since_27_11(self):
+        # Agreed 2026-11-27: low dry flops folded 52% to our heads-up c-bets (30 of 58), the board
+        # height no longer blocks the air c-bet against an unknown player; a regular keeps the check.
+        # Only a confirmed unclassified player counts as unknown (review 2026-11-27).
+        action, amount = play(
+            ["Kh", "3c"], ["Td", "8c", "2h"], villain_reason="too_few_known_hands"
+        )
+        self.assertEqual(action, "raise")
+        self.assertGreater(amount, 0)
         self.assertEqual(play(["Kh", "3c"], ["Td", "8c", "2h"]), ("check", 0))
+        self.assertEqual(
+            play(["Kh", "3c"], ["Td", "8c", "2h"], villain="reg"), ("check", 0)
+        )
 
 
 class TestTurnAfterOurFlopBet(unittest.TestCase):

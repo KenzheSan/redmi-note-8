@@ -641,6 +641,12 @@ def _turn_step(session, args, templates):
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]
     )
+    # Why the villain is unknown: only a confirmed unclassified player gets the 27.11 air c-bet.
+    ctx["villain_reason"] = villain_info.get("reason")
+    # A station that raises preflop like a maniac gets no 27.11 air c-bet.
+    ctx["villain_aggressive_preflop"] = players.aggressive_preflop(
+        session.players, villain_info.get("profile_id")
+    )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
     label = (
         (info["call"], info.get("call_step", 1))

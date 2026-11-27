@@ -63,8 +63,9 @@ MULTIWAY_RAISE_FOLD_MIN_PRICE = 0.15
 # Top pair calls up to a pot-sized bet plus 5%: 09:54 AdJh on 9s-Jc-4c folded to 5500 into a pot read as 5450
 # (agreed with the user).
 PAIR_TOP_MAX_POT_SHARE = 1.05
-# Air c-bets only on dry boards topped by this rank or higher: they favour the preflop raiser, while low
-# boards hit loose callers (agreed with the user).
+# On the old board-height path (regulars, nits, unconfirmed opponents) air c-bets only on dry boards
+# topped by this rank or higher (agreed with the user); since 2026-11-27 a confirmed unknown player and
+# a station get the air c-bet on any dry flop (air_cbet in postflop).
 CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
 # Bluffs and semi-bluffs bet this share of the pot: see the c-bet branch of postflop and cbet_policy.
 BLUFF_POT_SHARE = 0.75
@@ -72,6 +73,8 @@ BLUFF_POT_SHARE = 0.75
 # bet 1/2, top pair 2/3 and bluffs 3/4 on dry boards, so the size showed the hand backwards. A
 # draw board keeps 3/4 for all of them (strong, pot-control top pair, bluffs).
 DRY_BOARD_BET_SHARE = 2 / 3
+# villain_diagnostics reasons of a confirmed player without a class (air c-bet, agreed 2026-11-27).
+AIR_CBET_UNKNOWN_REASONS = ("too_few_known_hands", "unclassified_statistics")
 # The heads-up river value bet matches top pair's thin value and the river bluff (agreed
 # 2026-11-18): 13-18.11 the pool folded 14 of 16 strong 56-80% river bets and called or raised 8
 # of 12 top-pair half-pot bets. A station/maniac keeps its 1.25 pot overbet: it pays and does not read.
@@ -2811,8 +2814,29 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
             # checked a 3-bet pot there and folded the turn (agreed with the user).
             hole_ranks = [hand_codes.RV[c[0]] for c in hole]
             overcards = hand_codes.RV["A"] in hole_ranks and min(hole_ranks) > board_top
-            # A maniac raises a c-bet without a hand: no air c-bets into him (agreed 2026-10-26).
-            if tex == "dry" and not loose and (high or has_something or overcards):
+            # Air on any dry flop against an unknown player or a station (agreed with the user
+            # 2026-11-27): 13-26.11 heads-up c-bets folded 52% on low dry flops (30 of 58), 51% on Q+
+            # (31 of 61) and 50% against stations on dry flops (22 of 44); 2/3 pot needs 40%. Regulars,
+            # nits and maniacs keep the board-height rule. "Unknown" is a confirmed player without a
+            # class: an unread label or an unconfirmed identity may hide a regular (review 2026-11-27).
+            # A pair keeps its showdown value and checks, as in the bluff fallback.
+            air_cbet = (
+                kind == "weak"
+                and not own_pair_card(hole, board)
+                and (
+                    # A station raising preflop like a maniac before his maniac label (agreed
+                    # 2026-11-27, about 15% of the station spots) keeps the check.
+                    (villain == "station" and not ctx.get("villain_aggressive_preflop"))
+                    or (
+                        villain is None
+                        and ctx.get("villain_reason") in AIR_CBET_UNKNOWN_REASONS
+                    )
+                )
+            )
+            # The old board-height path never bets into a station or a maniac (a maniac raises a
+            # c-bet without a hand, agreed 2026-10-26); a station gets air only through air_cbet.
+            board_path = not loose and (high or has_something or overcards)
+            if tex == "dry" and (air_cbet or board_path):
                 # This pool calls small bets and folds to big ones (pots we were out of, heads-up:
                 # 4 of 20 folds to at most half pot, 11 of 17 above it), so a hand with nothing to
                 # show down bets 3/4, at most half the stack and never All-in (agreed 2026-11-07).
@@ -2820,9 +2844,18 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
                     # The executor's stack limit can cancel the panel: a bluff does not try twice.
                     if ctx.get("raised_this_street"):
                         return "check", why + " bluff after attempt", 0
+                    size = int(pot * hu_bet_share(board))
+                    # A new air c-bet is never cut below the board size: a station calls a small bet
+                    # at a low SPR, and without the preset headroom the executor's cap may send the
+                    # half-pot preset (reviews 2026-11-27); the old path keeps bounded_bluff as it was.
+                    limit = bluff_limit(
+                        eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
+                    )
+                    if not board_path and limit and not fits_unknown_depth(size, limit):
+                        return "check", why + " bluff cut by depth", 0
                     return bounded_bluff(
                         why,
-                        int(pot * hu_bet_share(board)),
+                        size,
                         BLUFF_CBET,
                         " bluff",
                         eff,

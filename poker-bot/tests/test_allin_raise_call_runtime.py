@@ -122,6 +122,25 @@ class TestAllinRaiseCallRuntime(unittest.TestCase):
         self.assertNotIn("allin raise call", selected["why"])
 
 
+class TestVillainReasonReachesStrategy(unittest.TestCase):
+    def test_the_loop_passes_the_villain_diagnosis(self):
+        # The 27.11 air c-bet needs a confirmed unknown opponent (villain_diagnostics reason).
+        seen = []
+
+        def capture(*args, **kwargs):
+            seen.append(kwargs.get("ctx") or args[-1])
+            return "fold", "captured", 0
+
+        with patch.object(loop.strategy, "decide", side_effect=capture):
+            TestAllinRaiseCallRuntime().run_scene()
+        self.assertTrue(seen)
+        # The value, not only the key: it is the journaled diagnosis of the same decision.
+        selected, _, _ = TestAllinRaiseCallRuntime().run_scene()
+        self.assertEqual(seen[0]["villain_reason"], selected["villain_info"]["reason"])
+        self.assertIsNotNone(seen[0]["villain_reason"])
+        self.assertIs(seen[0]["villain_aggressive_preflop"], False)
+
+
 class TestSeatKinds(unittest.TestCase):
     """Review 3: every in-hand seat's kind; an unconfirmed identity is not an unknown player, and the
     user's note still vetoes a regular when the identity is blocked."""

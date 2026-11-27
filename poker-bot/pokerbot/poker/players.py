@@ -240,6 +240,16 @@ def note_kind(label):
     )
 
 
+def aggressive_preflop(db, name):
+    """Preflop raises above the maniac share of known VPIP chances, at any hand count: a player may be
+    labelled a station (10 hands) before the maniac label (15) can apply (air c-bet, 2026-11-27)."""
+    p = db.get(resolve(db, name)) if name else None
+    if not p:
+        return False
+    chances = sample_count(p, "vpip")
+    return bool(chances) and p.get("pfr", 0) / chances > MANIAC_PFR
+
+
 def kind(db, name):
     """'maniac', 'station', 'nit' or None (unknown / regular / too few hands)."""
     p = db.get(resolve(db, name))

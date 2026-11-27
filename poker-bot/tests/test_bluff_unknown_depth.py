@@ -147,12 +147,14 @@ class TestBluffLimitWithUnknownDepth(unittest.TestCase):
         self.assertEqual(action, "check")
         self.assertIn("bluff stack limit unknown", why)
 
-    def test_stations_and_maniacs_still_get_no_air_c_bet(self):
+    def test_maniacs_still_get_no_air_c_bet(self):
+        # Since 2026-11-27 a station on a dry flop gets the air c-bet (tests/test_hu_cbet_dry_flop.py).
         hole, board, pot, bb, pos = REAL[0]
-        for villain in ("station", "maniac"):
-            with self.subTest(villain=villain):
-                action, why, _ = flop(hole, board, pot, bb, pos, villain=villain)
-                self.assertNotIn(st.BLUFF_CBET, why)
+        action, why, _ = flop(hole, board, pot, bb, pos, villain="maniac")
+        self.assertNotIn(st.BLUFF_CBET, why)
+        action, why, _ = flop(hole, board, pot, bb, pos, villain="station")
+        self.assertEqual(action, "raise")
+        self.assertIn(st.BLUFF_CBET, why)
 
 
 if __name__ == "__main__":

@@ -433,7 +433,8 @@ class TestTexture(unittest.TestCase):
                 st.decide(hole, board, 0, 14000, 2000, "BTN", 5, True, 1, {"eff": eff}),
                 ("raise", f"{kind} c-bet", size),
             )
-        # Low dry boards hit loose callers: air checks, middle pair (A5 on 8-5-2, since 2026-10-26)
+        # Low dry boards: air checks without a confirmed unknown opponent (the 27.11 air c-bet needs
+        # villain_reason), middle pair (A5 on 8-5-2, since 2026-10-26)
         # bets 1/3 and a draw bets 3/4 (since 2026-11-07), 2/3 on a dry board since 2026-11-18.
         self.assertEqual(
             st.postflop(["Ks", "Jc"], ["8c", "4h", "2s"], 0, 90, True, 1)[0], "check"
@@ -460,9 +461,9 @@ class TestTexture(unittest.TestCase):
             )[0],
             "raise",
         )
-        # Not against a station, not multiway, not as the caller.
+        # Not against a maniac, not multiway, not as the caller (a station gets it since 2026-11-27).
         for aggressor, opponents, ctx in (
-            (True, 1, {"villain": "station", "eff": 30000}),
+            (True, 1, {"villain": "maniac", "eff": 30000}),
             (True, 2, {"eff": 30000}),
             (False, 1, {"eff": 30000}),
         ):
