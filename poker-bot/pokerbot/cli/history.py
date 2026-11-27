@@ -8,7 +8,7 @@ python3 history.py --dry-run       read the separate diagnostic journal
 import argparse
 
 from pokerbot.adapters import journal
-from pokerbot.cli import bluffs, hand_value, ranges
+from pokerbot.cli import bluffs, hand_value, ranges, river_block_bets
 from pokerbot.poker import (
     bluff_audit,
     hand_value_audit,
@@ -173,6 +173,11 @@ def main():
         help="воспроизвести диапазоны офлайн по сохранённым входам",
     )
     parser.add_argument(
+        "--river-block-bet",
+        action="store_true",
+        help="проверить блок-бет по сохранённым ставкам и кадрам офлайн",
+    )
+    parser.add_argument(
         "--range-sizing",
         action="store_true",
         help="добавить офлайн-модель с размерами ставок; требует --replay-ranges",
@@ -185,6 +190,15 @@ def main():
         help="проверить прогноз по вручную указанным картам вскрытия; можно повторять",
     )
     args = parser.parse_args()
+    if args.river_block_bet and (
+        args.bluff_audit
+        or args.hand_value
+        or args.regular_lines_audit
+        or args.replay_ranges
+        or args.range_sizing
+        or args.reveal
+    ):
+        parser.error("--river-block-bet запускается отдельно от других аудитов")
     if args.bluff_audit and (args.replay_ranges or args.range_sizing or args.reveal):
         parser.error(
             "--bluff-audit несовместим с --replay-ranges, --range-sizing и --reveal"
@@ -216,6 +230,9 @@ def main():
     )
     chosen = [e for e in rows if e["hand_id"] in selected]
     try:
+        if args.river_block_bet:
+            print(river_block_bets.render(chosen))
+            return
         if args.regular_lines_audit:
             print(
                 regular_lines_audit.render(

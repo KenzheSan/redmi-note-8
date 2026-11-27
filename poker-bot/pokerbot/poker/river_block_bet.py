@@ -1,0 +1,203 @@
+"""A bounded opening bet on a newly dangerous heads-up river."""
+
+from pokerbot.poker import amounts, analysis, opponent_responses, strategy, varied_lines
+
+REASON = "river block bet"
+
+
+def _bet(seat):
+    step = seat.get("bet_step", 1)
+    if not seat.get("bet_conflict") and (
+        step != 1 or seat.get("bet_exact") is not False
+    ):
+        return amounts.bounds(seat.get("bet"), step)
+    return None
+
+
+def _money_conflicted(frame):
+    return frame.get("pot_conflict") or (frame.get("amount_recovery") or {}).get(
+        "conflicts"
+    )
+
+
+def _pot(frame):
+    if not _money_conflicted(frame):
+        return amounts.bounds(frame.get("pot"), frame.get("pot_step", 1))
+    return None
+
+
+def _live_bets_zero(frame):
+    return all(
+        _bet(seat) == (0, 0)
+        for seat in frame.get("seats", {}).values()
+        if seat.get("cards") is True
+    )
+
+
+def opponent_allowed(villain, info, opponent, identities):
+    return bool(
+        villain not in ("nit", "reg", "maniac")
+        and not varied_lines.aggressive_postflop(info.get("postflop_observed"))
+        and info.get("seat") == opponent
+        and info.get("profile_id")
+        and identities.get(opponent) == info["profile_id"]
+    )
+
+
+def _opened_street(events, street, board, next_board, current_pot=None):
+    inputs = [
+        i
+        for i, event in enumerate(events)
+        if event.get("street") == street
+        and event.get("type") == "input_sent"
+        and event.get("action") in ("raise", "allin", "call")
+    ]
+    if len(inputs) != 1 or events[inputs[0]].get("action") != "raise":
+        return False
+    sent = inputs[0]
+    # A stale no-input decision remains in the journal. Only the decision that sent the wager counts.
+    index = next(
+        (i for i in range(sent - 1, -1, -1) if events[i].get("type") == "decision"),
+        None,
+    )
+    if index is None:
+        return False
+    decision = events[index]
+    if (
+        decision.get("action") != "raise"
+        or decision.get("call") != 0
+        or decision.get("board") != board
+    ):
+        return False
+    before = next(
+        (
+            event
+            for event in reversed(events[:index])
+            if event.get("type") == "snapshot"
+        ),
+        {},
+    )
+    if (
+        before.get("board") != board
+        or before.get("actor") != "ME"
+        or (before.get("seats", {}).get("ME") or {}).get("cards") is not True
+        or not _live_bets_zero(before)
+    ):
+        return False
+    command = events[sent]
+    target = command.get("actual_to")
+    upper = command.get("max_actual_to", target)
+    if (
+        not strategy.valid_amount(target, positive=True)
+        or not strategy.valid_amount(upper, positive=True)
+        or upper < target
+    ):
+        return False
+    # Use the executor's error band only to associate the visible wager with our input.
+    # A preliminary chip animation can be much smaller than the delivered wager.
+    lower = max(1, 2 * target - upper)
+    start_pot = _pot(before)
+    next_pot = next(
+        (
+            interval
+            for frame in events[sent + 1 :]
+            if frame.get("type") == "snapshot"
+            and frame.get("board") == next_board
+            and _live_bets_zero(frame)
+            and (interval := _pot(frame)) is not None
+        ),
+        None,
+    )
+    if start_pot is None or next_pot is None:
+        return False
+    end_low, end_high = next_pot
+    if current_pot is not None:
+        end_low = max(end_low, current_pot[0])
+        end_high = min(end_high, current_pot[1])
+    players = sum(seat.get("cards") is True for seat in before["seats"].values())
+    for frame in events[sent + 1 :]:
+        if frame.get("type") != "snapshot":
+            continue
+        if frame.get("board") != board:
+            break
+        if _money_conflicted(frame):
+            continue
+        own = _bet(frame.get("seats", {}).get("ME", {}))
+        if own is None:
+            continue
+        wager_low, wager_high = max(own[0], lower), min(own[1], upper)
+        # One or more live opponents matched the opening wager. A larger pot needs a different
+        # line or a bad read. The current river read must fit that same transition.
+        if (
+            players >= 2
+            and wager_low <= wager_high
+            and max(end_low, start_pot[0] + 2 * wager_low)
+            <= min(end_high, start_pot[1] + players * wager_high)
+        ):
+            return True
+    return False
+
+
+def sizing(hand, hole, board, *, dealer, opponent, pot, displayed, bb, pair_cap):
+    """Return a target and hard executor ceiling only for a witnessed two-barrel line."""
+    snapshot = hand.previous or {}
+    if (
+        snapshot.get("board") != board
+        or snapshot.get("actor") != "ME"
+        or snapshot.get("dealer") != dealer
+        or hand.hole != hole
+        or snapshot.get("all_in")
+        or snapshot.get("side_pots")
+        or strategy.classify(hole, board) != "pair_top"
+        or not strategy.own_one_pair(hole, board)
+        or strategy.weak_top_pair(hole, board)
+        or not strategy.scary(board)
+        or strategy.scary(board[:4])
+    ):
+        return None
+    seats = snapshot.get("seats", {})
+    active = {name for name, seat in seats.items() if seat.get("cards") is True}
+    if (
+        active != {"ME", opponent}
+        or analysis.showdown_opponents(hand) != [opponent]
+        or opponent_responses.after_hero(
+            snapshot.get("seat_order"), dealer, active, "ME"
+        )
+        != [opponent]
+    ):
+        return None
+    intervals = []
+    for name in ("ME", opponent):
+        seat = seats[name]
+        step = seat.get("stack_step")
+        stack = amounts.bounds(seat.get("stack"), step)
+        if (
+            stack is None
+            or stack[0] == 0
+            or (step == 1 and seat.get("stack_exact") is False)
+            or seat.get("stack_conflict")
+            or seat.get("badge") in ("allin", "fold")
+            or _bet(seat) != (0, 0)
+        ):
+            return None
+        intervals.append(stack[0])
+    pot_range = _pot(snapshot)
+    raw_pot = _pot(displayed)
+    if not (
+        pot_range
+        and raw_pot
+        and max(pot_range[0], raw_pot[0]) <= pot <= min(pot_range[1], raw_pot[1])
+    ):
+        return None
+    # The executor's fresh OCR frame cannot recover the ledger's exact pot.
+    ceiling = min(pot_range[0] // 4, raw_pot[0] // 4, min(intervals) // 2)
+    if pair_cap is not None:
+        ceiling = min(ceiling, pair_cap)
+    target = ceiling * 95 // 100
+    if (
+        target < bb
+        or not _opened_street(hand.events, "flop", board[:3], board[:4])
+        or not _opened_street(hand.events, "turn", board[:4], board, pot_range)
+    ):
+        return None
+    return target, ceiling

@@ -7,10 +7,10 @@ from unittest import mock
 
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import cards, image, table
-from pokerbot.engine import actions
+from pokerbot.engine import actions, observations
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import varied_lines
-from tests.raise_fixtures import raise_frame_patch
+from tests.raise_fixtures import active_raise_frame, raise_frame_patch
 from tests.test_raise_safety import labelled
 
 
@@ -63,6 +63,35 @@ class TestBoundedRaise(unittest.TestCase):
         presets = {"half": (80, 712, 1551), "pot": (120, 715, 1371)}
         self.assertEqual(self.raise_with(presets, 100, 100), "raised via half=80")
         self.assertEqual(self.tap.call_args.kwargs["max_actual_to"], 80)
+
+    def test_free_only_bet_waits_if_fresh_frame_would_cost_chips(self):
+        frame = active_raise_frame(label="Raise")
+        frame["call"] = 46_200
+        frame["buttons"][1] = ("Call 46.2K", 509, 2132)
+        with mock.patch.object(observations, "read_frame_table", return_value=frame):
+            result = self.raise_with({}, 9487, 9987, free_only=True)
+        self.assertTrue(result.startswith("raise state changed; waiting;"))
+        self.open.assert_not_called()
+        self.tap.assert_not_called()
+
+    def test_free_only_bet_waits_if_fresh_pot_cannot_support_its_cap(self):
+        frame = active_raise_frame()
+        frame.update(pot=20_000, pot_step=100)
+        with mock.patch.object(observations, "read_frame_table", return_value=frame):
+            result = self.raise_with({}, 9487, 9987, free_only=True)
+        self.assertTrue(result.startswith("raise state changed; waiting;"))
+        self.open.assert_not_called()
+        self.tap.assert_not_called()
+
+    def test_free_only_bet_accepts_fresh_pot_with_matching_rounding(self):
+        frame = active_raise_frame()
+        frame.update(pot=40_000, pot_step=100)
+        with mock.patch.object(observations, "read_frame_table", return_value=frame):
+            result = self.raise_with(
+                {"small": (9487, 712, 1551)}, 9487, 9987, free_only=True
+            )
+        self.assertFalse(result.startswith("raise state changed; waiting;"))
+        self.open.assert_called_once()
 
     def test_preset_cap_counts_rounded_label_upper_bound_inclusively(self):
         for upper, want in ((100, "pot=95"), (101, "half=80")):

@@ -183,12 +183,15 @@ def do_raise(
     preset_only: bool = False,
     minimum_amount: Optional[int] = None,
     lower_bound_push: bool = False,
+    free_only: bool = False,
 ) -> str:
     """Select a proven size; an optional hard cap includes all amount uncertainty.
 
     lower_bound_push: an All-in whose target is only the remembered eff_low (no read eff); only
     then may "Max" be pressed above the target (agreed 2026-11-18, review: a read eff keeps the
-    1% tolerance and the cover raise)."""
+    1% tolerance and the cover raise).
+    free_only: a block bet requires a fresh free Check, a standard betting panel button and
+    a readable pot that still supports the quarter-pot cap."""
     if (
         not strategy.valid_amount(raise_to, positive=True)
         or (
@@ -236,6 +239,18 @@ def do_raise(
         state_changed = table.button_state(info) != "active" or _panel_covers_controls(
             info
         )
+        if free_only:
+            pot = amounts.bounds(info.get("pot"), info.get("pot_step", 1))
+            state_changed = state_changed or not (
+                type(info.get("call")) is int
+                and info["call"] == 0
+                and can_check(info)
+                and table.right_button_label(info) in ("raise", "bet")
+                and not info.get("pot_conflict")
+                and pot is not None
+                and max_amount is not None
+                and max_amount <= pot[0] // 4
+            )
     if state_changed:
         # Keep the frame: a lost turn ring after a fresh decision needs evidence, not a guess.
         timings.call(session, "png", image.png_from, before)

@@ -242,6 +242,7 @@ python3 history.py --hand <часть-id>      # конкретная разда
 python3 history.py --dry-run --last 3     # отдельный диагностический журнал
 python3 history.py --hand SESSION:HAND --replay-ranges --reveal TR Ah Ad  # офлайн-проверка
 python3 history.py --hand SESSION:HAND --replay-ranges --range-sizing  # три модели и влияние размеров
+python3 history.py --hand SESSION:HAND --river-block-bet  # проверка ставки по сохранённым кадрам и вводу
 python3 history.py --last 3 --bluff-audit  # офлайн-аудит кандидатов на полублеф
 python3 history.py --last 400 --hand-value  # офлайн-оценка относительной силы готовых рук
 python3 history.py --file /path/history.jsonl --hand SESSION:HAND --bluff-audit

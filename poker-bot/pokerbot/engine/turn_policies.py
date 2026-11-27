@@ -13,6 +13,7 @@ from pokerbot.poker import (
     history_events,
     opponent_responses,
     regular_lines,
+    river_block_bet,
     strategy,
     turn_value_policy,
     value_fallback,
@@ -512,6 +513,40 @@ def decide(
         if regular is not None:
             action, why, raise_to, policy_max_amount = regular
             capped_pair_bet = policy_max_amount is not None
+    if (
+        len(board) == 5
+        and action == rule[0] == "check"
+        and call == 0
+        and info.get("call_known") is True
+        and opp == 1
+        and history_available
+        and current_history
+        and not float_guard
+        and not ctx["raised_this_street"]
+        and session.hand.street_actions.get(5) is None
+        and ctx.get("all_in_signal") is False
+        and ctx.get("amount_conflict") is False
+        and river_block_bet.opponent_allowed(
+            ctx["villain"], villain_info, in_hand[0], history_hand.profile_ids
+        )
+    ):
+        block_bet = river_block_bet.sizing(
+            history_hand,
+            hole,
+            board,
+            dealer=policy_dealer,
+            opponent=in_hand[0],
+            pot=info["pot"],
+            displayed=displayed,
+            bb=bb,
+            pair_cap=strategy.own_pair_bet_cap(
+                eff, session.hand.depth_low, bb, ctx["hero_stack_low"]
+            ),
+        )
+        if block_bet is not None:
+            raise_to, policy_max_amount = block_bet
+            action, why = "raise", f"{why} {river_block_bet.REASON}"
+            capped_pair_bet = True
     action, why, raise_to, policy_max_amount, capped_pair_bet = _limit_bet(
         session,
         hole,
