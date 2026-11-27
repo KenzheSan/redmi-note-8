@@ -336,11 +336,15 @@ def bet_call_before_hero(events, street):
     call): its cards vanishing waits for its observed fold (a vanished card may be an OCR miss), and
     a partial chip move below the price (a call still counting up) is pending until that seat calls
     the price exactly; either one left open proves nothing, and cards vanishing from a pending seat
-    reset the pair. Any other gap, a gap of ours, the bettor or a caller, and a contribution at or
-    above the price reset the pair as before."""
+    reset the pair, as does a fold of a pending seat (chips moved in are no fold). "Below" compares
+    the snapshots' rounding intervals: the contribution's upper bound under the bet's lower bound.
+    Any other gap, a gap of ours, the bettor or a caller, and a contribution at or above the price
+    reset the pair as before."""
     events = list(events)
     unordered = _unordered_wager_frames(events, street)
+    shown = _street_bet_bounds(events, street)
     bettor, price, callers, pending, vanished = None, None, [], set(), set()
+    price_low = None
     for event in ordered_wagers(events):
         kind = event.get("type")
         if kind == "street":
@@ -353,7 +357,7 @@ def bet_call_before_hero(events, street):
             if third and reason == "cards_disappeared" and seat not in pending:
                 vanished.add(seat)
                 continue
-            if third and reason == "unknown_action" and _below(event, price):
+            if third and reason == "unknown_action" and _below(event, price_low, shown):
                 pending.add(seat)
                 continue
             bettor, price, callers, pending, vanished = None, None, [], set(), set()
@@ -367,7 +371,7 @@ def bet_call_before_hero(events, street):
             action == "contribution"
             and seat in pending
             and event.get("frame") not in unordered
-            and _below(event, price)
+            and _below(event, price_low, shown)
         ):
             continue
         if (
@@ -385,6 +389,8 @@ def bet_call_before_hero(events, street):
                 if value and value[0] > 0
                 else (None, None, [], set(), set())
             )
+            interval = shown.get((event.get("frame"), seat))
+            price_low = interval[0] if interval else None
         elif action == "call":
             if bettor is None or seat == bettor or event.get("to") != price:
                 bettor, price, callers, pending, vanished = None, None, [], set(), set()
@@ -392,7 +398,7 @@ def bet_call_before_hero(events, street):
                 callers.append(seat)
                 pending.discard(seat)
         elif action == "fold":
-            if seat == bettor:
+            if seat == bettor or seat in pending:
                 bettor, price, callers, pending, vanished = None, None, [], set(), set()
             elif seat in callers:
                 callers.remove(seat)
@@ -403,10 +409,31 @@ def bet_call_before_hero(events, street):
     return (bettor, callers[0]) if bettor and callers else None
 
 
-def _below(event, price):
-    """A positive chip total strictly below the bet's price (a call still counting up)."""
-    value = amounts.bounds(event.get("to"), 1)
-    return value is not None and price is not None and 0 < value[1] < price
+def _street_bet_bounds(events, street):
+    """Each seat's displayed bet interval on this street's snapshots, by frame."""
+    result = {}
+    for event in events:
+        if event.get("type") != "snapshot" or event.get("street") != street:
+            continue
+        for seat, rec in (event.get("seats") or {}).items():
+            interval = amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))
+            if interval is not None:
+                result[(event.get("frame"), seat)] = interval
+    return result
+
+
+def _below(event, price_low, shown):
+    """The seat's chips lie wholly below the bet's lower bound (a call counting up): both the event's
+    own total and the snapshot interval of that frame must say so."""
+    interval = shown.get((event.get("frame"), event.get("seat")))
+    own = amounts.bounds(event.get("to"), 1)
+    return (
+        interval is not None
+        and own is not None
+        and price_low is not None
+        and 0 < interval[1] < price_low
+        and 0 < own[1] < price_low
+    )
 
 
 def dealt_seats(events):

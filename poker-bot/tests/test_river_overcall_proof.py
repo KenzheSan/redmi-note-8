@@ -103,6 +103,25 @@ class TestBetCallThroughGaps(unittest.TestCase):
         events = changed(events, 116, seat="ME")
         self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
 
+    def test_a_pending_seat_folding_resets(self):
+        # Review 2026-11-27: chips moved in cannot be explained by a fold; only a call of the price
+        # closes a partial contribution. TR's 2350 then TR's fold badge: BR's later call proves nothing.
+        events, _ = journal()
+        events = changed(events, 118, seat="TR")
+        events = changed(events, 119, seat="TR")
+        events = [e for e in events if e["seq"] != 116]
+        self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
+
+    def test_a_rounded_contribution_overlapping_the_price_resets(self):
+        # Review 2026-11-27: the snapshot precision decides; 9.40K (step 100) overlaps TL's 9420.
+        events, _ = journal()
+        events = changed(events, 118, to=9400)
+        events = changed(events, 119, to=9400, amount=9400)
+        for e in events:
+            if e["seq"] == 122:
+                e["seats"]["BR"].update(bet=9400, bet_step=100, bet_exact=False)
+        self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
+
     def test_other_gaps_still_reset(self):
         events, _ = journal()
         for reason in ("player_changed", "unread_bet", "capture_error"):
