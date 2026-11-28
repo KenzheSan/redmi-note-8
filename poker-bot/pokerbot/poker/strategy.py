@@ -1405,6 +1405,10 @@ TURN_BARREL = " turn barrel"
 TURN_PROBE = " turn probe semi-bluff"
 # Marks the river bluff (strategy.river_bluff), capped by bluff_limit at the executor as well.
 RIVER_BLUFF = " river bluff"
+# The same half-pot river bluff after a turn both players checked (agreed with the user 2026-11-29):
+# 13-28.11 the pool folded 72% to heads-up river bets of 30-70% pot after a checked turn (159 bets,
+# a showdown counts as a call). It carries RIVER_BLUFF, so the executor caps it by bluff_limit too.
+RIVER_DELAYED_BLUFF = RIVER_BLUFF + " after checked turn"
 RIVER_BLUFF_POT_SHARE = 0.5
 # After we called a preflop raise, a flop hit checks to the raiser who acts after us (agreed with the
 # user 2026-11-17): 13 of 14 such raisers 7-17 Nov bet after our check, and the usual answers to a
@@ -2518,7 +2522,8 @@ def _heads_up_flop_cbet(
 
 
 def river_bluff(hole, board, kind, opponents, loose, ctx):
-    """RIVER_BLUFF when heads-up we hold no pair of ours after a called postflop bet, else None.
+    """RIVER_BLUFF when heads-up we hold no pair of ours after a called postflop bet, or
+    RIVER_DELAYED_BLUFF after a turn both players checked (2026-11-29, not against a regular); else None.
 
     Agreed with the user 2026-11-16: the pool folded 56% to heads-up river bets of 41-60% pot (197
     bets, call counted by showdown), and half pot needs 33%. Our earlier bet must have stood: a bet
@@ -2530,13 +2535,18 @@ def river_bluff(hole, board, kind, opponents, loose, ctx):
         or opponents != 1
         or loose
         or kind != "weak"
-        or not ctx.get("earlier_bet_delivered")
         or ctx.get("raised_this_street")
         or paired_hole(hole, board)
         or "A" in (hole[0][0], hole[1][0])
     ):
         return None
-    return RIVER_BLUFF
+    if ctx.get("earlier_bet_delivered"):
+        return RIVER_BLUFF
+    # Our last turn action was a check and the river came: the turn was checked through. Regulars
+    # read river bluffs (pool notes), so the delayed line skips them (agreed 2026-11-29).
+    if ctx.get("prev_street_action") == "check" and ctx.get("villain") != "reg":
+        return RIVER_DELAYED_BLUFF
+    return None
 
 
 def good_barrel_card(board):

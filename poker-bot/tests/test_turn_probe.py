@@ -175,7 +175,12 @@ class TestTurnProbe(unittest.TestCase):
         for board in (HANDS[0][2][:3], HANDS[0][2] + ["8d"]):
             hand = list(HANDS[0])
             hand[2] = board
-            self.assertEqual(probe(hand)[0], "check")
+            # The turn probe never fires off the turn. On the river the same checked previous street
+            # now allows the 2026-11-29 river bluff (tests/test_river_delayed_bluff.py).
+            self.assertNotIn(MARKER, probe(hand)[1])
+        flop = list(HANDS[0])
+        flop[2] = HANDS[0][2][:3]
+        self.assertEqual(probe(flop)[0], "check")
 
     def test_known_and_remembered_depth_cap_without_allin(self):
         action, why, size = probe(eff=16000, eff_low=None)
