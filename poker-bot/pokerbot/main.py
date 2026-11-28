@@ -67,6 +67,8 @@ def _run(args) -> int:
                 on_error=logger.safe_log,
             )
             logger.log(f"history: {session.history.path}")
+        # The phone counts as lost from the last good capture (timings.capture), or from the start.
+        loop_started = time.monotonic()
         while True:
             templates = cards.load_templates(session.vision)
             if args.collect:
@@ -82,6 +84,15 @@ def _run(args) -> int:
                     events.emit_history(
                         session, "gap", reason="capture_error", certainty="unknown"
                     )
+                    now = time.monotonic()
+                    last_frame = session.captured_at or loop_started
+                    if now - last_frame >= settings.PHONE_LOST_STOP:
+                        exit_code = 1
+                        logger.log(
+                            f"phone not answering for {now - last_frame:.0f}s "
+                            f"({e}); stopping"
+                        )
+                        break
                     logger.log(f"capture error: {e}; retrying in 3s")
                     time.sleep(3)
                     continue

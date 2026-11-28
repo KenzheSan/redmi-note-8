@@ -78,6 +78,7 @@ def call(session, stage, function, *args, **kwargs):
 
 def capture(session):
     screen = call(session, "capture", android.grab)
+    session.captured_at = monotonic()
     if session.timings is not None:
         try:
             screen._bot_timings = session.timings

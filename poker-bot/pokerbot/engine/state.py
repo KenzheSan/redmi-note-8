@@ -114,6 +114,8 @@ class SessionState:
     screen_kind: Optional[str] = None
     screen_lost_at: Optional[float] = None
     screen_lost_report_at: Optional[float] = None
+    # monotonic time of the last good screen capture; main stops after PHONE_LOST_STOP without one.
+    captured_at: Optional[float] = None
     panel_status: Optional[str] = None
     start_wait_reason: Optional[str] = None
     # One note workflow and at most four current-seat visits; no cross-session cache.
