@@ -21,6 +21,11 @@ INDUCE_CHECK_FREQUENCY = 0.5
 INDUCE_AGGRESSION_MIN = 0.45
 INDUCE_MIN_ACTIONS = 8
 INDUCE_EXCLUDED = ("station", "nit", "reg")
+# A strong hand checks a quarter of its free rivers heads-up when it acts first, so our river checks
+# are not all weak (agreed with the user 2026-11-29, backlog item 14 variant 2b): 24-28.11 only 4% of
+# 95 river checks held a strong hand. A station pays and keeps the bet.
+RIVER_STRONG_CHECK_FREQUENCY = 0.25
+RIVER_STRONG_CHECK_EXCLUDED = ("station",)
 
 
 def _lower(bounds):
@@ -542,6 +547,37 @@ def _induce_check(context, result, category, kind):
     _mix(context, result, "induce_check", INDUCE_CHECK_FREQUENCY)
 
 
+def _river_strong_check(context, result, kind):
+    """Check a strong river value bet a quarter of the time heads-up when we act first."""
+    opponents = context.get("opponents")
+    if (
+        result["action"] != "raise"
+        # An All-in (a short stack, a read SPR) keeps its shove; only an ordinary value bet mixes.
+        or result["baseline"]["action"] != "raise"
+        or not isinstance(context.get("hand_id"), str)
+        or not context["hand_id"]
+        or kind != "strong"
+        or not isinstance(opponents, list)
+        or len(opponents) != 1
+        # Last to act a check ends the hand at showdown and only loses the bet.
+        or context.get("hero_first") is not True
+        or context.get("attempted") is not False
+        or context.get("trap_possible_all_in", context.get("possible_all_in"))
+        is not False
+    ):
+        return
+    data = context.get("opponent_kinds")
+    data = data if isinstance(data, dict) else {}
+    record = data.get(opponents[0])
+    kinds = {
+        context.get("villain"),
+        record.get("kind") if isinstance(record, dict) else record,
+    }
+    if kinds & set(RIVER_STRONG_CHECK_EXCLUDED):
+        return
+    _mix(context, result, "river_strong_check", RIVER_STRONG_CHECK_FREQUENCY)
+
+
 def evaluate(context, baseline):
     """Return an explicit override or preserve the existing decision."""
     result = dict(
@@ -570,14 +606,12 @@ def evaluate(context, baseline):
         result["reasons"].append("outside_window_or_prior_refusal")
         return result
     if len(board) == 5:
-        # The river has only the induce window; every other window and guard stays flop/turn.
+        # The river has only the induce and strong-check windows; the rest stays flop/turn.
         if context.get("checked_this_street") is not True:
-            _induce_check(
-                context,
-                result,
-                strategy.best(hole + board)[0],
-                strategy.classify(hole, board),
-            )
+            kind = strategy.classify(hole, board)
+            _induce_check(context, result, strategy.best(hole + board)[0], kind)
+            if not result["handled"]:
+                _river_strong_check(context, result, kind)
         if not result["handled"]:
             result["reasons"].append("outside_varied_windows")
         return result
