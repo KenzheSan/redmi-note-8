@@ -1410,6 +1410,12 @@ RIVER_BLUFF = " river bluff"
 # a showdown counts as a call). It carries RIVER_BLUFF, so the executor caps it by bluff_limit too.
 RIVER_DELAYED_BLUFF = RIVER_BLUFF + " after checked turn"
 RIVER_BLUFF_POT_SHARE = 0.5
+# A three-way flop draw (8+ outs) as the preflop raiser bets 2/3 pot (agreed with the user 2026-11-29):
+# 25-29.11 the bot checked all seven; the pool folded both opponents 39% to a three-way flop bet of
+# 2/3-3/4 pot (107 bets), our own such bets 50% (44). varied_lines checks every other hand and every
+# hand with a maniac in (the user's choice: stations included). The executor applies bluff_limit.
+MULTIWAY_DRAW = " multiway draw bet"
+MULTIWAY_DRAW_POT_SHARE = 2 / 3
 # After we called a preflop raise, a flop hit checks to the raiser who acts after us (agreed with the
 # user 2026-11-17): 13 of 14 such raisers 7-17 Nov bet after our check, and the usual answers to a
 # bet (a value raise with a strong hand, a call with a pair) follow (turn_policies._raiser_to_act).
@@ -2540,7 +2546,8 @@ def river_bluff(hole, board, kind, opponents, loose, ctx):
         or "A" in (hole[0][0], hole[1][0])
     ):
         return None
-    if ctx.get("earlier_bet_delivered"):
+    # Our last delivered bet must not be the three-way flop draw bet (review 2026-11-29).
+    if ctx.get("earlier_bet_delivered") and not ctx.get("flop_multiway_draw"):
         return RIVER_BLUFF
     # Our last turn action was a check and the river came: the turn was checked through. Regulars
     # read river bluffs (pool notes), so the delayed line skips them (agreed 2026-11-29).
@@ -2569,6 +2576,8 @@ def turn_barrel(board, kind, n_outs, prev, loose, ctx):
         len(board) != 4
         or prev not in ("raise", "allin")
         or not ctx.get("flop_bet_delivered")
+        # The three-way flop draw bet starts no heads-up barrel line (review 2026-11-29).
+        or ctx.get("flop_multiway_draw")
         or ctx.get("raised_this_street")
         or loose
         or kind not in ("weak", "draw")
@@ -2929,6 +2938,20 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
         )
         if cbet is not None:
             return cbet
+    if (
+        aggressor
+        and street == "flop"
+        and opponents == 2
+        and kind == "draw"
+        and n_outs >= 8
+        and not ctx.get("raised_this_street")
+        # A three-flush flop: a one-card draw often faces a made flush (review 2026-11-29).
+        and suits_on(board) < 3
+        # An all-in player cannot fold, so "both fold" is gone (as the air c-bet; review 2026-11-29).
+        and not (ctx.get("pots") or {}).get("all_in")
+    ):
+        size = int(pot * MULTIWAY_DRAW_POT_SHARE)
+        return bounded_bluff(why, size, MULTIWAY_DRAW, " multiway draw", eff, bb, ctx)
     bluff = river_bluff(hole, board, kind, opponents, loose, ctx)
     if bluff is not None:
         size = int(pot * RIVER_BLUFF_POT_SHARE)
@@ -2941,7 +2964,11 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
     if aggressor and street == "turn" and opponents == 1:
         # Agreed 2026-10-26: barrel a combo draw after our flop bet; after a checked flop, a
         # delayed c-bet with middle pair or a draw. Bluffs without equity stay checks.
-        if prev in ("raise", "allin") and n_outs >= COMBO_DRAW_OUTS:
+        if (
+            prev in ("raise", "allin")
+            and n_outs >= COMBO_DRAW_OUTS
+            and not ctx.get("flop_multiway_draw")
+        ):
             size = one_pair_size(int(pot * 2 / 3), bound_low_spr=False)
             # A flop bluff into an unknown depth may be called: the barrel keeps its cap.
             if depth_unknown(

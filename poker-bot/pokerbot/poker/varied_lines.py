@@ -26,6 +26,9 @@ INDUCE_EXCLUDED = ("station", "nit", "reg")
 # 95 river checks held a strong hand. A station pays and keeps the bet.
 RIVER_STRONG_CHECK_FREQUENCY = 0.25
 RIVER_STRONG_CHECK_EXCLUDED = ("station",)
+# The strategy's three-way flop draw bet (strategy.MULTIWAY_DRAW) plays every other hand, and never
+# with a maniac in, who raises and folds the draw out (agreed with the user 2026-11-29).
+MULTIWAY_DRAW_FREQUENCY = 0.5
 
 
 def _lower(bounds):
@@ -547,6 +550,32 @@ def _induce_check(context, result, category, kind):
     _mix(context, result, "induce_check", INDUCE_CHECK_FREQUENCY)
 
 
+def _multiway_draw(context, result):
+    """Check the strategy's three-way draw bet every other hand, and always with a maniac in."""
+    if (
+        result["action"] != "raise"
+        or strategy.MULTIWAY_DRAW not in (result["baseline"].get("reason") or "")
+        or not isinstance(context.get("hand_id"), str)
+        or not context["hand_id"]
+    ):
+        return
+    data = context.get("opponent_kinds")
+    data = data if isinstance(data, dict) else {}
+    kinds = {context.get("villain")} | {
+        record.get("kind") if isinstance(record, dict) else record
+        for record in data.values()
+    }
+    # A maniac raises the draw out; a regular reads it (pool notes; review 2026-11-29).
+    excluded = kinds & {"maniac", "reg"}
+    if excluded or context.get("trap_possible_all_in") is True:
+        result.update(handled=True, line="multiway_draw")
+        _check(
+            result, f"{sorted(excluded)[0]}_in_pot" if excluded else "possible_all_in"
+        )
+        return
+    _mix(context, result, "multiway_draw", MULTIWAY_DRAW_FREQUENCY)
+
+
 def _river_strong_check(context, result, kind):
     """Check a strong river value bet a quarter of the time heads-up when we act first."""
     opponents = context.get("opponents")
@@ -622,6 +651,9 @@ def evaluate(context, baseline):
     if context.get("attempted") is True and baseline["action"] in ("raise", "allin"):
         result.update(handled=True, line="attempt_guard")
         _check(result, "already_attempted")
+        return result
+    _multiway_draw(context, result)
+    if result["handled"]:
         return result
     category = strategy.best(hole + board)[0]
     kind = strategy.classify(hole, board)

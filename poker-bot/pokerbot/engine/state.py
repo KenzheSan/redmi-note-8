@@ -62,6 +62,8 @@ class HandState:
     bet_delivered_board: Optional[Tuple[str, ...]] = None
     # Board of a submitted flop bet from the extended heads-up air c-bet.
     flop_air_cbet_board: Optional[Tuple[str, ...]] = None
+    # Board of a submitted three-way flop draw bet (strategy.MULTIWAY_DRAW): no heads-up barrels off it.
+    multiway_draw_board: Optional[Tuple[str, ...]] = None
     # Board of the street whose raise panel was cancelled for its size: the street's raise is used
     # up, a retry would reopen the same panel until the turn timer acts (review 2026-11-28).
     size_cancel_board: Optional[Tuple[str, ...]] = None

@@ -41,6 +41,10 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         and hand.bet_delivered_board == tuple(board[:3]),
         "flop_air_cbet": len(board) == 4
         and hand.flop_air_cbet_board == tuple(board[:3]),
+        # Our last delivered bet is the three-way flop draw bet (strategy.MULTIWAY_DRAW).
+        "flop_multiway_draw": len(board) in (4, 5)
+        and hand.multiway_draw_board == tuple(board[:3])
+        and hand.bet_delivered_board == tuple(board[:3]),
         # Our turn bet left the panel and the turn ended on it (strategy.spr_commit_allin river).
         "turn_bet_delivered": len(board) == 5
         and earlier_bet_delivered

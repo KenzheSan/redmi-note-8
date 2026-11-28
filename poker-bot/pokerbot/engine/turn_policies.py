@@ -353,6 +353,7 @@ def decide(
         or strategy.TURN_BARREL in why
         or strategy.TURN_PROBE in why
         or strategy.RIVER_BLUFF in why
+        or strategy.MULTIWAY_DRAW in why
         or strategy.SEMI_BLUFF_CHECK_RAISE in why
         or (depth_unknown and strategy.SEMI_BLUFF in why)
     ):

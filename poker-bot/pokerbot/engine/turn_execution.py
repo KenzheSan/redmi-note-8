@@ -120,7 +120,11 @@ def raise_minimum(action, raise_to, bb, why, capped_pair_bet):
     one-pair bet, a strong value raise to the pot floor, the 27.11 air c-bet), else one big blind."""
     protected = capped_pair_bet or any(
         marker in why
-        for marker in (strategy.STRONG_VALUE_RAISE_FLOOR, strategy.AIR_CBET_FLOOR)
+        for marker in (
+            strategy.STRONG_VALUE_RAISE_FLOOR,
+            strategy.AIR_CBET_FLOOR,
+            strategy.MULTIWAY_DRAW,
+        )
     )
     if action == "raise" and protected:
         return max(bb or 0, raise_to * actions.VALUE_RAISE_MIN_PERCENT // 100)
@@ -371,6 +375,9 @@ def execute(
                 tuple(board)
                 if call == 0 and strategy.BLUFF_CBET + strategy.AIR_CBET_FLOOR in why
                 else None
+            )
+            session.hand.multiway_draw_board = (
+                tuple(board) if call == 0 and strategy.MULTIWAY_DRAW in why else None
             )
     if session.history is not None:
         session.action_ready_at = (
