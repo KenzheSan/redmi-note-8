@@ -120,10 +120,24 @@ class TestTableThemes(unittest.TestCase):
             table_vision.occupied(frame, layout.SEATS_5), ["TL", "ME", "BL"]
         )
 
-    def test_nine_seats_remain_detectable_in_both_themes(self):
+    def test_spots_of_a_nine_seat_table_never_switch_the_layout(self):
+        # 28.11: the user plays 5-max only. 946 of 3603 hands 24-28.11 had frames read as 9-max
+        # (about 5% of their frames, never a real 9-max table); phantom T2/T3 seats with cards
+        # broke the hand history (equity known 62% vs 78%). The layout is always five seats.
+        nine = [
+            ("TL", 78, 290),
+            ("T2", 270, 240),
+            ("T3", 653, 240),
+            ("TR", 845, 290),
+            ("BR", 845, 1440),
+            ("B4", 653, 1470),
+            ("ME", 461, 1490),
+            ("B2", 270, 1470),
+            ("BL", 78, 1440),
+        ]
         for green in (False, True):
-            frame = TableScreen(layout.SEATS_9, {s[0] for s in layout.SEATS_9}, green)
-            self.assertEqual(table_vision.table_layout(frame), layout.SEATS_9)
+            frame = TableScreen(nine, {s[0] for s in nine}, green)
+            self.assertEqual(table_vision.table_layout(frame), layout.SEATS_5)
 
     def test_blue_five_seat_table_is_preserved(self):
         frame = TableScreen(layout.SEATS_5, {s[0] for s in layout.SEATS_5}, green=False)

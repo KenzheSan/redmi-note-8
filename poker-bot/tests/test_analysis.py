@@ -4,7 +4,6 @@ import unittest
 from copy import deepcopy
 from unittest import mock
 
-from pokerbot.adapters.vision import layout
 from pokerbot.poker import analysis, history, pots, strategy
 from tests.test_pots import snapshot
 
@@ -272,7 +271,8 @@ class TestAnalysisContext(unittest.TestCase):
         estimate.assert_called_once()
 
     def test_nine_seat_positions_match_existing_vision_mapping(self):
-        order = [n for n, _, _ in layout.SEATS_9]
+        # The poker history keeps 9-max positions; the 5-max-only vision no longer has the seats.
+        order = ["TL", "T2", "T3", "TR", "BR", "B4", "ME", "B2", "BL"]
         h = history.HandHistory("s:1", self.hole)
         h.observe(snapshot(dict.fromkeys(order, 100), table_size=9, dealer=order[0]))
         positions = analysis._positions(h, order)

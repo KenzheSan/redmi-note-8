@@ -301,13 +301,13 @@ def non_table_share(s, cx, cy, half=layout.AVATAR_PROBE_HALF):
 
 
 def table_layout(s):
-    """9-max tables have seats at the T2/T3/B2/B4 spots (occupied or an empty dashed box)."""
-    extra = [
-        non_table_share(s, cx, cy)
-        for name, cx, cy in layout.SEATS_9
-        if name in ("T2", "T3", "B2", "B4")
-    ]
-    return layout.SEATS_9 if max(extra) > 0.12 else layout.SEATS_5
+    """The seat layout of the frame: always the five 5-max seats.
+
+    9-max detection was removed 2026-11-28: the user plays 5-max only, and 946 of 3603 hands
+    24-28.11 had frames read as 9-max (chips or animations on the T2/T3/B2/B4 spots, never a real
+    9-max table). Their phantom seats broke the hand history. A 9-max table needs re-measured
+    seats first (docs/vision.md)."""
+    return layout.SEATS_5
 
 
 def is_gold(p):

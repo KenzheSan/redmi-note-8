@@ -122,7 +122,7 @@ class TestBalanceVerification(unittest.TestCase):
         original = self.info(77900)
         before = deepcopy(original)
         with (
-            mock.patch.object(table, "table_layout", return_value=layout.SEATS_9),
+            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
             mock.patch.object(image, "png_from", return_value="same-frame.png"),
             mock.patch.object(
                 android, "ocr", return_value=self.fixture["crop_items"]
