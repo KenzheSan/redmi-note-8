@@ -91,8 +91,22 @@ def record(
     if aggressive and not args.dry_run:
         final = target
     wanted = f" wanted {target}" if aggressive and args.dry_run else ""
+    wanted += over_stack_note(action, raise_to, ctx.get("hero_stack_low"))
     logger.log(
         f"hole={hole} board={board} pos={pos}/{n_players}of{size} opp={opp} aggr={session.hand.aggressor} eff={eff} eff_low={session.hand.depth_low} vs={ctx['villain']} vs_reason={villain_info['reason']} pot={info['pot']} call={call} bb={bb}{money_note} -> {final} ({why}){wanted}"
         + (" [dry-run]" if args.dry_run else "")
     )
     return button, final, float_applied
+
+
+def over_stack_note(action, raise_to, hero_stack_low) -> str:
+    """Mark a raise target of at least our read stack: the panel may press our All-in there
+    (actions._allin_covers_target, agreed 28.11), which --dry-run never reaches."""
+    if (
+        action != "raise"
+        or not strategy.valid_amount(raise_to, positive=True)
+        or not strategy.valid_amount(hero_stack_low, positive=True)
+        or raise_to < hero_stack_low
+    ):
+        return ""
+    return f" [target>=stack {hero_stack_low}: panel All-in if proven]"

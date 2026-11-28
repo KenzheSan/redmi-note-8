@@ -344,6 +344,8 @@ class TestDoRaise(unittest.TestCase):
                 )[1],
             ),
             mock.patch.object(loop.time, "sleep"),
+            # A stub frame proves no stack of ours, so the panel's All-in stays unproven.
+            mock.patch.object(actions, "_hero_total", return_value=None),
         ):
             result = actions.do_raise(
                 self.session, raise_to, allin=allin, expected_cards=(("As", "Ad"), ())

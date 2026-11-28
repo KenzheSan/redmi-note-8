@@ -22,8 +22,9 @@ def evaluate(
 
     `rule` is the strategy's (action, why, bet_to) before any policy replaced it. `pot_low` is the
     pot's lower bound and `depths` the read or proven effective stacks. An unknown stack leaves the
-    cap empty: the ordinary raise path never picks our All-in, though a shorter opponent's "Max"
-    preset may still cover a target at least its size (agreed 2026-10-26). `all_in` is an explicit
+    cap empty: the ordinary raise path picks our All-in only for a target of at least our whole
+    stack proven on the frame (agreed 2026-11-28), and a shorter opponent's "Max" preset may
+    still cover a target at least its size (agreed 2026-10-26). `all_in` is an explicit
     sign only (badge, tracker, hint, side pots); an unread stack is the case this line handles.
     """
     action, why, amount = rule

@@ -99,6 +99,9 @@ class TestRaiseShrink(unittest.TestCase):
         patch(actions.storage, "keep_debug", return_value="debug/shrink.png")
         patch(actions.events, "emit_history")
         patch(cards, "hole_unchanged", return_value=False)
+        # Stub frames have no pixels: seats read as unknown unless a test sets our stack.
+        patch(table, "table_layout", return_value=[])
+        patch(table, "read_seats", return_value={})
         self.stack.enter_context(raise_frame_patch())
 
     def raise_live(self, name):
@@ -163,13 +166,105 @@ class TestRaiseShrink(unittest.TestCase):
         result, _, _ = self.raise_live("27.11 11:47 KK turn, above the villain's Max")
         self.assertEqual(result, "raised via max=5640")
 
-    def test_target_above_our_stack_cancels_instead_of_two_blinds(self):
-        # A regular bet never presses our own All-in (rule 2026-10-26); an All-in here is a
-        # separate strategy decision, not the executor's.
-        result, _, _ = self.raise_live("28.11 00:52 AA river, above our whole stack")
+    def test_target_above_our_stack_cancels_without_a_read_stack(self):
+        # Without our own stack read on the frame, the panel's All-in is not proven to be ours.
+        with mock.patch.object(actions, "_hero_total", return_value=None):
+            result, _, _ = self.raise_live(
+                "28.11 00:52 AA river, above our whole stack"
+            )
         self.assertEqual(result, "panel no safe preset; cancelled")
         self.assertIsNone(self.sent())
         self.swipe.assert_not_called()
+
+    def test_target_above_our_proven_stack_presses_all_in(self):
+        # Agreed 28.11, the 10.11 direct All-in rule in the panel. AA 00:52, decision frame 22 of
+        # cd2cea4114f7:206: ME stack 46700 (step 100), bet 0, so 46650..46799, exactly the
+        # panel's All-in 46.7K upper bound; target 53250.
+        seats = {"ME": {"stack": 46700, "stack_step": 100, "bet": 0, "bet_step": 1}}
+        with (
+            mock.patch.object(table, "read_seats", return_value=seats),
+            mock.patch.object(actions.events, "emit_history") as emit,
+        ):
+            result, _, _ = self.raise_live(
+                "28.11 00:52 AA river, above our whole stack"
+            )
+        self.assertEqual(result, "raised via allin=46700")
+        tap = self.tap.call_args
+        self.assertEqual(tap.args[3], "allin")
+        self.assertEqual(tap.kwargs["requested_to"], 53250)
+        # The intent and both frames are kept before the tap, for the first live All-ins.
+        kinds = [call.args[1] for call in emit.call_args_list]
+        self.assertIn("panel_allin", kinds)
+
+    def test_a_protected_strong_raise_above_our_stack_still_goes_all_in(self):
+        # Review 28.11: the 90% floor of a "pot floor" raise (61212 -> 55090) must not refuse
+        # the All-in, the most we can send.
+        name = "28.11 00:52 AA river, above our whole stack"
+        kwargs, _, _, _ = LIVE[name]
+        self.read_panel.return_value = panel(**kwargs)
+        seats = {"ME": {"stack": 46700, "stack_step": 100, "bet": 0, "bet_step": 1}}
+        with mock.patch.object(table, "read_seats", return_value=seats):
+            result = actions.do_raise(
+                self.session,
+                61212,
+                expected_cards=(("As", "Ac"), ()),
+                minimum_amount=55090,
+            )
+        self.assertEqual(result, "raised via allin=46700")
+
+    def test_an_unread_all_in_upper_bound_cancels(self):
+        name = "28.11 00:52 AA river, above our whole stack"
+        kwargs, target, _, minimum = LIVE[name]
+        presets = panel(**kwargs)
+        presets["allin"] = table.PanelPreset(46700, 712, 1190, None)
+        self.read_panel.return_value = presets
+        seats = {"ME": {"stack": 46700, "stack_step": 100, "bet": 0, "bet_step": 1}}
+        with mock.patch.object(table, "read_seats", return_value=seats):
+            result = actions.do_raise(
+                self.session,
+                target,
+                expected_cards=(("As", "Ac"), ()),
+                minimum_amount=minimum,
+            )
+        self.assertNotIn("allin", [c.args[3] for c in self.tap.call_args_list], result)
+
+    def test_all_in_needs_the_whole_stack_below_target_matching_reads_and_the_cap(self):
+        name = "28.11 00:52 AA river, above our whole stack"
+        kwargs, target, _, minimum = LIVE[name]
+        for label, hero, raise_to, cap in (
+            ("target inside the All-in rounding", (46645, 46808), 46750, None),
+            ("All-in above our read stack", (40000, 40100), target, None),
+            ("All-in below our read stack", (50000, 50100), target, None),
+            ("target inside the rounding under a cap", (46645, 46808), 46700, 46750),
+        ):
+            with self.subTest(label):
+                self.tap.reset_mock()
+                self.read_panel.return_value = panel(**kwargs)
+                extra = {} if cap is None else {"max_amount": cap}
+                with mock.patch.object(actions, "_hero_total", return_value=hero):
+                    result = actions.do_raise(
+                        self.session,
+                        raise_to,
+                        expected_cards=(("As", "Ac"), ()),
+                        minimum_amount=minimum,
+                        **extra,
+                    )
+                self.assertNotIn(
+                    "allin", [c.args[3] for c in self.tap.call_args_list], result
+                )
+
+    def test_hero_total_adds_our_bet_to_our_stack(self):
+        seats = {"ME": {"stack": 45700, "stack_step": 100, "bet": 1000, "bet_step": 10}}
+        with mock.patch.object(table, "read_seats", return_value=seats):
+            self.assertEqual(
+                actions._hero_total(SimpleNamespace(), {"items": []}), (46645, 46808)
+            )
+        for me in (
+            {"stack": None, "stack_step": 0, "bet": 0, "bet_step": 1},
+            {"stack": 45700, "stack_step": 100, "bet": None, "bet_step": 0},
+        ):
+            with mock.patch.object(table, "read_seats", return_value={"ME": me}):
+                self.assertIsNone(actions._hero_total(SimpleNamespace(), {"items": []}))
 
     def test_lowered_slide_keeps_the_strategy_target_in_the_journal(self):
         self.raise_live("25.11 12:46 A4s turn barrel, cap = target")
@@ -248,6 +343,29 @@ class TestRaiseShrink(unittest.TestCase):
         }
         result = self.raise_with(presets, 59500, minimum=1000)
         self.assertEqual(result, "raised via half=45000")
+
+
+class TestOverStackNote(unittest.TestCase):
+    """A raise target of at least our read stack is marked in bot.log, so --dry-run shows where
+    the panel All-in would fire (review 28.11; dry-run never opens the panel)."""
+
+    def test_note_marks_targets_at_or_above_our_stack(self):
+        from pokerbot.engine import turn_reporting
+
+        self.assertEqual(
+            turn_reporting.over_stack_note("raise", 53250, 46650),
+            " [target>=stack 46650: panel All-in if proven]",
+        )
+        for action, target, low in (
+            ("raise", 46000, 46650),
+            ("raise", 53250, None),
+            ("allin", 53250, 46650),
+            ("call", 0, 46650),
+        ):
+            with self.subTest(action=action, target=target, low=low):
+                self.assertEqual(
+                    turn_reporting.over_stack_note(action, target, low), ""
+                )
 
 
 if __name__ == "__main__":

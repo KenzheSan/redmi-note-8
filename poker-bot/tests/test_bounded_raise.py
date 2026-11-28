@@ -39,6 +39,8 @@ class TestBoundedRaise(unittest.TestCase):
         patch(actions.time, "sleep")
         patch(actions.storage, "keep_debug", return_value="debug/bounded.png")
         patch(cards, "hole_unchanged", return_value=False)
+        # Stub frames prove no stack of ours: the panel All-in stays unproven (28.11 rule).
+        patch(actions, "_hero_total", return_value=None)
         self.stack.enter_context(raise_frame_patch())
 
     def raise_with(self, presets, target, cap, **kwargs):

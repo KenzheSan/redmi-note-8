@@ -299,6 +299,7 @@ def do_raise(
             preset_only,
             minimum_amount,
             lower_bound_push,
+            info=info,
         )
         raise_watch.start(session, result, raise_to, expected_cards[1])
         return result
@@ -348,8 +349,11 @@ def _raise_from_open_panel(
     preset_only,
     minimum_amount,
     lower_bound_push=False,
+    info=None,
 ):
-    """After the opening input, every I/O failure is an uncertain delivered action."""
+    """After the opening input, every I/O failure is an uncertain delivered action.
+
+    info: the table read of `before`, the frame that authorized the panel (seats before cover)."""
     logger.safe_log(
         f"  open_raise_panel input sent at {layout.BUTTONS['right']}; "
         f"requested_to={raise_to} allin={allin} max_amount={max_amount}; "
@@ -499,8 +503,23 @@ def _raise_from_open_panel(
     ):
         # A bet of at least the shorter villain's whole stack: "Max" puts exactly that in
         # (agreed 2026-10-26), also under a cap it fits (KK 27.11 11:47 sent +2BB instead).
-        # Our own All-in button stays out of regular raises.
+        # Our own All-in stays out of regular raises except under _allin_covers_target.
         return press_preset(session, "max", top_max, raise_to)
+    hero_total = (
+        None
+        if allin or top_unread
+        else _allin_covers_target(presets, raise_to, before, info, max_amount)
+    )
+    if hero_total is not None:
+        # Agreed 28.11 (the 10.11 direct All-in rule inside the panel): a regular target of at
+        # least our whole proven stack is an All-in. "All-in" (not "Max") on top proves the
+        # villain covers us. AA 28.11 00:52 sent +2BB, then checked.
+        _keep_panel_allin(
+            session, before, opened, raise_to, presets["allin"], hero_total
+        )
+        return press_preset(
+            session, "allin", presets["allin"], raise_to, action="allin"
+        )
     if allin and not sizes and shove is not None and shove[0] > limit:
         # We are deeper: the All-in button would risk our whole stack for a shorter villain.
         return cover_raise(
@@ -565,12 +584,17 @@ def _raise_from_open_panel(
     return f"raised via {key}={amount}"
 
 
-def _current_stack(before, info):
-    """Only the hero's readable stack in the very frame authorizing input."""
+def _hero_seat(before, info) -> dict:
+    """Our seat read with amount precision from the frame authorizing input."""
     seats = table.read_seats(
         info.get("items", []), table.table_layout(before), before, precision=True
     )
-    me = seats.get("ME", {})
+    return seats.get("ME", {})
+
+
+def _current_stack(before, info):
+    """Only the hero's readable stack in the very frame authorizing input."""
+    me = _hero_seat(before, info)
     interval = amounts.bounds(me.get("stack"), me.get("stack_step", 0))
     return interval if interval is not None and interval[0] > 0 else None
 
@@ -760,6 +784,63 @@ def slider_plan(raise_to: int, presets, shove) -> Optional[SliderPlan]:
     return SliderPlan(finger_y, math.floor(lower), math.ceil(upper))
 
 
+def _hero_total(before, info) -> Optional[Tuple[int, int]]:
+    """Our stack plus our bet on this frame as (low, high) chips, or None when either is unread."""
+    me = _hero_seat(before, info)
+    stack = amounts.bounds(me.get("stack"), me.get("stack_step", 0))
+    bet = amounts.bounds(me.get("bet"), me.get("bet_step", 0))
+    if stack is None or stack[0] <= 0 or bet is None:
+        return None
+    return stack[0] + bet[0], stack[1] + bet[1]
+
+
+def _allin_covers_target(presets, raise_to, before, info, max_amount):
+    """Our proven stack plus bet when the panel's All-in is exactly that and lies below the target.
+
+    Our seats are read from the frame before the panel only when the target reaches the All-in.
+    A protected raise's 90% floor does not apply: the All-in is the most we can send (review
+    28.11); _coherent_top keeps it above Min and +2BB."""
+    shove = presets.get("allin")
+    if info is None or shove is None:
+        return None
+    low, high = shove[0], getattr(shove, "max_amount", shove[0])
+    if not (
+        strategy.valid_amount(low, positive=True)
+        and strategy.valid_amount(high, positive=True)
+        and _coherent_top(shove, presets)
+        and high <= raise_to
+        # Defensive: do_raise already refuses a target above its cap.
+        and (max_amount is None or high <= max_amount)
+    ):
+        return None
+    hero_total = _hero_total(before, info)
+    if hero_total is None or not (hero_total[0] <= low and high <= hero_total[1]):
+        return None
+    return hero_total
+
+
+def _keep_panel_allin(session, before, opened, raise_to, shove, hero_total):
+    """Keep both frames and the proof before an executor-chosen All-in (review 28.11)."""
+    timings.call(session, "png", image.png_from, before)
+    before_shot = storage.keep_debug("panel-allin-before")
+    timings.call(session, "png", image.png_from, opened)
+    shot = storage.keep_debug("panel-allin")
+    upper = getattr(shove, "max_amount", shove[0])
+    logger.log(
+        f"  panel all-in: requested_to={raise_to} allin={shove[0]}..{upper} "
+        f"hero={hero_total[0]}..{hero_total[1]}; shot {shot}; before {before_shot}"
+    )
+    events.emit_history(
+        session,
+        "panel_allin",
+        requested_to=raise_to,
+        allin_bounds=[shove[0], upper],
+        hero_bounds=list(hero_total),
+        shot=shot,
+        before_shot=before_shot,
+    )
+
+
 def _coherent_top(top, presets) -> bool:
     """A Max label above every small preset: '40.0K' read as '40' must not pass a cap (review 28.11)."""
     for key in ("min", "plus2"):
@@ -853,15 +934,17 @@ def cover_raise(
     return f"raised via {key}={amount}"
 
 
-def press_preset(session, key: str, selected, raise_to: int) -> str:
-    """Tap one labelled preset as the raise."""
+def press_preset(
+    session, key: str, selected, raise_to: int, action: str = "raise"
+) -> str:
+    """Tap one labelled preset as the raise (or as our All-in)."""
     amount, x, y = selected[:3]
     upper = getattr(selected, "max_amount", amount)
     result = tap_at(
         session,
         x,
         y,
-        "raise",
+        action,
         requested_to=raise_to,
         actual_to=amount,
         actual_to_exact=upper == amount,
