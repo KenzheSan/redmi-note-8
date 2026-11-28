@@ -26,6 +26,8 @@ SCREEN_LOST_AFTER = 30.0
 SCREEN_LOST_REPEAT = 600.0
 # Capture failing this long without one good frame stops the bot (user request 2026-11-28: the
 # phone disconnected at 15:24 and the bot retried for 4.5 hours).
+# The bot window warns once per outage after this long without a good capture.
+PHONE_LOST_WARN = 30.0
 PHONE_LOST_STOP = 300.0
 
 

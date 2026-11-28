@@ -5,7 +5,7 @@ import time
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import cards, image, table
-from pokerbot.engine import events, raise_watch, timings
+from pokerbot.engine import events, game_log, raise_watch, timings
 from pokerbot.poker import (
     amounts,
     bet_responses,
@@ -149,6 +149,8 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         raise_watch.check(session, s, board, raw)
     if finished is not None:
         session.finished_history = finished
+        if args.dry_run:
+            game_log.dry_run_hand(session)
     if finished is not None and not args.dry_run:
         if opponent_responses.complete(finished.events):
             players.observe_hand(

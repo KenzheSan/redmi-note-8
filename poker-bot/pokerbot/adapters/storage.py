@@ -11,7 +11,6 @@ from copy import deepcopy
 from typing import Optional, Sequence
 
 from pokerbot.adapters.vision import cards
-from pokerbot.settings import GAME_LOG_PATH as GAME_LOG
 from pokerbot.settings import HANDS_PATH as HANDS
 from pokerbot.settings import (
     HERE,
@@ -125,12 +124,6 @@ def append_hand(row):
         if new:
             w.writeheader()
         w.writerow(row)
-
-
-def append_story(lines):
-    """Append one hand's story to game.log; an OSError is the caller's to handle."""
-    with open(GAME_LOG, "a", encoding="utf-8") as f:
-        f.write("".join(line + "\n" for line in lines))
 
 
 def load_hands():

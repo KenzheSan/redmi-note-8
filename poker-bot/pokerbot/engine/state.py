@@ -101,6 +101,9 @@ class SessionState:
     finished_history: Optional[object] = None
     # game.log failed once this session: the game goes on without it.
     game_log_off: bool = False
+    # hands.csv rows of this session, for the stop line in the bot's window.
+    game_hands: int = 0
+    game_bb: float = 0.0
     # Opponents whose VPIP was unknown at our first preflop decision, completed once the hand is
     # finished (tracking.observe_opponents -> observations.observe_deferred). One hand at a time.
     pending_samples: Optional[dict] = None

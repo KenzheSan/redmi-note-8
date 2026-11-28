@@ -75,6 +75,42 @@ class TestHistoryBot(unittest.TestCase):
             self.assertNotIn("TR", self.session.hand.stacks)
             self.assertNotIn("TR", self.session.hand.depth_reads)
 
+    def test_dry_run_shows_each_finished_hand_in_the_window(self):
+        # Dry-run writes no hands.csv, so the window shows the hand when the journal closes it.
+        raw = deepcopy(opening()["seats"])
+        info = dict(items=[], bb=2000, pot=3000)
+        for dry_run, shown in ((True, 1), (False, 0)):
+            with self.subTest(dry_run=dry_run):
+                self.session.hand.history_id = 1
+                self.session.history = journal_adapter.Journal(
+                    os.path.join(self.tmp.name, f"h-{dry_run}.jsonl"), session_id="s"
+                )
+                with (
+                    mock.patch.object(
+                        table_vision, "table_layout", return_value=layout.SEATS_5
+                    ),
+                    mock.patch.object(
+                        table_vision, "read_history_seats", return_value=raw
+                    ),
+                    mock.patch.object(table_vision, "acting_seat", return_value=None),
+                    mock.patch.object(table_vision, "dealer_seat", return_value="BR"),
+                    mock.patch.object(observations.game_log, "dry_run_hand") as show,
+                    # Play mode saves opponent profiles for the finished hand.
+                    mock.patch("pokerbot.adapters.storage.save_players"),
+                ):
+                    for history_id in (1, 2):
+                        self.session.hand.history_id = history_id
+                        observations.observe_history(
+                            self.session,
+                            SimpleNamespace(),
+                            SimpleNamespace(bb=2000, dry_run=dry_run),
+                            ["Qd", "Td"],
+                            [],
+                            info=info,
+                            force=True,
+                        )
+                self.assertEqual(show.call_count, shown)
+
     def test_deferred_money_never_publishes_previous_frame_amounts(self):
         self.journal.observe(1, ["Qd", "Td"], opening())
         self.assertTrue(self.journal.hand.pot_ledger.context(1000)["known"])

@@ -11,8 +11,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 from pokerbot import main, settings
+from pokerbot.adapters import logging as logger
 from pokerbot.adapters import storage
-from pokerbot.engine import timings
+from pokerbot.engine import actions, timings
 from tests import test_io_safety as scenes
 
 LOST = IOError("screencap failed 5 times (phone disconnected?)")
@@ -117,6 +118,47 @@ class TestPhoneLostStop(unittest.TestCase):
         self.h.turn.side_effect = self.clock.step(OCR, captured=True)
         self.assertEqual(main.main(), 0)  # still running after an hour
         self.assertFalse(any("phone not answering" in line for line in self.logged()))
+
+    def said(self):
+        return [line for call in self.say.call_args_list for line in call.args[0]]
+
+    def watch_window(self):
+        self.say = mock.patch.object(logger, "say", return_value=True).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_window_warns_once_then_says_stop(self):
+        self.watch_window()
+        self.h.turn.side_effect = self.clock.step(LOST)
+        self.assertEqual(main.main(), 1)
+        warnings = [line for line in self.said() if "Телефон не отвечает" in line]
+        self.assertEqual(len(warnings), 1, self.said())
+        self.assertRegex(
+            warnings[0],
+            r"^\d\d:\d\d ⚠ Телефон не отвечает 30 с — жду, стоп через 5 минут$",
+        )
+        self.assertRegex(self.said()[-1], r"■ Бот остановлен с ошибкой")
+
+    def test_window_warns_again_after_the_phone_came_back(self):
+        self.watch_window()
+        failing = [self.clock.step(LOST)] * 10  # 60 s
+        self.play(
+            *failing,
+            self.clock.step(True, captured=True),
+            *failing,
+            self.clock.step(KeyboardInterrupt()),
+        )
+        warnings = [line for line in self.said() if "Телефон не отвечает" in line]
+        self.assertEqual(len(warnings), 2, self.said())
+        self.assertRegex(self.said()[-1], r"■ Бот остановлен · раздач 0$")
+
+    def test_uncertain_input_is_shown_in_russian(self):
+        self.watch_window()
+        self.h.turn.side_effect = actions.InputUncertain("raise tap delivery unknown")
+        self.assertEqual(main.main(), 1)
+        self.assertTrue(
+            any("Не уверен, что нажатие дошло" in line for line in self.said()),
+            self.said(),
+        )
 
     def test_capture_marks_the_session(self):
         session = SimpleNamespace(timings=None, captured_at=None)

@@ -8,7 +8,7 @@ from pokerbot import settings
 from pokerbot.adapters import android, journal, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards
-from pokerbot.engine import actions, events, input_recovery, loop, tracking
+from pokerbot.engine import actions, events, game_log, input_recovery, loop, tracking
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import session_report
 
@@ -69,6 +69,8 @@ def _run(args) -> int:
             logger.log(f"history: {session.history.path}")
         # The phone counts as lost from the last good capture (timings.capture), or from the start.
         loop_started = time.monotonic()
+        # The last good capture the window already warned about (one warning per outage).
+        warned_frame = None
         while True:
             templates = cards.load_templates(session.vision)
             if args.collect:
@@ -86,6 +88,16 @@ def _run(args) -> int:
                     )
                     now = time.monotonic()
                     last_frame = session.captured_at or loop_started
+                    if (
+                        now - last_frame >= settings.PHONE_LOST_WARN
+                        and warned_frame != last_frame
+                    ):
+                        warned_frame = last_frame
+                        game_log.notice(
+                            session,
+                            f"⚠ Телефон не отвечает {now - last_frame:.0f} с — жду, "
+                            f"стоп через {settings.PHONE_LOST_STOP / 60:.0f} минут",
+                        )
                     if now - last_frame >= settings.PHONE_LOST_STOP:
                         exit_code = 1
                         logger.log(
@@ -105,7 +117,12 @@ def _run(args) -> int:
     except actions.InputUncertain as exc:
         exit_code = 1
         logger.safe_log(str(exc))
+        game_log.notice(
+            session,
+            "⚠ Не уверен, что нажатие дошло — бот остановлен, подробности в bot.log",
+        )
     except Exception as exc:
+        exit_code = 1  # for the stop line in the window; the error is re-raised
         logger.safe_log(f"bot error: {exc}")
         raise
     finally:
@@ -160,6 +177,7 @@ def _run(args) -> int:
             except Exception as exc:
                 logger.safe_log(f"Не удалось составить отчёт по сессии: {exc}")
         logger.safe_log("stop")
+        game_log.session_end(session, exit_code)
     return exit_code
 
 
