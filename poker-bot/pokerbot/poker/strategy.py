@@ -1741,6 +1741,18 @@ def one_card_flush_beaten(hole, board, call, before, opponents, ctx):
     return beaten if beaten <= ONE_CARD_FLUSH_MAX_BEATEN else None
 
 
+def two_own_pairs(hole, board):
+    """Both of our unpaired cards pair the board and make the two pairs we play: AK on A-K-3-3-2."""
+    made = best(hole + board)
+    ranks = {hand_codes.RV[h[0]] for h in hole}
+    return (
+        made is not None
+        and made[0] == 2
+        and len(ranks) == 2
+        and set(made[1][:2]) == ranks
+    )
+
+
 def own_one_pair(hole, board):
     """A pair involving our cards, excluding two own pairs and board-only hands."""
     if len(board) not in (3, 4, 5) or classify(hole, board) not in (
@@ -2854,8 +2866,8 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
     if kind == "pair_top" and opponents <= 2 and villain != "reg":
         return bet(why + " thin value", one_pair_size(int(pot * value_frac)))
     # A low card pairing on the river is a blank for an overpair two-way: 13.11 21:34 QdQc
-    # checked 9-8-3-2-2 at 80% (agreed with the user 2026-11-13). Heads-up keeps the 2026-11-07
-    # rule below; multiway the villain type is unknown, so no reg/nit exception can apply.
+    # checked 9-8-3-2-2 at 80% (agreed with the user 2026-11-13). Heads-up checks since 2026-11-29
+    # (rule below); multiway the villain type is unknown, so no reg/nit exception can apply.
     if (
         kind == "pair_scary"
         and street == "river"
@@ -2863,13 +2875,17 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
         and low_paired_river(hole, board)
     ):
         return bet(why + " low paired river thin value", one_pair_size(int(pot / 2)))
-    # A paired river alone does not make top pair worse heads-up: 10:51 Ac9d checked A-7-7 at 84%
-    # against the range model (agreed with the user 2026-11-07). A flush or straight board still checks.
+    # Heads-up one pair on a scary river checks; only a maniac still gets the thin half-pot bet
+    # (agreed with the user 2026-11-29). The 2026-11-07 bet (10:51 Ac9d on A-7-7) was paid only by
+    # better: 13-28.11 24 such bets outside maniacs, ahead at 1 of 8 showdowns after a call or raise,
+    # ~221 BB of bets lost. Two own pairs are no one pair and keep the bet (29.11), except against a
+    # nit or a regular, who still get the check (as before); a flush or straight board checks too.
     if (
         kind == "pair_scary"
         and street == "river"
         and opponents == 1
         and villain not in ("nit", "reg")
+        and (villain == "maniac" or two_own_pairs(hole, board))
         and suits_on(board) < 3
         and not straighty(board, 4)
         and not (

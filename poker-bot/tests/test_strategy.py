@@ -1248,11 +1248,17 @@ class TestAggression20261107(unittest.TestCase):
             ("raise", 15000),
         )
 
-    def test_top_pair_bets_a_paired_river_heads_up(self):
-        # 10:51:14 Ac9d on 4-7-Q-A-7 checked a 117500 pot.
+    def test_top_pair_bets_a_paired_river_heads_up_only_against_a_maniac(self):
+        # 10:51:14 Ac9d on 4-7-Q-A-7 checked a 117500 pot (bet agreed 2026-11-07). Since 2026-11-29
+        # only a maniac gets the thin bet: the others paid it only with better
+        # (tests/test_river_scary_check.py).
         board = ["4s", "7h", "Qd", "Ad", "7s"]
+        ctx = {"eff": 215500, "bb": 5000}
+        self.assertEqual(
+            st.postflop(["Ac", "9d"], board, 0, 117500, True, 1, dict(ctx))[0], "check"
+        )
         action, why, size = st.postflop(
-            ["Ac", "9d"], board, 0, 117500, True, 1, {"eff": 215500, "bb": 5000}
+            ["Ac", "9d"], board, 0, 117500, True, 1, {**ctx, "villain": "maniac"}
         )
         self.assertEqual((action, size), ("raise", 58750))
         self.assertIn("thin value", why)
