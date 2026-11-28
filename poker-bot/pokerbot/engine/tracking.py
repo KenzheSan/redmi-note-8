@@ -6,7 +6,7 @@ import time
 
 from pokerbot.adapters import storage
 from pokerbot.adapters.vision import table
-from pokerbot.engine import events, observations
+from pokerbot.engine import events, game_log, observations
 from pokerbot.poker import (
     amounts,
     forced_bets,
@@ -1144,6 +1144,7 @@ def _commit_start(session, now, bb, pos, persist, bounds):
             "delta_bb": round(delta / prev_bb, 2),
         }
         storage.append_hand(row)
+        game_log.hand_finished(session, row)
         session_id = getattr(session.history, "session_id", None)
         if (
             session_id is not None

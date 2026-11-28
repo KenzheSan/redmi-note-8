@@ -127,6 +127,8 @@ python3 bot.py --collect     # собирает нераспознанные с�
 python3 bot.py --no-auto-notes # отключить включённые по умолчанию метки после фолда
 python3 stats.py             # результаты (bb/100) и статистика соперников
 python3 history.py --last 3  # последние три раздачи
+tail -f game.log             # коротко по-русски: действия, причины, итог в ББ (бот пишет сам)
+python3 history.py --short   # то же по журналу, последние 20 раздач
 python3 label.py sheet       # лист нераспознанных символов → debug/sheet.png
 python3 label.py set A,4,T   # подписать их по порядку ("-" пропустить)
 pkill -INT -f bot.py         # остановить (возвращает настройки телефона)

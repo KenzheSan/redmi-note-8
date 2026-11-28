@@ -20,6 +20,7 @@ WORKING_NAMES = (
     "history.jsonl",
     "players.json",
     "hands.csv",
+    "game.log",
     "player-notes.json",
     "templates.json",
     "badge_templates.json",
@@ -118,6 +119,9 @@ class FileIsolation:
         (root / "debug").mkdir()
         self.stack.enter_context(
             mock.patch.object(logging, "LOG", str(root / "bot.log"))
+        )
+        self.stack.enter_context(
+            mock.patch.object(storage, "GAME_LOG", str(root / "game.log"))
         )
         # keep_debug may read an existing screenshot, but its destination is disposable.
         self.stack.enter_context(mock.patch.object(storage, "HERE", str(root)))

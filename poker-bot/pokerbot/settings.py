@@ -15,6 +15,8 @@ UNKNOWN = os.path.join(HERE, "debug", "unknown.json")
 PLAYERS_PATH = os.path.join(HERE, "players.json")
 NOTES_PATH = os.path.join(HERE, "player-notes.json")
 HANDS_PATH = os.path.join(HERE, "hands.csv")
+# Short Russian story of each hand for the user; bot.log keeps the machine-parsed lines.
+GAME_LOG_PATH = os.path.join(HERE, "game.log")
 HISTORY_PATH = os.path.join(HERE, "history.jsonl")
 HISTORY_DRY_PATH = os.path.join(HERE, "debug", "history-dry-run.jsonl")
 IO_TIMEOUT = 5.0

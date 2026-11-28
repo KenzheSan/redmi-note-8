@@ -3,14 +3,18 @@
 python3 history.py                 show the latest recorded hand
 python3 history.py --last 3        show the last three hands
 python3 history.py --dry-run       read the separate diagnostic journal
+python3 history.py --short         short Russian story of the last 20 hands we played
+python3 history.py --short --follow  keep printing each hand as it ends
 """
 
 import argparse
+import time
 
-from pokerbot.adapters import journal
+from pokerbot.adapters import journal, storage
 from pokerbot.cli import bluffs, hand_value, ranges, river_block_bets
 from pokerbot.poker import (
     bluff_audit,
+    hand_story,
     hand_value_audit,
     history_events,
     regular_lines_audit,
@@ -146,11 +150,70 @@ def render(rows):
     return "\n".join(lines)
 
 
+SHORT_LAST = 20
+FOLLOW_INTERVAL = 2.0
+# hands.csv gets its row a moment after the hand ends; wait that long before printing without it.
+RESULT_WAIT = 15.0
+
+
+def _finished(events):
+    return any(e["type"] == "hand_end" for e in events)
+
+
+def short(path, last, follow):
+    """Print the short story; with `follow`, then each hand once it has ended."""
+    rows, offset = journal.read_from(path, 0)
+    groups = hand_story.by_hand(rows)
+    # While following, the hand in play is printed when it ends, not half-played now.
+    done = [g for g in groups if _finished(g)] if follow else groups
+    lines = hand_story.story([e for g in done for e in g], storage.load_hands(), last)
+    print("\n".join(lines) if lines else "Раздач с нашими действиями нет.", flush=True)
+    if not follow:
+        return
+    open_hands = {g[0]["hand_id"]: g for g in groups if not _finished(g)}
+    ended = {}
+    try:
+        while True:
+            time.sleep(FOLLOW_INTERVAL)
+            new, offset = journal.read_from(path, offset)
+            for event in new:
+                open_hands.setdefault(event["hand_id"], []).append(event)
+                if event["type"] == "hand_end":
+                    ended.setdefault(event["hand_id"], time.monotonic())
+            if not ended:
+                continue
+            hands = storage.load_hands()
+            for hand_id in list(ended):
+                events = open_hands[hand_id]
+                waited = time.monotonic() - ended[hand_id]
+                if (
+                    hand_story.hand_result(events, hands) is None
+                    and waited < RESULT_WAIT
+                ):
+                    continue
+                block = hand_story.hand_lines(events, hands)
+                if block:
+                    print("\n".join(block), flush=True)
+                del ended[hand_id], open_hands[hand_id]
+    except KeyboardInterrupt:
+        return
+
+
 def main():
     parser = argparse.ArgumentParser(description="Просмотр локальной истории раздач")
     parser.add_argument("--file", default=None)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--last", type=int, default=1)
+    parser.add_argument("--last", type=int, default=None)
+    parser.add_argument(
+        "--short",
+        action="store_true",
+        help="коротко по-русски: наши действия, причины и итог в ББ (по умолчанию 20 раздач)",
+    )
+    parser.add_argument(
+        "--follow",
+        action="store_true",
+        help="с --short: печатать каждую новую раздачу, когда она закончится",
+    )
     parser.add_argument("--hand", default=None)
     parser.add_argument(
         "--bluff-audit",
@@ -219,14 +282,18 @@ def main():
         parser.error("--regular-lines-audit запускается отдельно от других аудитов")
     if args.range_sizing and not args.replay_ranges:
         parser.error("--range-sizing требует --replay-ranges")
-    rows = journal.load(
-        args.file or (journal.DRY_PATH if args.dry_run else journal.PATH)
-    )
+    if args.follow and not args.short:
+        parser.error("--follow работает только с --short")
+    path = args.file or (journal.DRY_PATH if args.dry_run else journal.PATH)
+    if args.short:
+        short(path, SHORT_LAST if args.last is None else args.last, args.follow)
+        return
+    rows = journal.load(path)
     ids = list(dict.fromkeys(e["hand_id"] for e in rows))
     selected = (
         {i for i in ids if args.hand in i}
         if args.hand
-        else set(ids[-max(1, args.last) :])
+        else set(ids[-max(1, args.last or 1) :])
     )
     chosen = [e for e in rows if e["hand_id"] in selected]
     try:

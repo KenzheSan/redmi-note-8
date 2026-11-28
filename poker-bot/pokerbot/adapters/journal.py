@@ -62,23 +62,50 @@ class Journal:
             self.hand = None
 
 
+def _record(line):
+    try:
+        row = json.loads(line)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if (
+        isinstance(row, dict)
+        and row.get("schema") == 1
+        and row.get("hand_id")
+        and row.get("type")
+    ):
+        return row
+    return None
+
+
 def load(path=PATH):
     """Read complete records; retain later sessions even after an interrupted JSONL line."""
     rows = []
     try:
         with open(path, "rb") as f:
             for line in f:
-                try:
-                    row = json.loads(line)
-                except (ValueError, UnicodeDecodeError):
-                    continue
-                if (
-                    isinstance(row, dict)
-                    and row.get("schema") == 1
-                    and row.get("hand_id")
-                    and row.get("type")
-                ):
+                row = _record(line)
+                if row is not None:
                     rows.append(row)
     except OSError:
         pass
     return rows
+
+
+def read_from(path, offset):
+    """Records of the complete lines after `offset` and the offset after the last of them.
+
+    A line the bot is still writing (no newline yet) is left for the next read."""
+    rows = []
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            for line in f:
+                if not line.endswith(b"\n"):
+                    break
+                offset += len(line)
+                row = _record(line)
+                if row is not None:
+                    rows.append(row)
+    except OSError:
+        pass
+    return rows, offset
