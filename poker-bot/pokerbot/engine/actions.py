@@ -31,6 +31,9 @@ SLIDER_TOP_SHARE = 0.9
 COVER_MARGIN = 0.03
 # Protected value raises may use a nearby preset, never a tiny fallback (AJ, 17.11).
 VALUE_RAISE_MIN_PERCENT = 90
+# Any other regular bet sends at least this share of its target, else the panel is cancelled:
+# six live panels 25-28.11 sent +2BB for targets of 1.4-53x that (AA 28.11 00:52: 53250 -> 1000).
+REGULAR_RAISE_MIN_PERCENT = 75
 # The raise panel slides in from the right in ~0.13 s (screen recording 2026-11-14). After this
 # wait a frame is checked for settled preset columns; a moving one gets one more frame.
 PANEL_SLIDE_WAIT = 0.2
@@ -471,6 +474,12 @@ def _raise_from_open_panel(
             )
         )
         and (allin or minimum_amount is None or v[0] >= minimum_amount)
+        # The upper bound plus one chip: 2/3 pot truncated to whole chips still takes Pot 50%.
+        and (
+            allin
+            or (getattr(v, "max_amount", v[0]) + 1) * 100
+            > raise_to * REGULAR_RAISE_MIN_PERCENT
+        )
     }
     near = any(
         abs(math.log(v[0] / raise_to)) <= math.log(1 + SLIDER_PRESET_TOLERANCE)
@@ -478,14 +487,19 @@ def _raise_from_open_panel(
     )
     top_max = presets.get("max")
     if (
-        max_amount is None
-        and not allin
+        not allin
         and not top_unread
         and top_max is not None
+        and _coherent_top(top_max, presets)
         and raise_to >= top_max[0]
+        and (
+            max_amount is None
+            or getattr(top_max, "max_amount", top_max[0]) <= max_amount
+        )
     ):
         # A bet of at least the shorter villain's whole stack: "Max" puts exactly that in
-        # (agreed 2026-10-26). Our own All-in button stays out of regular raises.
+        # (agreed 2026-10-26), also under a cap it fits (KK 27.11 11:47 sent +2BB instead).
+        # Our own All-in button stays out of regular raises.
         return press_preset(session, "max", top_max, raise_to)
     if allin and not sizes and shove is not None and shove[0] > limit:
         # We are deeper: the All-in button would risk our whole stack for a shorter villain.
@@ -503,6 +517,17 @@ def _raise_from_open_panel(
         plan = None
     if plan is not None:
         return slide_raise(session, raise_to, plan)
+    lowered = (
+        None
+        if allin or near or preset_only
+        else _lowered_slider(raise_to, presets, shove, max_amount, minimum_amount)
+    )
+    if lowered is not None and not any(
+        abs(math.log(v[0] / raise_to)) < abs(math.log(lowered[0] / raise_to))
+        for v in sizes.values()
+    ):
+        aim, lowered_plan = lowered
+        return slide_raise(session, raise_to, lowered_plan, actual_to=aim)
     if not allin and not near:
         # A size between presets that still takes a preset: journal what the slider scale read as.
         labels = slider_labels(presets, shove)
@@ -735,6 +760,42 @@ def slider_plan(raise_to: int, presets, shove) -> Optional[SliderPlan]:
     return SliderPlan(finger_y, math.floor(lower), math.ceil(upper))
 
 
+def _coherent_top(top, presets) -> bool:
+    """A Max label above every small preset: '40.0K' read as '40' must not pass a cap (review 28.11)."""
+    for key in ("min", "plus2"):
+        small = presets.get(key)
+        if small is not None and strategy.valid_amount(small[0], positive=True):
+            if top[0] <= getattr(small, "max_amount", small[0]):
+                return False
+    return True
+
+
+def _lowered_slider(
+    raise_to: int, presets, shove, max_amount, minimum_amount
+) -> Optional[Tuple[int, SliderPlan]]:
+    """A slightly smaller slider bet when the target itself cannot slide.
+
+    The swipe may overshoot by SLIDER_MAX_ERROR, so a cap equal to the target blocks it, and a
+    target above SLIDER_TOP_SHARE of the top preset is never slid (25-26.11: both sent +2BB).
+    Aim lower, under the cap and the top share, and keep it only if even its lowest outcome is
+    VALUE_RAISE_MIN_PERCENT of the target and meets the executor's minimum."""
+    aim = raise_to
+    if shove is not None and strategy.valid_amount(shove[0], positive=True):
+        aim = min(aim, math.floor(SLIDER_TOP_SHARE * shove[0]))
+    if max_amount is not None:
+        aim = min(aim, math.floor(max_amount / (1 + SLIDER_MAX_ERROR)))
+    if aim >= raise_to:
+        return None
+    plan = slider_plan(aim, presets, shove)
+    if plan is None or (max_amount is not None and plan.upper > max_amount):
+        return None
+    if plan.lower * 100 < raise_to * VALUE_RAISE_MIN_PERCENT:
+        return None
+    if minimum_amount is not None and plan.lower < minimum_amount:
+        return None
+    return aim, plan
+
+
 def slider_labels(presets, shove) -> dict:
     """The labels behind a skipped slider bet, as read: [value, upper bound] or None."""
 
@@ -813,8 +874,13 @@ def press_preset(session, key: str, selected, raise_to: int) -> str:
     return f"raised via {key}={amount}"
 
 
-def slide_raise(session, raise_to: int, plan: SliderPlan) -> str:
-    """Drag the thumb from Min to the computed size; releasing it sends the bet."""
+def slide_raise(
+    session, raise_to: int, plan: SliderPlan, actual_to: Optional[int] = None
+) -> str:
+    """Drag the thumb from Min to the computed size; releasing it sends the bet.
+
+    actual_to: the aimed size when it is below the strategy's raise_to (a lowered slide)."""
+    aim = raise_to if actual_to is None else actual_to
     x, y = layout.PANEL_CONFIRM
     result = swipe_at(
         session,
@@ -823,7 +889,7 @@ def slide_raise(session, raise_to: int, plan: SliderPlan) -> str:
         layout.SLIDER_SWIPE_MS,
         "raise",
         requested_to=raise_to,
-        actual_to=raise_to,
+        actual_to=aim,
         actual_to_exact=False,
         min_actual_to=plan.lower,
         max_actual_to=plan.upper,
@@ -832,7 +898,7 @@ def slide_raise(session, raise_to: int, plan: SliderPlan) -> str:
     if getattr(result, "returncode", None) != 0:
         return "raise input unconfirmed; waiting"
     session.hand.raise_panel_pending = False
-    return f"raised via slider={raise_to}"
+    return f"raised via slider={aim}"
 
 
 def handle_open_panel(session, s: image.Screen, info=None) -> bool:

@@ -95,6 +95,7 @@ def play_river(
     aggressive_profile=False,
     villain=None,
     args=None,
+    size_cancelled=False,
 ):
     scene = recorded_scene(hand_id)
     spot, hole = scene["decision"], scene["hole"]
@@ -198,6 +199,8 @@ def play_river(
     )
     if prior_action:
         session.hand.street_actions[5] = prior_action
+    if size_cancelled:
+        session.hand.size_cancel_board = tuple(board)
     ctx = {
         "four_bet_current": not stale,
         "raised_this_street": prior_action == "raise",
@@ -212,6 +215,12 @@ def play_river(
         "history_events": hand.events,
     }
     info = {"pot": pot, "pot_step": snapshot["pot_step"], "call": 0, "call_known": True}
+    if size_cancelled:
+        info["buttons"] = [
+            ("Fold", 140, 2150),
+            ("Check", 509, 2132),
+            ("Bet", 835, 2150),
+        ]
     return turn_policies.decide(
         session,
         args if args is not None else settings.Settings(),

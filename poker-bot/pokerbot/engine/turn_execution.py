@@ -111,6 +111,10 @@ def decision_still_current(session, templates, hole, board):
     return COVERED if fresh is COVERED else fresh is not None
 
 
+# Panels cancelled because no amount fits the target: reopening them on the same street repeats it.
+SIZE_CANCELS = ("panel no safe preset; cancelled", "panel below minimum; cancelled")
+
+
 def raise_minimum(action, raise_to, bb, why, capped_pair_bet):
     """The smallest amount the executor may send: 90% of the target for protected raises (a capped
     one-pair bet, a strong value raise to the pot floor, the 27.11 air c-bet), else one big blind."""
@@ -335,6 +339,9 @@ def execute(
                 if call <= (bb or 0) and strategy.sized_open(why, raise_to, bb)
                 else None
             )
+        if result in SIZE_CANCELS:
+            # The same panel would be cancelled again: the street's raise is used up.
+            session.hand.size_cancel_board = tuple(board)
         # Only these results follow the amount's own input; every other result, "raise state changed"
         # included, stops before the amount is pressed.
         delivered = result.startswith(("raised via", "raise input unconfirmed"))

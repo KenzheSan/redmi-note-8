@@ -153,15 +153,25 @@ class TestBoundedRaise(unittest.TestCase):
                     self.raise_with(presets, 100, 100), f"raised via {want}"
                 )
 
-    def test_cap_never_uses_top_shortcut_even_at_or_above_top(self):
-        for key in ("max", "allin"):
-            for target in (100, 110):
-                with self.subTest(key=key, target=target):
-                    presets = {"half": (80, 712, 1551), key: (100, 712, 1190)}
-                    self.assertEqual(
-                        self.raise_with(presets, target, 110), "raised via half=80"
-                    )
-                    self.assertEqual(self.tap.call_args.kwargs["preset"], "half")
+    def test_cap_never_uses_our_all_in_and_max_only_inside_the_cap(self):
+        presets = {"half": (80, 712, 1551), "allin": (100, 712, 1190)}
+        self.assertEqual(self.raise_with(presets, 100, 110), "raised via half=80")
+        # 80 is under 3/4 of 110: cancel rather than shrink (REGULAR_RAISE_MIN_PERCENT, 28.11).
+        self.assertEqual(
+            self.raise_with(presets, 110, 110), "panel no safe preset; cancelled"
+        )
+        # The shorter villain's Max inside the cap is pressed (KK 27.11 11:47 sent +2BB).
+        for target in (100, 110):
+            with self.subTest(target=target):
+                presets = {"half": (80, 712, 1551), "max": (100, 712, 1190)}
+                self.assertEqual(
+                    self.raise_with(presets, target, 110), "raised via max=100"
+                )
+        presets = {
+            "half": (80, 712, 1551),
+            "max": table.PanelPreset(100, 712, 1190, 111),
+        }
+        self.assertEqual(self.raise_with(presets, 100, 110), "raised via half=80")
 
     def test_no_preset_below_cap_cancels(self):
         result = self.raise_with(
@@ -188,10 +198,12 @@ class TestBoundedRaise(unittest.TestCase):
         )
         self.assertEqual(self.swipe.call_args.kwargs["max_actual_to"], upper)
         self.swipe.reset_mock()
+        # One chip under: the slider aims lower so that its upper bound fits (28.11; it used to
+        # send Min 10000 for 20000).
         self.assertEqual(
-            self.raise_with(presets, 20000, upper - 1), "raised via min=10000"
+            self.raise_with(presets, 20000, upper - 1), "raised via slider=19541"
         )
-        self.swipe.assert_not_called()
+        self.assertLessEqual(self.swipe.call_args.kwargs["max_actual_to"], upper - 1)
 
     def test_slider_sends_the_aq_target_with_its_asymmetric_bounds(self):
         presets = {
@@ -204,11 +216,14 @@ class TestBoundedRaise(unittest.TestCase):
         self.assertEqual(self.swipe.call_args.kwargs["min_actual_to"], 5108)
         self.assertEqual(self.swipe.call_args.kwargs["max_actual_to"], 5288)
 
-    def test_slider_at_target_cap_chooses_safe_preset(self):
+    def test_slider_at_target_cap_slides_under_the_cap(self):
+        # 25.11 12:46 and 20:57: a cap equal to the target sent +2BB; now it slides just under it.
         self.assertEqual(
-            self.raise_with(self.slider_presets(), 20000, 20000), "raised via min=10000"
+            self.raise_with(self.slider_presets(), 20000, 20000),
+            "raised via slider=19047",
         )
-        self.swipe.assert_not_called()
+        self.assertLessEqual(self.swipe.call_args.kwargs["max_actual_to"], 20000)
+        self.assertGreaterEqual(self.swipe.call_args.kwargs["min_actual_to"], 18000)
 
     def test_none_keeps_legacy_preset_overshoot_and_max_shortcut(self):
         self.assertEqual(

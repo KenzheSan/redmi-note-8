@@ -5,6 +5,7 @@ from typing import Optional, Tuple
 
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters import storage
+from pokerbot.adapters.vision import table
 from pokerbot.engine import actions, cbet_runtime, decision_context, timings, tracking
 from pokerbot.poker import (
     bluff_fallback,
@@ -38,6 +39,25 @@ class TurnDecision:
     @property
     def aggressive(self):
         return bool(self.action in ("raise", "allin") and self.amount)
+
+
+def after_size_cancel(hand, board, info, action, why, amount):
+    """No second raise on a street whose panel was cancelled for its size (review 2026-11-28).
+
+    The same target would open and cancel the same panel every frame until the turn timer acts.
+    The street falls back like do_raise's own redirect: a free Check, else a Call of the proven
+    price on the middle button, else Fold."""
+    if action not in ("raise", "allin") or hand.size_cancel_board != tuple(board):
+        return action, why, amount
+    if actions.can_check(info):
+        fallback = "check"
+    elif info.get("call_known") and (
+        table.mid_button_text(info).strip().lower().startswith("call")
+    ):
+        fallback = "call"
+    else:
+        fallback = "fold"
+    return fallback, f"{why} after size cancel", 0
 
 
 def _raiser_to_act(session, history_hand, board, order, dealer, in_hand):
@@ -561,6 +581,13 @@ def decide(
         ctx,
         (action, why, raise_to, policy_max_amount, capped_pair_bet),
     )
+    if session.hand.size_cancel_board is not None:
+        limited = (action, why, raise_to)
+        action, why, raise_to = after_size_cancel(
+            session.hand, board, info, action, why, raise_to
+        )
+        if (action, why, raise_to) != limited:
+            policy_max_amount, capped_pair_bet = None, False
     policy_events = []
     if bet_policy is not None:
         policy_events.append(("bet_policy", dict(bet_policy, evidence=bet_evidence)))

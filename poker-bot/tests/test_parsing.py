@@ -369,8 +369,18 @@ class TestDoRaise(unittest.TestCase):
         self.assertEqual(taps, [tuple(map(str, layout.PANEL_CANCEL))])
 
     def test_normal_raise_never_presses_allin(self):
+        # No All-in, and since 28.11 no 1% preset either (REGULAR_RAISE_MIN_PERCENT): cancel.
         result, taps = self.run_raise(5000, False, self.PRESETS)
+        self.assertEqual(
+            (result, taps), ("panel no safe preset; cancelled", [("712", "2121")])
+        )
+        result, taps = self.run_raise(50, False, self.PRESETS)
         self.assertEqual((result, taps), ("raised via pot=55", [("715", "1371")]))
+        # All-in 1730 is the only preset near 1500 (x1.15, above the floor): it stays excluded.
+        result, taps = self.run_raise(1500, False, self.PRESETS)
+        self.assertEqual(
+            (result, taps), ("panel no safe preset; cancelled", [("712", "2121")])
+        )
 
 
 class TestButtons(unittest.TestCase):

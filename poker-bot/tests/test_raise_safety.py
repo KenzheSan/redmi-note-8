@@ -131,9 +131,11 @@ class TestRaiseSafety(unittest.TestCase):
         self.assertEqual(self.raise_tap(presets, 4000), (711, 1552))
 
     def test_rounding_up_never_reaches_the_all_in_amount(self):
+        # Pot 100 is in ratio range of 80 (x1.25) and above the 75% floor: only the All-in guard
+        # (upper < shove) keeps it out, so the farther Pot 50% 60 is sent (review 28.11).
         presets = {
             "pot": (100, 715, 1371),
-            "half": (50, 711, 1552),
+            "half": (60, 711, 1552),
             "allin": (100, 712, 1190),
         }
         self.assertEqual(self.raise_tap(presets, 80), (711, 1552))
@@ -683,10 +685,15 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(result, "raised via pot=900")
 
     def test_near_shove_size_never_slides_toward_all_in(self):
-        # The preset rules stay unchanged there; the slider never moves near the whole stack.
+        # The slider never aims above SLIDER_TOP_SHARE of the whole stack: a 34000 target slides to
+        # 90% of 37500 (28.11; it used to send Pot 900). Further below 90% of it, it cancels.
         result, tap, swipe = self.raise_with(self.panel(), 34000)
+        self.assertEqual(result, "raised via slider=33750")
+        plan = actions.slider_plan(33750, self.panel(), self.panel()["allin"])
+        self.assertLess(plan.upper, 37500)
+        result, tap, swipe = self.raise_with(self.panel(), 37000)
         swipe.assert_not_called()
-        self.assertEqual(result, "raised via pot=900")
+        self.assertEqual(result, "panel no safe preset; cancelled")
 
     def test_swipe_timeout_is_an_uncertain_input(self):
         import subprocess
@@ -916,9 +923,13 @@ class TestSlider(unittest.TestCase):
         panel["max"] = exact(37500, y=1190)
         result, _, swipe = self.raise_with(panel, 3000)
         self.assertEqual(swipe.call_args.args[3], 1775)
+        # Near Max the slider stops at 90% of it (28.11; it used to send Pot 900); at or above Max,
+        # "Max" itself puts the shorter opponent all-in (agreed 2026-10-26).
         result, tap, swipe = self.raise_with(panel, 36000)
+        self.assertEqual(result, "raised via slider=33750")
+        result, tap, swipe = self.raise_with(panel, 38000)
         swipe.assert_not_called()
-        self.assertEqual(result, "raised via pot=900")
+        self.assertEqual(result, "raised via max=37500")
 
 
 if __name__ == "__main__":

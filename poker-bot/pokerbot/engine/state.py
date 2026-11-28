@@ -62,6 +62,9 @@ class HandState:
     bet_delivered_board: Optional[Tuple[str, ...]] = None
     # Board of a submitted flop bet from the extended heads-up air c-bet.
     flop_air_cbet_board: Optional[Tuple[str, ...]] = None
+    # Board of the street whose raise panel was cancelled for its size: the street's raise is used
+    # up, a retry would reopen the same panel until the turn timer acts (review 2026-11-28).
+    size_cancel_board: Optional[Tuple[str, ...]] = None
     # Target of our delivered bigger-than-3bb preflop open (loose table/callers), else None:
     # strategy.open_scale scales the 3-bet answer only for that open (review 2026-11-18).
     open_to: Optional[int] = None
