@@ -156,6 +156,10 @@ class AllinCallTests(unittest.TestCase):
                 owed_low=46900,
                 top_bet_high=46900,
                 other_bets_low=0,
+                # Bets by level for the SB AQo 3-bet (2026-11-29): TL's shove only.
+                bets_at_blind=0,
+                bets_above_blind=1,
+                bets_below_blind=0,
                 hero_stack_conflict=False,
                 amount_conflict=False,
                 owed_from_label=False,

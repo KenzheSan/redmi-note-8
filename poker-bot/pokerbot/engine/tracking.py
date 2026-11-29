@@ -1574,6 +1574,9 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         owed_low=None,
         top_bet_high=None,
         other_bets_low=None,
+        bets_at_blind=None,
+        bets_above_blind=None,
+        bets_below_blind=None,
     )
     # The debt bounds below may come from the label itself: they never settle a Call mismatch of
     # the ledger (strategy.cheap_call_price; review 2026-11-22).
@@ -1636,6 +1639,17 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             for seat, interval in bets.items()
             if interval is not None and seat not in (top_seat, "ME")
         )
+        # Opponents' bets by level, each read by its interval ("1K" holds a 1000 blind): the
+        # SB AQo 3-bet counts limps and needs exactly one bet at the raise level
+        # (strategy.sb_late_three_bet_limpers; review 2026-11-29: a caller summing to limps).
+        others = [
+            interval
+            for seat, interval in bets.items()
+            if seat != "ME" and interval is not None and interval[1] > 0
+        ]
+        result["bets_at_blind"] = sum(low <= bb <= high for low, high in others)
+        result["bets_above_blind"] = sum(low > bb for low, _ in others)
+        result["bets_below_blind"] = sum(high < bb for _, high in others)
     for seat, rec in raw.items():
         if seat == "ME" or not rec.get("cards") or rec.get("badge") == "fold":
             continue
@@ -1702,7 +1716,8 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             and rec.get("badge") == "allin"
             and bets[seat] is not None
             and bets[seat][1] >= maximum_low
-            and villain_kind(session, [], raw, [seat]) == "nit"
+            # A regular's all-in is folded too (agreed 2026-11-29).
+            and villain_kind(session, [], raw, [seat]) in ("nit", "reg")
             for seat, rec in raw.items()
             if seat != "ME"
         ):
@@ -1715,7 +1730,7 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             rec.get("cards")
             and bets[seat] is not None
             and bets[seat][1] >= maximum_low
-            and villain_kind(session, [], raw, [seat]) == "nit"
+            and villain_kind(session, [], raw, [seat]) in ("nit", "reg")
             for seat, rec in raw.items()
             if seat != "ME"
         ):

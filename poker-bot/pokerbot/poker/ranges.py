@@ -80,6 +80,10 @@ THREE_BET_VS_STATION = expand(
 # Agreed 2026-11-18: against an unknown raiser only AQs keeps the 3-bet; AQo, AJs and KQs use the
 # usual call charts (11 known 3-bets 13-18.11 lost 142 BB, 2 won: the pool calls, we miss and give up).
 THREE_BET_VS_UNKNOWN = expand("AQs")
+# Agreed 2026-11-29: in the SB AQo 3-bets a proven CO/BTN open or isolation over limpers (3-bet or
+# fold, as regulars and solver guides play the SB), up to SB_LATE_3BET_MAX_RAISE_BB.
+SB_LATE_3BET = expand("AQo")
+SB_LATE_3BET_MAX_RAISE_BB = 6
 # Agreed 2026-11-18: TT/JJ call a raise instead of 3-betting (the pool shoves over our 3-bet);
 # only a maniac's wide raise is still 3-bet with them.
 THREE_BET_VS_MANIAC_PAIRS = expand("TT, JJ")

@@ -303,6 +303,11 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     if facing <= bb and pos != "BB":
         return None
     price = call / (pot + call)
+    # A nit's or a regular's preflop all-in is folded, also cheap or short (agreed 2026-11-29).
+    if ctx.get("villain") in ("nit", "reg") and (
+        ctx.get("villain_allin") or ctx.get("allin_badge_max")
+    ):
+        return None
     cheap = cheap_call_price(call, pot, ctx)
     if cheap is not None and cheap <= PREFLOP_CHEAP_CALL_PRICE:
         return f" cheap price{cheap:.0%}"
@@ -397,7 +402,9 @@ def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
     if (
         ctx.get("villain_allin")
         and ctx.get("hero_covers")
-        and ctx.get("villain") != "nit"
+        # A nit's or a regular's all-in is strong: no call by price (agreed 2026-11-29); premiums
+        # keep their own branches below.
+        and ctx.get("villain") not in ("nit", "reg")
         # Premiums keep the existing isolation branches while anyone can still respond.
         and not (code in VS_BIG_RAISE and behind > 0)
         and valid_amount(call, positive=True)
@@ -591,6 +598,21 @@ def _preflop_5max(
         return "raise", tag + " 3bet", three_bet
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
+    limps = sb_late_three_bet_limpers(code, pos, call, bb, aggressor, ctx)
+    if limps is not None:
+        # Squeeze sizing: one more raise for each limper still to act behind (agreed 2026-11-29).
+        # The size must fit half the known depth and of our stack, else the old fold: no new
+        # all-in path (review 2026-11-29).
+        size = base + limps * raise_size
+        depth = known_depth(ctx)
+        own = ctx.get("hero_stack_low")
+        if (
+            depth is not None
+            and size <= depth / 2
+            and (not valid_amount(own, positive=True) or size <= own / 2)
+        ):
+            line = SB_LATE_ISO_3BET if limps else SB_LATE_OPEN_3BET
+            return "raise", tag + line, size
     if aggressor:
         reason = cheap_reraise_call(code, call, pot, bb, ctx)
         if reason is None:
@@ -658,6 +680,44 @@ def _preflop_5max(
     if code not in calls:
         return "fold", tag, 0
     return "call", tag, 0
+
+
+SB_LATE_OPEN_3BET = " 3bet vs late open"
+SB_LATE_ISO_3BET = " 3bet vs late iso"
+
+
+def sb_late_three_bet_limpers(code, pos, call, bb, aggressor, ctx):
+    """The limpers still to act when the SB 3-bets AQo against a late open, or None.
+
+    Agreed with the user 2026-11-29 (backlog item 12): regulars play the SB 3-bet-or-fold and
+    3-bet AQo for value against a CO/BTN open; over limpers the isolation is as wide. The opener
+    must be proven by the journal (ctx opener_position, decision_context.opener_position) in the
+    mapping that also puts us in the SB (journal_position). The frame, every bet read, shows one
+    raise level (single_raise) with exactly one bet on it, every other bet holds the big blind by
+    its interval (the BB and the limps, bets_at_blind) and none lies between: a caller of the raise
+    keeps the fold. The frame's top bet stays within SB_LATE_3BET_MAX_RAISE_BB and the Call label
+    within the debt the bets prove (review 2026-11-29). A station or maniac keeps its own 26.10
+    3-bet branch."""
+    top, low, high = ctx.get("top_bet_high"), ctx.get("owed_low"), ctx.get("owed_high")
+    at_blind = ctx.get("bets_at_blind")
+    if (
+        aggressor
+        or pos != "SB"
+        or code not in ranges.SB_LATE_3BET
+        or ctx.get("villain") in ("station", "maniac")
+        or ctx.get("opener_position") not in ("CO", "BTN")
+        or ctx.get("journal_position") != "SB"
+        or ctx.get("single_raise") is not True
+        or ctx.get("bets_above_blind") != 1
+        or ctx.get("bets_below_blind") != 0
+        or not valid_amount(bb, positive=True)
+        or not valid_amount(at_blind, positive=True)
+        or not all(valid_amount(v) for v in (top, low, high, call))
+        or not low <= call <= high
+        or top > ranges.SB_LATE_3BET_MAX_RAISE_BB * bb
+    ):
+        return None
+    return at_blind - 1
 
 
 def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):

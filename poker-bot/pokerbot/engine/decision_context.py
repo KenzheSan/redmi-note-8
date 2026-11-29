@@ -35,6 +35,8 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         "four_bet_current": current_history,
         "prev_street_action": hand.street_actions.get({4: 3, 5: 4}.get(len(board))),
         "pusher": tracking.villain_pusher(session, board, seat_info, in_hand),
+        "opener_position": opener_position(history_hand, board),
+        "journal_position": journal_position(history_hand, board),
         "villain_raised_preflop": history_hand is not None
         and history_events.preflop_raiser_in_hand(history_hand.events, in_hand),
         "flop_bet_delivered": bool(board)
@@ -139,6 +141,27 @@ def record_equity(session, frame, hole, board, call, seats, displayed, ctx):
         events.emit_history(session, "equity_context", **equity_result)
         money_note += _equity_note(equity_result)
     return equity_result, profiles, money_note
+
+
+def opener_position(history_hand, board):
+    """Preflop: the position of the proven last raiser (history_events.last_preflop_raiser),
+    else None (strategy.sb_late_three_bet_limpers, agreed 2026-11-29)."""
+    if board or history_hand is None:
+        return None
+    raiser = history_events.last_preflop_raiser(history_hand.events)
+    if raiser is None:
+        return None
+    order = (history_hand.previous or {}).get("seat_order") or []
+    return hand_analysis._positions(history_hand, order).get(raiser)
+
+
+def journal_position(history_hand, board):
+    """Preflop: our position in the same journal mapping as opener_position, else None: a shifted
+    dealer read must not relabel an early opener (review 2026-11-29)."""
+    if board or history_hand is None:
+        return None
+    order = (history_hand.previous or {}).get("seat_order") or []
+    return hand_analysis._positions(history_hand, order).get("ME")
 
 
 def all_in_signal(history_hand, seat_info, in_hand):

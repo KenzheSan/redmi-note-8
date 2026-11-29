@@ -156,6 +156,8 @@ class TestFullRussian(unittest.TestCase):
 
         markers = (
             strategy.RIVER_BLUFF,
+            strategy.SB_LATE_OPEN_3BET,
+            strategy.SB_LATE_ISO_3BET,
             strategy.RIVER_DELAYED_BLUFF,
             strategy.MULTIWAY_DRAW,
             strategy.TURN_BARREL + strategy.SEMI_BLUFF,
