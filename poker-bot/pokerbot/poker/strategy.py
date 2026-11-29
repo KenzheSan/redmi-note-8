@@ -2994,6 +2994,33 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
     return "check", why, 0
 
 
+def lower_bound_lifts_call(eff, ctx):
+    """True when the opponent's lower bound must not cap a one-pair or draw call (agreed 2026-11-29).
+
+    With eff unread, a third of eff_low made "at least X" stricter than knowing nothing (the absolute
+    ONE_PAIR_MAX_BB cap): 13-29.11 it folded 26 one-pair/draw calls, ahead in 4 of the 9 shown down at
+    prices of 11-34% (A♣J♣ 25.11). The user chose to drop it for these calls. It stays when the bound
+    is our own stack (remembered_depth_low = min(our total, villain): then it is the real effective
+    stack), when our stack or the BB is unread (no 40 BB cap then) or any amount conflicts, and with
+    any all-in sign in the hand: the journal writes villain_allin False by default even with unread
+    bets, so the bet we face may be the all-in (the 10.11/26.11 all-in rules decide; reviews
+    2026-11-29, the user chose this simple guard)."""
+    low, own = ctx.get("eff_low"), ctx.get("hero_stack_low")
+    if eff or not valid_amount(low, positive=True):
+        return False
+    if not valid_amount(own, positive=True) or low >= own:
+        return False
+    if not valid_amount(ctx.get("bb"), positive=True):
+        return False
+    if ctx.get("hero_stack_conflict") or ctx.get("amount_conflict"):
+        return False
+    return not (
+        ctx.get("villain_allin")
+        or ctx.get("raise_allin_proof")
+        or ctx.get("all_in_signal")
+    )
+
+
 def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet):
     """Respond to a wager using the call price, depth limits and hand strength."""
     kind, street, _, n_outs, straight, why = assessment
@@ -3019,14 +3046,19 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
     # 2026-11-18: 17.11 15:30 AsJc folded top pair, 1631 into 25350 (6%), to a 548 cap from eff_low
     # 1645). The 2026-11-09 rule stands: eff_low never lifts the cap of a dearer call.
     cheap_low = not eff and price <= CHEAP_PAIR_CALL_PRICE
+    # One pair and draws: the opponent's lower bound no longer caps the call (agreed 2026-11-29).
+    pair_limit_chips = limit_chips
     if cap_eff and not cheap_low:
         limit_chips = min(limit_chips, cap_eff / 3)
+        if not lower_bound_lifts_call(eff, ctx):
+            pair_limit_chips = limit_chips
     affordable = call <= limit_chips or committed
+    draw_affordable = call <= pair_limit_chips or committed
     # An overpair defends a pot already bigger than the one-pair cap; top pair keeps the cap:
     # 12:59 AhAc folded 120000 into 175500 after our 3-bet (agreed with the user 2026-10-26).
     board_top = max(hand_codes.RV[c[0]] for c in board)
     overpair = hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > board_top
-    pair_affordable = affordable or (overpair and call <= before)
+    pair_affordable = draw_affordable or (overpair and call <= before)
     if kind == "strong":
         if street != "river":
             # One attempt per street: a repeat would escalate to All-in by itself or retry a failed
@@ -3170,6 +3202,7 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
         )
     ):
         return "fold", f"{why} raised by {villain}", 0
+    # No pot limit here, so the lower bound keeps capping it (review high 2026-11-29).
     if kind == "pair_top" and opponents == 1 and affordable:
         win = range_equity(ctx.get("equity"), hole, board)
         if win is not None and win >= price + RANGE_CALL_MARGIN:
@@ -3202,7 +3235,7 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
         and street != "river"
         and opponents <= 2
         and call <= before * pair_mid_share
-        and affordable
+        and draw_affordable
         and not second_middle_barrel
     ):
         return "call", why, 0
@@ -3210,7 +3243,7 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
         kind == "pair_mid"
         and street == "river"
         and call <= before * PAIR_MID_RIVER_POT_SHARE
-        and affordable
+        and draw_affordable
     ):
         return "call", why + " small river bet", 0
     # A maniac bets without a hand (jit, vasya; agreed with the user 2026-10-26): heads-up, middle pair
@@ -3220,12 +3253,14 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
         villain == "maniac"
         and opponents == 1
         and call <= before * PAIR_MID_MAX_POT_SHARE
-        and affordable
     )
-    if bluff_catch and kind == "pair_mid" and street == "river":
+    # Middle pair is one pair: the lower bound does not cap it; the ace-high float keeps the cap
+    # (review high 2026-11-29).
+    if bluff_catch and draw_affordable and kind == "pair_mid" and street == "river":
         return "call", why + " bluff-catch", 0
     if (
         bluff_catch
+        and affordable
         and kind == "weak"
         and street == "flop"
         and "A" in (hole[0][0], hole[1][0])
@@ -3240,10 +3275,14 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
     all_in_call = eff is not None and call >= eff
     cards_to_come = 2 if all_in_call and street == "flop" else 1
     draw_total = draw_outs(hole, board, n_outs, opponents)
-    if draw_total and price <= draw_equity(draw_total, cards_to_come) and affordable:
+    if (
+        draw_total
+        and price <= draw_equity(draw_total, cards_to_come)
+        and draw_affordable
+    ):
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
     flop_draw = flop_draw_call(street, n_outs, price, opponents, villain, ctx)
-    if flop_draw is not None and affordable:
+    if flop_draw is not None and draw_affordable:
         return "call", why + flop_draw, 0
     if price <= CHEAP_CALL_PRICE and affordable and has_cheap_call_hand(hole, board):
         return "call", why + f" cheap price{price:.1%}", 0
