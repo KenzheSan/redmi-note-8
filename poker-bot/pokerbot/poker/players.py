@@ -3,6 +3,7 @@
 Only visible actions are counted, so numbers are approximate.
 """
 
+import unicodedata
 from collections import Counter
 
 LABEL_PREFIX = "label:"
@@ -48,8 +49,14 @@ def key(name):
 
 
 def skeleton(name):
-    """Letters and digits of a name with look-alike letters merged; punctuation and spaces dropped."""
-    return "".join(ch for ch in key(name).translate(LOOKALIKES) if ch.isalnum())
+    """Letters and digits of a name with look-alike letters merged; punctuation, spaces and accent
+    marks dropped (29.11: the table's 'Renē' is the profile's 'René')."""
+    plain = "".join(
+        ch
+        for ch in unicodedata.normalize("NFKD", key(name))
+        if not unicodedata.combining(ch)
+    )
+    return "".join(ch for ch in plain.translate(LOOKALIKES) if ch.isalnum())
 
 
 def label_key(label):

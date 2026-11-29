@@ -16,6 +16,8 @@ BUDGET_SECONDS = 10.0
 CLEANUP_SECONDS = 4.0
 # Shortest cut table nickname accepted as the start of the profile name (players.MATCH_MIN_LEN).
 NAME_PREFIX_MIN = 4
+# The dealer chip 'Ⓓ' drawn before a nickname, as OCR reads it (skeleton letters).
+DEALER_CHIP_LETTERS = ("d", "д")
 # Closes of a note window nobody is working on before waiting for a person.
 STRAY_CLOSE_LIMIT = 3
 # Consecutive frames showing that window before a close: one frame may be a closing animation.
@@ -120,8 +122,12 @@ def _candidate(session, s, board, info):
     if len(board) not in (0, 3) or can_act < 2 or not pending:
         return None
     for seat, name in pending.items():
-        picture = None
-        if not name:
+        picture = seat_picture = None
+        if name:
+            # A garbled nickname may still be the profile's player by the seat's own picture
+            # (29.11 'Апека!' for 'Алексей Бог...'); a plain silhouette stays None.
+            seat_picture = note_vision.seat_avatar(s, seat)
+        else:
             # No letters or digits to compare with the profile: only the seat's own picture
             # can identify it. A plain picture (default silhouette) is skipped, not waited on.
             picture = note_vision.seat_avatar(s, seat)
@@ -133,6 +139,9 @@ def _candidate(session, s, board, info):
             "seat": seat,
             "name": name,
             "picture": picture,
+            "seat_picture": seat_picture,
+            # The dealer chip before the nickname reads as a letter ('DArslan®', 29.11).
+            "dealer": seat == snapshot.get("dealer"),
             "avatar": (round(x * layout.K), round(y * layout.K)),
             "visible_labels": [
                 r["label"] for r in snapshot["seats"].values() if r.get("label")
@@ -172,7 +181,7 @@ def _identified_note(attempt, view, s):
     if attempt.get("picture") is None:
         if view["kind"] != "profile":
             return None
-        return view if _same_player(view.get("name"), attempt["name"]) else False
+        return view if _named_match(attempt, view, s) else False
     unnamed = view.get("unnamed") or {}
     loaded = view["kind"] == "profile" or bool(unnamed)
     shown = note_vision.profile_avatar(s)
@@ -183,6 +192,21 @@ def _identified_note(attempt, view, s):
     if view["kind"] == "profile":
         return view
     return dict(unnamed, close=view["close"]) if unnamed else None
+
+
+def _named_match(attempt, view, s):
+    """A named seat's profile: by name, at the dealer seat also without the chip's letter, or by
+    the seat's own picture taken before the tap (the agreed 13.11 avatar proof; 29.11: 105 of 135
+    cancels were the right player under a misread nickname)."""
+    name = attempt["name"]
+    names = [name]
+    if attempt.get("dealer") and name[:1] in DEALER_CHIP_LETTERS:
+        names.append(name[1:])
+    if any(_same_player(view.get("name"), candidate) for candidate in names):
+        return True
+    return note_vision.same_avatar(
+        attempt.get("seat_picture"), note_vision.profile_avatar(s)
+    )
 
 
 def _close_control(view):
