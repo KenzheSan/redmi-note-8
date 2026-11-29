@@ -8,6 +8,7 @@ import contextlib
 import gzip
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,7 +33,7 @@ def hand(events, number):
 class TestReasons(unittest.TestCase):
     def test_reason_words_are_translated(self):
         cases = {
-            "pair_top river wet vs1 thin value": "топ-пара, мокрая доска, один на один, тонкое value",
+            "pair_top river wet vs1 thin value": "топ-пара, мокрая доска, один на один, тонкое вэлью",
             "weak flop wet vs3 outs4 draw4 price7%": (
                 "слабая рука, мокрая доска, 3 соперника, 4 аута, цена 7%"
             ),
@@ -59,7 +60,7 @@ class TestReasons(unittest.TestCase):
                 "varied-lines-v1 pot_control one_pair_bounded,depth_unknown_absolute_cap"
                 " was[pair_top flop dry vs3 value] one-pair pot-size cap"
             ),
-            "топ-пара, сухая доска, 3 соперника, на value, контроль банка,"
+            "топ-пара, сухая доска, 3 соперника, на вэлью, контроль банка,"
             " лимит ставки одной парой",
         )
 
@@ -70,8 +71,8 @@ class TestReasons(unittest.TestCase):
                 "value-fallback-v1 pair_top flop dry vs1 value was[selective-cbet-v1"
                 " call_unknown,opponent_check_unproven,participation_unknown]"
             ),
-            "окно контбета отказало, запасная value-ставка, топ-пара, сухая доска,"
-            " один на один, на value",
+            "окно контбета отказало, запасная вэлью-ставка, топ-пара, сухая доска,"
+            " один на один, на вэлью",
         )
 
     def test_unknown_words_stay_as_they_are(self):
@@ -79,6 +80,112 @@ class TestReasons(unittest.TestCase):
             hand_story.reason("strong river wet vs1 brand_new_marker"),
             "сильная рука, мокрая доска, один на один, brand_new_marker",
         )
+
+
+# Real reasons from history.jsonl 13-29.11 that left English words in the bot window (29.11).
+REAL_REASONS = {
+    "weak river wet vs1 river bluff after checked turn": (
+        "слабая рука, мокрая доска, один на один, блеф на ривере после прочеканного тёрна"
+    ),
+    "varied-lines-v1 multiway_draw mixed_keep_bet was[draw flop wet vs2 outs9 multiway draw bet]": (
+        "дро, мокрая доска, 2 соперника, 9 аутов, ставка дро втроём, дро втроём через раз"
+    ),
+    "pair_mid river wet vs1 short stack upper15599 small river bet": (
+        "средняя пара, мокрая доска, один на один, короткий стек, маленькая ставка на ривере"
+    ),
+    "weak flop dry vs1 bluff stack limit unknown": (
+        "слабая рука, сухая доска, один на один, блеф, предел стека неизвестен"
+    ),
+    "weak turn dry vs1 turn barrel bluff over unknown-depth cap": (
+        "слабая рука, сухая доска, один на один, вторая ставка на тёрне, блеф,"
+        " выше предела неизвестной глубины"
+    ),
+    "draw turn wet vs1 outs9 turn probe semi-bluff": (
+        "дро, мокрая доска, один на один, 9 аутов, проба на тёрне, полублеф"
+    ),
+    "river raise one-pair fold price30% (unpaired)": (
+        "одна пара сбрасывает рейз ривера, цена 30%"
+    ),
+    "river raise non-nut fold price20% (straight_not_top|paired_board)": (
+        "не натс сбрасывает рейз ривера, цена 20%"
+    ),
+    "pair_top turn wet vs1 weak kicker raised on turn": (
+        "топ-пара, мокрая доска, один на один, слабый кикер, рейз на тёрне"
+    ),
+    "pair_mid turn wet vs2 raised after our multiway call": (
+        "средняя пара, мокрая доска, 2 соперника, рейз после нашего колла в мультипоте"
+    ),
+    "AJs BB 3bet vs unknown": "3-бет против неизвестного",
+    "AA BTN vs reraise shove": "олл-ин против перерейза",
+    "A7s CO vs cheap unproven reraise price17%": (
+        "против дешёвого недоказанного перерейза, цена 17%"
+    ),
+    "QTo BTN short10bb": "короткий стек 10 ББ",
+    "A9s MP short10bb push": "короткий стек 10 ББ, пуш",
+    "sub_bb_opponent check eff=31": "у соперника меньше ББ, чек",
+    "turn-value-v1 check hs40.9% was[pair_top turn wet vs3 value]": (
+        "топ-пара, мокрая доска, 3 соперника, на вэлью, вэлью на тёрне, чек, сила руки 40,9%"
+    ),
+    "weak turn wet vs1 cheap wide price6.7%": (
+        "слабая рука, мокрая доска, один на один, дешёвый колл, цена 6,7%"
+    ),
+    "pair_scary river wet vs1 station one-card straight low threat=flush+paired": (
+        "пара на опасной доске, мокрая доска, один на один, против станции, стрит одной"
+        " картой, младший, угроза флеша, спаренная доска"
+    ),
+    "strong river dry vs1 station short stack upper2149 river raise for value pot-sized": (
+        "сильная рука, сухая доска, один на один, против станции, короткий стек,"
+        " рейз на вэлью, размером в банк"
+    ),
+}
+
+LATIN = re.compile(r"[A-Za-z]")
+
+
+class TestFullRussian(unittest.TestCase):
+    """The user wants the bot window fully in Russian (29.11)."""
+
+    def test_real_reasons_are_fully_translated(self):
+        for why, text in REAL_REASONS.items():
+            with self.subTest(why=why):
+                self.assertEqual(hand_story.reason(why), text)
+
+    def test_every_strategy_marker_is_translated(self):
+        # Each reason marker the strategy can append, after a typical hand prefix.
+        from pokerbot.poker import strategy
+
+        markers = (
+            strategy.RIVER_BLUFF,
+            strategy.RIVER_DELAYED_BLUFF,
+            strategy.MULTIWAY_DRAW,
+            strategy.TURN_BARREL + strategy.SEMI_BLUFF,
+            strategy.TURN_PROBE,
+            strategy.LOOSE_TABLE,
+            strategy.LOOSE_CALLERS,
+            strategy.CHECK_TO_RAISER,
+            " bluff after attempt",
+            " no second bluff after air c-bet",
+            " bottom two pair multiway",
+            " low paired river thin value",
+            " non-nut flush after paid flop raise",
+            " unbeatable (at least a split)",
+            " semi-bluff check-raise",
+            " strong river board beats strong raised",
+            " lead after two calls",
+            " vs nit",
+            " vs pusher",
+            " vs maniac 3bet",
+            " vs 3bet",
+            " bluff-catch",
+            " reshove",
+            " after size cancel",
+            " vs short allin price9%",
+            " vs light reraise price33%",
+        )
+        for marker in markers:
+            with self.subTest(marker=marker):
+                text = hand_story.reason("weak flop dry vs1" + marker)
+                self.assertIsNone(LATIN.search(text.replace("SPR", "")), text)
 
 
 class TestStory(unittest.TestCase):
@@ -92,13 +199,13 @@ class TestStory(unittest.TestCase):
                 "22:31  A♦Q♥ · CO · ББ 500",
                 "  префлоп: рейз до 1 500 (3 ББ)",
                 "  флоп A♠K♣6♦: ставка 2 847 (5,7 ББ) в банк 5 995 — топ-пара,"
-                " сухая доска, 3 соперника, на value, контроль банка,"
+                " сухая доска, 3 соперника, на вэлью, контроль банка,"
                 " лимит ставки одной парой",
                 "  тёрн 9♦: ставка 6 816 (13,6 ББ) в банк 14 350 — топ-пара,"
-                " мокрая доска, 2 соперника, на value, контроль банка",
+                " мокрая доска, 2 соперника, на вэлью, контроль банка",
                 # The panel sent 13 900, not the requested 13 925.
                 "  ривер 4♣: ставка 13 900 (27,8 ББ) в банк 27 850 — топ-пара,"
-                " мокрая доска, один на один, тонкое value",
+                " мокрая доска, один на один, тонкое вэлью",
                 "  итог: +32,0 ББ",
             ],
         )

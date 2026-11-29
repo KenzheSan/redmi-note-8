@@ -78,7 +78,7 @@ class TestNotices(unittest.TestCase):
         cases = {
             "start PLAY varied-lines=on auto-notes=on": "▶ Бот запущен — играет",
             "start dry-run varied-lines=on auto-notes=on": (
-                "▶ Бот запущен — dry-run, без нажатий"
+                "▶ Бот запущен — пробный запуск, без нажатий"
             ),
             "phone not answering for 300s (screencap failed 5 times); stopping": (
                 "⚠ Телефон не отвечает 300 с — бот остановлен"
@@ -164,7 +164,7 @@ class TestHandFinished(GameLogCase):
         game_log.dry_run_hand(SessionState(finished_history=finished(93)))
         lines = self.written().splitlines()
         self.assertEqual(lines[0], "22:31  A♦Q♥ · ББ 500")
-        self.assertEqual(lines[-1], "  итог: dry-run, без нажатий и результата")
+        self.assertEqual(lines[-1], "  итог: пробный запуск, без нажатий и результата")
 
 
 class TestSessionEnd(GameLogCase):

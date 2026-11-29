@@ -4,7 +4,7 @@ import re
 
 RULES = (
     (re.compile(r"^start PLAY\b"), "▶ Бот запущен — играет"),
-    (re.compile(r"^start dry-run\b"), "▶ Бот запущен — dry-run, без нажатий"),
+    (re.compile(r"^start dry-run\b"), "▶ Бот запущен — пробный запуск, без нажатий"),
     (re.compile(r"^start collect\b"), "▶ Бот запущен — сбор символов карт"),
     (
         re.compile(r"^phone not answering for (\d+)s\b"),

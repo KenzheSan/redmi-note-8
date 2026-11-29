@@ -31,8 +31,8 @@ CLASSES = {
 POLICIES = {
     "selective-cbet": "окно контбета отказало",
     "bluff-fallback": "запасной блеф",
-    "value-fallback": "запасная value-ставка",
-    "turn-value": "value на тёрне",
+    "value-fallback": "запасная вэлью-ставка",
+    "turn-value": "вэлью на тёрне",
 }
 THREATS = {"none": "без угрозы", "paired": "спаренная доска", "flush": "угроза флеша"}
 POLICY_NAMES = {
@@ -41,15 +41,70 @@ POLICY_NAMES = {
     "check_trap": "ловушка чеком",
     "check_trap_stab": "ловушка чеком",
     "induce_check": "чек против агрессивного",
+    "multiway_draw": "дро втроём через раз",
+    "river_strong_check": "чек сильной руки через раз",
+    "top_pair_mix": "топ-пара через раз",
+    "spr_commit": "олл-ин при низком SPR",
+    "delayed_value": "отложенное вэлью",
+    "check_guard": "чек уже был",
+    "attempt_guard": "ставку уже пробовали",
+    "sub_bb_opponent": "у соперника меньше ББ",
 }
 # Longest phrase first; an empty text drops words that only matter to the code.
 PHRASES = (
+    (
+        ("no", "second", "bluff", "after", "air", "c-bet"),
+        "без второго блефа после контбета воздухом",
+    ),
+    (
+        ("non-nut", "flush", "after", "paid", "flop", "raise"),
+        "не натсовый флеш после колла рейза флопа",
+    ),
+    (("unbeatable", "(at", "least", "a", "split)"), "руку не побить"),
+    (
+        ("low", "paired", "river", "thin", "value"),
+        "оверпара на спаренном ривере, тонкое вэлью",
+    ),
+    (
+        ("raised", "after", "our", "multiway", "call"),
+        "рейз после нашего колла в мультипоте",
+    ),
+    (("weak", "kicker", "raised", "on", "turn"), "слабый кикер, рейз на тёрне"),
+    (("vs", "cheap", "unproven", "reraise"), "против дешёвого недоказанного перерейза"),
+    (("river", "raise", "one-pair", "fold"), "одна пара сбрасывает рейз ривера"),
+    (("river", "raise", "non-nut", "fold"), "не натс сбрасывает рейз ривера"),
+    (("bottom", "two", "pair", "multiway"), "нижние две пары в мультипоте"),
+    (
+        ("river", "bluff", "after", "checked", "turn"),
+        "блеф на ривере после прочеканного тёрна",
+    ),
+    (("turn", "and", "river", "bets"), "ставки тёрна и ривера"),
+    (("turn", "probe", "semi-bluff"), "проба на тёрне, полублеф"),
+    (("lead", "after", "two", "calls"), "ставка первыми после двух коллов"),
+    (("multiway", "draw", "bet"), "ставка дро втроём"),
+    (("small", "river", "bet"), "маленькая ставка на ривере"),
+    (("stack", "limit", "unknown"), "предел стека неизвестен"),
+    (("bluff", "after", "attempt"), "блеф уже пробовали"),
+    (("after", "size", "cancel"), "после отмены размера"),
+    (("semi-bluff", "check-raise"), "полублеф чек-рейзом"),
+    (("vs", "reraise", "shove"), "олл-ин против перерейза"),
+    (("3bet", "vs", "unknown"), "3-бет против неизвестного"),
+    (("vs", "maniac", "3bet"), "3-бет против маньяка"),
+    (("vs", "unknown"), "против неизвестного"),
+    (("vs", "pusher"), "против пушера"),
+    (("vs", "3bet"), "против 3-бета"),
+    (("vs", "nit"), "против нита"),
+    (("turn", "barrel"), "вторая ставка на тёрне"),
+    (("multiway", "draw"), "дро втроём"),
+    (("cheap", "wide"), "дешёвый колл"),
     (("river", "raise", "made", "fold"), "фолд готовой рукой на рейз ривера"),
     (("river", "overcall", "one-pair", "fold"), "одна пара против ставки и колла"),
     (("second", "barrel", "after", "flop", "call"), "вторая ставка после колла флопа"),
     (("over", "unknown-depth", "cap"), "выше предела неизвестной глубины"),
     (("bluff", "cut", "by", "depth"), "блеф не помещается в стек"),
     (("vs", "cheap", "reraise"), "против дешёвого перерейза"),
+    (("vs", "light", "reraise"), "против лёгкого перерейза"),
+    (("vs", "short", "allin"), "против короткого олл-ина"),
     (("weak", "kicker", "vs", "raiser"), "слабый кикер против рейзера"),
     (("check", "to", "raiser"), "чек префлоп-рейзеру"),
     (("raised", "by", "station"), "рейз станции"),
@@ -68,9 +123,9 @@ PHRASES = (
     (("one-pair", "pot-size", "cap"), "лимит ставки одной парой"),
     (("board", "beats", "strong"), "доска бьёт руку"),
     (("no", "repeat", "raise"), "без повторного рейза"),
-    (("raise", "for", "value"), "рейз на value"),
+    (("raise", "for", "value"), "рейз на вэлью"),
     (("vs", "big", "raise"), "против большого рейза"),
-    (("thin", "value"), "тонкое value"),
+    (("thin", "value"), "тонкое вэлью"),
     (("bluff", "c-bet"), "блеф-контбет"),
     (("delayed", "c-bet"), "отложенный контбет"),
     (("loose", "table"), "лузовый стол"),
@@ -91,13 +146,31 @@ PHRASES = (
     (("low",), "младший"),
     (("pair",), "пара"),
     (("unsure",), "не уверен в чтении"),
-    (("value",), "на value"),
+    (("value",), "на вэлью"),
     (("station",), "против станции"),
     (("maniac",), "против маньяка"),
     (("nit",), "против нита"),
     (("reg",), "против регуляра"),
     (("allin",), "олл-ин"),
     (("commit",), "коммит стека"),
+    (("pot-sized",), "размером в банк"),
+    (("bluff-catch",), "ловля блефа"),
+    (("heads-up",), "один на один"),
+    (("unproven",), "недоказанный"),
+    (("barrel",), "вторая ставка"),
+    (("probe",), "проба"),
+    (("shove",), "олл-ин"),
+    (("reshove",), "олл-ин в ответ"),
+    (("push",), "пуш"),
+    (("raised",), "рейз"),
+    (("check",), "чек"),
+    (("call",), "колл"),
+    (("fold",), "фолд"),
+    (("bet",), "ставка"),
+    (("raise",), "рейз"),
+    (("multiway",), "мультипот"),
+    # "vs station" and the like: the kind word already says "против …".
+    (("vs",), ""),
     (("sized",), ""),
     (("range",), ""),
     (("preflop",), ""),
@@ -138,10 +211,18 @@ def _number_word(word):
     match = re.fullmatch(r"beaten(\d+)", word)
     if match:
         return f"нас бьют {match.group(1)} комб."
-    match = re.fullmatch(r"threat=(\w+)", word)
+    match = re.fullmatch(r"threat=([\w+]+)", word)
     if match:
-        threat = THREATS.get(match.group(1))
-        return threat if threat is not None else word
+        threats = [THREATS.get(t) for t in match.group(1).split("+")]
+        return ", ".join(threats) if all(threats) else word
+    match = re.fullmatch(r"short(\d+)bb", word)
+    if match:
+        return f"короткий стек {match.group(1)} ББ"
+    match = re.fullmatch(r"hs([\d.]+)%", word)
+    if match:
+        return f"сила руки {match.group(1).replace('.', ',')}%"
+    if re.fullmatch(r"eff=\d+", word):
+        return ""  # the depth number is for the code
     match = re.fullmatch(r"(\d)bet", word)
     if match:
         return f"{match.group(1)}-бет"

@@ -9,7 +9,7 @@ from pokerbot.poker import hand_story
 
 # A story bug must not stop the game; these are what bad journal data can raise.
 STORY_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
-DRY_RUN_RESULT = "  итог: dry-run, без нажатий и результата"
+DRY_RUN_RESULT = "  итог: пробный запуск, без нажатий и результата"
 
 
 def _say(session, lines):
