@@ -101,7 +101,10 @@ class TestRaiseWaitsForTheSettledPanel(unittest.TestCase):
     def run_raise(self, panels, frames):
         self.scene.grab.side_effect = [self.scene.before, *frames]
         self.scene.panel.side_effect = panels
-        with mock.patch.object(actions.logger, "safe_log") as log:
+        with (
+            mock.patch.object(actions.logger, "safe_log") as log,
+            mock.patch.object(table, "pre_button_selected", return_value=None),
+        ):
             result = self.scene.raise_now(target=875)
         return result, [call.args[0] for call in log.call_args_list]
 
@@ -133,7 +136,8 @@ class TestRaiseWaitsForTheSettledPanel(unittest.TestCase):
         result, logged = self.run_raise(
             [MOVING, MOVING], [self.moving_frame, self.moving_frame]
         )
-        self.assertIn("panel still moving; waiting without input", result)
+        self.assertIn("panel still moving", result)
+        self.assertIn("waiting without input", result)
         self.assertEqual(self.scene.tap.call_count, 1)  # only the opening tap
         self.scene.swipe.assert_not_called()
         self.assertTrue(any("cancel=(820,2122)" in m for m in logged))

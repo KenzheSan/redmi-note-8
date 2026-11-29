@@ -35,6 +35,7 @@ class TestBoundedRaise(unittest.TestCase):
         )
         self.turn = patch(table, "our_turn", return_value=True)
         self.read_panel = patch(table, "read_panel")
+        patch(table, "pre_button_selected", return_value=None)
         patch(image, "png_from")
         patch(actions.time, "sleep")
         patch(actions.storage, "keep_debug", return_value="debug/bounded.png")

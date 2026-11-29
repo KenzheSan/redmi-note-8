@@ -249,6 +249,7 @@ class TestRaiseSafety(unittest.TestCase):
             mock.patch.object(table_vision, "our_turn", return_value=True),
             mock.patch.object(table_vision, "panel_open", return_value=False),
             mock.patch.object(screen_image, "png_from"),
+            mock.patch.object(table_vision, "pre_button_selected", return_value=None),
             mock.patch.object(
                 table_vision, "read_panel", return_value={"min": (20, 713, 1911)}
             ),

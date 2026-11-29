@@ -19,6 +19,12 @@ RULES = (
         re.compile(r"^phone settings NOT restored\b"),
         "⚠ Настройки телефона не вернулись — вернутся при следующем запуске",
     ),
+    # Our right tap after a manual action selected a pre-action button (29.11 AhTh).
+    (
+        re.compile(r"^\s*pre-action (Call Any|Check/Fold|Check) selected\b"),
+        "⚠ Включена предварительная кнопка «{0}»: ход уже сделан (возможно, вручную)."
+        " Снимите её на телефоне — бот её не нажимает",
+    ),
     (
         re.compile(r"^bot error: "),
         "⚠ Ошибка бота — бот остановлен, подробности в bot.log",

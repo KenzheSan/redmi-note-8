@@ -260,6 +260,14 @@ PRE_BUTTON_HALF_WIDTH = 60  # either side of the left action-button centre
 PRE_BUTTON_TOP_OFFSET = 80  # above the left action-button centre
 PRE_BUTTON_BOTTOM_OFFSET = 10  # above the left action-button centre
 PRE_BUTTON_SAMPLE_STEP = 6
+# A selected pre-action button has a light grey cell (221-249 on the 29.11 02:04 shot), the others
+# pure white (255). Background points of each button cell, clear of its icon and caption.
+PRE_SELECTED_DX = (-150, -120, 120, 150)  # from the button centre
+PRE_SELECTED_DY = (-66, 74)  # from the button centre
+PRE_SELECTED_MIN = 200
+PRE_SELECTED_MAX = 251
+PRE_SELECTED_SPREAD = 8  # grey, not a coloured overlay
+PRE_SELECTED_POINTS = 6  # of the 8 background points
 
 # Opponent card-back scan, display px relative to the avatar centre.
 IN_HAND_HALF_WIDTH = 55

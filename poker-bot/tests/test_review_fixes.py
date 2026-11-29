@@ -469,6 +469,7 @@ class TestPanelNotOpened(unittest.TestCase):
             mock.patch.object(screen_image, "png_from"),
             mock.patch.object(android, "grab", return_value=mock.Mock()),
             mock.patch.object(table_vision, "read_panel", return_value={}),
+            mock.patch.object(table_vision, "pre_button_selected", return_value=None),
             mock.patch.object(table_vision, "panel_open", return_value=False),
             mock.patch.object(table_vision, "our_turn", return_value=True),
             mock.patch.object(
@@ -487,7 +488,11 @@ class TestPanelNotOpened(unittest.TestCase):
             )
         self.assertEqual(
             (result, taps),
-            ("panel not confirmed; waiting without input; shot shot.png", []),
+            (
+                "panel not confirmed (the tap may have acted: a call, an all-in or a"
+                " pre-action); waiting without input; shot shot.png",
+                [],
+            ),
         )
 
 

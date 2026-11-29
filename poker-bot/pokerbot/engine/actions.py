@@ -363,6 +363,10 @@ def _raise_from_open_panel(
     opened, presets, state = _settled_panel(session)
     if state != "ready":
         shot = storage.keep_debug("panel-not-opened")
+        # The turn may already be over (29.11 AhTh: a manual check, then our tap selected Call
+        # Any). Report it; the bar is never tapped again.
+        selected = table.pre_button_selected(opened)
+        extra = {"pre_selected": selected} if selected else {}
         try:
             events.emit_history(
                 session,
@@ -378,13 +382,25 @@ def _raise_from_open_panel(
                 shot=shot,
                 opening_input_sent=True,
                 outcome="unknown",
+                **extra,
             )
         except OSError as exc:
             raise InputUncertain(
                 "open_raise_panel input sent but diagnostic history failed; stopping without retry"
             ) from exc
+        if selected:
+            # turn_execution logs the result; notices shows it in the bot's window.
+            return (
+                f"pre-action {table.PRE_BUTTON_NAMES[selected]} selected after our right tap;"
+                f" turn already over (manual action?); no input, clear it on the phone;"
+                f" shot {shot}"
+            )
         status = "still moving" if state == "moving" else "not confirmed"
-        return f"panel {status}; waiting without input; shot {shot}"
+        # 31 of 45 such taps 13-29.11 were delivered calls of an all-in (no Raise was possible).
+        return (
+            f"panel {status} (the tap may have acted: a call, an all-in or a pre-action);"
+            f" waiting without input; shot {shot}"
+        )
     hole, board, unknown = timings.call(
         session, "cards", cards.read_cards, opened, templates
     )

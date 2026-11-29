@@ -607,6 +607,35 @@ def pre_buttons(s):
     return red >= 8
 
 
+PRE_BUTTON_NAMES = {"left": "Check/Fold", "mid": "Check", "right": "Call Any"}
+
+
+def pre_button_selected(s):
+    """The pre-action button with a grey (selected) cell, or None.
+
+    29.11 02:04: after the user's manual check our raise tap landed on the bar and selected Call
+    Any. A white cell, a dark or a lost screen is no selection."""
+
+    def grey(p):
+        low, high = min(p), max(p)
+        return (
+            layout.PRE_SELECTED_MIN <= low
+            and high <= layout.PRE_SELECTED_MAX
+            and high - low <= layout.PRE_SELECTED_SPREAD
+        )
+
+    for name in ("left", "mid", "right"):
+        x0, y0 = layout.BUTTONS[name]
+        points = sum(
+            grey(s.px(x0 + dx, y0 + dy))
+            for dx in layout.PRE_SELECTED_DX
+            for dy in layout.PRE_SELECTED_DY
+        )
+        if points >= layout.PRE_SELECTED_POINTS:
+            return name
+    return None
+
+
 def opponents_in_hand(s):
     """Number of opponents still holding cards."""
     return len(in_hand_seats(s))

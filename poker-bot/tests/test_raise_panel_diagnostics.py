@@ -30,6 +30,7 @@ class TestRaisePanelDiagnostics(unittest.TestCase):
             mock.patch.object(table, "our_turn", return_value=True),
             mock.patch.object(image, "png_from"),
             mock.patch.object(table, "read_panel", return_value={}),
+            mock.patch.object(table, "pre_button_selected", return_value=None),
             mock.patch.object(actions.storage, "keep_debug", return_value="panel.png"),
             mock.patch.object(actions.time, "sleep"),
             mock.patch.object(actions.logger, "safe_log") as log,
