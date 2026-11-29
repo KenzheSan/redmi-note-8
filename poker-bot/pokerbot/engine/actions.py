@@ -271,6 +271,13 @@ def do_raise(
         and strategy.valid_amount(minimum, positive=True)
         and raise_to < minimum
     )
+    if label in ("raise", "bet") and _call_covers_stack(session, before, info):
+        # 19.11 09:14 AsAh: Call 85950 against our 85.8K, the bar still showed Raise, the panel
+        # never opened and the timer folded AA. The Call is our all-in: press it instead.
+        _diagnose_raise_redirect(
+            session, before, label, raise_to, allin, "call", "call_covers_stack"
+        )
+        return _raise_fallback_input(session, "mid", "call")
     if label not in ("raise", "bet") or below_minimum:
         return redirect_raise(
             session,
@@ -651,6 +658,17 @@ def _proven_middle_call(session, before, info):
         and type(step) is int
         and (step == 1 or observations._precise_enough(value, step))
     )
+
+
+def _call_covers_stack(session, before, info) -> bool:
+    """A proven middle Call at least our whole readable stack: no raise is possible, the Call is
+    the all-in. A stack that may exceed the call keeps the panel path."""
+    if not _proven_middle_call(session, before, info):
+        return False
+    stack = _current_stack(before, info)
+    view = observations.decision_table(session, before, info)
+    call = amounts.bounds(view.get("call"), view.get("call_step", 0))
+    return stack is not None and call is not None and stack[1] <= call[0]
 
 
 def _block_bet_refusal(info, label, pot_bounds, max_amount):

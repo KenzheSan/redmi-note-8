@@ -398,3 +398,44 @@ class TestRaiseButtonGuard(unittest.TestCase):
         with self.assertRaises(actions.InputUncertain):
             self.raise_now()
         self.tap.assert_called_once_with(*layout.BUTTONS["right"])
+
+    # 19.11 09:14 AsAh BTN vs the maniac's re-raise to 98600 (6460 behind, no all-in): our 85.8K
+    # behind, Call 85950. The bar still showed Raise, the panel never opened three times and the
+    # turn timer folded AA (user confirmed 29.11: nobody touched the phone). A Call that takes our
+    # whole stack is the all-in: it goes through the proven middle Call.
+    def aa_frame(self, call=85950, step=1, stack=85800, stack_step=100):
+        self.info = controls("Raise", f"Call {call}", call=call, step=step)
+        self.seats.return_value = {
+            "ME": dict(stack=stack, stack_step=stack_step, stack_exact=False)
+        }
+
+    def test_real_aa_call_covering_our_stack_calls(self):
+        self.aa_frame()
+        result = self.raise_now(98400, allin=True)
+        self.assert_redirect("call", "mid")
+        self.assertEqual(self.event.call_args.kwargs["reason"], "call_covers_stack")
+        self.assertEqual(result, "raise unavailable -> call")
+
+    def test_a_raise_target_with_the_call_covering_our_stack_also_calls(self):
+        self.aa_frame()
+        self.raise_now(150000)
+        self.assert_redirect("call", "mid")
+
+    def test_a_stack_that_may_exceed_the_call_still_opens_the_panel(self):
+        # 85.9K may be up to 85999: chips may stay behind the 85950 call, a raise may be possible.
+        self.aa_frame(stack=85900)
+        self.raise_now(98400, allin=True)
+        self.assertEqual(
+            self.tap.call_args_list[0], mock.call(*layout.BUTTONS["right"])
+        )
+
+    def test_unproven_call_or_unread_stack_keeps_the_old_path(self):
+        for frame in (dict(step=0), dict(stack=None, stack_step=0)):
+            with self.subTest(**frame):
+                self.aa_frame(**frame)
+                self.grab.side_effect = [self.before, self.opened]
+                self.tap.reset_mock()
+                self.raise_now(98400, allin=True)
+                self.assertEqual(
+                    self.tap.call_args_list[0], mock.call(*layout.BUTTONS["right"])
+                )
