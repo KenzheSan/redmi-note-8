@@ -122,6 +122,11 @@ COMBO_DRAW_OUTS = 12
 # 12+ (agreed with the user 2026-11-16; the pool folds to big bets and pays little when we hit).
 FLOP_DRAW_CALL_MAX_PRICE = 0.26
 FLOP_COMBO_DRAW_CALL_MAX_PRICE = 0.30
+# Multiway the same prices pay a good draw (strategy.good_multiway_draw, agreed 2026-12-02): a flush
+# draw with at most this many unseen higher cards of its suit (the nut or second nut draw).
+MULTIWAY_DRAW_MAX_HIGHER = 1
+# Contains " flop draw", so rule_report lists it before the heads-up row.
+MULTIWAY_FLOP_DRAW = " multiway flop draw"
 # Top pair or an overpair heads-up calls past the one-pair pot limit when its equity against the range
 # model, less two standard errors, beats the price by this much: 15:24 KhKc folded at 76% for a 40% price
 # to a fish's 3x-pot raise (agreed with the user 2026-10-26).
@@ -2549,19 +2554,76 @@ def cheap_equity_call(hole, board, price, opponents, ctx):
     return f" cheap equity{low:.0%} price{price:.0%}"
 
 
-def flop_draw_call(street, n_outs, price, opponents, villain, ctx):
-    """' flop draw..' when a heads-up flop draw calls a cheap bet by its two-card equity, else None.
+def nit_in_hand(ctx):
+    """A nit among the range model's opponent profiles: multiway a tied bettor leaves villain None
+    (review 2026-11-18)."""
+    assumptions = (ctx.get("equity") or {}).get("assumptions") or {}
+    return any(
+        isinstance(a, dict) and a.get("profile") == "nit" for a in assumptions.values()
+    )
+
+
+def flush_draw_higher(hole, board):
+    """Unseen ranks above our best card of a four-card flush draw (0 = the nut draw), else None."""
+    for suit in "hdcs":
+        mine = [hand_codes.RV[c[0]] for c in hole if c[1] == suit]
+        if not mine or len(mine) + sum(c[1] == suit for c in board) != 4:
+            continue
+        seen = {hand_codes.RV[c[0]] for c in hole + board if c[1] == suit}
+        return sum(r not in seen for r in range(max(mine) + 1, hand_codes.RV["A"] + 1))
+    return None
+
+
+def good_multiway_draw(hole, board, n_outs):
+    """A draw worth the heads-up flop prices multiway (agreed with the user 2026-12-02).
+
+    The guides call draws multiway and prefer nut draws: a lower flush draw that hits loses to a
+    higher flush. Never on a paired flop, where a made draw loses to trips filling up (likelier
+    multiway). On a monotone flop a higher flush may already be made: only the nut flush draw, even
+    with 12+ outs (review xhigh 2026-12-02: 5c5h on 2c-Ac-3c). Elsewhere 12+ outs pass as a combo
+    draw, a flush draw needs at most MULTIWAY_DRAW_MAX_HIGHER unseen higher cards of its suit and a
+    plain straight draw passes."""
+    if paired(board):
+        return False
+    higher = flush_draw_higher(hole, board)
+    if suits_on(board) >= 3:
+        return higher == 0
+    if n_outs >= COMBO_DRAW_OUTS:
+        return True
+    return higher is None or higher <= MULTIWAY_DRAW_MAX_HIGHER
+
+
+def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
+    """' flop draw..' (multiway MULTIWAY_FLOP_DRAW) when a flop draw calls a cheap bet by its
+    two-card equity, else None.
 
     7-16 Nov all 11 heads-up flop bets faced with 8+ outs were folded: the rule of two counts one
     card. The pool folds to big bets and pays little when we hit, so only cheap bets change: 8-11
     outs up to FLOP_DRAW_CALL_MAX_PRICE, 12+ up to FLOP_COMBO_DRAW_CALL_MAX_PRICE (agreed with the
-    user 2026-11-16). Not against a raise of our bet or a nit; the one-pair limit stays the caller's."""
+    user 2026-11-16). Not against a raise of our bet or a nit; the one-pair limit stays the caller's.
+
+    Multiway the same prices hold for a good draw (good_multiway_draw, agreed 2026-12-02): 13.11-02.12
+    37 such bets were folded. Not against a nit anywhere in the hand (the range model's profiles or
+    each seat's kind, raise_allin_kinds: the model is often missing), an all-in (side pots, nobody
+    left to pay us), a money conflict or a raise behind after our own call this street (review xhigh
+    2026-12-02). Players left to act are allowed (agreed): the price bounds a raise behind."""
     if (
         street != "flop"
-        or opponents != 1
+        or opponents < 1
         or n_outs < SECOND_BARREL_DRAW_OUTS
         or villain == "nit"
         or ctx.get("bet_delivered_this_street")
+    ):
+        return None
+    multiway = opponents > 1
+    if multiway and (
+        nit_in_hand(ctx)
+        or "nit" in (ctx.get("raise_allin_kinds") or {}).values()
+        or ctx.get("called_this_street")
+        or ctx.get("villain_allin")
+        or ctx.get("all_in_signal")
+        or ctx.get("amount_conflict")
+        or not good_multiway_draw(hole, board, n_outs)
     ):
         return None
     limit = (
@@ -2569,7 +2631,10 @@ def flop_draw_call(street, n_outs, price, opponents, villain, ctx):
         if n_outs >= COMBO_DRAW_OUTS
         else FLOP_DRAW_CALL_MAX_PRICE
     )
-    return f" flop draw{n_outs} price{price:.0%}" if price <= limit else None
+    if price > limit:
+        return None
+    marker = MULTIWAY_FLOP_DRAW if multiway else " flop draw"
+    return f"{marker}{n_outs} price{price:.0%}"
 
 
 SEMI_BLUFF_CHECK_RAISE = " semi-bluff check-raise"
@@ -3503,7 +3568,9 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
         and draw_affordable
     ):
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
-    flop_draw = flop_draw_call(street, n_outs, price, opponents, villain, ctx)
+    flop_draw = flop_draw_call(
+        hole, board, street, n_outs, price, opponents, villain, ctx
+    )
     if flop_draw is not None and draw_affordable:
         return "call", why + flop_draw, 0
     if price <= CHEAP_CALL_PRICE and affordable and has_cheap_call_hand(hole, board):
@@ -3534,19 +3601,14 @@ def _postflop_facing_bet(hole, board, call, pot, opponents, ctx, assessment, bet
         and not (ctx.get("equity") or {}).get("known")
     ):
         return "call", why + f" cheap wide price{price:.1%}", 0
-    # After the older cheap calls, which keep their reasons. A nit among the model's opponent
-    # profiles also refuses: multiway a tied bettor leaves villain None (review 2026-11-18).
-    assumptions = (ctx.get("equity") or {}).get("assumptions") or {}
-    nit_in_hand = any(
-        isinstance(a, dict) and a.get("profile") == "nit" for a in assumptions.values()
-    )
+    # After the older cheap calls, which keep their reasons.
     if (
         price <= CHEAP_PAIR_CALL_PRICE
         and affordable
         and not second_middle_pair
         and own_pair_card(hole, board)
         and villain != "nit"
-        and not nit_in_hand
+        and not nit_in_hand(ctx)
         and not ctx.get("bet_delivered_this_street")
     ):
         return "call", why + f" cheap pair price{price:.1%}", 0

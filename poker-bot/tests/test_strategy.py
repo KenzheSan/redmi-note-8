@@ -1186,11 +1186,19 @@ class TestLiveHands20261022(unittest.TestCase):
 
     def test_flush_draw_overcard_bonus_depends_on_opponent_count(self):
         # 14:19:25 KQs on 4s Tc 2s: the agreed 2026-11-06 correction removes the bonus multiway.
+        # Since 2026-12-02 the second-nut flush draw calls this 20% price multiway by its own rule.
         action, why, _ = st.decide(
             ["Ks", "Qs"], ["4s", "Tc", "2s"], 406, 1615, 50, "CO", 5, True, 3
         )
-        self.assertEqual(action, "fold")
+        self.assertEqual(action, "call")
+        self.assertIn(st.MULTIWAY_FLOP_DRAW, why)
         self.assertNotIn("draw13", why)
+        # The bonus still decides a lower flush draw there: J9s would reach 11 outs (22%) with it.
+        action, why, _ = st.decide(
+            ["Js", "9s"], ["4s", "Tc", "2s"], 406, 1615, 50, "CO", 5, True, 3
+        )
+        self.assertEqual(action, "fold")
+        self.assertNotIn("draw11", why)
         # The same price still calls heads-up: 9 + 4 discounted outs = 26% > 20%.
         action, why, _ = st.decide(
             ["Ks", "Qs"], ["4s", "Tc", "2s"], 406, 1615, 50, "CO", 5, True, 1

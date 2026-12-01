@@ -174,6 +174,15 @@ class TestRuleReport(unittest.TestCase):
         )
         self.assertIn("bb_wide_suited", rule_report.summarize(rows))
 
+    def test_multiway_flop_draw_has_its_own_row(self):
+        # The multiway marker contains " flop draw": it must not count as the heads-up rule.
+        why = "draw flop wet vs4 outs9" + st.MULTIWAY_FLOP_DRAW + "9 price22%"
+        stats = rule_report.summarize(
+            acted("m:1", why, -2.0, "call", ("call",), street="flop")
+        )
+        self.assertIn("multiway_flop_draw_call", stats)
+        self.assertNotIn("flop_draw_call", stats)
+
     def test_render_is_russian_and_names_each_rule(self):
         text = rule_report.render(rule_report.summarize(acted("a:1", BARREL, 5.0)))
         self.assertIn("Вторая ставка на тёрне", text)

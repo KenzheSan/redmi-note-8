@@ -167,6 +167,13 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "multiway_flop_draw_call",
+        "Колл хорошего дро на флопе против двоих и более",
+        strategy.MULTIWAY_FLOP_DRAW,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
         "flop_draw_call",
         "Колл дро на флопе по шансам",
         " flop draw",

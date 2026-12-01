@@ -91,7 +91,10 @@ class TestFlopDrawCall(unittest.TestCase):
                 self.assertNotIn(
                     "flop draw", flop(hole, board, call, pot, bb, **extra)[1]
                 )
-        self.assertNotIn("flop draw", flop(hole, board, call, pot, bb, opponents=2)[1])
+        # Multiway the nut flush draw takes the 2026-12-02 rule (tests/test_multiway_flop_draw_call.py).
+        self.assertIn(
+            st.MULTIWAY_FLOP_DRAW, flop(hole, board, call, pot, bb, opponents=2)[1]
+        )
         turn = flop(hole, board + ["Kc"], call, pot, bb)
         self.assertNotIn("flop draw", turn[1])
         # Above the one-pair limit (40 BB here) the call stays unaffordable.
