@@ -2,6 +2,8 @@
 required-version = "==0.17.1"
 target-version = "py39"
 line-length = 88
+# Third-party agent skills (skills-lock.json): their Markdown examples are not project code.
+extend-exclude = [".claude", ".agents"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
