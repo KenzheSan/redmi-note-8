@@ -121,7 +121,8 @@ poker-bot/
 
 | Что изменить | Где искать |
 |---|---|
-| Правило выбора Check/Call/Fold/Raise, размер ставки | [poker/strategy.py](pokerbot/poker/strategy.py) |
+| Правило выбора Check/Call/Fold/Raise, размер ставки | [poker/strategy.py](pokerbot/poker/strategy.py) (`decide`, ход без ставки после флопа), [preflop.py](pokerbot/poker/preflop.py), [facing_bet.py](pokerbot/poker/facing_bet.py) (ответ на ставку) |
+| Оценка карт и борда, проверка сумм и пределы глубины | [poker/hand_eval.py](pokerbot/poker/hand_eval.py), [limits.py](pokerbot/poker/limits.py) |
 | Диапазон по позиции, размер изоляции; обозначения рук | [poker/ranges.py](pokerbot/poker/ranges.py), [poker/hand_codes.py](pokerbot/poker/hand_codes.py) |
 | Вклады, побочные банки, возвраты; подтверждение all-in | [poker/pots.py](pokerbot/poker/pots.py), [poker/allin.py](pokerbot/poker/allin.py) |
 | Equity, диапазоны соперников, закрытие торговли | [poker/equity.py](pokerbot/poker/equity.py), [poker/opponent_ranges.py](pokerbot/poker/opponent_ranges.py), [poker/analysis.py](pokerbot/poker/analysis.py) |
