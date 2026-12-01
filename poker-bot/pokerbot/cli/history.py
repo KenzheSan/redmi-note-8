@@ -5,9 +5,11 @@ python3 history.py --last 3        show the last three hands
 python3 history.py --dry-run       read the separate diagnostic journal
 python3 history.py --short         short Russian story of the last 20 hands we played
 python3 history.py --short --follow  keep printing each hand as it ends
+python3 history.py --rules         per-rule results of the live journal (--archive adds archives)
 """
 
 import argparse
+import datetime
 import time
 
 from pokerbot.adapters import journal, storage
@@ -18,6 +20,7 @@ from pokerbot.poker import (
     hand_value_audit,
     history_events,
     regular_lines_audit,
+    rule_report,
 )
 
 
@@ -199,6 +202,41 @@ def short(path, last, follow):
         return
 
 
+def _iso_date(text):
+    """--since: an ISO date (2026-12-02), else a Russian argparse error."""
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"дата {text!r}: нужен формат ГГГГ-ММ-ДД, например 2026-12-02"
+        ) from None
+
+
+def rules_report(path, archive, since):
+    """The per-rule table over the archives (oldest first) and `path`, streamed by record type.
+
+    hands.csv corrections replace the journal's result of the same time; a cut archive is named."""
+    corrections = {}
+    for row in storage.load_hands():
+        try:
+            corrections[row["time"]] = float(row["delta_bb"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    problems = []
+    sources = (journal.archive_paths() if archive else []) + [path]
+    rows = (
+        row
+        for source in sources
+        for row in journal.records(source, rule_report.TYPES, problems)
+    )
+    text = rule_report.render(
+        rule_report.summarize(rows, since=since, corrections=corrections)
+    )
+    for damaged in problems:
+        text += f"\nВнимание: журнал {damaged} обрезан или повреждён — учтено только начало."
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser(description="Просмотр локальной истории раздач")
     parser.add_argument("--file", default=None)
@@ -246,6 +284,23 @@ def main():
         help="добавить офлайн-модель с размерами ставок; требует --replay-ranges",
     )
     parser.add_argument(
+        "--rules",
+        action="store_true",
+        help="итог по каждому согласованному правилу: сколько раз сработало и ББ этих раздач",
+    )
+    parser.add_argument(
+        "--archive",
+        action="store_true",
+        help="с --rules: добавить архивы журнала (archive/history-*.jsonl.gz)",
+    )
+    parser.add_argument(
+        "--since",
+        default=None,
+        type=_iso_date,
+        metavar="ГГГГ-ММ-ДД",
+        help="с --rules: только раздачи с этой даты",
+    )
+    parser.add_argument(
         "--reveal",
         nargs=3,
         action="append",
@@ -284,7 +339,30 @@ def main():
         parser.error("--range-sizing требует --replay-ranges")
     if args.follow and not args.short:
         parser.error("--follow работает только с --short")
+    if (args.archive or args.since) and not args.rules:
+        parser.error("--archive и --since работают только с --rules")
+    if args.rules and (
+        args.dry_run
+        or args.short
+        or args.follow
+        or args.last is not None
+        or args.hand
+        or args.bluff_audit
+        or args.hand_value
+        or args.regular_lines_audit
+        or args.replay_ranges
+        or args.river_block_bet
+        or args.range_sizing
+        or args.reveal
+    ):
+        # dry-run decisions never act, and --rules always reads every hand of the journals.
+        parser.error(
+            "--rules запускается отдельно: без --dry-run, --last, --hand и аудитов"
+        )
     path = args.file or (journal.DRY_PATH if args.dry_run else journal.PATH)
+    if args.rules:
+        print(rules_report(path, args.archive, args.since))
+        return
     if args.short:
         short(path, SHORT_LAST if args.last is None else args.last, args.follow)
         return

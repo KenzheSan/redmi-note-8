@@ -1,8 +1,10 @@
 """Append passive hand observations to a JSONL journal and read complete records."""
 
+import gzip
 import json
 import os
 import uuid
+import zlib
 
 from pokerbot.poker.history import HandHistory
 from pokerbot.settings import HISTORY_DRY_PATH, HISTORY_PATH
@@ -78,17 +80,58 @@ def _record(line):
 
 
 def load(path=PATH):
-    """Read complete records; retain later sessions even after an interrupted JSONL line."""
+    """Read complete records; retain later sessions even after an interrupted JSONL line.
+
+    A gzip archive (archive/history-*.jsonl.gz) reads the same way."""
     rows = []
+    opener = gzip.open if str(path).endswith(".gz") else open
     try:
-        with open(path, "rb") as f:
+        with opener(path, "rb") as f:
             for line in f:
                 row = _record(line)
                 if row is not None:
                     rows.append(row)
-    except OSError:
+    # A cut or corrupt archive keeps the rows read before the damage, like a cut JSONL line.
+    except (OSError, EOFError, zlib.error):
         pass
     return rows
+
+
+def records(path, types, problems=None):
+    """Stream the complete records of the given types, without keeping the rest in memory.
+
+    Only lines that name one of the types are parsed (snapshots are most of the journal). A cut or
+    corrupt file ends the stream where the damage starts and its path goes to `problems`."""
+    wanted = set(types)
+    names = [name.encode() for name in types]
+    opener = gzip.open if str(path).endswith(".gz") else open
+    try:
+        with opener(path, "rb") as f:
+            for line in f:
+                if not any(name in line for name in names):
+                    continue
+                row = _record(line)
+                if row is not None and row["type"] in wanted:
+                    yield row
+    except FileNotFoundError:
+        return
+    except (OSError, EOFError, zlib.error):
+        if problems is not None:
+            problems.append(path)
+
+
+def archive_paths():
+    """The rotated gzip journals next to the live one, oldest first."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(PATH)), "archive")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    return [
+        os.path.join(folder, name)
+        for name in names
+        if name.startswith("history-") and name.endswith(".jsonl.gz")
+    ]
 
 
 def read_from(path, offset):

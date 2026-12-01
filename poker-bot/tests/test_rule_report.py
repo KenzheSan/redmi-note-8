@@ -1,0 +1,288 @@
+"""Per-rule results over the journal (history.py --rules): how often each agreed rule acted and what
+those hands brought, so a rule is judged over distance with one command (user's plan 2026-12-02).
+
+The decision reasons below are real journal strings; a rule acted only when its input was sent
+(input_sent after the decision), and the hand result is the journaled balance change, corrected by a
+hand-fixed hands.csv row when there is one (review xhigh 2026-12-02)."""
+
+import datetime
+import gzip
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+from pokerbot.adapters import journal
+from pokerbot.cli import history
+from pokerbot.poker import rule_report
+from pokerbot.poker import strategy as st
+
+
+def decision(hand, why, action="raise", street="turn", dry_run=False, day="2026-11-29"):
+    return {
+        "schema": 1,
+        "type": "decision",
+        "hand_id": hand,
+        "street": street,
+        "action": action,
+        "why": why,
+        "dry_run": dry_run,
+        "time": day + "T10:00:00",
+    }
+
+
+def sent(hand, action):
+    return {"schema": 1, "type": "input_sent", "hand_id": hand, "action": action}
+
+
+def result(hand, delta, kind="unattributed_balance_change", csv_time=None):
+    return {
+        "schema": 1,
+        "type": kind,
+        "hand_id": hand + "-next",
+        "result_hand_id": hand,
+        "delta_bb": delta,
+        "csv_time": csv_time,
+    }
+
+
+def acted(hand, why, delta, action="raise", inputs=("raise",), **kwargs):
+    rows = [decision(hand, why, action, **kwargs)]
+    rows += [sent(hand, item) for item in inputs]
+    return rows + [result(hand, delta)]
+
+
+# Real reasons: 29.11 river bluff after a checked turn, 16.11 turn barrel, 22.11 K9s preflop cheap
+# call and a flop cheap call with a pair.
+DELAYED = "weak river wet vs1" + st.RIVER_DELAYED_BLUFF
+BARREL = "weak turn dry vs1" + st.TURN_BARREL + " bluff"
+PRE_CHEAP = "K9s BTN cheap price7%"
+POST_CHEAP = "pair_mid flop dry vs2 cheap price4.8%"
+
+
+class TestRuleReport(unittest.TestCase):
+    def test_each_rule_counts_its_hands_and_their_result(self):
+        rows = acted("a:1", BARREL, 5.0) + acted("a:2", BARREL, -3.0, day="2026-11-30")
+        stats = rule_report.summarize(rows)["turn_barrel"]
+        self.assertEqual((stats["hands"], stats["known"], stats["won"]), (2, 2, 1))
+        self.assertAlmostEqual(stats["total_bb"], 2.0)
+        self.assertAlmostEqual(stats["mean_bb"], 1.0)
+        self.assertEqual((stats["first"], stats["last"]), ("2026-11-29", "2026-11-30"))
+
+    def test_the_delayed_river_bluff_is_its_own_rule(self):
+        stats = rule_report.summarize(acted("a:1", DELAYED, 4.0, street="river"))
+        self.assertIn("river_delayed_bluff", stats)
+        self.assertNotIn("river_bluff", stats)
+
+    def test_only_a_sent_input_counts(self):
+        rows = [
+            # A refused bluff: a check with a similar reason.
+            decision(
+                "a:1",
+                "weak river wet vs1" + st.RIVER_BLUFF + " stack limit unknown",
+                "check",
+            ),
+            sent("a:1", "check"),
+            # 25.11 19:36 6ea7c6ee6872:37: the bluff c-bet was redirected to a check below the minimum.
+            decision("a:2", "weak flop dry vs1" + st.BLUFF_CBET),
+            sent("a:2", "check"),
+            result("a:2", -1.0),
+            # A panel opened and the amount went out: the rule acted.
+            decision("a:3", BARREL),
+            sent("a:3", "open_raise_panel"),
+            sent("a:3", "raise"),
+            result("a:3", 2.0),
+            # Dry run and a repeated decision count once at most.
+            decision("a:4", BARREL, dry_run=True),
+        ]
+        rows += acted("a:5", BARREL, 1.0) + acted("a:5", BARREL, 1.0)
+        stats = rule_report.summarize(rows)
+        self.assertNotIn("river_bluff", stats)
+        self.assertNotIn("bluff_cbet", stats)
+        self.assertEqual(stats["turn_barrel"]["hands"], 2)
+
+    def test_preflop_and_postflop_cheap_calls_are_apart(self):
+        rows = acted("p:1", PRE_CHEAP, -6.0, "call", ("call",), street="preflop")
+        rows += acted("f:1", POST_CHEAP, -15.0, "call", ("call",), street="flop")
+        stats = rule_report.summarize(rows)
+        self.assertAlmostEqual(stats["preflop_cheap"]["total_bb"], -6.0)
+        self.assertAlmostEqual(stats["cheap_call_postflop"]["total_bb"], -15.0)
+
+    def test_attributed_results_and_hand_fixed_csv_rows_count(self):
+        rows = [decision("a:1", BARREL), sent("a:1", "raise")]
+        rows.append(result("a:1", 3.0, kind="hand_result"))
+        rows += [decision("a:2", BARREL), sent("a:2", "raise")]
+        # A♠A♣ 28.11 00:52: the journal says +14.4, the corrected hands.csv -185.6.
+        rows.append(result("a:2", 14.4, csv_time="2026-11-28 00:53:37"))
+        stats = rule_report.summarize(
+            rows, corrections={"2026-11-28 00:53:37": -185.6}
+        )["turn_barrel"]
+        self.assertAlmostEqual(stats["total_bb"], 3.0 - 185.6)
+
+    def test_few_hands_get_no_interval(self):
+        rows = acted("a:1", BARREL, -7.0) + acted("a:2", BARREL, -7.0)
+        rows += [decision("a:3", BARREL), sent("a:3", "raise")]
+        stats = rule_report.summarize(rows)["turn_barrel"]
+        self.assertEqual((stats["hands"], stats["known"]), (3, 2))
+        self.assertIsNone(stats["ci_bb"])
+        self.assertIn("мало раздач", rule_report.render({"turn_barrel": stats}))
+
+    def test_enough_hands_get_a_t_interval(self):
+        n = rule_report.MIN_HANDS
+        rows = []
+        for i in range(n):
+            rows += acted(f"a:{i}", BARREL, 10.0 if i % 2 else -10.0)
+        stats = rule_report.summarize(rows)["turn_barrel"]
+        sd = (sum(d**2 for d in [10.0, -10.0] * (n // 2)) / (n - 1)) ** 0.5
+        # t with n - 1 = 19 degrees of freedom.
+        self.assertAlmostEqual(stats["ci_bb"], 2.093 * sd / n**0.5, places=2)
+
+    def test_since_drops_older_hands(self):
+        rows = acted("a:1", BARREL, 9.0, day="2026-11-20")
+        rows += acted("a:2", BARREL, 1.0, day="2026-12-10")
+        stats = rule_report.summarize(rows, since=datetime.date(2026, 12, 2))
+        self.assertEqual(stats["turn_barrel"]["hands"], 1)
+
+    def test_listed_rules(self):
+        keys = {rule[0] for rule in rule_report.RULES}
+        for key in (
+            "bb_wide_suited",
+            "bb_wide_offsuit_hu",
+            "bb_vs_raise_hu",
+            "bb_set_mine",
+            "turn_scare_bluff",
+            "river_block_bet",
+            "cheap_reraise",
+            "light_reraise",
+            "cheap_equity_call",
+            "flop_draw_call",
+            "river_raise_made_fold",
+            "weak_strong_raise",
+            "cheap_call_postflop",
+        ):
+            self.assertIn(key, keys)
+        rows = acted(
+            "b:1",
+            "K2s BB" + st.BB_WIDE_SUITED,
+            -1.0,
+            "call",
+            ("call",),
+            street="preflop",
+        )
+        self.assertIn("bb_wide_suited", rule_report.summarize(rows))
+
+    def test_render_is_russian_and_names_each_rule(self):
+        text = rule_report.render(rule_report.summarize(acted("a:1", BARREL, 5.0)))
+        self.assertIn("Вторая ставка на тёрне", text)
+        self.assertIn("ББ", text)
+        self.assertEqual(rule_report.render({}), "Правила в журнале не срабатывали")
+
+
+class TestJournalStreaming(unittest.TestCase):
+    def write(self, folder, name, rows, cut=False):
+        path = os.path.join(folder, name)
+        data = "".join(json.dumps(row) + "\n" for row in rows).encode()
+        if name.endswith(".gz"):
+            data = gzip.compress(data)
+            if cut:
+                data = data[: len(data) // 2]
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_records_streams_only_the_asked_types_from_gzip_and_plain(self):
+        snapshot = {"schema": 1, "type": "snapshot", "hand_id": "a:1"}
+        rows = [decision("a:1", BARREL), sent("a:1", "raise"), snapshot]
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("history.jsonl", "history-2026-11-13_18.jsonl.gz"):
+                path = self.write(folder, name, rows)
+                got = list(journal.records(path, ("decision", "input_sent")))
+                self.assertEqual(
+                    [row["type"] for row in got], ["decision", "input_sent"]
+                )
+
+    def test_a_cut_archive_is_reported_not_raised(self):
+        rows = [decision(f"a:{i}", BARREL + str(i)) for i in range(3000)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.write(folder, "history-x.jsonl.gz", rows, cut=True)
+            problems = []
+            list(journal.records(path, ("decision",), problems))
+            self.assertEqual(problems, [path])
+            # load keeps its contract: the rows before the cut, no exception.
+            self.assertIsInstance(journal.load(path), list)
+
+    def test_archive_paths_finds_only_rotated_journals_oldest_first(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "archive"))
+            for name in (
+                "history-2026-11-18_24.jsonl.gz",
+                "history-2026-11-13_18.jsonl.gz",
+                "bot-2026-11-13_18.log.gz",
+                "history-notes.txt",
+            ):
+                open(os.path.join(folder, "archive", name), "w").close()
+            live = os.path.join(folder, "history.jsonl")
+            with mock.patch.object(journal, "PATH", live):
+                names = [os.path.basename(p) for p in journal.archive_paths()]
+        self.assertEqual(
+            names, ["history-2026-11-13_18.jsonl.gz", "history-2026-11-18_24.jsonl.gz"]
+        )
+
+
+class TestRulesCli(unittest.TestCase):
+    def run_cli(self, *argv, rows=(), hands=()):
+        out, err = io.StringIO(), io.StringIO()
+        patches = (
+            mock.patch.object(
+                history.journal, "records", side_effect=lambda *a, **k: iter(rows)
+            ),
+            mock.patch.object(history.journal, "archive_paths", return_value=[]),
+            mock.patch.object(history.storage, "load_hands", return_value=list(hands)),
+            mock.patch("sys.argv", ["history.py", *argv]),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                history.main()
+        except SystemExit as exc:
+            return out.getvalue(), exc.code
+        finally:
+            for patch in patches:
+                patch.stop()
+        return out.getvalue(), 0
+
+    def test_rules_prints_the_report_with_csv_corrections(self):
+        rows = [
+            decision("a:1", BARREL),
+            sent("a:1", "raise"),
+            result("a:1", 14.4, csv_time="t1"),
+        ]
+        out, code = self.run_cli(
+            "--rules", rows=rows, hands=[{"time": "t1", "delta_bb": "-185.6"}]
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Вторая ставка на тёрне", out)
+        self.assertIn("-185.6", out)
+
+    def test_bad_since_and_conflicting_flags_are_errors(self):
+        for argv in (
+            ("--rules", "--since", "2026-12-2"),
+            ("--rules", "--since", "02.12.2026"),
+            ("--rules", "--dry-run"),
+            ("--rules", "--last", "50"),
+            ("--rules", "--short"),
+            ("--rules", "--hand", "a:1"),
+            ("--rules", "--bluff-audit"),
+            ("--since", "2026-12-02"),
+        ):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(*argv)[1], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
