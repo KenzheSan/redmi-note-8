@@ -4,7 +4,14 @@ from collections import Counter
 from copy import deepcopy
 from itertools import combinations
 
-from pokerbot.poker import hand_codes, opponent_ranges, range_sizing, strategy
+from pokerbot.poker import (
+    hand_codes,
+    hand_eval,
+    opponent_ranges,
+    preflop,
+    range_sizing,
+    strategy,
+)
 from pokerbot.poker import ranges as preflop_ranges
 from pokerbot.poker.history_events import is_observation_gap, start_complete
 
@@ -67,7 +74,7 @@ def _through_board(events, board):
             and len(observed) in STREETS
             and len(observed) > len(board)
             and list(observed[: len(board)]) == board
-            and all(card in strategy.DECK for card in observed)
+            and all(card in hand_eval.DECK for card in observed)
             and len(set(observed)) == len(observed)
         )
         if lengths.get(event.get("street"), 0) > len(board) or future_board:
@@ -116,7 +123,6 @@ def _lines(events, current_street):
         if isinstance(frame, (int, float)):
             last_frame = max(frame, last_frame or 0)
         if kind == "hand_start":
-            # A start awaiting the blinds counts once blinds_posted completes it (2026-11-22).
             order_known = start_complete(events) and seq in (None, 1)
             if street in streets:
                 last_street = streets.index(street)
@@ -178,7 +184,7 @@ def _supported(combos, event, label, boards, position, table_size):
         if action == "call":
             group, label = strategy.LIMP_CALL | preflop_ranges.BB_DEFEND, "call"
         elif label in ("3bet", "4bet", "5bet+"):
-            group = strategy.VS_BIG_RAISE
+            group = preflop.VS_BIG_RAISE
         else:
             group = strategy.open_range(position, table_size)
     elif street not in boards:
@@ -214,7 +220,7 @@ def build(
         len(hole) != 2
         or len(board) not in STREETS
         or len(set(known)) != len(known)
-        or any(card not in strategy.DECK for card in known)
+        or any(card not in hand_eval.DECK for card in known)
         or "ME" in seats
         or len(set(seats)) != len(seats)
     ):
@@ -223,7 +229,7 @@ def build(
     events = list(_records(events))
     events = _through_board(events, board)
     combos = list(
-        combinations([card for card in strategy.DECK if card not in known], 2)
+        combinations([card for card in hand_eval.DECK if card not in known], 2)
     )
     boards = _boards(board, events)
     lines = _lines(events, STREETS[len(board)])

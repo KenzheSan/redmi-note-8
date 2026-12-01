@@ -7,6 +7,7 @@ no nit bet and no range model judges the hand instead."""
 
 import unittest
 
+from pokerbot.poker import hand_eval
 from pokerbot.poker import strategy as st
 
 
@@ -22,8 +23,6 @@ def bound(hole, board, upper, seat="TL"):
 
 RAISED = dict(bet_delivered_this_street=True, raised_this_street=True)
 
-# 16.11 02:07 ThTc bet 2c-4s-3c, was raised and called 12550 into 62450 with 78298 at most behind,
-# then folded 37500 on the Qc turn: -71.1 BB.
 TT_HAND = (["Th", "Tc"], ["2c", "4s", "3c"])
 TT = dict(pot=62450, call=12550, eff_low=78000, stack_bound=bound(*TT_HAND, 78298))
 
@@ -35,7 +34,6 @@ class TestCommittedReraise(unittest.TestCase):
         self.assertNotIn("committed spr", why)
 
     def test_aa_raised_on_a_king_keeps_the_existing_price_limit(self):
-        # 15.11 15:01 AhAd bet 2d-4c-Kh, faced 15275 into 30150 with 19099 at most behind and folded.
         hand = (["Ah", "Ad"], ["2d", "4c", "Kh"])
         action, _, size = postflop(
             *hand,
@@ -49,7 +47,6 @@ class TestCommittedReraise(unittest.TestCase):
         self.assertEqual((action, size), ("fold", 0))
 
     def test_top_pair_good_kicker_keeps_the_call(self):
-        # 15.11 06:40 AsKd on Ks-Jh-7c called 3135 into 15550 with 15199 at most behind (+40 BB).
         hand = (["As", "Kd"], ["Ks", "Jh", "7c"])
         action, _, _ = postflop(
             *hand,
@@ -68,15 +65,12 @@ class TestCommittedReraise(unittest.TestCase):
         self.assertEqual((action, size), ("call", 0))
 
     def test_the_all_in_is_tried_once_per_street(self):
-        # Review 2026-11-16: a cancelled All-in panel must not be retried until the turn timer folds.
         action, _, _ = postflop(
             *TT_HAND, opponents=1, **TT, **RAISED, allin_attempted_this_street=True
         )
         self.assertEqual(action, "call")
 
     def test_the_raisers_total_does_not_force_a_spr_shove(self):
-        # Review 2026-11-16: eff counts our 10000 street bet; the raise to 22550 leaves 67450 (SPR 0.90),
-        # the increment alone would leave 77450 (1.03) and miss the rule.
         action, why, _ = postflop(
             *TT_HAND,
             pot=62450,
@@ -90,9 +84,8 @@ class TestCommittedReraise(unittest.TestCase):
         self.assertNotIn("committed spr", why)
 
     def test_a_one_card_flush_is_not_one_pair(self):
-        # classify() calls a one-card flush on a four-flush turn "pair_top"; the rule is for pairs.
         hand = (["6h", "2c"], ["Kh", "9h", "5h", "Th"])
-        self.assertEqual(st.classify(*hand), "pair_top")
+        self.assertEqual(hand_eval.classify(*hand), "pair_top")
         action, why, _ = postflop(
             *hand, pot=62450, call=12550, opponents=1, eff=60000, **RAISED
         )
@@ -132,7 +125,6 @@ class TestCommittedReraise(unittest.TestCase):
                 self.assertEqual(action, expected)
 
     def test_weak_kicker_keeps_folding(self):
-        # 15.11 12:50 Ac9s on Jd-Ah-Qs-6s: raised on the turn with 32899 at most behind.
         hand = (["Ac", "9s"], ["Jd", "Ah", "Qs", "6s"])
         action, _, _ = postflop(
             *hand,
@@ -155,7 +147,6 @@ class TestCommittedReraise(unittest.TestCase):
 
 class TestCheapCall(unittest.TestCase):
     def test_tt_calls_a_tiny_river_all_in(self):
-        # 13.11 20:44 TsTc on 3d-7s-8c-3c-Qs folded 5730 into 95650 (5.7%): -55.9 BB.
         action, why, _ = postflop(
             ["Ts", "Tc"],
             ["3d", "7s", "8c", "3c", "Qs"],
@@ -167,7 +158,6 @@ class TestCheapCall(unittest.TestCase):
         self.assertIn("cheap wide price5.7%", why)
 
     def test_a_caller_shown_live_behind_us_is_allowed(self):
-        # The real 20:44 frame: K/M bet labels kept the all-in and its caller live (live_behind=2).
         action, _, _ = postflop(
             ["Ts", "Tc"],
             ["3d", "7s", "8c", "3c", "Qs"],
@@ -189,7 +179,6 @@ class TestCheapCall(unittest.TestCase):
                     *hand, pot=95650, call=5730, opponents=2, **extra
                 )
                 self.assertEqual(action, "fold")
-        # A known range model no longer folds a pair of ours at 5.7% (2026-11-18).
         action, why, _ = postflop(
             *hand,
             pot=95650,
@@ -201,7 +190,6 @@ class TestCheapCall(unittest.TestCase):
         self.assertIn("cheap pair", why)
 
     def test_five_percent_and_below_keeps_the_old_rule(self):
-        # The 2026-11-07 rule is unchanged: 2.4% calls even against a nit.
         action, why, _ = postflop(
             ["Ac", "Kh"],
             ["2h", "4h", "Qd"],
@@ -214,7 +202,6 @@ class TestCheapCall(unittest.TestCase):
         self.assertIn("cheap price", why)
 
     def test_overcards_call_a_cheap_turn_bet(self):
-        # 13.11 15:57 AcQs on 3d-6c-Ts-Td folded 743 into 10650 (6.5%).
         action, _, _ = postflop(
             ["Ac", "Qs"],
             ["3d", "6c", "Ts", "Td"],
@@ -227,8 +214,6 @@ class TestCheapCall(unittest.TestCase):
         self.assertEqual(action, "call")
 
     def test_a_pair_calls_up_to_ten_percent(self):
-        # 15.11 13:07 9s9d on Qc-4c-Ks-8h-6h folded 4480 into 48050 (8.5%); since 2026-11-18 a
-        # pair of ours calls up to 10% (it lost to QsTh: the audit counts such losses too).
         action, why, _ = postflop(
             ["9s", "9d"],
             ["Qc", "4c", "Ks", "8h", "6h"],
@@ -249,7 +234,7 @@ class TestCheapCall(unittest.TestCase):
             opponents=2,
             eff_low=47150,
         )
-        self.assertEqual(action, "fold")  # 10.3%
+        self.assertEqual(action, "fold")
 
 
 if __name__ == "__main__":

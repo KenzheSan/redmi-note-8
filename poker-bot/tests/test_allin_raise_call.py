@@ -11,7 +11,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from pokerbot.poker import call_bounds, history, players, strategy
+from pokerbot.poker import call_bounds, facing_bet, history, players, strategy
 from tests.test_history import frame, seat
 
 FIXTURE = Path(__file__).parent / "fixtures" / "allin-raise-20261125.json.gz"
@@ -118,7 +118,6 @@ def without_snapshot(events, seq):
 
 class TestRaiseAllinProof(unittest.TestCase):
     def test_kj_raiser_shoved_his_whole_flop_total(self):
-        # BL read 15500 before the raise on two flop frames; the raise is 15500 (K step 100).
         result = proof(KJ)
         self.assertIsNotNone(result)
         self.assertEqual(result["opponents"], ["BL"])
@@ -126,14 +125,12 @@ class TestRaiseAllinProof(unittest.TestCase):
 
     def test_kq_and_a8_raisers_are_proven_all_in(self):
         self.assertEqual(proof(KQ)["opponents"], ["BL"])
-        # A8: TR called all-in (stack 0 on the frame), BL raised all-in without a badge.
         self.assertEqual(proof(A8)["opponents"], ["BL", "TR"])
 
     def test_aa_badge_raiser_is_proven_by_earlier_reads(self):
         self.assertEqual(proof(AA)["opponents"], ["TL"])
 
     def test_one_earlier_read_is_not_enough(self):
-        # 13-26.11: with a single read two "all-in" seats bet again later (OCR noise); two agree.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         sources = [
@@ -150,7 +147,6 @@ class TestRaiseAllinProof(unittest.TestCase):
         self.assertIsNone(proof(KJ, events))
 
     def test_disagreeing_reads_prove_nothing(self):
-        # A stack-first animation frame reads a smaller total than the settled one.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         source = next(
@@ -166,7 +162,6 @@ class TestRaiseAllinProof(unittest.TestCase):
         self.assertIsNone(proof(KJ, events))
 
     def test_player_change_between_read_and_decision_proves_nothing(self):
-        # The journal records a new player at the seat as a gap of that seat (802 on 24-26.11).
         for reason in ("player_changed", "seat_left", "seat_joined"):
             with self.subTest(reason):
                 events = rows(KJ)
@@ -218,7 +213,6 @@ class TestRaiseAllinProof(unittest.TestCase):
         self.assertIsNone(proof(KJ, observed_at="later"))
 
     def test_bet_above_every_earlier_total_is_a_misread(self):
-        # Review 2026-11-26: a bet larger than the player's whole street total cannot be read right.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         current = hand.previous["seq"]
@@ -228,7 +222,6 @@ class TestRaiseAllinProof(unittest.TestCase):
         self.assertIsNone(proof(KJ, events))
 
     def test_visible_short_stack_needs_a_badge_or_earlier_reads(self):
-        # Review 2026-11-26: one OCR read of '4' for a deep stack must not prove an all-in.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         current = hand.previous["seq"]
@@ -252,7 +245,6 @@ class TestRaiseAllinProof(unittest.TestCase):
         self.assertIsNotNone(proof(KJ, events))
 
     def test_a_live_seat_outside_the_opponents_rejects_the_proof(self):
-        # Review 2026-11-26: the frame's seats with cards must be exactly us and the opponents.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         current = hand.previous["seq"]
@@ -262,8 +254,6 @@ class TestRaiseAllinProof(unittest.TestCase):
         self.assertIsNone(proof(KJ, events, opponents=["BL"]))
 
     def test_tiny_stack_read_cannot_override_earlier_reads(self):
-        # Review 2 (P2): 15500 street total read twice, current bet 6000 -> about 9500 behind; a
-        # badge-less stack read of '4' must not prove an all-in.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         current = hand.previous["seq"]
@@ -275,7 +265,6 @@ class TestRaiseAllinProof(unittest.TestCase):
         self.assertIsNone(proof(KJ, events))
 
     def test_reads_after_a_restored_observation_still_count(self):
-        # Review 2 (P3): only reads older than the restoration are excluded.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         reads = [
@@ -297,13 +286,11 @@ class TestRaiseAllinProof(unittest.TestCase):
             {"type": "observation_restored", "seq": events[flop]["seq"] + 0.5},
         )
         self.assertIsNotNone(proof(KJ, events))
-        # A restoration between the two reads leaves one: no proof.
         index = next(i for i, e in enumerate(events) if e["seq"] == reads[-1])
         events.insert(index, {"type": "observation_restored", "seq": reads[-1] - 0.5})
         self.assertIsNone(proof(KJ, events))
 
     def test_badge_seat_needs_a_confirmed_identity(self):
-        # Review 3: every proven seat carries a confirmed label, the badge path included.
         events = rows(A8)
         hand, _ = recorded(A8, events)
         current = hand.previous["seq"]
@@ -334,18 +321,14 @@ class TestRaiseAllinProof(unittest.TestCase):
         return proof(hand_id, events)
 
     def test_pot_conflict_on_the_decision_frame_proves_nothing(self):
-        # Review 4: PotLedger flags a pot that disagrees with exact contributions separately.
         self.assertIsNone(
             self._current_changed(KJ, lambda e: e.update(pot_conflict=True))
         )
 
     def test_an_all_in_seat_outside_the_opponents_rejects_the_proof(self):
-        # Review 4: an all-in player whose card backs OCR lost stays in snapshot.all_in.
         self.assertIsNone(self._current_changed(KJ, lambda e: e.update(all_in=["TL"])))
 
     def test_inexact_positive_stack_is_counter_evidence(self):
-        # Review 4: a positive stack under a badge with stack_step 0 (table._seat_precision) is not a
-        # hidden stack: KJ with 5000 read behind keeps the old fold.
         def change(e):
             e["seats"]["BL"].update(stack=5000, stack_step=0, stack_exact=False)
 
@@ -407,9 +390,6 @@ class TestRaiseAllinProofLive(unittest.TestCase):
 
 class TestEquityCallUnchanged(unittest.TestCase):
     def test_the_13_11_equity_call_is_left_as_on_main(self):
-        # Review 3 (xhigh): widening _closes_betting let rounded/cached eff and capped calls through the
-        # 2026-11-13 equity rule. It is back as on main; AsAd is now called by allin_raise_pair_call,
-        # and the own-street-bet case of the equity rule is a separate backlog item.
         hand, decision = recorded(AA)
         ctx = {
             **coverage(hand),
@@ -447,7 +427,6 @@ class TestAllinRaisePairCall(unittest.TestCase):
 
     def test_price_above_a_third_keeps_the_fold(self):
         hand, decision = recorded(KJ)
-        # Same spot, our call 40% of the final pot.
         call = decision["call"]
         pot = int(call * 1.5)
         ctx = {
@@ -473,25 +452,19 @@ class TestAllinRaisePairCall(unittest.TestCase):
                 self.assertEqual(decide(KJ, villain=villain)[0], "fold")
 
     def test_a_shove_we_do_not_cover_keeps_the_old_rules(self):
-        # Review 2026-11-26: the displayed pot holds chips we cannot win, so its price is too cheap.
         self.assertEqual(decide(KJ, hero_covers=False)[0], "fold")
 
     def test_disputed_amounts_keep_the_fold(self):
-        # Review 2 (P2): a misread posted bet can make a 35% call look like 14%.
         self.assertEqual(decide(KJ, amount_conflict=True)[0], "fold")
 
     def test_coverage_of_the_uncapped_debt_is_required(self):
-        # Review 2 (P2): hero_covers compares with a possibly capped increment.
         self.assertEqual(decide(KJ, hero_stack_low=800)[0], "fold")
         self.assertEqual(decide(KJ, owed_high=None)[0], "fold")
 
     def test_missing_profiles_keep_the_fold(self):
-        # Review 2 (P2): the loop passes every in-hand seat's profile; a missing dict keeps the fold.
-        # A confirmed player without a statistics kind (None) may still be called.
         self.assertEqual(decide(KJ, raise_allin_kinds=None)[0], "fold")
 
     def test_a_regular_or_nit_among_several_all_ins_keeps_the_fold(self):
-        # Review 2026-11-26: multiway the selected villain is only the bet leader.
         for kind in ("reg", "nit"):
             with self.subTest(kind):
                 kinds = {"BL": None, "TR": kind}
@@ -504,7 +477,6 @@ class TestAllinRaisePairCall(unittest.TestCase):
         self.assertEqual(decide(KJ, raise_allin_proof=None)[0], "fold")
 
     def test_multiway_needs_twenty_percent(self):
-        # A8 against two all-ins paid 11%; at 25% the multiway call is off.
         hand, decision = recorded(A8)
         call = decision["call"]
         ctx = {
@@ -525,8 +497,6 @@ class TestAllinRaisePairCall(unittest.TestCase):
         self.assertEqual(action, "fold")
 
     def test_river_is_unchanged(self):
-        # 24.11 11:34 the only river top pair raised over our bet in 13-26.11: the shove range has no
-        # draws left, so the new call is flop and turn only even with a proof.
         hand, decision = recorded(RIVER)
         board = decision["board"]
         ctx = {
@@ -544,7 +514,7 @@ class TestAllinRaisePairCall(unittest.TestCase):
             },
         }
         self.assertIsNone(
-            strategy.allin_raise_pair_call(
+            facing_bet.allin_raise_pair_call(
                 hand.hole,
                 board,
                 decision["call"],
@@ -558,7 +528,6 @@ class TestAllinRaisePairCall(unittest.TestCase):
         self.assertEqual(decide(RIVER)[0], "fold")
 
     def test_eff_closure_or_badge_alone_does_not_authorize(self):
-        # Review 3: a cached or rounded eff and a lone badge are no per-seat proof.
         for changes in ({"eff": 15600}, {"villain_allin": True}):
             with self.subTest(changes):
                 self.assertEqual(
@@ -566,11 +535,9 @@ class TestAllinRaisePairCall(unittest.TestCase):
                 )
 
     def test_price_uses_the_debt_read_from_the_seats(self):
-        # Review 3: a misread Call label can price 35% as 19%; the seats' bets bound the debt.
         self.assertEqual(decide(KJ, owed_high=15000)[0], "fold")
 
     def test_our_bet_must_be_on_the_table(self):
-        # Review 3: the delivery flag is also set after an unconfirmed input.
         events = rows(KJ)
         hand, _ = recorded(KJ, events)
         current = hand.previous["seq"]
@@ -580,11 +547,9 @@ class TestAllinRaisePairCall(unittest.TestCase):
         self.assertEqual(decide(KJ, raise_allin_proof=proof(KJ, events))[0], "fold")
 
     def test_unconfirmed_profile_keeps_the_fold(self):
-        # Review 3: an unread or blocked identity is not a confirmed player without a kind.
         self.assertEqual(decide(KJ, raise_allin_kinds={"BL": "unconfirmed"})[0], "fold")
 
     def test_known_money_model_below_price_keeps_the_fold(self):
-        # Review 4: with known money the model carries stderr_return in chips, not stderr_equity.
         hand, decision = recorded(KJ)
         model = {
             "known": True,
@@ -598,7 +563,6 @@ class TestAllinRaisePairCall(unittest.TestCase):
         self.assertEqual(decide(KJ, equity=model)[0], "fold")
 
     def test_range_model_below_price_keeps_the_fold(self):
-        # Review 3: a known range model that does not beat the price plus its margin vetoes the call.
         hand, decision = recorded(KJ)
         model = {
             "known": True,

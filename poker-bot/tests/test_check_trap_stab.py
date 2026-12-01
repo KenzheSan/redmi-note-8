@@ -50,7 +50,6 @@ def evaluate(**changes):
 
 def checked_hand(action="bet"):
     events = fragment(action)
-    # A delivered check at the accepted preceding snapshot.
     events.insert(
         2, dict(type="input_sent", seq=48, frame=14, street="turn", action="check")
     )
@@ -184,7 +183,6 @@ class TestTrap(unittest.TestCase):
             snapshot_time="now",
         )
         hand.previous["seat_order"] = ["TL", "TR", "BR", "ME", "BL"]
-        # ME is not first: BR acts before ME.
         self.assertFalse(varied_context.extend(evidence, hand)["hero_first"])
         evidence["opponents"] = ["TR", "BL"]
         self.assertTrue(varied_context.extend(evidence, hand)["hero_first"])
@@ -279,7 +277,7 @@ def skipped_first_check_hand(observe_first=False, tick=True, echo_check=False):
     hand.record("input_sent", s["time"], action="check")
     if echo_check:
         s["time"] = "2026-10-21T09:02:31.000"
-        hand.observe(s)  # A repeated hero-turn frame does not prove a completed orbit.
+        hand.observe(s)
         s["seats"]["ME"]["badge"] = "check_call"
     if observe_first:
         s["actor"] = "TR"

@@ -29,7 +29,6 @@ class TestPartlyReadBoard(_CsvScene):
         self.assertIsNone(session.hand.start)
         reasons = [e["reason"] for e in self._events(session, "hand_result_missing")]
         self.assertIn("joined_postflop", reasons)
-        # A flickering empty board later cannot close hand 66 at a mid-hand stack.
         tracking.track_hand(session, ("3h", "3c"), board=[], observation=object())
         for _ in range(2):
             tracking.record_hand_start(
@@ -137,7 +136,7 @@ class TestUnknownDepthOwnStack(unittest.TestCase):
             eff_low=None,
             opponents=["BL", "TL"],
             history_complete=False,
-            villain="nit",  # the third-of-stack cap stays for a nit/reg (2026-11-17)
+            villain="nit",
         )
         value.update(changes)
         return value

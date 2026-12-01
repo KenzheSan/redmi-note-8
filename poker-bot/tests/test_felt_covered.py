@@ -73,7 +73,6 @@ def snapshot(time, seats, covered=False, board=()):
     }
 
 
-# The 12:32:32 profile card: TL, BR and BL read as gone on the covered frame.
 FULL = {
     "TL": seat(64600),
     "TR": seat(9500, 500),
@@ -100,7 +99,6 @@ class FeltCoveredTests(unittest.TestCase):
     def test_observe_history_flags_the_frame(self):
         self.assertIs(observations.felt_covered(frame("profile_card")), True)
         self.assertIs(observations.felt_covered(frame("clean")), False)
-        # A frame object without pixels (tests, replays) is not covered.
         self.assertIs(observations.felt_covered(SimpleNamespace()), False)
 
 
@@ -120,7 +118,6 @@ class HistorySkipTests(unittest.TestCase):
         reasons = [e.get("reason") for e in hand.events if e["type"] == "gap"]
         self.assertNotIn("seat_left", reasons)
         self.assertNotIn("seat_joined", reasons)
-        # t3 repeats t1: nothing changed under the card, so nothing is recorded at all.
         self.assertEqual(
             [e["time"] for e in hand.events if e["type"] == "snapshot"], ["t1"]
         )
@@ -148,7 +145,6 @@ class HistorySkipTests(unittest.TestCase):
         self.assertEqual(set(start["players"]), set(ORDER))
 
     def test_hand_ending_under_cover_is_partial(self):
-        # Review 2026-11-22: the last actions (a river call or fold) may hide under the chips.
         hand, _ = self.observe(
             snapshot("t1", FULL), snapshot("t2", COVERED, covered=True)
         )
@@ -162,7 +158,6 @@ class HistorySkipTests(unittest.TestCase):
         self.assertIs(clean.covered, False)
 
     def test_cover_during_the_blind_wait_ends_it(self):
-        # The covered frame may be the only one with a turn at an unread seat.
         from tests.test_sit_out_blinds import BLINDS, FIRST
 
         covered = deepcopy(BLINDS)
@@ -171,8 +166,6 @@ class HistorySkipTests(unittest.TestCase):
         self.assertEqual([e for e in hand.events if e["type"] == "blinds_posted"], [])
 
     def test_card_collection_after_cover_keeps_the_hand_partial(self):
-        # The cover lifts while the cards are collected: the shortened board is rejected and the
-        # hidden last action stays missed.
         flop = ["Ah", "7c", "2d"]
         hand, _ = self.observe(
             snapshot("t1", FULL, board=flop),
@@ -234,7 +227,6 @@ class ObserveHistoryCoveredTests(unittest.TestCase):
         )
         self.assertIs(hand.awaiting_blinds, False)
         self.assertIs(hand.covered, True)
-        # The first clean frame after the cover passes the throttle.
         self.assertEqual(self.session.history_last_at, 0.0)
 
     def test_covered_frame_gets_no_amounts_and_a_conflict(self):
@@ -246,7 +238,6 @@ class ObserveHistoryCoveredTests(unittest.TestCase):
         self.assertIsNone(observations.current_amounts(self.session, covered))
         self.assertEqual(covered._bot_call_conflicts, ["felt_covered"])
         watch.assert_not_called()
-        # The first clean frame after the overlay is not throttled.
         self.assertEqual(self.session.history_last_at, 0.0)
         log.assert_called_once_with("history: felt sample covered, frames skipped")
 
@@ -306,7 +297,6 @@ class CoveredTurnTests(unittest.TestCase):
         return ("cleanup" if result is True else "waited"), emitted
 
     def test_covered_frame_feeds_no_cache_start_or_note(self):
-        # Reviews 2026-11-22: a rejected frame must not seed the depth cache or the hand start.
         self.turn("profile_card")
         for name in ("depth", "pre", "note"):
             self.calls[name].assert_not_called()
@@ -320,14 +310,11 @@ class CoveredTurnTests(unittest.TestCase):
         self.calls["mark"].assert_called()
 
     def test_stray_window_cleanup_still_marks_the_covered_frame(self):
-        # Review 2026-11-22: a profile window closed on its first frame must still break proofs.
         result, _ = self.turn("profile_card", stray=True)
         self.assertEqual(result, "cleanup")
         self.calls["mark"].assert_called()
 
     def test_covered_table_with_unreadable_controls_is_a_wait(self):
-        # Review 2026-11-22: the overlay hides the turn ring and the buttons; the header still
-        # names the table. A wait, not a stale decision or an attempted raise.
         s = frame("profile_card")
         with (
             mock.patch.object(loop.timings, "capture", return_value=s),
@@ -353,7 +340,6 @@ class CoveredTurnTests(unittest.TestCase):
             )
 
     def test_covered_turn_waits_without_input(self):
-        # No hand_start yet: the wait is logged as text only (review 2026-11-22).
         result, emitted = self.turn("profile_card")
         self.assertEqual(result, "waited")
         self.assertEqual(emitted, [])
@@ -373,7 +359,6 @@ class CoveredTurnTests(unittest.TestCase):
             turn_execution.felt_wait(session)
         emit.assert_called_once_with(session, "decision_wait", reason="felt_covered")
         log.assert_called_once()
-        # The hand's journal marks the skip on every wait (review 2026-11-22).
         self.assertEqual(hand.skip_covered.call_count, 2)
         hand.events = []
         session.start_wait_reason = None
@@ -383,7 +368,6 @@ class CoveredTurnTests(unittest.TestCase):
         emit.assert_not_called()
 
     def test_cover_on_the_fresh_frame_is_a_wait_not_a_stale_decision(self):
-        # Review 2026-11-22: a covered check frame after the pause must not mark the hand stale.
         s = frame("profile_card")
         with (
             mock.patch.object(loop.timings, "capture", return_value=s),
@@ -405,7 +389,6 @@ class CoveredTurnTests(unittest.TestCase):
         self.assertEqual(self.turn("clean")[0], "decided")
 
     def test_lost_screen_stays_a_stale_decision(self):
-        # A white screen is no covered table: the old refusal with its gap stays.
         with (
             mock.patch.object(
                 loop.timings, "capture", return_value=frame("white_screen")
@@ -423,7 +406,6 @@ class CoveredTurnTests(unittest.TestCase):
             )
 
     def test_covered_frame_measures_no_hand_start(self):
-        # Review 2026-11-22: hand_balance_start must not precede hand_start.
         session = SessionState()
         session.hand.start_pending = True
         with (
@@ -446,8 +428,6 @@ class CoveredTurnTests(unittest.TestCase):
         record.assert_not_called()
 
     def test_pre_input_frame_must_be_clean_too(self):
-        # Review 2026-11-22: an overlay after the decision frame (the think pause, the freshness
-        # check) must not authorize the tap.
         for name, fresh in (("profile_card", False), ("clean", True)):
             with self.subTest(frame=name):
                 s = frame(name)

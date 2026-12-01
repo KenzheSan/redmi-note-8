@@ -22,8 +22,8 @@ from pokerbot.poker import players
 from pokerbot.poker.history import HandHistory
 from tests.test_note_vision import recorded_note_frame
 
-ALEKSEY = "notes-identity-aleksey-20261127.json.gz"  # 27.11 23:54 BR 'Апека!'
-TIKHON = "notes-identity-tikhon-20261124.json.gz"  # 24.11 15:17 BR 'DoadTK®'
+ALEKSEY = "notes-identity-aleksey-20261127.json.gz"
+TIKHON = "notes-identity-tikhon-20261124.json.gz"
 CLOSE = (184, 735)
 
 
@@ -58,7 +58,6 @@ class TestDealerChip(unittest.TestCase):
                 )
 
     def test_not_the_dealer_keeps_the_letter(self):
-        # A real 'D...' name on another seat: 'Dmitry' is not the profile 'Mitry...'.
         screen = recorded_note_frame(ALEKSEY)
         self.assertIs(
             player_notes._identified_note(
@@ -149,7 +148,6 @@ class TestCandidateKeepsTheSeatPicture(unittest.TestCase):
                 target["seat_picture"], note_vision.profile_avatar(base)
             )
         )
-        # The name proof stays the first one: a named seat is not an avatar-only seat.
         self.assertIsNone(target["picture"])
 
 

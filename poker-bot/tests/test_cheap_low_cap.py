@@ -13,18 +13,15 @@ def decide(call, pot, opponents, **ctx):
 
 class CheapLowCapTest(unittest.TestCase):
     def test_asjc_calls_six_percent(self):
-        # 17.11 15:30: eff_low 1645, cap 548, folded 1631 into 25350 'too big'; Kh5h, KdTh lost.
         action, why, _ = decide(1631, 25350, 3, eff_low=1645)
         self.assertEqual(action, "call", why)
 
     def test_a_dearer_call_keeps_the_lower_bound_cap(self):
-        # 2026-11-09: eff_low never lifts the cap above the cheap price (12000 into 40000, 23%).
         action, why, _ = decide(12000, 40000, 1, eff_low=9000)
         self.assertEqual(action, "fold", why)
         self.assertIn("too big", why)
 
     def test_the_absolute_cap_stays(self):
-        # 25000 (50 BB) into 400000 is 5.9%, above ONE_PAIR_MAX_BB 40 BB.
         action, why, _ = decide(25000, 400000, 3, eff_low=30000)
         self.assertEqual(action, "fold", why)
 

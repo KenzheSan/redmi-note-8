@@ -11,7 +11,6 @@ GAME_ACTIONS = ("fold", "check", "call", "raise", "allin")
 STREETS = {"preflop": "префлоп", "flop": "флоп", "turn": "тёрн", "river": "ривер"}
 SUITS = {"s": "♠", "h": "♥", "d": "♦", "c": "♣"}
 MINUS = "−"
-# A hands.csv row is written when the hand ends; a later row with the same cards is another hand.
 RESULT_WINDOW = timedelta(minutes=20)
 
 HAND_PREFIX = re.compile(r"^(?:[2-9TJQKA]{2}[so]?)\s+(?:UTG|MP|CO|BTN|SB|BB)\b\s*")
@@ -50,7 +49,6 @@ POLICY_NAMES = {
     "attempt_guard": "ставку уже пробовали",
     "sub_bb_opponent": "у соперника меньше ББ",
 }
-# Longest phrase first; an empty text drops words that only matter to the code.
 PHRASES = (
     (
         ("no", "second", "bluff", "after", "air", "c-bet"),
@@ -176,7 +174,6 @@ PHRASES = (
     (("bet",), "ставка"),
     (("raise",), "рейз"),
     (("multiway",), "мультипот"),
-    # "vs station" and the like: the kind word already says "против …".
     (("vs",), ""),
     (("sized",), ""),
     (("range",), ""),
@@ -229,12 +226,12 @@ def _number_word(word):
     if match:
         return f"сила руки {match.group(1).replace('.', ',')}%"
     if re.fullmatch(r"eff=\d+", word):
-        return ""  # the depth number is for the code
+        return ""
     match = re.fullmatch(r"(\d)bet", word)
     if match:
         return f"{match.group(1)}-бет"
     if re.fullmatch(r"(?:draw|upper|worse)\d+", word) or word.startswith("("):
-        return ""  # the outs or the price already say it; the rest is for the code
+        return ""
     return None
 
 
@@ -270,7 +267,6 @@ def reason(why):
         policy = POLICY.match(words[0]).group(1)
         inner = WAS.search(text)
         rest = WAS.sub("", " ".join(words[1:])).split()
-        # Policy diagnostics (`one_pair_bounded,depth_lower_bound`) are for the code only.
         rest = [
             w
             for w in rest
@@ -363,7 +359,7 @@ def actions(events):
             _amount(decision, sent_input),
         )
         if unique and unique[-1][0] == key:
-            continue  # the same action again after a wait: one line
+            continue
         unique.append((key, decision, sent_input))
     return [(d, i) for _, d, i in unique]
 

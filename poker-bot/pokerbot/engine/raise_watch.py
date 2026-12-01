@@ -10,9 +10,7 @@ from pokerbot.adapters import storage
 from pokerbot.adapters.vision import image
 from pokerbot.engine import events, timings
 
-# Our bet must show at least this share of the sent amount (label rounding stays far above it).
 SEEN_SHARE = 0.8
-# History frames on the same street without that bet before it counts as missing.
 MISSING_FRAMES = 3
 
 
@@ -66,7 +64,7 @@ def check(session, frame, board, seats) -> None:
     try:
         _report(session, watch, frame, bet, reason)
     except OSError:
-        pass  # a diagnostic never stops the game loop
+        pass
 
 
 def _report(session, watch, frame, bet, reason) -> None:

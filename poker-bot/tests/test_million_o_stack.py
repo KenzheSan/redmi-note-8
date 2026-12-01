@@ -49,7 +49,6 @@ class TestMillionLetterOStack(unittest.TestCase):
         for text, value, step in (
             ("1.OM", 1000000, 10000),
             ("1.0M", 1000000, 10000),
-            # The same label at the next millions (asked by the user 2026-11-10).
             ("2.OM", 2000000, 10000),
             ("3.OM", 3000000, 10000),
             ("4.OM", 4000000, 10000),

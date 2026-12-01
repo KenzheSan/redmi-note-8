@@ -13,6 +13,7 @@ from pokerbot.adapters import android
 from pokerbot.adapters.vision import image, layout, table
 from pokerbot.engine import actions, loop, observations, tracking
 from pokerbot.engine.state import HandState, SessionState
+from pokerbot.poker import strategy
 from pokerbot.settings import Settings
 
 
@@ -174,8 +175,6 @@ class TestBalanceVerification(unittest.TestCase):
         read.assert_called_once()
 
     def test_live_million_turn_uses_the_label_crop_without_the_timer(self):
-        # 2026-11-09 14:47:47/49, 98o: the wide crop read ':18M' on both
-        # turn-ring frames; the measured label-only crop read '1.18M' on both.
         full = {"t": "1.18M", "x": 509, "y": 1652, "w": 98, "h": 30, "c": 1}
         good = dict(full, x=513, w=96, h=31)
         bad = dict(full, t=":18M", x=525, w=81, h=31)
@@ -211,7 +210,6 @@ class TestBalanceVerification(unittest.TestCase):
         self.assertFalse(self.session.balance_pending)
 
     def test_turn_pre_step_and_balance_guard_share_one_crop_and_block_input(self):
-        # pre_step, hand-start retry and balance verification inspect the same turn frame.
         for already_pending in (False, True):
             with self.subTest(already_pending=already_pending):
                 session = SessionState()
@@ -265,7 +263,7 @@ class TestBalanceVerification(unittest.TestCase):
                     ) as panel,
                     mock.patch.object(actions, "tap_at") as tap,
                     mock.patch.object(actions, "swipe_at") as swipe,
-                    mock.patch.object(loop.strategy, "decide") as decide,
+                    mock.patch.object(strategy, "decide") as decide,
                     mock.patch.object(loop.logger, "safe_log") as log,
                 ):
                     self.assertFalse(
@@ -364,7 +362,7 @@ class TestPostflopBalanceRecovery(unittest.TestCase):
             mock.patch.object(image, "png_from", return_value="same-frame.png") as png,
             mock.patch.object(actions, "handle_open_panel", return_value=False),
             mock.patch.object(
-                loop.strategy, "decide", return_value=("check", "recovered", 0)
+                strategy, "decide", return_value=("check", "recovered", 0)
             ) as decide,
             mock.patch.object(actions, "tap") as tap,
             mock.patch.object(loop.logger, "safe_log") as log,

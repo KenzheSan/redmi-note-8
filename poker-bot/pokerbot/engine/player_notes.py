@@ -7,33 +7,20 @@ from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
 from pokerbot.adapters.vision import player_notes as note_vision
 from pokerbot.engine import actions, events
-from pokerbot.poker import amounts, players, strategy
+from pokerbot.poker import amounts, hand_eval, players
 from pokerbot.settings import IO_TIMEOUT
 
-# One look at the phone costs ~1.5 s (grab 0.97 + png 0.09 + OCR 0.42, live 2026-11-13); the
-# old 6 + 2 s left a closed profile unverified (9 Nov: three stops with the window still open).
 BUDGET_SECONDS = 10.0
 CLEANUP_SECONDS = 4.0
-# Shortest cut table nickname accepted as the start of the profile name (players.MATCH_MIN_LEN).
 NAME_PREFIX_MIN = 4
-# The dealer chip 'Ⓓ' drawn before a nickname, as OCR reads it (skeleton letters).
 DEALER_CHIP_LETTERS = ("d", "д")
-# Closes of a note window nobody is working on before waiting for a person.
 STRAY_CLOSE_LIMIT = 3
-# Consecutive frames showing that window before a close: one frame may be a closing animation.
 STRAY_SEEN_FRAMES = 2
-# The profile closes within one frame after its cross (live 2026-11-13).
 STRAY_CLOSE_SETTLE = 0.8
-# After an unverified window, game input waits for a clear table frame at most this long.
 SUSPECT_SECONDS = 20.0
-# Time each remaining path needs at ~1.5 s per frame: add + editor frame + fill + check + OK,
-# and fill + check frame + OK.
 PROFILE_RESERVE_SECONDS = 4.5
 EDITOR_RESERVE_SECONDS = 3.0
-# An adb tap takes ~0.55 s (live 2026-11-13). 13.11 20:02 OK was sent with ~0.01 s left of the
-# budget as its timeout: it was delivered (bot006 saved) but timed out and stopped the bot.
 MIN_INPUT_SECONDS = 1.5
-# Failed note frames tolerated per attempt before giving up; the deadlines still bound it.
 CAPTURE_RETRIES = 1
 
 
@@ -57,7 +44,6 @@ def _pending(session, snapshot):
         if rec.get("name"):
             current[seat] = players.skeleton(rec["name"])
         elif _positive_stack(rec):
-            # A nickname of symbols ('.' is shorter than any read name): seat known, no letters.
             current[seat] = ""
     pictures = state.setdefault("visited_pictures", {})
     for records in (visits, pending):
@@ -68,7 +54,6 @@ def _pending(session, snapshot):
         if seat not in visits:
             pictures.pop(seat)
     for seat, name in current.items():
-        # Seats without letters all share the name '': _candidate compares the visited picture.
         if snapshot["seats"][seat].get("label") or (name and visits.get(seat) == name):
             pending.pop(seat, None)
         else:
@@ -109,7 +94,6 @@ def _candidate(session, s, board, info):
     ):
         return None
     pending = _pending(session, snapshot)
-    # Early multiway hands provide an opportunity, not a guaranteed time window.
     excluded = hand.folded | hand.pot_ledger.folded | hand.pot_ledger.all_in
     can_act = sum(
         seat != "ME"
@@ -124,12 +108,8 @@ def _candidate(session, s, board, info):
     for seat, name in pending.items():
         picture = seat_picture = None
         if name:
-            # A garbled nickname may still be the profile's player by the seat's own picture
-            # (29.11 'Апека!' for 'Алексей Бог...'); a plain silhouette stays None.
             seat_picture = note_vision.seat_avatar(s, seat)
         else:
-            # No letters or digits to compare with the profile: only the seat's own picture
-            # can identify it. A plain picture (default silhouette) is skipped, not waited on.
             picture = note_vision.seat_avatar(s, seat)
             visited = session.player_notes.get("visited_pictures", {}).get(seat)
             if picture is None or note_vision.same_avatar(picture, visited):
@@ -140,7 +120,6 @@ def _candidate(session, s, board, info):
             "name": name,
             "picture": picture,
             "seat_picture": seat_picture,
-            # The dealer chip before the nickname reads as a letter ('DArslan®', 29.11).
             "dealer": seat == snapshot.get("dealer"),
             "avatar": (round(x * layout.K), round(y * layout.K)),
             "visible_labels": [
@@ -158,9 +137,6 @@ def _same_player(profile_name, table_name):
     profile = players.skeleton(profile_name)
     if not profile:
         return False
-    # 13.11 'бродяга' read as 'бродята' on the table: one misread letter, as players.same_player.
-    # 13.11 20:20 the dealer chip hid the first letter of the cut 'Комму...' ('DOMMY.*'): a cut
-    # name may also differ from the start of the profile name by one letter.
     start = profile[: len(table_name)]
     return (
         profile == table_name
@@ -186,7 +162,7 @@ def _identified_note(attempt, view, s):
     loaded = view["kind"] == "profile" or bool(unnamed)
     shown = note_vision.profile_avatar(s)
     if shown is None:
-        return None  # a plain placeholder: the picture has not loaded yet
+        return None
     if not note_vision.same_avatar(attempt["picture"], shown):
         return False if loaded else None
     if view["kind"] == "profile":
@@ -298,7 +274,6 @@ def maybe_start(session, args, s, hole, board, info):
     return True
 
 
-# Refusals decided on the profile itself: keep that frame (13.11 'бродяга' twice, no shot).
 SHOT_REASONS = ("profile_identity_changed", "profile_note_unconfirmed")
 
 
@@ -308,7 +283,6 @@ def _abort(session, attempt, reason):
         attempt["reason"] = reason
         shot = {}
         if reason in SHOT_REASONS:
-            # _frame encoded the frame this refusal was read from to SHOT_PNG.
             shot = {"shot": storage.keep_debug(f"note-{reason}")}
         events.emit_history(
             session, "player_note", status="aborting", reason=reason, **shot
@@ -372,7 +346,7 @@ def _on_table(session, attempt, s, items, view):
     if view.get("occluded") is not False or table.screen_kind(info) != "table":
         return False
     if attempt["stage"] == "opening" and "cleanup_deadline" not in attempt:
-        return False  # the profile may not have appeared yet
+        return False
     if attempt["stage"] == "saving":
         seats = table.read_seats(items, table.table_layout(s), s)
         saved = any(rec.get("label") == attempt.get("label") for rec in seats.values())
@@ -387,7 +361,6 @@ STAGE_AFTER = {"note_cancel": "cancelled", "note_close": "closing"}
 
 def _cleanup(session, attempt, view):
     if attempt["stage"] in ("closing", "cancelled", "saving"):
-        # Cancel may return to a profile, which is closed exactly once below.
         if attempt["stage"] != "cancelled" or view["kind"] not in (
             "profile",
             "profile_loading",
@@ -445,8 +418,6 @@ def _edit(session, attempt, view):
             _abort(session, attempt, "note_text_mismatch")
         elif view.get("text") == attempt["label"]:
             if view.get("yellow_selected") and view.get("confirm"):
-                # OK ends the work like a close: it may use the cleanup budget, while the
-                # readback after it keeps its own bounded verification time.
                 _tap(
                     session,
                     attempt,
@@ -490,8 +461,6 @@ def _step(session, attempt, templates):
     try:
         s, items = _frame(attempt)
     except IOError:
-        # 13.11 ALEX 20:12 and Салимхан 19:57: one slow or failed screencap (~2 s) ended the
-        # attempt; the same player was saved on the next try. One failure is retried.
         attempt["capture_failures"] = attempt.get("capture_failures", 0) + 1
         if attempt["capture_failures"] > CAPTURE_RETRIES:
             _abort(session, attempt, "note_capture_failed")
@@ -503,7 +472,7 @@ def _step(session, attempt, templates):
         return True
     if view["kind"] != "editor":
         hole, _, _ = cards.read_cards(s, templates)
-        if strategy.valid_cards(hole, []):
+        if hand_eval.valid_cards(hole, []):
             _abort(session, attempt, "new_hand_visible")
     if "cleanup_deadline" in attempt:
         _cleanup(session, attempt, view)
@@ -515,7 +484,7 @@ def _step(session, attempt, templates):
             _abort(session, attempt, "profile_identity_changed")
             _cleanup(session, attempt, view)
         elif note is None:
-            pass  # still loading: the deadline bounds the wait
+            pass
         elif note.get("empty") is True and note.get("add"):
             if attempt["deadline"] - time.monotonic() < PROFILE_RESERVE_SECONDS:
                 _abort(session, attempt, "not_enough_time_to_open_editor")

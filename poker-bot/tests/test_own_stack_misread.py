@@ -10,7 +10,6 @@ from pokerbot.engine import events, tracking
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import strategy
 
-# Seats of hand 0f83e9d39b59:2, flop 2s 8h 8d: frame 5 (11:41:04) and our decision frame 6 (11:41:06).
 OPPONENTS = {
     "TR": {
         "stack": 22600,
@@ -83,7 +82,6 @@ class TestOwnStackMisread(unittest.TestCase):
         self.assertNotEqual(eff, 4)
         reasons = [c.kwargs.get("reason") for c in self.emitted.call_args_list]
         self.assertIn("own_stack_impossible", reasons)
-        # The misread never lowers the floor, so the turn frame with the same '4' stays unread too.
         self.assertEqual(self.session.hand.hero_stack_floor, 113500)
         info, _ = self.read(ME_MISREAD)
         self.assertIsNone(info["ME"]["stack"])

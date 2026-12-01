@@ -33,7 +33,6 @@ class TestShownCards(unittest.TestCase):
     templates = cards.load_templates()
 
     def test_two_seats_show_down(self):
-        # 17:19:51: Vasya (TL) K7o and yellow (TR) 92 suited checked the river of 9h 6s Th 7h Ad.
         self.assertEqual(
             cards.read_shown(
                 frame("171951"), self.templates, ["9h", "6s", "Th", "7h", "Ad"]
@@ -42,7 +41,6 @@ class TestShownCards(unittest.TestCase):
         )
 
     def test_bottom_seat_and_a_river_bluff(self):
-        # 17:25:43: Vasya bet the river with KhJd and instead (BL) called with 3h2h.
         self.assertEqual(
             cards.read_shown(
                 frame("172543"), self.templates, ["3s", "7c", "Qh", "6c", "Th"]
@@ -51,7 +49,6 @@ class TestShownCards(unittest.TestCase):
         )
 
     def test_right_seats_show_down(self):
-        # 17:26:56: yellow (TR) QdJh and asd (BR) Th9h on Js 2s 4s 7d 4c.
         self.assertEqual(
             cards.read_shown(
                 frame("172656"), self.templates, ["Js", "2s", "4s", "7d", "4c"]

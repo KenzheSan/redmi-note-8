@@ -11,7 +11,6 @@ from unittest import mock
 
 from pokerbot.adapters import android
 
-# A stand-in for `ocr --serve` speaking the id protocol, or misbehaving on demand.
 FAKE = """#!{python}
 import json, sys, time
 assert sys.argv[1:] == ["--serve"]
@@ -80,7 +79,6 @@ class TestOcrServer(unittest.TestCase):
         self.assertEqual(self.server.request("c.png", None, 5)[0]["t"], "c.png")
 
     def test_stray_line_never_shifts_answers_onto_the_next_frame(self):
-        # Review 14.11: one extra stdout line used to shift every later answer by a frame.
         self.server.request("a.png", None, 5)
         with self.assertRaises(IOError):
             self.server.request("stray.png", None, 5)
@@ -111,7 +109,6 @@ class TestOcrServer(unittest.TestCase):
 
 class TestStartBounds(unittest.TestCase):
     def test_restart_stays_inside_the_caller_timeout(self):
-        # Review 14.11: a 0.5 s request waited 3.7 s for a cold start.
         server = android.OcrServer(script(self, SLOW_START))
         self.addCleanup(server.close)
         started = time.monotonic()

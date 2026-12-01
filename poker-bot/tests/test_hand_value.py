@@ -3,12 +3,12 @@
 import unittest
 from itertools import combinations
 
-from pokerbot.poker import hand_value, strategy
+from pokerbot.poker import hand_eval, hand_value
 
 
 def flat(hole, board):
     known = set(hole + board)
-    deck = [c for c in strategy.DECK if c not in known]
+    deck = [c for c in hand_eval.DECK if c not in known]
     return [(pair, 1.0) for pair in combinations(deck, 2)]
 
 
@@ -17,7 +17,6 @@ class TestSeatMetrics(unittest.TestCase):
     board = ["As", "7c", "2d", "9h", "4s"]
 
     def test_river_shares_are_weighted_among_continuing_hands_only(self):
-        # AA and the wheel beat us; AK ties; QQ (weight 2) is worse; JT missed and does not continue.
         entries = [
             (("Ac", "Ad"), 1.0),
             (("3c", "5c"), 1.0),
@@ -42,7 +41,6 @@ class TestSeatMetrics(unittest.TestCase):
         self.assertEqual(seat["TL"]["better"], 0)
 
     def test_negative_potential_counts_the_cards_that_put_us_behind(self):
-        # AA over KQ on K-7-2: the two kings left and three queens of 45 unseen cards overtake us.
         result = hand_value.evaluate(
             ["As", "Ad"], ["Kh", "7c", "2d"], {"TL": [(("Kc", "Qc"), 1.0)]}
         )
@@ -63,7 +61,6 @@ class TestSeatMetrics(unittest.TestCase):
         self.assertAlmostEqual(seat["ehs"], 5 / 45)
 
     def test_tied_hand_counts_half_in_negative_potential(self):
-        # AK ties AK on A-7-2-9 until one of 9 clubs of 44 unseen cards gives the opponent a flush.
         result = hand_value.evaluate(
             ["Ah", "Kd"], ["As", "7c", "2c", "9h"], {"TL": [(("Ac", "Kc"), 1.0)]}
         )
@@ -74,8 +71,6 @@ class TestSeatMetrics(unittest.TestCase):
         self.assertAlmostEqual(seat["ehs"], 0.5 - 0.5 * 9 / 44)
 
     def test_next_card_held_by_the_opponent_is_not_counted(self):
-        # KcKd over Q-7-2 falls to AA until Kh or Ks lands: 2 of 45 cards, since Kc and Kd
-        # cannot be dealt (counting them would give 4 of 47).
         result = hand_value.evaluate(
             ["As", "Ad"], ["Qh", "7c", "2d"], {"TL": [(("Kc", "Kd"), 1.0)]}
         )
@@ -118,7 +113,6 @@ class TestBuckets(unittest.TestCase):
         self.assertEqual(self.bucket(["6c", "5s"], ["6h", "Qh", "6s"]), "robust")
 
     def test_two_pair_where_any_three_makes_a_straight_is_vulnerable(self):
-        # cfbb375f8d8d:23: 5s4h on 4d 6s 2s 5h bet 3/4 pot as "strong".
         self.assertEqual(
             self.bucket(["5s", "4h"], ["4d", "6s", "2s", "5h"]), "vulnerable"
         )
@@ -130,7 +124,6 @@ class TestBuckets(unittest.TestCase):
         )
 
     def test_river_boat_behind_most_continuing_hands_is_a_bluff_catcher(self):
-        # c5b701cc5d44:126: 6h6c on Qc 5d Ac Ah Ad bet 3/4 pot and met QsJd.
         self.assertEqual(
             self.bucket(["6h", "6c"], ["Qc", "5d", "Ac", "Ah", "Ad"]), "bluff_catcher"
         )
@@ -138,7 +131,6 @@ class TestBuckets(unittest.TestCase):
 
 class TestBoardPlayingHands(unittest.TestCase):
     def test_equal_flushes_split_our_strength_in_half(self):
-        # A-high beats our Q-high flush, J-high loses to it.
         result = hand_value.evaluate(
             ["Qh", "2c"],
             ["3h", "5h", "7h", "8h", "9h"],
@@ -148,7 +140,6 @@ class TestBoardPlayingHands(unittest.TestCase):
         self.assertEqual(result["bucket"], "vulnerable")
 
     def test_kicker_hands_do_not_flatter_a_full_house(self):
-        # Only KKK88 continues among these three, and it beats our 888KK.
         result = hand_value.evaluate(
             ["8h", "Qc"],
             ["Kh", "Kd", "8c", "8d", "2s"],
@@ -165,11 +156,9 @@ class TestWhoContinues(unittest.TestCase):
         return seat["seats"]["TL"]["continue"]
 
     def test_gutshot_does_not_pay(self):
-        # T-9 on Q-8 needs a jack and nothing else.
         self.assertEqual(self.shares(("Tc", "9c"), ["2d", "Qh", "8s", "5h"]), 0)
 
     def test_open_ended_draw_pays(self):
-        # T-9 on J-8 completes with a seven or a queen.
         self.assertEqual(self.shares(("Tc", "9c"), ["2d", "Js", "8h", "3c"]), 1)
 
     def test_better_kicker_to_board_trips_does_not_pay(self):
@@ -257,12 +246,10 @@ class TestFlushCompletingCard(unittest.TestCase):
 class TestNextCards(unittest.TestCase):
     def test_every_unseen_card_is_rated_and_removed_from_the_range(self):
         hole, board = ["As", "Ad"], ["Kh", "7c", "2d"]
-        # KcQc over A-A: the Kc on the turn would collide, so the combo cannot remain.
         rated = hand_value.next_cards(hole, board, {"TL": [(("Kc", "Qc"), 1.0)]})
         self.assertEqual(len(rated), 47)
         self.assertEqual(rated["Kc"]["bucket"], "unknown")
         self.assertEqual(rated["Ks"]["bucket"], "bluff_catcher")
-        # Next cards are rated by HS alone: the 11% river NPot does not lower this blank.
         self.assertEqual(rated["3h"]["bucket"], "near_nuts")
         self.assertIsNone(rated["3h"]["npot"])
 

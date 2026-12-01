@@ -15,7 +15,6 @@ UNKNOWN = os.path.join(HERE, "debug", "unknown.json")
 PLAYERS_PATH = os.path.join(HERE, "players.json")
 NOTES_PATH = os.path.join(HERE, "player-notes.json")
 HANDS_PATH = os.path.join(HERE, "hands.csv")
-# Short Russian story of each hand for the user; bot.log keeps the machine-parsed lines.
 GAME_LOG_PATH = os.path.join(HERE, "game.log")
 HISTORY_PATH = os.path.join(HERE, "history.jsonl")
 HISTORY_DRY_PATH = os.path.join(HERE, "debug", "history-dry-run.jsonl")
@@ -24,9 +23,6 @@ HISTORY_INTERVAL = 0.8
 KEEP_SHOTS = 20
 SCREEN_LOST_AFTER = 30.0
 SCREEN_LOST_REPEAT = 600.0
-# Capture failing this long without one good frame stops the bot (user request 2026-11-28: the
-# phone disconnected at 15:24 and the bot retried for 4.5 hours).
-# The bot window warns once per outage after this long without a good capture.
 PHONE_LOST_WARN = 30.0
 PHONE_LOST_STOP = 300.0
 

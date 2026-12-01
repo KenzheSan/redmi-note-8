@@ -89,7 +89,7 @@ def button_from_blinds(snapshot, dealt):
     ):
         return None
     if any(seat not in seats for seat in dealt if seat in order):
-        return None  # an unread dealt seat could sit between the blinds and the button
+        return None
     deal = [seat for seat in order if seat in dealt]
     if len(deal) < 2:
         return None
@@ -142,7 +142,7 @@ def _proved(snapshot, small, big, bb):
     next_action = {small: bb, big: 2 * bb}
     for seat, record in snapshot["seats"].items():
         if record.get("cards") is not True:
-            continue  # proven to sit out, showing nothing (_blind_seats)
+            continue
         stack, bet = _interval(record, "stack"), _interval(record, "bet")
         if (
             record.get("badge") is not None
@@ -156,9 +156,6 @@ def _proved(snapshot, small, big, bb):
                 return False
         elif not (bet[0] <= posted[seat] <= bet[1] and bet[1] < next_action[seat]):
             return False
-    # With every other bet exactly zero, SB can next call to BB; BB can
-    # next raise to 2BB. A strictly positive raw remainder excludes short
-    # all-ins between these values. Raises need not be multiples of BB.
     pot = _interval(snapshot, "pot")
     return pot is not None and pot[0] <= bb + bb // 2 <= pot[1]
 

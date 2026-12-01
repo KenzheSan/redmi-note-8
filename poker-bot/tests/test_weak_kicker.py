@@ -2,10 +2,9 @@
 
 import unittest
 
-from pokerbot.poker import history_events
+from pokerbot.poker import hand_eval, history_events
 from pokerbot.poker import strategy as st
 
-# 52bb1ddf4004:16: BB called a button raise with AdTs and bet 3/4 pot twice into AcQc.
 HOLE = ["Ad", "Ts"]
 FLOP = ["Ah", "9h", "2d"]
 TURN = FLOP + ["3c"]
@@ -25,18 +24,18 @@ class TestWeakTopPair(unittest.TestCase):
             (["Ad", "Js"], FLOP, True),
             (["Ad", "Qs"], FLOP, False),
             (["Ad", "Ks"], FLOP, False),
-            # The king and queen are on the board, so only the jack beats this ten.
             (["Ad", "Ts"], ["Ah", "Kc", "Qd"], False),
             (["Ks", "Ts"], ["Kh", "7c", "2d"], True),
             (["Ks", "Qd"], ["Kh", "7c", "2d"], False),
         ):
             with self.subTest(hole=hole, board=board):
-                self.assertIs(st.weak_top_pair(hole, board), expected)
+                self.assertIs(hand_eval.weak_top_pair(hole, board), expected)
 
     def test_other_pair_top_hands_are_not_weak_top_pairs(self):
-        self.assertFalse(st.weak_top_pair(["Qs", "Qd"], ["Th", "7c", "2d"]))
-        # A one-card flush also classifies as pair_top, but it is not one pair.
-        self.assertFalse(st.weak_top_pair(["9h", "2c"], ["Kh", "7h", "3h", "Jh"]))
+        self.assertFalse(hand_eval.weak_top_pair(["Qs", "Qd"], ["Th", "7c", "2d"]))
+        self.assertFalse(
+            hand_eval.weak_top_pair(["9h", "2c"], ["Kh", "7h", "3h", "Jh"])
+        )
 
 
 class TestAgainstTheRaiser(unittest.TestCase):
@@ -78,7 +77,6 @@ class TestUnchanged(unittest.TestCase):
         self.assertEqual(free(HOLE, FLOP, villain_raised_preflop=False)[2], 33712)
 
     def test_two_pair_keeps_its_rule(self):
-        # Two pair multiway: 3/4 since 2026-11-18 (the pot, 44950, before).
         self.assertEqual(free(["Ad", "9s"], FLOP)[2], 33712)
 
     def test_paid_decision_keeps_the_price_rule(self):

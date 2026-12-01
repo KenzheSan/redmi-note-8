@@ -15,7 +15,6 @@ class TestRaiseFreshness(unittest.TestCase):
     board = ["Kh", "Qc", "Ks", "Ac", "3h"]
 
     def test_paid_value_pot_floor_reaches_the_executor_as_a_lower_bound(self):
-        # a9ec636b346b:13: AJ's flopped nuts must not be sent as plus2=15000 again.
         _, bet, _, _ = scenes.TestCbetRuntime().run_turn(
             ["As", "Jd"],
             board_cards=["Th", "Qs", "Kd"],
@@ -67,7 +66,6 @@ class TestRaiseFreshness(unittest.TestCase):
         original_raise = actions.do_raise
 
         def execute(session, *args, **kwargs):
-            # Keep the production fresh-frame guard; emulate only the already tested panel phase.
             def panel(active, *args, **kwargs):
                 timings.capture(active)
                 loop.cards.read_cards(SimpleNamespace(), [])
@@ -83,7 +81,6 @@ class TestRaiseFreshness(unittest.TestCase):
                 ),
             ):
                 if changed:
-                    # Only the second (executor) frame changes cards.
                     with mock.patch.object(
                         loop.cards.read_cards,
                         "return_value",
@@ -128,7 +125,6 @@ class TestRaiseFreshness(unittest.TestCase):
         return (*result, fresh)
 
     def test_real_a8_river_raise_uses_three_captures_not_four(self):
-        # d98b9cccb340:6 at 12:55:35: total 8147.893 ms, duplicate fresh span 1212.348 ms.
         rows, bet, tap, _, fresh = self.run_raise()
         fresh.assert_not_called()
         bet.assert_called_once()
@@ -244,7 +240,6 @@ class TestRaiseFreshness(unittest.TestCase):
 
 class TestRecordedAACheck(unittest.TestCase):
     def test_real_aa_flop_unknown_depth_keeps_bounded_value_bet(self):
-        # d98b9cccb340:13, seq38: the unknown-depth extension was approved 2026-11-12.
         hole, board = ["As", "Ah"], ["Jh", "2h", "8d"]
         rule = strategy.decide(hole, board, 0, 32450, 5000, aggressor=True)
         self.assertEqual(rule, ("raise", "pair_top flop dry vs1 value", 24337))
@@ -255,7 +250,6 @@ class TestRecordedAACheck(unittest.TestCase):
             bb=5000,
             eff=None,
             eff_low=None,
-            # seq30 read our own stack as 545K (step 1000).
             hero_stack_low=544500,
             effective_bounds=None,
             opponents=["TR"],
@@ -269,7 +263,6 @@ class TestRecordedAACheck(unittest.TestCase):
             dict(action=rule[0], reason=rule[1], amount=rule[2], max_amount=None),
         )
         self.assertEqual((result["action"], result["line"]), ("raise", "pot_control"))
-        # Two hearts on the flop: a draw board bets 3/4 pot since 2026-11-17 (was 16225, half pot).
         self.assertEqual(result["amount"], 24337)
         self.assertEqual(result["max_amount"], 40 * 5000 // 3)
         self.assertLessEqual(result["amount"], 32450 * 3 // 4)

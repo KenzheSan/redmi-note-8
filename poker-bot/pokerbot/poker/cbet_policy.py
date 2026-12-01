@@ -1,6 +1,6 @@
 """Pure, selective small c-bets and conservative non-aggressor draw probes."""
 
-from pokerbot.poker import bluff_candidates, hand_codes, strategy
+from pokerbot.poker import bluff_candidates, hand_codes, hand_eval, limits, strategy
 
 VERSION = "selective-cbet-v1"
 
@@ -9,20 +9,19 @@ def _bounds(value):
     if (
         isinstance(value, list)
         and len(value) == 2
-        and all(strategy.valid_amount(item, positive=True) for item in value)
+        and all(limits.valid_amount(item, positive=True) for item in value)
         and value[0] <= value[1]
     ):
         return value
     return None
 
 
-# Lines with no made hand to show down bet big: this pool folds to big bets and calls small ones.
 BLUFF_LINES = ("cbet_bluff", "semi_bluff")
 
 
 def _proof_reasons(context, result):
     reasons = result["reasons"]
-    if context.get("call_known") is not True or not strategy.valid_amount(
+    if context.get("call_known") is not True or not limits.valid_amount(
         context.get("call")
     ):
         reasons.append("call_unknown")
@@ -48,8 +47,6 @@ def _proof_reasons(context, result):
     if pot is None:
         reasons.append("pot_bounds_unknown")
     else:
-        # Bluffs bet one size per board like value outside the window (agreed 2026-11-18: 2/3 on
-        # a dry board, 3/4 on a draw board); value lines keep their third (not agreed to change).
         result["amount"] = (
             int(pot[0] * strategy.hu_bet_share(context["board"]))
             if result["line"] in BLUFF_LINES
@@ -70,9 +67,7 @@ def _cbet_line(hole, board, kind):
         return "cbet_value"
     if kind == "draw":
         return "semi_bluff"
-    # A low pair or a pocket pair is never an air bluff, even if classify()
-    # calls it weak. Backdoors require exactly three suited cards in total.
-    paired_hand = strategy.paired_hole(hole, board)
+    paired_hand = hand_eval.paired_hole(hole, board)
     overcard = max(hand_codes.RV[card[0]] for card in hole) > max(
         hand_codes.RV[card[0]] for card in board
     )
@@ -87,9 +82,6 @@ def _cbet_line(hole, board, kind):
 
 
 def _probe(context, result, villain):
-    # This adapter supplies a representative position only after last-to-act
-    # was proven. Monetary lower bounds are conservative inputs, not a claim
-    # that the original OCR was exact; VERSION keeps this runtime path distinct.
     candidate = bluff_candidates.evaluate(
         {
             "hole": context["hole"],
@@ -141,7 +133,7 @@ def evaluate(context):
     if not (
         isinstance(hole, list)
         and isinstance(board, list)
-        and strategy.valid_cards(hole, board)
+        and hand_eval.valid_cards(hole, board)
         and len(board) in (3, 4)
     ):
         result["reasons"].append("cards_invalid")
@@ -162,14 +154,14 @@ def evaluate(context):
     if not heads_up or context.get("last_to_act") is not True:
         result["reasons"].append("outside_window")
         return result
-    kind = strategy.classify(hole, board)
-    if strategy.scary(board):
+    kind = hand_eval.classify(hole, board)
+    if hand_eval.scary(board):
         kind = {"pair_top": "pair_scary", "pair_mid": "weak"}.get(kind, kind)
     cbet = (
         context.get("aggressor") is True
         and len(board) == 3
-        and not strategy.paired(board)
-        and strategy.texture(board) == "dry"
+        and not hand_eval.paired(board)
+        and hand_eval.texture(board) == "dry"
         and max(hand_codes.RV[card[0]] for card in board) >= hand_codes.RV["Q"]
         and villain in (None, "reg")
     )
@@ -183,7 +175,7 @@ def evaluate(context):
         return result
     result["handled"] = True
     if cbet:
-        result["outs"] = strategy.outs(hole, board)
+        result["outs"] = hand_eval.outs(hole, board)
         result["line"] = _cbet_line(hole, board, kind)
         if result["line"] is None:
             result["reasons"].append("hand_ineligible")

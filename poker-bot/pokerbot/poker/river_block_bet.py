@@ -2,7 +2,14 @@
 
 from typing import NamedTuple, Tuple
 
-from pokerbot.poker import amounts, analysis, opponent_responses, strategy, varied_lines
+from pokerbot.poker import (
+    amounts,
+    analysis,
+    hand_eval,
+    limits,
+    opponent_responses,
+    varied_lines,
+)
 
 REASON = "river block bet"
 
@@ -65,7 +72,6 @@ def _pot_after_opening(
     if len(inputs) != 1 or events[inputs[0]].get("action") != "raise":
         return None
     sent = inputs[0]
-    # A stale no-input decision remains in the journal. Only the decision that sent the wager counts.
     index = next(
         (i for i in range(sent - 1, -1, -1) if events[i].get("type") == "decision"),
         None,
@@ -98,14 +104,13 @@ def _pot_after_opening(
     target = command.get("actual_to")
     upper = command.get("max_actual_to", target)
     if (
-        not strategy.valid_amount(target, positive=True)
-        or not strategy.valid_amount(upper, positive=True)
+        not limits.valid_amount(target, positive=True)
+        or not limits.valid_amount(upper, positive=True)
         or upper < target
     ):
         return None
-    # Older inputs lack the slider's lower bound. Keep their original replay rule.
     lower = command.get("min_actual_to", max(1, 2 * target - upper))
-    if not strategy.valid_amount(lower, positive=True) or lower > upper:
+    if not limits.valid_amount(lower, positive=True) or lower > upper:
         return None
     start_pot = _pot(before)
     next_frames = [
@@ -136,7 +141,6 @@ def _pot_after_opening(
     opening_players = {
         seat for seat, view in before["seats"].items() if view.get("cards") is True
     }
-    # A seat first read on a later frame of the new street paid to reach it too.
     continuing_players = {"ME"} | {
         seat
         for frame in next_frames
@@ -156,8 +160,6 @@ def _pot_after_opening(
         if own is None:
             continue
         wager_low, wager_high = max(own[0], lower), min(own[1], upper)
-        # Count our contribution plus an integer number of callers. Keep the wager integral,
-        # even when a rounded label leaves several possible chip values.
         for contributors in range(
             max(2, len(continuing_players)), len(opening_players) + 1
         ):
@@ -183,11 +185,11 @@ def sizing(hand, hole, board, *, dealer, opponent, pot, displayed, bb, pair_cap)
         or hand.hole != hole
         or snapshot.get("all_in")
         or snapshot.get("side_pots")
-        or strategy.classify(hole, board) != "pair_top"
-        or not strategy.own_one_pair(hole, board)
-        or strategy.weak_top_pair(hole, board)
-        or not strategy.scary(board)
-        or strategy.scary(board[:4])
+        or hand_eval.classify(hole, board) != "pair_top"
+        or not hand_eval.own_one_pair(hole, board)
+        or hand_eval.weak_top_pair(hole, board)
+        or not hand_eval.scary(board)
+        or hand_eval.scary(board[:4])
     ):
         return None
     seats = snapshot.get("seats", {})
@@ -224,7 +226,6 @@ def sizing(hand, hole, board, *, dealer, opponent, pot, displayed, bb, pair_cap)
         and max(pot_range[0], raw_pot[0]) <= pot <= min(pot_range[1], raw_pot[1])
     ):
         return None
-    # The executor's fresh OCR frame cannot recover the ledger's exact pot.
     ceiling = min(pot_range[0] // 4, raw_pot[0] // 4, min(intervals) // 2)
     if pair_cap is not None:
         ceiling = min(ceiling, pair_cap)

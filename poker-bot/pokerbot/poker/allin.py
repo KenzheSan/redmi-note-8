@@ -37,7 +37,6 @@ class AllInTracker:
             if _amount(stack) and stack > 0:
                 self.positive_seen.add(n)
                 if self.states.get(n) == "all_in":
-                    # A counterobservation starts a new episode, even if its money frame is rejected.
                     self.anchors.pop(n, None)
                 if self.states.get(n) != "active" or badge:
                     self._set(n, "pending", "positive_stack_unconfirmed")

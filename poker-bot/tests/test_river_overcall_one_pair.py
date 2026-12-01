@@ -3,7 +3,7 @@
 import unittest
 from copy import deepcopy
 
-from pokerbot.poker import history_events, strategy
+from pokerbot.poker import hand_eval, history_events, strategy
 
 
 class TestBetCallBeforeHero(unittest.TestCase):
@@ -108,7 +108,6 @@ class TestBetCallBeforeHero(unittest.TestCase):
             seat_order=["TL", "TR", "BR", "ME", "BL"],
             actor="ME",
         )
-        # In this rotation BL acts before TL; dictionary order alone is not chronology.
         self.assertEqual(
             history_events.bet_call_before_hero([call, bet, snapshot], "river"),
             ("BL", "TL"),
@@ -134,7 +133,6 @@ class TestBetCallBeforeHero(unittest.TestCase):
         self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
 
     def test_unsequenced_fold_cannot_bridge_two_sequenced_batches(self):
-        # A variant of the logged same-frame bet/call: actual rotation is TL before BL.
         bet, call = [dict(e, frame=27, sequence=True) for e in self.events()]
         fold = dict(
             type="action",
@@ -248,7 +246,7 @@ class TestRiverOvercallOnePair(unittest.TestCase):
         saved = deepcopy(events)
         self.decide(events=events)
         self.assertEqual(events, saved)
-        self.assertTrue(strategy.own_one_pair(self.hole, self.board))
+        self.assertTrue(hand_eval.own_one_pair(self.hole, self.board))
 
 
 if __name__ == "__main__":

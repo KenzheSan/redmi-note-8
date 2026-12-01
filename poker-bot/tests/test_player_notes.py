@@ -240,7 +240,6 @@ class TestPlayerNotes(unittest.TestCase):
         self.session.player_notes["attempt"].update(
             stage="closing", result="existing_preserved"
         )
-        # The blind header is transcribed from the same recorded table frame.
         items = [item("2.5K / 5K", 465, 134, 150, 38)]
         with (
             mock.patch.object(
@@ -317,7 +316,6 @@ class TestPlayerNotes(unittest.TestCase):
         tap, text, reserve, _ = self.io(notes)
         other = self.hand.previous["seats"]["TL"]
         for reading in (
-            # Conflicting OCR tokens 0 / 2000 retain the positive value but revoke its precision.
             {"stack": 2000, "stack_step": 0, "stack_exact": False},
             {"stack": 2000},
             {"stack": 2000, "stack_step": None, "stack_exact": False},
@@ -579,8 +577,6 @@ class TestPlayerNotes(unittest.TestCase):
         reserve.assert_not_called()
 
     def test_unknown_window_after_cleanup_deadline_ends_without_blind_tap(self):
-        # 9 Nov: the bot stopped here with the profile still open; the game loop now closes a
-        # window it sees on its own fresh frame.
         notes = note_module(self)
         tap, _, _, _ = self.io(notes)
         self.start(notes)
@@ -675,7 +671,6 @@ class TestPlayerNotes(unittest.TestCase):
         )
 
     def test_budget_spent_between_read_and_close_ends_without_input(self):
-        # Review 13.11: _tap used to stop the bot (code 1) here although nothing was sent.
         notes = note_module(self)
         tap, _, _, view = self.io(notes)
         self.start(notes)
@@ -687,15 +682,13 @@ class TestPlayerNotes(unittest.TestCase):
 
         view.side_effect = slow_read
         self.assertTrue(notes.step(self.session, self.args, []))
-        self.assertEqual(tap.call_count, 1)  # only the opening tap
+        self.assertEqual(tap.call_count, 1)
         self.assertFalse(notes.active(self.session))
         self.assertIn("window_suspect", self.session.player_notes)
         statuses = [r.get("status") for r in self.rows if r["type"] == "player_note"]
         self.assertEqual(statuses[-1], "window_unverified")
 
     def test_ok_at_the_end_of_work_gets_a_timeout_it_can_meet(self):
-        # 13.11 20:02:58 bot006: OK went out with ~0.01 s timeout, was delivered, timed out
-        # and stopped the bot.
         notes = note_module(self)
         tap, _, _, view = self.io(notes)
         self.start(notes)
@@ -726,7 +719,7 @@ class TestPlayerNotes(unittest.TestCase):
             "close": (184, 735),
         }
         self.assertTrue(notes.step(self.session, self.args, []))
-        self.assertEqual(tap.call_count, 1)  # only the opening tap
+        self.assertEqual(tap.call_count, 1)
         self.assertFalse(notes.active(self.session))
 
     def test_one_misread_letter_of_the_table_name_is_the_same_player(self):
@@ -754,7 +747,6 @@ class TestPlayerNotes(unittest.TestCase):
         self.assertEqual(aborting[-1]["shot"], "debug/x.png")
 
     def test_one_failed_capture_is_retried_before_giving_up(self):
-        # 13.11 ALEX 20:12: one failed screencap ended the attempt; the next try saved bot009.
         notes = note_module(self)
         self.io(notes)
         self.start(notes)
@@ -975,7 +967,6 @@ class TestPlayerNotes(unittest.TestCase):
             return "bot002"
 
         reserve.side_effect = slow_reserve
-        # Nothing was typed: the attempt ends instead of stopping the bot (13.11).
         notes.step(self.session, self.args, [])
         text.assert_not_called()
         self.assertFalse(notes.active(self.session))

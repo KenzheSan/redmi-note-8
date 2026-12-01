@@ -91,7 +91,6 @@ def load(path=PATH):
                 row = _record(line)
                 if row is not None:
                     rows.append(row)
-    # A cut or corrupt archive keeps the rows read before the damage, like a cut JSONL line.
     except (OSError, EOFError, zlib.error):
         pass
     return rows

@@ -77,7 +77,6 @@ class TestKjRecordedPrefix(unittest.TestCase):
             self.assertFalse({"shown", "winner", "payout", "result"} & event.keys())
 
     def test_missing_br_read_remains_unknown(self):
-        # These are journal observations, not proof that BR actually left the table.
         before = recorded_event(14, 9)["seats"]["BR"]
         changed = recorded_event(14, 22)
         after = recorded_event(15, 4)["seats"]["BR"]
@@ -160,7 +159,6 @@ class TestKjContinuity(unittest.TestCase):
             )
 
     def _two_fresh_observations(self, session, occupied=None, elapsed=None):
-        # Synthetic monotonic ticks exercise confirmation; journal times are not capture times.
         elapsed = 2 * tracking.DEALER_INITIAL_SECONDS if elapsed is None else elapsed
         now = session.hand.seen_at + elapsed
         interval = tracking.DEALER_CONFIRM_SECONDS / 2

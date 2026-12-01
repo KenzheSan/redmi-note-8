@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from itertools import combinations
 
-from pokerbot.poker import range_predictions, strategy
+from pokerbot.poker import hand_eval, range_predictions
 
 
 class TestRangePredictions(unittest.TestCase):
@@ -16,7 +16,7 @@ class TestRangePredictions(unittest.TestCase):
     def model(self, preferred=("Ah", "Ad"), hole=None, board=None):
         hole = self.hole if hole is None else hole
         board = self.board if board is None else board
-        combos = combinations([c for c in strategy.DECK if c not in hole + board], 2)
+        combos = combinations([c for c in hand_eval.DECK if c not in hole + board], 2)
         return {
             "ranges": {
                 "TR": [

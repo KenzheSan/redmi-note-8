@@ -13,8 +13,8 @@ from tests.test_note_vision import (
     recorded_note_frame,
 )
 
-MUHAMMAD = "notes-avatar-muhammad-20261113.json.gz"  # profile opened from TL 'Muha...'
-VALERY = "notes-avatar-valery-20261113.json.gz"  # profile from BL under the turn timer
+MUHAMMAD = "notes-avatar-muhammad-20261113.json.gz"
+VALERY = "notes-avatar-valery-20261113.json.gz"
 
 
 def dimmed(screen, felt=(0, 110, 70), keep=0.45):
@@ -62,7 +62,6 @@ class TestAvatarVision(unittest.TestCase):
         )
 
     def test_default_silhouette_proves_nothing(self):
-        # 13.11 20:22 BR 'Сергей' has the grey default picture shared by many players.
         screen = recorded_note_frame(VALERY)
         self.assertIsNone(note_vision.seat_avatar(screen, "BR"))
         self.assertFalse(note_vision.same_avatar(None, None))
@@ -94,7 +93,6 @@ class TestPending(unittest.TestCase):
 
 class TestVisitedPicture(unittest.TestCase):
     def test_letterless_seat_stays_queued_after_a_visit(self):
-        # Review 13.11: every letterless player has the name ''; the picture tells them apart.
         session = SessionState()
         session.player_notes = {"visits": {"TL": ""}, "visited_pictures": {"TL": (1,)}}
         snapshot = {"seats": {"TL": {"name": None, "stack": 10000, "stack_step": 1}}}
@@ -145,7 +143,6 @@ class TestIdentifiedNote(unittest.TestCase):
         )
 
     def test_placeholder_picture_waits_instead_of_failing(self):
-        # Review 13.11: text may load before the picture; a flat placeholder is no mismatch.
         base = self.screen
         placeholder = SimpleNamespace(
             w=base.w,

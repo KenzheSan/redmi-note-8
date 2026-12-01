@@ -62,7 +62,6 @@ class TestAmountDecisions(unittest.TestCase):
         after = opening()
         after["seats"]["TR"].update(bet=12345, stack=87655)
         after.update(pot=13000, pot_step=1000, at_start=False)
-        # The button prints the total to call: our 1000 plus the 11345 owed reads 'Call 12K'.
         screen, info = self.observe(
             rounded(after, "TR", "bet", 12000, 1000), 12000, 1000
         )
@@ -90,7 +89,6 @@ class TestAmountDecisions(unittest.TestCase):
                     self.session, frame, dict(info, pot_step=1000)
                 )
                 self.assertFalse(view["call_known"])
-                # "3K" proves only 2500..3999; the lowest value keeps the step mark.
                 self.assertEqual((view["pot"], view["pot_step"]), (2500, 1000))
 
     def test_new_hand_cannot_reuse_previous_frame_proof(self):
@@ -104,7 +102,6 @@ class TestAmountDecisions(unittest.TestCase):
         self.assertEqual((view["pot"], view["pot_step"]), (2500, 1000))
 
     def test_rounded_pot_display_uses_its_lowest_possible_value(self):
-        # Live 25/50 hand: KQs on 4s Tc 2s showed "Pot: 1.62K" and folded as unsure.
         screen, info = self.observe(opening())
         view = observations.decision_table(
             self.session, SimpleNamespace(), dict(info, pot=1620, pot_step=10)
@@ -120,7 +117,6 @@ class TestAmountDecisions(unittest.TestCase):
         self.assertIsNone(view["pot"])
 
     def test_three_digit_k_price_is_paid_as_displayed(self):
-        # 40K-400K table, 2026-10-22: "Call 2K" and "Call 5.5K" (three significant digits).
         screen, info = self.observe(opening())
         for call in (2000, 5500):
             with self.subTest(call=call):
@@ -170,8 +166,6 @@ class TestAmountDecisions(unittest.TestCase):
         self.assertEqual(self.session.hand.stacks["TR"], 100000)
 
     def test_k_table_stacks_give_depth_from_their_lowest_value(self):
-        # 15:56:13 QJs: '165K' for us and '6.13K' behind the villain gave eff=None, so no All-in was
-        # possible. Three-significant-digit labels now give depth 6125, still never cached as exact.
         after = rounded(opening(), "ME", "stack", 165000, 1000)
         after = rounded(after, "TR", "stack", 6130, 10)
         after["seats"]["TR"].update(bet=0)
@@ -236,7 +230,6 @@ class TestAmountDecisions(unittest.TestCase):
         after = deepcopy(before)
         after["seats"]["TR"].update(bet=13345, stack=86655)
         after["pot"] = 14345
-        # The full total (1000 in front + 12345 owed) prints as 'Call 13K'.
         screen, info = self.observe(after, 13000, 1000)
         view = observations.decision_table(self.session, screen, info)
         self.assertTrue(view["call_known"])
@@ -252,7 +245,6 @@ class TestAmountDecisions(unittest.TestCase):
         after = deepcopy(before)
         after["seats"]["TR"].update(bet=12000, stack=88000)
         after["pot"] = 13000
-        # 'Call 12K' fits both totals: 1000 + 11000 owed and 1000 + 10500 stack-capped.
         screen, info = self.observe(after, 12000, 1000)
         view = observations.decision_table(self.session, screen, info)
         self.assertFalse(view["call_known"])
@@ -283,7 +275,6 @@ class TestAmountDecisions(unittest.TestCase):
                     mock.patch.object(table, "badge", return_value=False),
                 ):
                     effective = tracking.table_context(self.session, screen, items)[3]
-                # '12K' (12.0K) is a depth estimate from its lowest value, never cached as exact.
                 self.assertEqual(effective, 11950)
                 self.assertNotIn("TR", self.session.hand.stacks)
 
@@ -301,7 +292,6 @@ class TestAmountDecisions(unittest.TestCase):
             mock.patch.object(table, "in_hand_seats", return_value=["TR"]),
         ):
             effective = tracking.table_context(self.session, screen, [])[3]
-        # Depth comes from the newcomer's own '200K' (lowest 199500), not the old player's cache.
         self.assertEqual(effective, 100000)
         self.assertNotIn("TR", self.session.hand.stacks)
 
@@ -356,8 +346,6 @@ class TestAmountDecisions(unittest.TestCase):
                 opponents,
                 2000,
             )
-        # The exact bet stays unknown, but the rounded 12K is still the largest proven bet: Nico
-        # raised. Other's 4K is voluntary above the BB without proving who raised.
         samples = {c.args[1]: c.kwargs for c in observe.call_args_list}
         self.assertEqual(
             samples,

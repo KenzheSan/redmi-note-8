@@ -59,7 +59,6 @@ def _simple_map(value):
         for key, item in value.items()
     ):
         raise ValueError("invalid replay context map")
-    # Reject NaN, infinity and non-JSON objects before they can enter the checksum.
     json.dumps(value, allow_nan=False)
     return deepcopy(value)
 

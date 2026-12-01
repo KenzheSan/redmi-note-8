@@ -26,7 +26,6 @@ def snap(seats, bb=5000):
     return {"type": "snapshot", "seat_order": ORDER, "seats": seats, "bb": bb}
 
 
-# 01:49:40: TL limped, TR folded, BR posted the SB, we posted the BB; BL is an empty seat.
 LIVE = snap(
     {
         "TL": seat(5000, badge="check_call"),
@@ -39,12 +38,10 @@ LIVE = snap(
 
 class TestButtonFromBlinds(unittest.TestCase):
     def test_live_hand_points_to_the_seat_before_the_small_blind(self):
-        # TR folded (no cards now) but was dealt: the deal's seats come from the caller.
         dealt = {"TL", "TR", "BR", "ME"}
         self.assertEqual(forced_bets.button_from_blinds(LIVE, dealt), "TR")
 
     def test_a_dealt_seat_missing_from_the_frame_proves_nothing(self):
-        # 2026-10-24 07:42:57: TR (dealt, the real button) was not read; TL looked like the button.
         frame = snap({"TL": seat(0), "BR": seat(2500), "ME": seat(5000), "BL": seat(0)})
         dealt = {"TL", "TR", "BR", "ME", "BL"}
         self.assertIsNone(forced_bets.button_from_blinds(frame, dealt))
@@ -120,7 +117,6 @@ class TestHandPositionTrustsTheBlinds(unittest.TestCase):
         self.assertIsNone(tracking.blind_button(session))
 
     def test_first_chip_read_after_fold_keeps_the_blind_proven_hand(self):
-        # The chip first becomes readable after our fold, matching the button proven by LIVE.
         for elapsed in (1, 2 * tracking.DEALER_INITIAL_SECONDS):
             with self.subTest(elapsed=elapsed):
                 session = self.session(

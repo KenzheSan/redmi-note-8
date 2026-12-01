@@ -16,8 +16,8 @@ from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.cli import label
 from pokerbot.engine import actions, loop, observations, tracking
-from pokerbot.engine.state import SessionState  # noqa: E402
-from pokerbot.poker import opponent_samples, players, strategy
+from pokerbot.engine.state import SessionState
+from pokerbot.poker import hand_eval, opponent_samples, players, preflop, strategy
 from pokerbot.poker import strategy as st
 from tests.raise_fixtures import patch_raise_frame
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER, settled_hand
@@ -35,21 +35,18 @@ class TestEffectiveStack(unittest.TestCase):
             "TR": {"stack": None, "bet": 0},
         }
         self.assertIsNone(tracking.effective_stack(info, ["TL", "TR"]))
-        # ...so a short-stack push is impossible: A4o UTG plays the normal (deep) strategy.
         self.assertEqual(
-            st.preflop(["As", "4d"], 10, 10, "UTG", 5, 30, {"eff": None})[0], "fold"
+            preflop.preflop(["As", "4d"], 10, 10, "UTG", 5, 30, {"eff": None})[0],
+            "fold",
         )
 
     def test_badge_covered_opponent_does_not_matter_behind_a_deeper_one(self):
-        # 2026-10-22 16:25-16:38 K table: eff was known only when we acted first (no action badges yet).
-        # A limper's stack under the badge does not matter while a deeper player is in: min(ours, deepest).
         info = {
             "ME": {"stack": 189500, "bet": 2000},
             "TL": {"stack": None, "bet": 2000},
             "TR": {"stack": 273500, "bet": 2000},
         }
         self.assertEqual(tracking.effective_stack(info, ["TL", "TR"]), 191500)
-        # A covered stack still blocks the depth when every read one is shorter than us.
         info["TR"]["stack"] = 100000
         self.assertIsNone(tracking.effective_stack(info, ["TL", "TR"]))
         info["TR"]["stack"] = None
@@ -63,11 +60,11 @@ class TestEffectiveStack(unittest.TestCase):
         )
 
     def test_chips_in_front_count(self):
-        # Opponent bet 900 and has 100 behind; we have 1000: 1000 chips are in play, not 100.
         info = {"ME": {"stack": 1000, "bet": 0}, "TL": {"stack": 100, "bet": 900}}
         self.assertEqual(tracking.effective_stack(info, ["TL"]), 1000)
         self.assertEqual(
-            st.preflop(["Ah", "Qd"], 900, 10, "CO", 5, 915, {"eff": 1000})[0], "fold"
+            preflop.preflop(["Ah", "Qd"], 900, 10, "CO", 5, 915, {"eff": 1000})[0],
+            "fold",
         )
 
     def test_deepest_opponent_and_our_blind(self):
@@ -87,48 +84,47 @@ class TestPreActionKeepsShortStackHands(unittest.TestCase):
         self.assertTrue(st.pre_check_fold(["7s", "2d"], [], "UTG", 5))
 
     def test_known_deep_stack_pre_folds_short_stack_hands(self):
-        # K8s MP facing a limp with 100bb: not an open, so pre-select Check/Fold instead of waiting.
         self.assertTrue(
             st.pre_check_fold(["Kc", "8c"], [], "MP", 5, ctx={"eff": 50000, "bb": 500})
         )
         self.assertFalse(
             st.pre_check_fold(["Kc", "8c"], [], "MP", 5, ctx={"eff": 5000, "bb": 500})
-        )  # 10bb
+        )
         self.assertFalse(
             st.pre_check_fold(["Kc", "8c"], [], "CO", 5, ctx={"eff": None, "bb": 500})
-        )  # unknown
+        )
 
 
 class TestExactOuts(unittest.TestCase):
     def test_counts(self):
         cases = [
-            (["Ah", "Kd"], ["Qc", "Js", "5h"], 4),  # J-Q-K-A: only tens
+            (["Ah", "Kd"], ["Qc", "Js", "5h"], 4),
             (["Ah", "Kd"], ["Qc", "Js", "2d"], 4),
-            (["Jh", "9c"], ["8d", "7s", "5c"], 8),  # sixes and tens
+            (["Jh", "9c"], ["8d", "7s", "5c"], 8),
             (
                 ["6h", "Kd"],
                 ["5c", "6s", "7h", "8d"],
                 0,
-            ),  # the straight would be on the board
+            ),
             (["9h", "8h"], ["7h", "6h", "2c"], 15),
         ]
         for hole, board, want in cases:
-            self.assertEqual(st.outs(hole, board), want, (hole, board))
+            self.assertEqual(hand_eval.outs(hole, board), want, (hole, board))
 
     def test_board_only_draw_is_not_ours(self):
-        self.assertEqual(st.classify(["6h", "Kd"], ["5c", "6s", "7h", "8d"]), "weak")
+        self.assertEqual(
+            hand_eval.classify(["6h", "Kd"], ["5c", "6s", "7h", "8d"]), "weak"
+        )
         self.assertEqual(
             st.decide(["6h", "Kd"], ["5c", "6s", "7h", "8d"], 20, 120, 10)[0], "fold"
         )
 
     def test_gutshot_to_broadway_is_priced_as_four_outs(self):
-        # 90 into 400 (pot shows 490): fine for 8 outs, too much for 4 (no overcards: Q-J-A board).
         self.assertEqual(
             st.postflop(["Kh", "Td"], ["Ac", "Js", "2d"], 90, 490, False, 1)[0], "fold"
         )
 
     def test_gutshot_with_two_overcards_counts_eight_outs(self):
-        # AK on Q-J-2: 4 straight outs + 2 per overcard = 8 outs, 16% >= 90 / 580.
         self.assertEqual(
             st.postflop(["Ah", "Kd"], ["Qc", "Js", "2d"], 90, 490, False, 1)[0], "call"
         )
@@ -150,7 +146,6 @@ class TestUnbeatableSplit(unittest.TestCase):
         self.assertFalse(
             st.pre_check_fold(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "Th"], "BTN", 5)
         )
-        # And through pre_step: the river came before our turn, Check/Fold must not be pressed.
         self.session.pre_sig = None
         with (
             mock.patch.object(table_vision, "pre_buttons", return_value=True),
@@ -170,7 +165,9 @@ class TestUnbeatableSplit(unittest.TestCase):
         tap.assert_not_called()
 
     def test_beatable_board_still_folds(self):
-        self.assertFalse(st.unbeatable(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "2h"]))
+        self.assertFalse(
+            hand_eval.unbeatable(["7c", "2d"], ["Ah", "Kd", "Qc", "Js", "2h"])
+        )
 
 
 class TestVillainAndPfr(unittest.TestCase):
@@ -225,7 +222,6 @@ class TestVillainAndPfr(unittest.TestCase):
         return seen
 
     def test_caller_of_a_raise_gets_no_pfr(self):
-        # Dealer BL -> SB TL (5), BB TR (10). BR raised to 30 and BL is proven to have folded.
         order = ["TL", "TR", "BR", "ME", "BL"]
         events = [
             {"type": "hand_start", "partial": False},
@@ -241,7 +237,6 @@ class TestVillainAndPfr(unittest.TestCase):
         in_hand = ["TL", "TR", "BR"]
         seen = opponent_samples.collect(info, order, "BL", in_hand, 10, events)
         self.assertEqual(seen["BR"], {"vpip": True, "pfr": True})
-        # Raiser and caller both at 30: can't tell who raised -> PFR unknown, both get VPIP.
         info["TL"] = {"bet": 30}
         seen = opponent_samples.collect(info, order, "BL", in_hand, 10, events)
         self.assertEqual(seen["BR"], {"vpip": True, "pfr": None})
@@ -279,13 +274,11 @@ class TestVillainAndPfr(unittest.TestCase):
             info, self.ORDER, "TR", ["BR", "BL"], 2000, events
         )
         self.assertEqual(seen["TL"], {"vpip": False, "pfr": False})
-        # The seat change still leaves the blinds and the others unproven.
         self.assertEqual(seen["BR"], {"vpip": None, "pfr": None})
         self.assertEqual(seen["TR"], {"vpip": None, "pfr": None})
 
     def test_fold_badge_alone_is_not_a_fold(self):
         events, info = self.recorded_fold()
-        # Never seen with cards (sitting out, or a badge left from the last hand): unknown.
         never_dealt = [e for e in events if e["type"] != "action"]
         for e in never_dealt:
             if "players" in e:
@@ -298,7 +291,6 @@ class TestVillainAndPfr(unittest.TestCase):
             info, self.ORDER, "TR", ["BR", "BL"], 2000, never_dealt
         )
         self.assertEqual(seen["TL"], {"vpip": None, "pfr": None})
-        # A new player on that seat may not be the one who folded.
         replaced = events + [{"type": "gap", "reason": "player_changed", "seat": "TL"}]
         seen = opponent_samples.collect(
             info, self.ORDER, "TR", ["BR", "BL"], 2000, replaced
@@ -317,10 +309,10 @@ class TestHandFlags(unittest.TestCase):
     def test_new_hand_start_survives_unusable_frames(self):
         tracking.track_hand(self.session, ["Ah", "Kd"])
         self.assertTrue(self.session.hand.start_pending)
-        tracking.track_hand(self.session, ["Ah", "Kd"])  # retry of the same hand
+        tracking.track_hand(self.session, ["Ah", "Kd"])
         self.assertTrue(self.session.hand.start_pending)
         with mock.patch.object(storage, "append_hand"):
-            for _ in range(2):  # a start needs two agreeing frames
+            for _ in range(2):
                 tracking.record_hand_start(
                     self.session, {"ME": {"stack": 500, "bet": 0}}, 10, "BTN"
                 )
@@ -414,7 +406,6 @@ class TestPanelLeftOpen(unittest.TestCase):
         self.session = SessionState()
 
     def test_unowned_panel_is_cancelled_on_next_frame(self):
-        # Only the labelled Cancel of a confirmed panel is pressed, at its OCR coordinates.
         taps = []
         cancel = table_vision.panel_from_items(REAL_PANEL)["cancel"]
         with (
@@ -502,9 +493,7 @@ class TestButtonsText(unittest.TestCase):
 
     def test_call_is_not_all_in(self):
         pre = {"buttons": [("Check/Fold", 132, 2132), ("Call 20", 509, 2140)]}
-        self.assertEqual(
-            table_vision.button_state(pre), "pre"
-        )  # the "all" inside "Call" must not make it active
+        self.assertEqual(table_vision.button_state(pre), "pre")
         self.assertEqual(
             table_vision.button_state(
                 {"buttons": [("Fold", 140, 2150), ("All-in", 835, 2150)]}
@@ -513,14 +502,12 @@ class TestButtonsText(unittest.TestCase):
         )
 
     def test_fold_call_only_panel_is_active(self):
-        # Facing an all-in there is no Raise button: Fold + Call must still be our decision.
         panel = {
             "buttons": [("Fold", 147, 2152), ("Call", 514, 2131), ("100", 519, 2160)]
         }
         self.assertEqual(table_vision.button_state(panel), "active")
 
     def test_real_pre_action_panel(self):
-        # OCR of a real pre-action bar: "Check/Fold" is read as two lines on the left.
         pre = {
             "buttons": [
                 ("/x", 115, 2037),
@@ -583,7 +570,6 @@ class TestButtonsText(unittest.TestCase):
         ):
             acted = loop.turn_step(self.session, mock.Mock(dry_run=False, bb=None), [])
         self.assertTrue(acted)
-        # AA wants to re-raise, but there is no Raise button: it calls straight away - never a timeout.
         do_raise.assert_not_called()
         self.assertEqual([c.args[1] for c in tap.call_args_list], ["mid"])
 
@@ -641,7 +627,6 @@ class TestPreStepBoardDealing(unittest.TestCase):
 class TestPreActionButtonSafety(unittest.TestCase):
     """Live TT free-turn fold: preliminary buttons must not send an input."""
 
-    # OCR recorded from debug/check-fold-reported.png, including the separate middle Check.
     PRE_CHECK_BUTTONS = [
         ("/x", 118, 2037),
         ("Check", 132, 2132),
@@ -715,12 +700,10 @@ class TestPreActionButtonSafety(unittest.TestCase):
         self.assertEqual(self.run_pre([]), ([], None))
 
     def test_repeated_pre_action_frames_wait_without_sending_input(self):
-        # Neither Check/Fold -> Fold nor Check -> Call can be made safe by a prior frame check.
         taps, sig = self.run_pre(self.PRE_CHECK_BUTTONS, repeat=True)
         self.assertEqual((taps, sig), ([], None))
 
     def test_recorded_tt_turn_does_not_press_a_pre_action(self):
-        # 2026-10-23 11:03:45: the left pre-action was followed by a Fold at zero observed bets.
         self.assertEqual(
             self.run_pre(
                 self.PRE_CHECK_BUTTONS,
@@ -743,7 +726,6 @@ class TestPreActionButtonSafety(unittest.TestCase):
         )
 
     def test_turn_arriving_during_ocr_cancels_the_pre_selection(self):
-        # The left button is a real Fold once it's our turn: the last frame before the tap must agree.
         with mock.patch.object(table_vision, "our_turn", side_effect=[False, True]):
             taps, sig = self.run_pre(self.PRE_CHECK_BUTTONS, patch_turn=False)
         self.assertEqual((taps, sig), ([], None))

@@ -14,7 +14,7 @@ from pokerbot.engine import observations, tracking
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import opponent_samples as osm
 
-ORDER = ["TL", "TR", "BR", "ME", "BL"]  # dealer TL: TR small blind, BR big blind
+ORDER = ["TL", "TR", "BR", "ME", "BL"]
 POSTED = {"TR": 250, "BR": 500}
 
 
@@ -35,8 +35,6 @@ def action(seq, seat, act, to, certainty="inferred"):
     )
 
 
-# Modeled on fee3b8808e58:41 (16.11 02:18): the blinds post with ambiguous names, we fold 6c2h in MP
-# (ME acts first here), then BL raises to 1750, TL calls and BR folds.
 PREFIX = [
     dict(type="hand_start", seq=1, street="preflop", partial=True, players={}),
     dict(
@@ -69,7 +67,7 @@ AFTER = [
     action(30, "TL", "call", 1750),
     snap(31, {"BR": {"cards": False, "badge": "fold", "bet": 0}}),
     dict(type="street", seq=43, street="flop", board=["5d", "Jh", "3h"]),
-    action(46, "BR", "call", 1000),  # a later street never counts
+    action(46, "BR", "call", 1000),
 ]
 EVENTS = PREFIX + AFTER
 
@@ -81,7 +79,6 @@ class TestAfterDecision(unittest.TestCase):
 
     def test_real_hand_entries_and_fold(self):
         self.assertEqual(osm.after_decision(EVENTS, "BL", 0, True, 17), (True, True))
-        # A call with no later raise or gap of the seat proves pfr=False (review 2026-11-16).
         self.assertEqual(osm.after_decision(EVENTS, "TL", 0, True, 17), (True, False))
         self.assertEqual(
             osm.after_decision(EVENTS, "BR", 500, True, 17), (False, False)
@@ -148,7 +145,6 @@ class TestAfterDecision(unittest.TestCase):
         self.assertIn("TR", osm.untouched(PREFIX + [blind], ORDER, POSTED))
 
     def test_an_unread_or_limped_bet_before_us_is_not_untouched(self):
-        # Review 2026-11-16: an unread first bet may hide a limp; a visible limp is an entry already.
         for bet in (None, 500):
             with self.subTest(bet=bet):
                 seats = {"BL": {"cards": True, "bet": bet, "bet_step": 1}}
@@ -156,14 +152,12 @@ class TestAfterDecision(unittest.TestCase):
                 self.assertNotIn("BL", osm.untouched(prefix, ORDER, POSTED))
 
     def test_a_seat_already_folded_when_we_start_watching_is_not_untouched(self):
-        # 6aad6c0550ce:1 TL: joined mid-preflop, TL showed a fold badge, no cards and bet 0.
         folded = {"TL": {"cards": False, "badge": "fold", "bet": 0, "bet_step": 1}}
         prefix = PREFIX[:-1] + [snap(16, folded), PREFIX[-1]]
         self.assertNotIn("TL", osm.untouched(prefix, ORDER, POSTED))
         self.assertIn("BL", osm.untouched(PREFIX, ORDER, POSTED))
 
     def test_an_unseen_end_of_the_preflop_keeps_pfr_unknown(self):
-        # cb167c1410ce:107: TR called, then the journal recorded street_end_unobserved on the flop.
         events = PREFIX + [
             action(20, "TL", "call", 1750),
             dict(type="gap", seq=35, street="flop", reason="street_end_unobserved"),
@@ -172,8 +166,6 @@ class TestAfterDecision(unittest.TestCase):
         self.assertEqual(osm.after_decision(events, "TL", 0, True, 17), (True, None))
 
     def test_a_skipped_street_after_the_next_street_keeps_pfr_unknown(self):
-        # Review 2026-11-16: the next accepted frame showed the turn; the journal wrote the street
-        # first and then skipped_street, so a re-raise after our call may have been missed.
         call = action(30, "TL", "call", 1750)
         for opening in (
             [
@@ -192,7 +184,6 @@ class TestAfterDecision(unittest.TestCase):
                 self.assertEqual(
                     osm.after_decision(events, "TL", 0, True, 17), (True, None)
                 )
-        # An observed flop with an action after it closes the preflop: pfr=False.
         flop = [
             dict(type="street", seq=40, street="flop", board=["5d", "Jh", "3h"]),
             action(42, "TL", "check", 0, "observed"),
@@ -202,26 +193,22 @@ class TestAfterDecision(unittest.TestCase):
         )
 
     def test_a_hand_ending_before_the_flop_keeps_pfr_unknown(self):
-        # Review 2026-11-16: call, then hand_end(new_hand) without a flop: no raise proven absent.
         call = action(30, "TL", "call", 1750)
         end = dict(type="hand_end", seq=31, street="preflop", reason="new_hand")
         self.assertEqual(
             osm.after_decision(PREFIX + [call, end], "TL", 0, True, 17), (True, None)
         )
-        # The seat's own later fold closes its preflop: pfr=False.
         fold = action(32, "TL", "fold", 0, "observed")
         self.assertEqual(
             osm.after_decision(PREFIX + [call, fold], "TL", 0, True, 17), (True, False)
         )
 
     def test_a_contribution_above_the_blind_proves_entry_not_pfr(self):
-        # cb167c1410ce:17: ambiguous_actions, then BL's contribution of unknown kind to 400.
         events = PREFIX + [
             dict(type="gap", seq=26, street="preflop", reason="ambiguous_actions"),
             action(28, "BL", "contribution", 400, "unknown"),
         ]
         self.assertEqual(osm.after_decision(events, "BL", 0, True, 17), (True, None))
-        # A blind-sized contribution is compulsory: the fold after it still counts.
         blind = [
             action(28, "BR", "contribution", 500, "unknown"),
             action(29, "BR", "fold", 0, "observed"),
@@ -229,7 +216,6 @@ class TestAfterDecision(unittest.TestCase):
         self.assertEqual(
             osm.after_decision(PREFIX + blind, "BR", 500, True, 17), (False, False)
         )
-        # Chips of unknown size before the fold may be voluntary: no negative.
         unsized = [dict(blind[0], to=None, amount=None), blind[1]]
         self.assertIsNone(osm.after_decision(PREFIX + unsized, "BR", 500, True, 17))
 
@@ -238,7 +224,6 @@ class TestAfterDecision(unittest.TestCase):
             snap(28, {"BL": {"cards": True, "bet": 1500, "bet_step": 1}})
         ]
         self.assertEqual(osm.after_decision(events, "BL", 0, True, 17), (True, None))
-        # The big blind's own 500 is no entry.
         events = PREFIX + [snap(28, {"BR": {"cards": True, "bet": 500, "bet_step": 1}})]
         self.assertIsNone(osm.after_decision(events, "BR", 500, True, 17))
 

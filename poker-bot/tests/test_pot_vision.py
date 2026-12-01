@@ -29,7 +29,6 @@ class TestPotVision(unittest.TestCase):
         for text, step in (
             ("1000", 1),
             ("1,250", 1),
-            # K/M carry three significant digits: "1K" is 1.00K, "118K" is exact to 1K.
             ("1K", 10),
             ("1.25K", 10),
             ("1,5K", 10),
@@ -97,14 +96,12 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual((r.get("bet_step"), r.get("stack_step")), (10, 1000))
 
     def test_skull_deck_card_backs_count_as_in_hand(self):
-        # 40K-400K tables deal black-and-white card backs; an empty strip is table blue with a white name.
         seat = [("TL", 100, 300)]
         top = 300 + layout.IN_HAND_Y_OFFSETS[0]
 
         bottom = 300 + layout.IN_HAND_Y_OFFSETS[1]
 
         def frame(color_at, felt=(71, 107, 141)):
-            # The seat strip sits on felt: the felt colour is learned from the rest of the table.
             def px(x, y):
                 strip = (100 - layout.IN_HAND_HALF_WIDTH) * layout.K <= x < (
                     100 + layout.IN_HAND_HALF_WIDTH
@@ -125,8 +122,6 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(table_vision.in_hand_seats(name_on_blue, seat), [])
 
     def test_green_table_folded_seat_is_not_in_hand(self):
-        # 17:07:03 AQs on As 2c 4s (100K-1M, green "+50%" theme): every folded seat counted as holding
-        # cards, opp=4 instead of 1, and top pair checked three streets. Measured felt (0, 138, 92).
         seat = [("TL", 100, 300)]
         top = 300 + layout.IN_HAND_Y_OFFSETS[0]
         bottom = 300 + layout.IN_HAND_Y_OFFSETS[1]
@@ -145,7 +140,6 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(table_vision.in_hand_seats(frame((121, 67, 67)), seat), ["TL"])
 
     def test_draining_turn_timer_still_counts_as_our_turn(self):
-        # 15:06:05 shot: the ring empties clockwise, its right side was already grey (left 3/3, right 1/3).
         green, grey = (60, 200, 40), (120, 120, 120)
         right_top = layout.RING_RIGHT[0]
         draining = SimpleNamespace(
@@ -268,9 +262,6 @@ class TestPotVision(unittest.TestCase):
         )
 
     def test_player_level_under_the_stack_does_not_unprove_it(self):
-        # The level printed under an opponent's stack ('11', '80') sits inside STACK_BOX one line
-        # lower; it disagreed with the stack and left 939 frames of 2026-10-26 with stack_step 0
-        # (eff=None). OCR items of debug/094611-unsure.png (BR) and debug/143657-unsure.png (BL).
         cases = (
             (
                 layout.SEATS_5[2],
@@ -294,7 +285,6 @@ class TestPotVision(unittest.TestCase):
             with self.subTest(seat=seat[0]):
                 rec = table_vision.read_seats(items, [seat], precision=True)[seat[0]]
                 self.assertEqual((rec["stack"], rec["stack_step"]), expected)
-        # Two numbers on the stack's own line still have to agree.
         items = [
             {"t": "971K", "x": 957, "y": 1564, "w": 98, "h": 38},
             {"t": "97K", "x": 960, "y": 1566, "w": 80, "h": 36},
@@ -505,15 +495,12 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(r.get("stack_step"), 0)
 
 
-# OCR items of our seat on live frames where a delivered raise was logged as "raise not seen".
 HERO_SEAT = [("ME", 461, 1490)]
-# 15.11 05:35 JJ 3-bet to 9000: the label "9.0K" came back split in two tokens.
 SPLIT_9K = [
     {"t": "9", "x": 489, "y": 1601, "w": 27, "h": 34},
     {"t": ".OK", "x": 519, "y": 1601, "w": 64, "h": 34},
     {"t": "188K", "x": 523, "y": 1652, "w": 84, "h": 30},
 ]
-# 15.11 06:32 TT 3-bet via the half preset: a tall chip stack above "4.12K" read as "00".
 CHIPS_4120 = [
     {"t": "00", "x": 509, "y": 1537, "w": 108, "h": 51},
     {"t": "4.12K", "x": 478, "y": 1598, "w": 122, "h": 41},
@@ -542,12 +529,10 @@ class TestHeroBetLabel(unittest.TestCase):
 
     def test_distant_or_complete_pieces_are_not_joined(self):
         for items in (
-            # A gap wider than one character: two separate texts, still a conflict.
             [
                 {"t": "9", "x": 470, "y": 1601, "w": 27, "h": 34},
                 {"t": ".OK", "x": 540, "y": 1601, "w": 64, "h": 34},
             ],
-            # Two complete amounts side by side stay a conflict, never "91000".
             [
                 {"t": "9", "x": 489, "y": 1601, "w": 27, "h": 34},
                 {"t": "1000", "x": 519, "y": 1601, "w": 64, "h": 34},
@@ -559,25 +544,20 @@ class TestHeroBetLabel(unittest.TestCase):
                 self.assertEqual(r["bet_step"], 0)
 
     def test_lone_zero_is_chip_art_not_a_proven_empty_bet(self):
-        # Review 2026-11-15: a bet label is never 0, so "00" alone is an unread label.
         r = self.read([{"t": "00", "x": 509, "y": 1537, "w": 108, "h": 51}])
         self.assertEqual((r["bet"], r["bet_step"]), (None, 0))
 
     def test_review_variants_of_both_artifacts(self):
         chips_zero = {"t": "00", "x": 500, "y": 1537, "w": 108, "h": 51}
         cases = (
-            # "100K" cut after the first digit: "00K" reads 0, never an exact bet of 1 chip.
             ("split 1|00K", [piece("1", 489), piece("00K", 519)], 100000, 1000),
-            # Chip art between the label pieces on the x axis.
             (
                 "chips over 9|.OK",
                 [piece("9", 489), chips_zero, piece(".OK", 519)],
                 9000,
                 10,
             ),
-            # OCR boxes overlapping by 1 px.
             ("overlap", [piece("9", 489, 31), piece(".OK", 519)], 9000, 10),
-            # A positive chip reading above the label is ignored, not a conflict.
             (
                 "chips 100",
                 [dict(chips_zero, t="100"), piece("4.12K", 478, 122)],

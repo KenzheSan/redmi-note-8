@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from pokerbot.poker import players, river_block_bet, strategy
+from pokerbot.poker import hand_eval, limits, players, river_block_bet, strategy
 from pokerbot.poker.history import HandHistory
 
 
@@ -30,10 +30,10 @@ def _replay(hand_id, prefix, decision):
         or decision.get("amount_conflict")
         or money.get("required")
         or money.get("all_in")
-        or not strategy.valid_cards(hole, board)
+        or not hand_eval.valid_cards(hole, board)
         or len(board) != 5
-        or not strategy.valid_amount(pot, positive=True)
-        or not strategy.valid_amount(bb, positive=True)
+        or not limits.valid_amount(pot, positive=True)
+        or not limits.valid_amount(bb, positive=True)
         or not river_block_bet.opponent_allowed(
             decision.get("villain"),
             decision.get("villain_info") or {},

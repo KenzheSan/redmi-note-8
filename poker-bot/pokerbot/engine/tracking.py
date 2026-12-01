@@ -10,17 +10,16 @@ from pokerbot.engine import events, game_log, observations
 from pokerbot.poker import (
     amounts,
     forced_bets,
+    hand_eval,
     history_events,
+    limits,
     opponent_responses,
     opponent_samples,
     players,
     pots,
     ranges,
-    strategy,
 )
 
-# Seats without cards whose participation is unknown, beyond which VPIP/PFR samples stay unknown:
-# every choice of which of them were dealt is checked (2**3 orders at most).
 UNCLEAR_SEATS_MAX = 3
 
 
@@ -34,7 +33,7 @@ def track_hand(
     if session.hand.tracking_observation is token:
         return False
     session.hand.tracking_observation = token
-    if not strategy.valid_cards(hole, []):
+    if not hand_eval.valid_cards(hole, []):
         session.hand.empty_frames = (
             session.hand.empty_frames + 1 if not hole and board == [] else 0
         )
@@ -46,7 +45,7 @@ def track_hand(
     if known_board and session.hand.start_pending:
         commit_start(session)
     new_cards = tuple(hole) != session.hand.hole
-    if not new_cards and board and strategy.valid_cards(hole, board):
+    if not new_cards and board and hand_eval.valid_cards(hole, board):
         session.hand.board_seen = True
     dealer_changed = False
     if not new_cards and not session.hand.between_hands and board == []:
@@ -87,7 +86,7 @@ def track_hand(
         session.hand.dealer_candidate = confirmed_dealer
         session.hand.dealer_confirmed = dealer_changed
         session.hand.dealer_uncertain = None
-        session.hand.board_seen = bool(board) and strategy.valid_cards(hole, board)
+        session.hand.board_seen = bool(board) and hand_eval.valid_cards(hole, board)
         if confirmed_dealer is not None:
             confirmed_dealer["new_hand"] = False
             confirmed_dealer["initial"] = True
@@ -110,15 +109,9 @@ def track_hand(
     return False
 
 
-# The old button can remain briefly while new cards appear; keep the existing position guard.
 DEALER_SETTLE_SECONDS = 2.5
-# In the live Qd5h deal the dealer changed after 3.429 seconds, before our first decision. This window
-# classifies an early confirmed change; it does not impose a five-second wait before taking a turn.
 DEALER_INITIAL_SECONDS = 5.0
-# An interrupted observation sequence must not carry an early dealer hypothesis into a later hand.
 DEALER_CONFIRM_SECONDS = 5.0
-# A hand we left before the flop for at most a blind cannot move our balance by more than this: 10:50 a table
-# re-entry took 1170000 to 709000 and hands.csv recorded it as a -93bb loss on a folded 9s6h.
 BALANCE_BREAK_BB = 2
 
 
@@ -167,10 +160,6 @@ def _observe_dealer(session, dealer, observation, occupied=None):
     if not agrees:
         return False
     preflop_action = hand.street_actions.get(0)
-    # After our fold, matching cards and a confirmed new button can belong to the next deal, even
-    # inside the initial settling window. A vacant old dealer seat must not override our fold.
-    # After a live preflop action, the button alone cannot end this hand (Kc Jd, 13:28).
-    # Establishing an unread button is not a change from a known dealer, even after our fold.
     if not hand.board_seen and (
         hand.dealer is None
         or (
@@ -230,8 +219,7 @@ def hand_position(session, s, board, *, observation=None):
     dealer = table.dealer_seat(s, table.table_layout(s))
     token = s if observation is None else observation
     if _observe_dealer(session, dealer, token, occupied_reader(s)):
-        return None  # track_hand must apply a confirmed boundary before a decision.
-    # Posted blinds prove the button even while the chip is misread or still moving (01:49:41).
+        return None
     button = blind_button(session)
     if button is not None:
         if session.hand.position is None:
@@ -269,8 +257,6 @@ def _chip_read(info):
         step = me.get(field + "_step")
         exact = me.get(field + "_exact")
         if step is None:
-            # Older callers may supply exact fields without precision metadata. A display-only value
-            # or an explicitly rounded field has no such proof.
             if exact is False or me.get(field) != value:
                 return None
             step = 1
@@ -291,10 +277,7 @@ def _observe_chips(session, info, bb, pos, observation, *, board=()):
     Pass the frame itself as observation; repeated calls with that object cannot confirm a read.
     Without a frame token, only distinct info objects count as separate observations."""
     if info.get("_balance_verified") is False:
-        # A failed independent view is not the ordinary permissive unread-stack case.
         session.balance_pending = True
-        # An unread stack contradicts nothing: 10:48:51-10:48:59 alternated 1.17M with unread frames,
-        # and clearing the earlier read kept two agreeing frames from ever being seen.
         if _shown_chips(info.get("ME", {}))[0] is None:
             return None
         session.chips_candidate = None
@@ -311,7 +294,6 @@ def _observe_chips(session, info, bb, pos, observation, *, board=()):
     if previous is not None and previous["observation"] is token:
         if previous["scope"] == scope and previous["read_bounds"] == interval:
             return previous
-        # Conflicting interpretations of one frame are not independent supporting reads.
         session.chips_candidate = None
         return None
     confirmed = False
@@ -341,8 +323,8 @@ def check_balance(session, info, *, bb=None, pos=None, observation=None, board=(
     Startup, a changed blind level and recovery from conflicting OCR need separate agreeing frames.
     Ordinary verified balances may rise or fall by any amount without suspending play."""
     needs_verification = session.balance_bb != bb
-    if not strategy.valid_amount(bb, positive=True):
-        return False  # An unread header cannot establish a new verification scope.
+    if not limits.valid_amount(bb, positive=True):
+        return False
     candidate = _observe_chips(session, info, bb, pos, observation, board=board)
     if candidate is None:
         if needs_verification:
@@ -376,8 +358,8 @@ def effective_stack(info, in_hand):
     unknown depth must never look short (that would allow an All-in)."""
     me = info.get("ME", {})
     if (
-        not strategy.valid_amount(me.get("stack"))
-        or not strategy.valid_amount(me.get("bet", 0))
+        not limits.valid_amount(me.get("stack"))
+        or not limits.valid_amount(me.get("bet", 0))
         or not in_hand
     ):
         return None
@@ -385,7 +367,7 @@ def effective_stack(info, in_hand):
     totals, unread = [], False
     for seat in in_hand:
         rec = info.get(seat, {})
-        if not strategy.valid_amount(rec.get("stack")) or not strategy.valid_amount(
+        if not limits.valid_amount(rec.get("stack")) or not limits.valid_amount(
             rec.get("bet", 0)
         ):
             unread = True
@@ -396,18 +378,17 @@ def effective_stack(info, in_hand):
     return min(ours, max(totals))
 
 
-# A three-significant-digit K/M label misses by under 1% (same tolerance as a displayed Call price).
 DEPTH_MAX_ERROR = 0.01
 
 
 def _depth_amount(rec, field):
     """The exact amount, else the lowest chips a fine-grained rounded label can stand for, else None."""
-    if strategy.valid_amount(rec.get(field)):
+    if limits.valid_amount(rec.get(field)):
         return rec[field]
     value, step = rec.get("shown_" + field), rec.get(field + "_step")
     if (
-        not strategy.valid_amount(value, positive=True)
-        or not strategy.valid_amount(step, positive=True)
+        not limits.valid_amount(value, positive=True)
+        or not limits.valid_amount(step, positive=True)
         or step > value * DEPTH_MAX_ERROR
     ):
         return None
@@ -426,8 +407,8 @@ def reject_impossible_own_stack(session, me):
     stack, bet = me.get("stack"), me.get("bet")
     if (
         floor is not None
-        and strategy.valid_amount(stack)
-        and strategy.valid_amount(bet)
+        and limits.valid_amount(stack)
+        and limits.valid_amount(bet)
         and stack + bet < floor
     ):
         events.emit_history(
@@ -449,7 +430,7 @@ def reject_impossible_own_stack(session, me):
 
 def board_started(board):
     """One recognised board card proves the flop; only unread symbols stay unknown."""
-    return any(card in strategy.DECK for card in board or ())
+    return any(card in hand_eval.DECK for card in board or ())
 
 
 def hero_stack_low(seat_info):
@@ -471,7 +452,7 @@ def call_increment(shown, me):
     12:59 2026-10-26); strategy and the pot ledger expect the increment. A rounded own bet counts at
     its lowest chips, so the increment is never understated; an unread own bet keeps the shown total."""
     own = _depth_amount(me or {}, "bet")
-    if not strategy.valid_amount(shown, positive=True) or not own or own >= shown:
+    if not limits.valid_amount(shown, positive=True) or not own or own >= shown:
         return shown
     return shown - own
 
@@ -486,9 +467,9 @@ def called_this_street(called_to, board, call, shown_call):
         return False
     paid = called_to[1]
     if not (
-        strategy.valid_amount(paid, positive=True)
-        and strategy.valid_amount(call, positive=True)
-        and strategy.valid_amount(shown_call, positive=True)
+        limits.valid_amount(paid, positive=True)
+        and limits.valid_amount(call, positive=True)
+        and limits.valid_amount(shown_call, positive=True)
         and call < shown_call
     ):
         return False
@@ -534,27 +515,18 @@ def _current_history_hand(session):
 def _prepare_depth_reads(session, info):
     """Update depth memory and build the separate view used to estimate effective stack."""
     cache = session.hand.stacks
-    # Participant changes revoke cached depth even when this frame's money is deferred.
     hand = _current_history_hand(session)
     ledger = hand.pot_ledger if hand is not None else None
-    # Clear cached exact totals before each frame after a participant change or missed street
-    # action because the cache cannot account for chips paid since the read (review 2026-11-14).
     if ledger is not None and ledger.permanent & pots.PARTICIPANT_RESET_REASONS:
         cache.clear()
-    # The remembered lower bound subtracts our own drop, so reads taken after the event stay valid:
-    # each new event clears it once. Clearing on every later frame lost 80 of 100 depths on 14.11.
     _apply_depth_resets(session, ledger)
     depth_info = {seat: dict(rec) for seat, rec in info.items()}
     for seat, rec in info.items():
-        if strategy.valid_amount(rec["stack"]) and strategy.valid_amount(
-            rec.get("bet")
-        ):
+        if limits.valid_amount(rec["stack"]) and limits.valid_amount(rec.get("bet")):
             cache[seat] = rec["stack"] + rec.get("bet", 0)
         elif seat in cache:
             depth_info[seat]["stack"], depth_info[seat]["bet"] = cache[seat], 0
         else:
-            # K tables print every stack rounded ('192K', '6.13K'): its lowest value is a depth estimate
-            # within 1%, never cached as exact (agreed with the user).
             depth_info[seat]["stack"] = _depth_amount(rec, "stack")
             depth_info[seat]["bet"] = _depth_amount(rec, "bet")
     return depth_info
@@ -564,13 +536,13 @@ def _total_bounds(rec):
     """Stack plus street bet as an inclusive interval, from exact or fine-grained rounded labels."""
     total = [0, 0]
     for field in ("stack", "bet"):
-        if strategy.valid_amount(rec.get(field)):
+        if limits.valid_amount(rec.get(field)):
             low = high = rec[field]
         else:
             value, step = rec.get("shown_" + field), rec.get(field + "_step")
             if (
-                not strategy.valid_amount(value, positive=True)
-                or not strategy.valid_amount(step, positive=True)
+                not limits.valid_amount(value, positive=True)
+                or not limits.valid_amount(step, positive=True)
                 or step > value * DEPTH_MAX_ERROR
             ):
                 return None
@@ -637,7 +609,6 @@ def forget_reset_seats(reads, reset_seats, seen, resets):
     matched it lost exactly our drop, so their reads stay (13-18.11: the whole memory was cleared
     in most of 721 postflop decisions without eff_low). An event without seats clears everything."""
     events = list(reset_seats or ())[seen:resets]
-    # Our own drop measures everyone else's: a reset naming us clears the whole memory.
     if len(events) < resets - seen or any(
         seats is None or "ME" in seats for seats in events
     ):
@@ -682,7 +653,7 @@ def remembered_depth_low(reads, info, in_hand):
     lows = []
     for seat in in_hand:
         if seat not in reads:
-            continue  # an unknown opponent may only be deeper: the bound stays valid without it
+            continue
         (seat_low, _), (_, ours_then_high) = reads[seat]
         drop = 0 if seat in fresh else max(0, ours_then_high - ours[0])
         lows.append(max(0, seat_low - drop))
@@ -693,7 +664,6 @@ def record_hand_start(
     session, info, bb, pos, board=(), persist=True, *, observation=None
 ):
     """Close the previous deal using our preflop total. Retry unread stacks; never invent a late start."""
-    # Residual unknown board symbols are not proof of a late postflop entry (33, 2026-11-12).
     if board and not board_started(board):
         return
     if board:
@@ -701,11 +671,9 @@ def record_hand_start(
         return
     if session.hand.observed:
         commit_start(session)
-        return  # Our first decision may already have moved chips into the bank.
-    if not session.hand.start_pending or not strategy.valid_amount(bb, positive=True):
         return
-    # Our total is constant preflop until chips reach the pot, but the first frame of a deal can catch
-    # the blinds animating: 18:07:53 read '208K' + 625 for 628K + 2.5K and logged -426K / +419K.
+    if not session.hand.start_pending or not limits.valid_amount(bb, positive=True):
+        return
     candidate = _observe_chips(session, info, bb, pos, observation)
     session.hand.start_candidate = candidate
     if candidate is not None and candidate["confirmed"]:
@@ -728,7 +696,6 @@ def _missing_result(session, result_id, reason, **fields):
         getattr(session.history, "session_id", None), str
     ):
         return
-    # Unidentified results cannot be told apart, so each one is journalled.
     for hand in (journal_hand, session.finished_history) if result_id else ():
         recorded = getattr(hand, "events", None)
         if isinstance(recorded, list) and any(
@@ -815,7 +782,6 @@ def commit_start(session, reason=None):
 def finish_results(session, reason="session_closed"):
     """Close unresolved accounting explicitly, without reading a late or cross-session balance."""
     if session.pending_samples:
-        # Deferred opponents of an unfinished hand still count once, as unknown observations.
         observations.flush_deferred(session)
         storage.save_players(session.players)
     commit_start(session, reason)
@@ -828,7 +794,7 @@ def _close_result_gap(session, now, bb, bounds):
     gap = session.result_gap
     if gap is None:
         return
-    same_level = gap["bb"] == bb and strategy.valid_amount(bb, positive=True)
+    same_level = gap["bb"] == bb and limits.valid_amount(bb, positive=True)
     delta = now - gap["stack_start"] if same_level else None
     start_bounds = gap["start_bounds"]
     events.emit_history(
@@ -868,7 +834,6 @@ def _result_attribution(session, low, high):
             "attributed": False,
             "attribution_reason": "incomplete_or_gapped_history",
         }
-    # A proven sit-out needs no label (review 2026-11-22), as in opponent_responses.
     if (
         players.history_identities(
             hand.events, outside=history_events.sitting_out_seats(hand.events)
@@ -956,14 +921,10 @@ def _chips_stayed_out(events, bb):
     if fold_at is None or events[fold_at].get("street") != "preflop":
         return False
     fold_frame = events[fold_at].get("frame")
-    # Journal order, since a deferred frame can share its number with an earlier gap. Only our bet
-    # leaving the table on the fold's own frame is the fold itself rather than a lost observation.
     for index, event in enumerate(events):
         kind = event.get("type")
         before_fold = index < fold_at
         if kind == "input_sent" and event.get("action") != "fold":
-            # Known note UI commands after the observed fold cannot pay into the pot.
-            # Keep unknown inputs conservative, including any new note-like action.
             if before_fold or event.get("action") not in (
                 "note_open",
                 "note_add",
@@ -994,11 +955,10 @@ def _chips_stayed_out(events, bb):
             continue
         me = seats.get("ME") or {}
         bet = me.get("bet")
-        if before_fold and not strategy.valid_amount(bet):
+        if before_fold and not limits.valid_amount(bet):
             return False
-        if bet is not None and (not strategy.valid_amount(bet) or bet > bb):
+        if bet is not None and (not limits.valid_amount(bet) or bet > bb):
             return False
-        # A board before the fold means the betting went on while we may still have been in.
         if event.get("board") and (before_fold or me.get("cards")):
             return False
     return True
@@ -1129,9 +1089,7 @@ def _commit_start(session, now, bb, pos, persist, bounds):
             end_bounds=list(bounds),
             bb=bb,
         )
-    # The gap is journal-only, so dry-run reports it too; CSV rows still need persist.
     _close_result_gap(session, now, bb, bounds)
-    # A different blind level may include a new table or buy-in, not a result of the old hand.
     if persist and session.hand.start is not None and prev_bb == bb and not broken:
         delta = now - session.hand.start
         row = {
@@ -1195,9 +1153,6 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
         session, s, seats, info, in_hand, bb, prefix
     )
     observations.flush_deferred(session)
-    # Deferral needs proven blinds and the dealt order (review 2026-11-16): otherwise a posted blind
-    # would read as an entry, as collect() already guards.
-    # Nothing waits on doubtful blinds, nor heads-up where the app posts the BB from the button.
     posted = (
         None
         if unclear_order or len(occupied) == 2
@@ -1208,14 +1163,8 @@ def observe_opponents(session, s, seats, info, in_hand, bb):
 
 def _collect_opponent_samples(session, s, seats, info, in_hand, bb, prefix):
     """Collect VPIP/PFR and retain the seat order evidence needed for deferral."""
-    # Proven posted blinds name the button better than this frame's chip read (review 2026-11-22).
     proven = history_events.proven_button(prefix)
     button = proven or table.dealer_seat(s, seats)
-    # A seated player without cards takes no position (journal 18-22.11: the occupied order put the
-    # blinds on a sitting-out seat; 63 posted blinds read as entries). Proven sit-outs leave the
-    # order. A seat without cards that may also have folded unseen is unclear: a metric is kept
-    # only if every choice of which unclear seats were dealt agrees, and nothing is deferred
-    # (reviews 2026-11-22).
     sitting_out = history_events.sitting_out_seats(prefix)
     occupied = [seat for seat in table.occupied(s, seats) if seat not in sitting_out]
     dealt = dealt_seats(session)
@@ -1224,11 +1173,9 @@ def _collect_opponent_samples(session, s, seats, info, in_hand, bb, prefix):
         for seat in occupied
         if dealt is not None
         and seat not in dealt
-        and seat not in in_hand  # cards seen first on this held-back frame
+        and seat not in in_hand
         and seat not in ("ME", button)
     ]
-    # An unproven chip read on a seat without cards (32 first frames of 18-22.11 read it on a
-    # leaving seat) may put every blind one seat off (review 2026-11-22).
     button_unclear = (
         proven is None
         and dealt is not None
@@ -1285,8 +1232,6 @@ def _record_opponent_samples(session, info, samples, hand, prefix, occupied, pos
         if not identity:
             continue
         if sample["vpip"] is None and seat in clean:
-            # Players still to act show their preflop later: completed when the hand finishes. Only
-            # untouched seats wait, so entries and folds need the same proof.
             deferred[seat] = dict(
                 identity=identity,
                 pfr=sample["pfr"],
@@ -1335,7 +1280,6 @@ def table_read(session, info, in_hand):
         identity = current_identity(session, info, seat)
         if not identity:
             continue
-        # A note read ("reg") holds whatever the hand count (review 2026-11-18).
         kinds.add(seat_kind(session, info, seat, identity))
         profile = session.players.get(players.resolve(session.players, identity)) or {}
         known = players.sample_count(profile, "vpip")
@@ -1346,7 +1290,6 @@ def table_read(session, info, in_hand):
         vpip=sum(rates) / len(rates) if rates else None,
         known=len(rates),
         nit="nit" in kinds,
-        # Loose players still in the hand and a regular among them size the 5bb open (2026-11-18).
         loose=sum(rate >= ranges.OPEN_LOOSE_BEHIND_VPIP for rate in rates),
         reg="reg" in kinds,
     )
@@ -1360,7 +1303,7 @@ def seat_kind(session, info, seat, identity):
 
 
 def seat_kinds(session, info, seats):
-    """Each seat's own kind for the all-in raise call (strategy.allin_raise_pair_call): the user's
+    """Each seat's own kind for the all-in raise call (facing_bet.allin_raise_pair_call): the user's
     note first, a confirmed player's statistics next; an unconfirmed identity is "unconfirmed", not an
     unknown player (review 2026-11-26: a regular whose identity was blocked counted as unknown)."""
     kinds = {}
@@ -1434,15 +1377,15 @@ def villain_name(board, info, in_hand):
 def _villain_bet_bounds(rec):
     """Use current fine-rounded bets to identify a leader, never to publish exact money."""
     if not rec:
-        return None  # A seat in the hand without a record has an unknown bet, not zero.
+        return None
     value = rec.get("bet", 0)
-    if strategy.valid_amount(value):
+    if limits.valid_amount(value):
         return value, value
     shown, step = rec.get("shown_bet"), rec.get("bet_step")
     if (
         rec.get("bet_exact") is False
-        and strategy.valid_amount(shown, positive=True)
-        and strategy.valid_amount(step, positive=True)
+        and limits.valid_amount(shown, positive=True)
+        and limits.valid_amount(step, positive=True)
         and step > 1
         and step <= shown * DEPTH_MAX_ERROR
     ):
@@ -1467,7 +1410,7 @@ def villain_seat(board, info, in_hand):
             and all(low > high for other, (_, high) in bets.items() if other != n)
         ]
         if len(leaders) != 1:
-            return None  # Ties and overlapping intervals do not distinguish a raiser from a caller.
+            return None
         seat = leaders[0]
     else:
         return None
@@ -1480,8 +1423,6 @@ def single_raise_level(bets, bb):
     Every bet above a big blind must overlap every other (callers match the raise; rounding of one
     amount is no second level). A cold 3-bet over an open, or our own call re-raised, leaves two
     disjoint levels (review 2026-11-21: a 2bb open and a 6bb 3-bet passed the pot bound)."""
-    # A bet is the blind only when its interval can hold the blind (2.50K = 2495-2504 at 2500);
-    # an exact 505 over 500 or 2.01K (2005-2019) at 2000 is a level of its own (review 2026-11-21).
     above = [
         interval
         for interval in bets.values()
@@ -1510,7 +1451,7 @@ def label_proven_seats(raw, shown, pot=None, preflop=False):
         return raw
     value, step = shown
     label = amounts.bounds(value, step)
-    if label is None or not strategy.valid_amount(value, positive=True):
+    if label is None or not limits.valid_amount(value, positive=True):
         return raw
     bets = {
         seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))
@@ -1538,7 +1479,7 @@ def label_proven_seats(raw, shown, pot=None, preflop=False):
         sum(low for low, _ in known) + label[0] <= pot_bounds[1]
         and sum(high for _, high in known) + label[1] >= pot_bounds[0]
     ):
-        return raw  # the read pot refutes the label's total
+        return raw
     others = max(interval[1] for interval in bets.values() if interval is not None)
     stack, stack_step = me.get("stack"), me.get("stack_step", 1)
     own = amounts.bounds(stack, stack_step)
@@ -1546,7 +1487,7 @@ def label_proven_seats(raw, shown, pot=None, preflop=False):
         label[0] <= others
         or own is None
         or me.get("stack_conflict")
-        or not strategy.valid_amount(stack_step, positive=True)
+        or not limits.valid_amount(stack_step, positive=True)
         or not (stack_step == 1 or stack_step <= stack * DEPTH_MAX_ERROR)
         or own[0] <= label[1] - bets["ME"][0]
     ):
@@ -1578,10 +1519,8 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         bets_above_blind=None,
         bets_below_blind=None,
     )
-    # The debt bounds below may come from the label itself: they never settle a Call mismatch of
-    # the ledger (strategy.cheap_call_price; review 2026-11-22).
     result["owed_from_label"] = from_label
-    if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
+    if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
         bb, positive=True
     ):
         return result
@@ -1590,8 +1529,8 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
     interval = amounts.bounds(stack, step)
     result["hero_covers"] = bool(
         interval
-        and strategy.valid_amount(stack, positive=True)
-        and strategy.valid_amount(step, positive=True)
+        and limits.valid_amount(stack, positive=True)
+        and limits.valid_amount(step, positive=True)
         and (step == 1 or step <= stack * DEPTH_MAX_ERROR)
         and not me.get("stack_conflict")
         and interval[0] > call
@@ -1604,12 +1543,9 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         bets[seat] is not None for seat, rec in raw.items() if rec.get("cards")
     )
     maximum = max(
-        (rec["bet"] for rec in raw.values() if strategy.valid_amount(rec.get("bet"))),
+        (rec["bet"] for rec in raw.values() if limits.valid_amount(rec.get("bet"))),
         default=0,
     )
-    # Between one and two blinds only an all-in can bet (a raise is at least 2bb): an All-in
-    # badge on an interval that also holds the blind (2.50K for a 2503 shove at 2500) may be a
-    # first raise level, so one raise is not proven (review 2026-11-21).
     hidden_short_raise = any(
         rec.get("badge") == "allin"
         and bets.get(seat) is not None
@@ -1619,16 +1555,11 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
     result["single_raise"] = (
         price_known and not hidden_short_raise and single_raise_level(bets, bb)
     )
-    # The most we can owe on this frame, uncapped by our stack: the highest bet's upper bound
-    # less our own bet's lower bound (review 2026-11-21: a capped Call hides a bigger shove).
     if price_known and bets.get("ME") is not None:
         top = max(interval[1] for interval in bets.values() if interval is not None)
         result["owed_high"] = max(0, top - bets["ME"][0])
-        # And the least: the highest lower bound less our bet's upper bound.
         top_low = max(interval[0] for interval in bets.values() if interval is not None)
         result["owed_low"] = max(0, top_low - bets["ME"][1])
-        # The full raise, which a Call capped by our stack does not show (TT/JJ rule), and the
-        # chips everybody else has in front of them besides the top bet and us.
         result["top_bet_high"] = top
         top_seat = max(
             (seat for seat in bets if bets[seat] is not None),
@@ -1639,9 +1570,6 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             for seat, interval in bets.items()
             if interval is not None and seat not in (top_seat, "ME")
         )
-        # Opponents' bets by level, each read by its interval ("1K" holds a 1000 blind): the
-        # SB AQo 3-bet counts limps and needs exactly one bet at the raise level
-        # (strategy.sb_late_three_bet_limpers; review 2026-11-29: a caller summing to limps).
         others = [
             interval
             for seat, interval in bets.items()
@@ -1655,10 +1583,6 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             continue
         stack = rec.get("stack")
         if rec.get("badge") == "allin":
-            # The badge on the biggest bet, every bet in the hand read, whatever the stack OCR
-            # says: no other bet may reach above its lower bound, so rounded ties (2.75K for a
-            # 2755 raise and a 2749 all-in) never count. It only lets a short all-in be called
-            # (strategy.preflop_fold_rescue).
             if (
                 price_known
                 and bets[seat] is not None
@@ -1671,13 +1595,13 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             ):
                 result["allin_badge_max"] = True
             if (
-                (stack is None or strategy.valid_amount(stack) and stack < bb)
+                (stack is None or limits.valid_amount(stack) and stack < bb)
                 and price_known
                 and maximum > 0
                 and rec.get("bet") == maximum
             ):
                 result["villain_allin"] = True
-        elif (stack is None or not strategy.valid_amount(stack) or stack > 0) and (
+        elif (stack is None or not limits.valid_amount(stack) or stack > 0) and (
             bets[seat] is None
             or any(
                 interval is None or bets[seat][0] < interval[1]
@@ -1685,8 +1609,6 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
                 if other != seat and (raw[other].get("cards") or interval is not None)
             )
         ):
-            # Only disjoint bounds (or exact equality) prove a completed call.
-            # Equal K/M labels can still hide a short raise, so uncertainty counts as live.
             result["live_behind"] += 1
     return result
 
@@ -1694,7 +1616,6 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
 def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False):
     """Use raw seats captured by observations on this exact Screen, never history snapshots."""
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
-    # A disputed bet or our own disputed stack proves no label total (review 2026-11-22).
     if any("bet" in str(r) or str(r).startswith("ME:stack") for r in conflicts):
         shown = None
     raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
@@ -1709,23 +1630,17 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             (interval[0] for interval in bets.values() if interval is not None),
             default=0,
         )
-        # Rounded bets may hide the raiser from the ordinary villain selector.
-        # Any all-in whose upper bound reaches every lower bound can set the price.
         if any(
             rec.get("cards")
             and rec.get("badge") == "allin"
             and bets[seat] is not None
             and bets[seat][1] >= maximum_low
-            # A regular's all-in is folded too (agreed 2026-11-29).
             and villain_kind(session, [], raw, [seat]) in ("nit", "reg")
             for seat, rec in raw.items()
             if seat != "ME"
         ):
             result["villain_allin"] = False
             result["allin_badge_max"] = False
-        # A nit tied with the badge may have set the price (a 9bb open called all-in for exactly
-        # 9bb): the new short all-in call needs no nit among the bets reaching the top (review
-        # 2026-11-21). villain_allin keeps its older badge-only veto.
         if result["allin_badge_max"] and any(
             rec.get("cards")
             and bets[seat] is not None
@@ -1736,18 +1651,12 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
         ):
             result["allin_badge_max"] = False
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
-    # Any amount conflict on this frame (stack, bet, pot) keeps the 2026-11-21 preflop calls off,
-    # except a cheap call priced by the ledger's own eligible pot (strategy.preflop_fold_rescue).
     result["amount_conflict"] = bool(conflicts)
-    # Our stack read conflicts (stack, or stack plus bet): no cover proof from it or its depth.
     result["hero_stack_conflict"] = any(
         str(reason).startswith("ME:stack") for reason in conflicts
     )
     if result["hero_stack_conflict"]:
         result["hero_covers"] = False
-    # Any conflict involving a bet (a bet read, or a stack-plus-bet total that cannot tell which
-    # is wrong) voids every proof built from the frame's bets (review 2026-11-21: our 1500 misread
-    # as 4500 hid a 12bb debt). A positive stack read under the All-in badge keeps the badge proof.
     if any("bet" in str(reason) for reason in conflicts):
         result.update(
             allin_badge_max=False,

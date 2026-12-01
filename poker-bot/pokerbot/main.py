@@ -15,13 +15,11 @@ from pokerbot.poker import session_report
 
 def main() -> int:
     args = settings.parse_args()
-    # One OCR process for the whole run; it is closed with the session (android.persistent_ocr).
     with android.persistent_ocr():
         return _run(args)
 
 
 def _run(args) -> int:
-    # The think-pause seed is logged so a run's pauses can be reproduced (ruls.md 8).
     pause_seed = random.SystemRandom().randrange(2**32)
     session = SessionState()
     session.pause_rng = random.Random(pause_seed)
@@ -42,10 +40,7 @@ def _run(args) -> int:
         else:
             logger.log("phone settings: restoring originals from previous session")
         mutations_started = True
-        android.setting(
-            "global", "stay_on_while_plugged_in", "2"
-        )  # Android's USB power bit.
-        # Layout is calibrated for portrait; restore the user's exact settings on exit.
+        android.setting("global", "stay_on_while_plugged_in", "2")
         android.setting("system", "accelerometer_rotation", "0")
         android.setting("system", "user_rotation", "0")
         logger.log(
@@ -67,9 +62,7 @@ def _run(args) -> int:
                 on_error=logger.safe_log,
             )
             logger.log(f"history: {session.history.path}")
-        # The phone counts as lost from the last good capture (timings.capture), or from the start.
         loop_started = time.monotonic()
-        # The last good capture the window already warned about (one warning per outage).
         warned_frame = None
         while True:
             templates = cards.load_templates(session.vision)
@@ -109,8 +102,6 @@ def _run(args) -> int:
                     time.sleep(3)
                     continue
                 if not acted:
-                    # A frame already takes ~0.8s (screencap 0.65s + OCR, 2026-11-14); a longer idle pause
-                    # only delays seeing our turn (was 0.4s, measured 2026-10-22).
                     time.sleep(0.1)
     except KeyboardInterrupt:
         pass
@@ -122,7 +113,7 @@ def _run(args) -> int:
             "⚠ Не уверен, что нажатие дошло — бот остановлен, подробности в bot.log",
         )
     except Exception as exc:
-        exit_code = 1  # for the stop line in the window; the error is re-raised
+        exit_code = 1
         logger.safe_log(f"bot error: {exc}")
         raise
     finally:

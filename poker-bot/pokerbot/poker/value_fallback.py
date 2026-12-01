@@ -6,11 +6,9 @@ on 3c-8c-Qd-Td checked flop and turn heads-up into a 32450 pot because the flop 
 stack were unproven, and five such top-pair hands won only the preflop pot (agreed 2026-11-10).
 """
 
-from pokerbot.poker import strategy
+from pokerbot.poker import limits
 
 VERSION = "value-fallback-v1"
-# This pool calls bets up to half the pot and folds to bigger ones (pots we were out of, heads-up:
-# 4 of 20 folds to at most half pot, 11 of 17 above it), so worse hands keep paying half (2026-11-10).
 POT_SHARE = 0.5
 VALUE_KINDS = ("strong", "pair_top")
 
@@ -51,24 +49,22 @@ def evaluate(
     if attempted:
         reasons.append("already_attempted")
     if checked:
-        # A check already sent on this street may have passed the turn: never act on top of it.
         reasons.append("already_checked")
     if all_in:
         reasons.append("opponent_all_in")
-    if not strategy.valid_amount(pot_low, positive=True):
+    if not limits.valid_amount(pot_low, positive=True):
         reasons.append("pot_lower_unknown")
-    if not strategy.valid_amount(amount, positive=True):
+    if not limits.valid_amount(amount, positive=True):
         reasons.append("amount_unknown")
     if reasons:
         return result
     size = min(amount, int(pot_low * POT_SHARE))
-    known = [n for n in depths if strategy.valid_amount(n, positive=True)]
+    known = [n for n in depths if limits.valid_amount(n, positive=True)]
     if known:
         cap = min(known) // 3
-        # Presets/slider may round up: leave room while binding the executor itself.
         size = min(size, cap * 95 // 100)
         result["max_amount"] = cap
-    if not strategy.valid_amount(bb, positive=True) or size < bb:
+    if not limits.valid_amount(bb, positive=True) or size < bb:
         reasons.append("below_minimum_bet")
         result["max_amount"] = None
         return result

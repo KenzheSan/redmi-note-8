@@ -73,7 +73,7 @@ def _cards(cards, lengths):
 
 
 def rank(cards):
-    """Return (category, tiebreak tuple), ordered as strategy.best, for 5..7 cards."""
+    """Return (category, tiebreak tuple), ordered as hand_eval.best, for 5..7 cards."""
     return _rank(_cards(cards, (5, 6, 7)))
 
 
@@ -147,7 +147,6 @@ def _prepare(hole, board, ranges, pots, hero, call_cost, deadline):
                 valid.append((combo, bits, float(weight)))
         if not valid:
             raise _Unknown("empty_range:" + str(seat))
-        # Scaling before merging avoids overflow when finite duplicate weights add.
         scale = max(w for _, _, w in valid)
         merged = {}
         for combo, bits, weight in valid:
@@ -332,8 +331,6 @@ def estimate(
                 _check(deadline)
                 count += 1
                 result["samples"] = count
-                # Accumulate bounded payout fractions so squaring large, valid
-                # integer chip amounts cannot overflow the sample variance.
                 fraction = payout / result["eligible_pot_after_call"]
                 delta = fraction - mean
                 mean += delta / count

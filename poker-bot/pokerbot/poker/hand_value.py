@@ -8,19 +8,16 @@ Diagnostic classes; turn_value_policy.py uses only HS for its agreed narrow rule
 
 from math import prod
 
-from pokerbot.poker import hand_codes, strategy
+from pokerbot.poker import hand_codes, hand_eval
 from pokerbot.poker.equity import rank
 
 VERSION = "relative-strength-v1"
-# Draft class boundaries of the offline report; turn_value_policy owns its own threshold.
 NEAR_NUTS_MAX_BETTER = 0.03
 NEAR_NUTS_MAX_NPOT = 0.10
 ROBUST_MAX_NPOT = 0.20
 STRONG_MIN_HS = 0.75
 AHEAD_MIN_HS = 0.50
-# Same A/K line as strategy.one_card_hand: only these lone cards are close to the top flush.
 LONE_FLUSH_DRAW_MIN_RANK = hand_codes.RV["K"]
-# Draft answers to a raise of our bet, shown offline only until agreed with the user.
 RAISE_RESPONSES = {
     "near_nuts": "reraise",
     "robust": "call",
@@ -41,7 +38,6 @@ def _strong_draw(cards, board):
     known = list(cards) + board
     for suit in "hdcs":
         own = [hand_codes.RV[c[0]] for c in cards if c[1] == suit]
-        # On a three-suited board a lone low card of the suit rarely pays: it draws to a weak flush.
         if (
             own
             and sum(c[1] == suit for c in known) == 4
@@ -71,10 +67,9 @@ def _continues(cards, board):
     kicker to board trips as made: that would inflate the worse hands that pay us. Ignores bet size.
     """
     score = rank(list(cards) + board)
-    category = strategy.board_category(board)
+    category = hand_eval.board_category(board)
     if score[0] >= 2 and score[0] > category:
         return True
-    # A higher straight, flush or boat keeps the board's category; a better kicker does not count.
     if (
         len(board) == 5
         and score[0] == category
@@ -82,7 +77,6 @@ def _continues(cards, board):
         and score > rank(board)
     ):
         return True
-    # The tiebreak of one pair or two pair starts with its paired ranks.
     if score[0] in (1, 2):
         paired = score[1][: score[0]]
         if any(hand_codes.RV[c[0]] in paired for c in cards):
@@ -97,7 +91,7 @@ def _potentials(hole, board, continuing, states):
     known = set(hole + board)
     for (cards, weight), state in zip(continuing, states):
         start[state] += weight
-        rest = [c for c in strategy.DECK if c not in known and c not in cards]
+        rest = [c for c in hand_eval.DECK if c not in known and c not in cards]
         for card in rest:
             after = _state(
                 rank(hole + board + [card]), rank(list(cards) + board + [card])
@@ -158,7 +152,7 @@ def evaluate(hole, board, ranges, potentials=True):
     potentials=False skips the next-card enumeration, about 20x cheaper: NPot stays None, so the
     class treats the hand as stable and can only split on HS and the better share.
     """
-    if len(board) not in (3, 4, 5) or not strategy.valid_cards(hole, board):
+    if len(board) not in (3, 4, 5) or not hand_eval.valid_cards(hole, board):
         raise ValueError("invalid cards for hand value")
     if not ranges:
         raise ValueError("no opponents for hand value")
@@ -187,7 +181,7 @@ def next_cards(hole, board, ranges):
     if len(board) not in (3, 4):
         raise ValueError("no next card for this board")
     rated = {}
-    for card in strategy.DECK:
+    for card in hand_eval.DECK:
         if card in hole or card in board:
             continue
         remaining = {

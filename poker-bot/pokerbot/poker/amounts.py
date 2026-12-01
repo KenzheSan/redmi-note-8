@@ -30,7 +30,6 @@ def _exact(record, field):
 
 def _rounded(record, field):
     step = record.get(field + "_step", 1)
-    # The existing pot contract records precision only in pot_step.
     inexact = field == "pot" or record.get(field + "_exact") is False
     return (
         inexact
@@ -132,8 +131,6 @@ class AmountTracker:
             return
         for seat, record in snapshot["seats"].items():
             if _exact(record, "bet") and _exact(record, "stack"):
-                # Even a financially accepted exact frame can show stack and bet
-                # at different animation stages. Same-street physical totals stay fixed.
                 self._totals.setdefault(seat, record["bet"] + record["stack"])
 
     def resolve(self, snapshot, prior=None):
@@ -219,8 +216,6 @@ class AmountTracker:
         recovered_seat_amount = any(
             item["field"] in ("bet", "stack") for item in report["recoveries"]
         )
-        # Seat recovery requires a synchronized frame; an exact contribution sum
-        # already proves a pot-only recovery without relying on stack invariants.
         for seat, record in result["seats"].items():
             if (
                 recovered_seat_amount

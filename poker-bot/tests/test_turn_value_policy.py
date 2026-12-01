@@ -11,6 +11,7 @@ from pokerbot.poker import (
     cbet_policy,
     opponent_ranges,
     session_report,
+    strategy,
     turn_value_policy,
 )
 from tests.test_cbet_context import current_hand
@@ -82,7 +83,6 @@ class TestPolicy(unittest.TestCase):
         self.assertIsNone(rate(hole=hole, board=board, ranges=ranges))
 
     def test_one_pair_with_a_strong_redraw_keeps_betting(self):
-        # Top pair with 12 outs into two callers: HS alone would hide the redraw.
         hole, board = ["8s", "Ts"], ["7d", "Th", "9s", "7h"]
         seats = ("TL", "TR")
         ranges = decision_ranges(hole, board, seats)
@@ -162,7 +162,6 @@ class TestEvidence(unittest.TestCase):
                 self.assertIsNotNone(rate(events=[gap]))
 
     def test_model_seats_must_match_the_seats_still_in(self):
-        # A phantom seat from the money context would multiply HS below the threshold.
         self.assertIsNone(rate(in_hand=("TL",)))
         self.assertIsNone(rate(in_hand=("TL", "TR", "BL", "BR")))
 
@@ -172,7 +171,6 @@ class TestEvidence(unittest.TestCase):
 
 class TestUnprovenPayer(unittest.TestCase):
     def test_unobserved_end_of_the_flop_for_an_opponent_changes_nothing(self):
-        # HandHistory lists the seats in "seats": their later answer to a raise was never seen.
         for street in ("flop", "turn"):
             gap = {
                 "type": "gap",
@@ -307,7 +305,7 @@ class TestRuntime(unittest.TestCase):
             patch(loop.logger, "safe_log")
             patch(turn_execution, "decision_still_current", return_value=fresh)
             decide = patch(
-                loop.strategy,
+                strategy,
                 "decide",
                 return_value=("raise", "pair_top turn dry vs3 value", 75000),
             )

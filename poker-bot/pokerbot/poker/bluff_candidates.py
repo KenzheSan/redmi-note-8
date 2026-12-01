@@ -4,7 +4,7 @@ Clean outs here mean conservative next-card nut completions on an unpaired
 board. They do not measure showdown equity, future redraws or monetary EV.
 """
 
-from pokerbot.poker import hand_codes, strategy
+from pokerbot.poker import hand_codes, hand_eval, limits
 
 
 def _straight_high(cards):
@@ -20,12 +20,10 @@ def _straight_high(cards):
 def _nut_straight(hole, board):
     high = _straight_high(hole + board)
     if not high or any(_straight_high(board + [card]) >= high for card in hole):
-        return False  # Both private cards must contribute, not just the board.
+        return False
     values = {hand_codes.RV[card[0]] for card in board}
     if 14 in values:
         values.add(1)
-    # A higher five-rank window with at most two absent ranks is available
-    # to an opponent. Aces can also be low in the wheel.
     return not any(
         low + 4 > high and len(set(range(low, low + 5)) - values) <= 2
         for low in range(1, 11)
@@ -53,9 +51,9 @@ def _opponent_straight_flush(hole, board, suit, above=0):
 def _clean_outs(hole, board):
     seen = set(hole + board)
     clean = 0
-    for card in strategy.DECK:
+    for card in hand_eval.DECK:
         if card in seen or card[0] in {item[0] for item in board}:
-            continue  # Pairing the board can give a full house to an opponent.
+            continue
         after = board + [card]
         suit = card[1]
         suited = [item for item in hole + after if item[1] == suit]
@@ -75,7 +73,7 @@ def _clean_outs(hole, board):
         nut_straight_flush = straight_flush_high > 0 and not _opponent_straight_flush(
             hole, after, suit, above=straight_flush_high
         )
-        nut_straight = strategy.suits_on(after) < 3 and _nut_straight(hole, after)
+        nut_straight = hand_eval.suits_on(after) < 3 and _nut_straight(hole, after)
         if nut_flush or nut_straight or nut_straight_flush:
             clean += 1
     return clean
@@ -89,7 +87,7 @@ def _proof_reasons(context):
     elif action != "check":
         reasons.append("existing_action")
     call = context.get("call")
-    if not strategy.valid_amount(call):
+    if not limits.valid_amount(call):
         reasons.append("call_unknown")
     elif call != 0:
         reasons.append("facing_bet")
@@ -119,11 +117,11 @@ def _proof_reasons(context):
         reasons.append("not_last_to_act")
     if context.get("opponent_checked") is not True:
         reasons.append("opponent_check_unproven")
-    if not strategy.valid_amount(context.get("pot"), positive=True):
+    if not limits.valid_amount(context.get("pot"), positive=True):
         reasons.append("pot_unknown")
     if type(context.get("pot_step")) is not int or context["pot_step"] != 1:
         reasons.append("pot_inexact")
-    if not strategy.valid_amount(context.get("effective_stack"), positive=True):
+    if not limits.valid_amount(context.get("effective_stack"), positive=True):
         reasons.append("effective_stack_unknown")
     if type(context.get("possible_all_in")) is not bool:
         reasons.append("all_in_unknown")
@@ -166,21 +164,21 @@ def evaluate(context):
     valid_cards = (
         isinstance(hole, list)
         and isinstance(board, list)
-        and strategy.valid_cards(hole, board)
+        and hand_eval.valid_cards(hole, board)
     )
     if not valid_cards:
         reasons.append("cards_invalid")
     elif len(board) not in (3, 4):
         reasons.append("unsupported_street")
     else:
-        result["outs"] = strategy.outs(hole, board)
+        result["outs"] = hand_eval.outs(hole, board)
         dangerous = (
-            strategy.suits_on(board) >= 3
-            or strategy.straighty(board, 3)
-            or strategy.paired(board)
+            hand_eval.suits_on(board) >= 3
+            or hand_eval.straighty(board, 3)
+            or hand_eval.paired(board)
         )
         made = (
-            strategy.classify(hole, board)
+            hand_eval.classify(hole, board)
             in ("strong", "pair_top", "pair_scary", "pair_mid")
             or hole[0][0] == hole[1][0]
             or any(card[0] in {item[0] for item in board} for card in hole)

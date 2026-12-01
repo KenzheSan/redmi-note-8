@@ -9,8 +9,7 @@ the price or the position. bb = 100, our open 300; pots are the ones history() r
 
 import unittest
 
-from pokerbot.poker import session_report
-from pokerbot.poker import strategy as st
+from pokerbot.poker import preflop, session_report
 from tests.test_preflop_5max import history
 
 
@@ -28,21 +27,18 @@ def reraise(hole, pos, raiser, to, blinds, live_behind=0, opponents=None, **ctx)
         history_events=events,
     )
     context.update(ctx)
-    return st.preflop(hole, to - 300, 100, pos, 5, blinds + 300 + to, context)
+    return preflop.preflop(hole, to - 300, 100, pos, 5, blinds + 300 + to, context)
 
 
 class TestLightReraise(unittest.TestCase):
     def test_real_kqs_fold_in_position_now_calls(self):
-        # 11.11 14:12 KQs CO: the small blind re-raised to 10bb, 700 into 1400 (33%), 163bb deep.
         action, why, _ = reraise(["Kh", "Qh"], "CO", "TL", 1000, 100)
         self.assertEqual(action, "call")
         self.assertIn("vs light reraise price33%", why)
 
     def test_broadway_window_limits(self):
-        # BTN against the big blind (TL): to 1000 is 700/2050 = 34%, to 1100 is 800/2250 = 36%.
         self.assertEqual(reraise(["Ah", "Qd"], "BTN", "TL", 1000, 50)[0], "call")
         self.assertEqual(reraise(["Ah", "Qd"], "BTN", "TL", 1100, 50)[0], "fold")
-        # Out of position, with a player behind, or KJs (not in the window): the old tiers fold.
         self.assertEqual(reraise(["Ah", "Qd"], "MP", "BL", 1000, 150)[0], "fold")
         self.assertEqual(
             reraise(["Ah", "Qd"], "BTN", "TL", 1000, 50, live_behind=1)[0], "fold"
@@ -50,7 +46,6 @@ class TestLightReraise(unittest.TestCase):
         self.assertEqual(reraise(["Kh", "Jh"], "BTN", "TL", 1000, 50)[0], "fold")
 
     def test_pairs_with_one_player_behind_up_to_forty_percent(self):
-        # MP against the CO (BL), one player still to act: to 1800 is 1500/3750 = 40% exactly.
         for to, expected in ((1300, "call"), (1800, "call"), (1900, "fold")):
             with self.subTest(to=to):
                 action, why, _ = reraise(
@@ -59,18 +54,15 @@ class TestLightReraise(unittest.TestCase):
                 self.assertEqual(action, expected)
                 if expected == "call":
                     self.assertIn("vs light reraise", why)
-        # Two players behind keep the stricter old tier.
         self.assertEqual(
             reraise(["Jh", "Jd"], "MP", "BL", 1300, 150, live_behind=2)[0], "fold"
         )
 
     def test_a_called_reraise_is_no_light_reraise(self):
-        # Review 2026-11-16: a caller of the 3-bet keeps every price under a third, whatever the size.
         action, _, _ = reraise(["Ah", "Qd"], "BTN", "TL", 1000, 50, opponents=2)
         self.assertEqual(action, "fold")
 
     def test_a_limp_reraise_is_no_light_reraise(self):
-        # Review 2026-11-16: MP (TR) limped before our raise; his re-raise is usually strong.
         events = history("BTN", [("ME", 300), ("TL", 1000)], stacks={"TL": 60000})
         events[0]["seats"]["TR"]["bet"] = 100
         self.assertEqual(
@@ -86,7 +78,7 @@ class TestLightReraise(unittest.TestCase):
             aggressor=True, eff=50000, live_behind=0, opponents=1, history_events=events
         )
         self.assertEqual(
-            st.preflop(["Th", "Td"], 1100, 100, "BTN", 5, 3050, ctx)[0], "fold"
+            preflop.preflop(["Th", "Td"], 1100, 100, "BTN", 5, 3050, ctx)[0], "fold"
         )
 
     def test_the_session_report_names_the_rule(self):

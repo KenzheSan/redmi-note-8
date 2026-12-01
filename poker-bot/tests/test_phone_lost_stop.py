@@ -35,7 +35,7 @@ class Clock:
         def turn(*args, **kwargs):
             self.now += 6.0
             if self.now > 1000.0 + HOUR:
-                raise KeyboardInterrupt  # a bot still running after an hour: fail, not hang
+                raise KeyboardInterrupt
             if captured:
                 self.session.captured_at = self.now
             if isinstance(result, BaseException):
@@ -51,7 +51,6 @@ class TestPhoneLostStop(unittest.TestCase):
         self.addCleanup(self.h.doCleanups)
         self.h.setUp()
         self.clock = Clock(self.h.session)
-        # Only main's clock: other modules keep the real time module (review 2026-11-28).
         patch = mock.patch.object(
             main, "time", SimpleNamespace(monotonic=self.clock, sleep=lambda _: None)
         )
@@ -73,11 +72,9 @@ class TestPhoneLostStop(unittest.TestCase):
             any("phone not answering" in line for line in self.logged()),
             self.logged(),
         )
-        # Stopped at the limit, not hours later: about 300 / 6 capture failures.
         steps = self.h.turn.call_count
         self.assertGreaterEqual(steps * 6.0, settings.PHONE_LOST_STOP)
         self.assertLess(steps * 6.0, settings.PHONE_LOST_STOP + 12)
-        # The ordinary shutdown still runs: journal closed, phone settings restored.
         self.h.journal.close.assert_called_once()
         self.h.assert_originals_restored()
 
@@ -85,9 +82,7 @@ class TestPhoneLostStop(unittest.TestCase):
         def run(cmd, **kwargs):
             result = self.h.fake_run(cmd, **kwargs)
             if cmd[3:4] == ["put"] and self.h.turn.call_count:
-                result.returncode = (
-                    1  # the phone is gone when the settings are restored
-                )
+                result.returncode = 1
             return result
 
         self.h.run.side_effect = run
@@ -101,7 +96,7 @@ class TestPhoneLostStop(unittest.TestCase):
         )
 
     def test_a_good_capture_resets_the_count(self):
-        failing = [self.clock.step(LOST)] * 40  # 240 s
+        failing = [self.clock.step(LOST)] * 40
         self.assertEqual(
             self.play(
                 *failing,
@@ -114,9 +109,8 @@ class TestPhoneLostStop(unittest.TestCase):
         self.assertFalse(any("phone not answering" in line for line in self.logged()))
 
     def test_errors_after_a_good_capture_are_no_lost_phone(self):
-        # The frame was captured, then OCR failed on it: the phone answers.
         self.h.turn.side_effect = self.clock.step(OCR, captured=True)
-        self.assertEqual(main.main(), 0)  # still running after an hour
+        self.assertEqual(main.main(), 0)
         self.assertFalse(any("phone not answering" in line for line in self.logged()))
 
     def said(self):
@@ -140,7 +134,7 @@ class TestPhoneLostStop(unittest.TestCase):
 
     def test_window_warns_again_after_the_phone_came_back(self):
         self.watch_window()
-        failing = [self.clock.step(LOST)] * 10  # 60 s
+        failing = [self.clock.step(LOST)] * 10
         self.play(
             *failing,
             self.clock.step(True, captured=True),

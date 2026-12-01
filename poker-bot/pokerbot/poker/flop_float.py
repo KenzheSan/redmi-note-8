@@ -4,9 +4,10 @@ from pokerbot.poker import (
     analysis,
     call_bounds,
     hand_codes,
+    hand_eval,
     history_events,
+    limits,
     opponent_responses,
-    strategy,
 )
 
 VERSION = "bounded-flop-float-v1"
@@ -15,8 +16,8 @@ VERSION = "bounded-flop-float-v1"
 def _pattern(hole, board):
     if (
         len(board) != 3
-        or strategy.best(hole + board)[0] != 0
-        or strategy.texture(board) != "dry"
+        or hand_eval.best(hole + board)[0] != 0
+        or hand_eval.texture(board) != "dry"
     ):
         return None
     ranks = {hand_codes.RV[c[0]] for c in hole}
@@ -26,7 +27,6 @@ def _pattern(hole, board):
         return None
     ace = next((c for c in hole if c[0] == "A"), None)
     if ace and ace[1] in suits:
-        # Both hole ranks must contribute; a board-only runner-runner straight is insufficient.
         if 14 in all_ranks:
             all_ranks.add(1)
         for low in range(1, 11):
@@ -48,9 +48,7 @@ def _accepted(record, field, recoveries=(), seat=None):
     source = sources[0] if sources else record
     value = source.get("before") if sources else source.get(field)
     step = source.get("step") if sources else source.get(field + "_step", 1)
-    if not strategy.valid_amount(value) or not strategy.valid_amount(
-        step, positive=True
-    ):
+    if not limits.valid_amount(value) or not limits.valid_amount(step, positive=True):
         return None
     if step > 1 and step * 100 > value:
         return None
@@ -75,11 +73,11 @@ def _recoveries(snapshot):
 def _improved(hole, board, prior):
     if {c[0] for c in hole} & {c[0] for c in board}:
         return True
-    made = strategy.best(hole + board)
-    if made[0] >= 4 and (len(board) < 5 or made > strategy.best(board)):
+    made = hand_eval.best(hole + board)
+    if made[0] >= 4 and (len(board) < 5 or made > hand_eval.best(board)):
         return True
-    initial = strategy.outs(hole, prior["board"])
-    return len(board) == 4 and strategy.outs(hole, board) > initial
+    initial = hand_eval.outs(hole, prior["board"])
+    return len(board) == 4 and hand_eval.outs(hole, board) > initial
 
 
 def _evidence(hand, hole, board, call, pot, displayed, observed_at, dealer, opponents):
@@ -221,7 +219,7 @@ def evaluate(
     attempted=False,
 ):
     """Return a frame-bound proposal; only the strategy may grant a paid action."""
-    if not strategy.valid_cards(hole, board) or not board:
+    if not hand_eval.valid_cards(hole, board) or not board:
         return None
     result = dict(
         version=VERSION,
@@ -251,9 +249,9 @@ def evaluate(
     result.update(line="entry", pattern=pattern)
     if not all(
         (
-            strategy.valid_amount(call, positive=True),
-            strategy.valid_amount(pot, positive=True),
-            strategy.valid_amount(bb, positive=True),
+            limits.valid_amount(call, positive=True),
+            limits.valid_amount(pot, positive=True),
+            limits.valid_amount(bb, positive=True),
         )
     ):
         reason = "amounts_unknown"

@@ -17,7 +17,7 @@ from unittest import mock
 
 from pokerbot.adapters import journal
 from pokerbot.cli import history
-from pokerbot.poker import rule_report
+from pokerbot.poker import facing_bet, preflop, rule_report
 from pokerbot.poker import strategy as st
 
 
@@ -55,8 +55,6 @@ def acted(hand, why, delta, action="raise", inputs=("raise",), **kwargs):
     return rows + [result(hand, delta)]
 
 
-# Real reasons: 29.11 river bluff after a checked turn, 16.11 turn barrel, 22.11 K9s preflop cheap
-# call and a flop cheap call with a pair.
 DELAYED = "weak river wet vs1" + st.RIVER_DELAYED_BLUFF
 BARREL = "weak turn dry vs1" + st.TURN_BARREL + " bluff"
 PRE_CHEAP = "K9s BTN cheap price7%"
@@ -79,23 +77,19 @@ class TestRuleReport(unittest.TestCase):
 
     def test_only_a_sent_input_counts(self):
         rows = [
-            # A refused bluff: a check with a similar reason.
             decision(
                 "a:1",
                 "weak river wet vs1" + st.RIVER_BLUFF + " stack limit unknown",
                 "check",
             ),
             sent("a:1", "check"),
-            # 25.11 19:36 6ea7c6ee6872:37: the bluff c-bet was redirected to a check below the minimum.
             decision("a:2", "weak flop dry vs1" + st.BLUFF_CBET),
             sent("a:2", "check"),
             result("a:2", -1.0),
-            # A panel opened and the amount went out: the rule acted.
             decision("a:3", BARREL),
             sent("a:3", "open_raise_panel"),
             sent("a:3", "raise"),
             result("a:3", 2.0),
-            # Dry run and a repeated decision count once at most.
             decision("a:4", BARREL, dry_run=True),
         ]
         rows += acted("a:5", BARREL, 1.0) + acted("a:5", BARREL, 1.0)
@@ -115,7 +109,6 @@ class TestRuleReport(unittest.TestCase):
         rows = [decision("a:1", BARREL), sent("a:1", "raise")]
         rows.append(result("a:1", 3.0, kind="hand_result"))
         rows += [decision("a:2", BARREL), sent("a:2", "raise")]
-        # A♠A♣ 28.11 00:52: the journal says +14.4, the corrected hands.csv -185.6.
         rows.append(result("a:2", 14.4, csv_time="2026-11-28 00:53:37"))
         stats = rule_report.summarize(
             rows, corrections={"2026-11-28 00:53:37": -185.6}
@@ -137,7 +130,6 @@ class TestRuleReport(unittest.TestCase):
             rows += acted(f"a:{i}", BARREL, 10.0 if i % 2 else -10.0)
         stats = rule_report.summarize(rows)["turn_barrel"]
         sd = (sum(d**2 for d in [10.0, -10.0] * (n // 2)) / (n - 1)) ** 0.5
-        # t with n - 1 = 19 degrees of freedom.
         self.assertAlmostEqual(stats["ci_bb"], 2.093 * sd / n**0.5, places=2)
 
     def test_since_drops_older_hands(self):
@@ -166,7 +158,7 @@ class TestRuleReport(unittest.TestCase):
             self.assertIn(key, keys)
         rows = acted(
             "b:1",
-            "K2s BB" + st.BB_WIDE_SUITED,
+            "K2s BB" + preflop.BB_WIDE_SUITED,
             -1.0,
             "call",
             ("call",),
@@ -175,8 +167,7 @@ class TestRuleReport(unittest.TestCase):
         self.assertIn("bb_wide_suited", rule_report.summarize(rows))
 
     def test_multiway_flop_draw_has_its_own_row(self):
-        # The multiway marker contains " flop draw": it must not count as the heads-up rule.
-        why = "draw flop wet vs4 outs9" + st.MULTIWAY_FLOP_DRAW + "9 price22%"
+        why = "draw flop wet vs4 outs9" + facing_bet.MULTIWAY_FLOP_DRAW + "9 price22%"
         stats = rule_report.summarize(
             acted("m:1", why, -2.0, "call", ("call",), street="flop")
         )
@@ -220,7 +211,6 @@ class TestJournalStreaming(unittest.TestCase):
             problems = []
             list(journal.records(path, ("decision",), problems))
             self.assertEqual(problems, [path])
-            # load keeps its contract: the rows before the cut, no exception.
             self.assertIsInstance(journal.load(path), list)
 
     def test_archive_paths_finds_only_rotated_journals_oldest_first(self):

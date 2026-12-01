@@ -55,7 +55,6 @@ class TestRaisePanelDiagnostics(unittest.TestCase):
                 )
         tap.assert_called_once_with(*layout.BUTTONS["right"])
         swipe.assert_not_called()
-        # Fresh frame, then the panel frame and one more for a panel that is not read yet.
         self.assertEqual(grab.call_count, 1 + 1 + actions.PANEL_SETTLE_RETRIES)
         self.assertEqual(
             [e["action"] for e in sent if e["type"] == "input_sent"],

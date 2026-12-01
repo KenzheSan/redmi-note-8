@@ -30,7 +30,6 @@ class TestHandPosition(unittest.TestCase):
             return tracking.hand_position(self.session, SimpleNamespace(), list(board))
 
     def test_waits_while_the_button_chip_is_still_on_the_previous_dealer(self):
-        # 14:54:40 98s: new cards with the chip still on TL gave MP; two seconds later it was the BB.
         self.new_hand("TL")
         self.assertIsNone(self.position("TL", "MP", now=101.0))
         self.assertEqual(self.position("TR", "BB", now=102.0), ("BB", 5, 5))
@@ -40,7 +39,6 @@ class TestHandPosition(unittest.TestCase):
         self.assertEqual(self.position("TL", "MP", now=103.0), ("MP", 5, 5))
 
     def test_position_is_fixed_for_the_rest_of_the_hand(self):
-        # 15:21:26 KQo MP: a player left mid-hand and the same hand was logged as BB.
         self.new_hand("TR")
         self.assertEqual(self.position("BR", "MP", now=101.0), ("MP", 5, 5))
         self.assertEqual(
@@ -58,10 +56,9 @@ class TestHandPosition(unittest.TestCase):
 
 class TestRoundedResults(unittest.TestCase):
     def test_k_table_stacks_record_hand_results(self):
-        # Since 2026-10-21 no hand reached hands.csv: "198K" is never an exact stack.
         session = SessionState()
         session.hand.start_pending = True
-        for _ in range(2):  # a start needs two agreeing frames
+        for _ in range(2):
             rounded = {
                 "ME": {
                     "stack": None,

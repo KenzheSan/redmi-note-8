@@ -71,19 +71,16 @@ class TestBetCallThroughGaps(unittest.TestCase):
         self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
 
     def test_an_uncompleted_contribution_proves_nothing(self):
-        # BR's chips stopped at 2350: no call is proven.
         events, _ = journal()
         events = [e for e in events if e["seq"] != 123]
         self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
 
     def test_vanished_cards_without_an_observed_fold_prove_nothing(self):
-        # Review 2026-11-27: a vanished card may be an OCR miss; the seat waits for its fold.
         events, _ = journal()
         events = [e for e in events if e["seq"] != 120]
         self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
 
     def test_a_pending_seat_losing_its_cards_resets(self):
-        # Review 2026-11-27: chips moving in and cards vanishing contradict each other.
         events, _ = journal()
         events = with_event(
             events,
@@ -104,8 +101,6 @@ class TestBetCallThroughGaps(unittest.TestCase):
         self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
 
     def test_a_pending_seat_folding_resets(self):
-        # Review 2026-11-27: chips moved in cannot be explained by a fold; only a call of the price
-        # closes a partial contribution. TR's 2350 then TR's fold badge: BR's later call proves nothing.
         events, _ = journal()
         events = changed(events, 118, seat="TR")
         events = changed(events, 119, seat="TR")
@@ -113,7 +108,6 @@ class TestBetCallThroughGaps(unittest.TestCase):
         self.assertIsNone(history_events.bet_call_before_hero(events, "river"))
 
     def test_a_rounded_contribution_overlapping_the_price_resets(self):
-        # Review 2026-11-27: the snapshot precision decides; 9.40K (step 100) overlaps TL's 9420.
         events, _ = journal()
         events = changed(events, 118, to=9400)
         events = changed(events, 119, to=9400, amount=9400)

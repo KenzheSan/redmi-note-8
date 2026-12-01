@@ -185,7 +185,7 @@ class TestHandHistory(unittest.TestCase):
             rec["bet"] = 0
         hand.observe(s)
         s.update(actor=None)
-        hand.observe(s)  # An original exact frame after the street-closure recovery.
+        hand.observe(s)
         s.update(pot=18000, actor="TR")
         s["seats"]["ME"].update(stack=86000, bet=12000)
         events = hand.observe(s)
@@ -288,7 +288,6 @@ class TestHandHistory(unittest.TestCase):
                         for e in actions(hand.events)
                     )
                 )
-                # A new accepted street establishes a fresh zero price.
                 s.update(board=["7d", "Jd", "Ts", "2c"])
                 for rec in s["seats"].values():
                     rec.update(bet=0, bet_step=1, bet_exact=True)
@@ -420,7 +419,6 @@ class TestHandHistory(unittest.TestCase):
         s.update(pot=3000, actor=None, time="t2")
         s["seats"]["TR"].update(stack=None, bet=1000)
         self.assertEqual(hand.observe(s), [])
-        # A later diagnostic must not make restoration move journal time backwards.
         hand.record("pot_context", "t3")
         s.update(board=flop + ["2c"], actor="ME", time="t4")
         s["seats"]["TR"].update(stack=9000, bet=0)
@@ -814,7 +812,6 @@ class TestHandHistory(unittest.TestCase):
         self.hand.observe(frame())
         s = frame()
         s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
-        # Fewer chips and a higher bet look like a bet counting up for one frame.
         self.assertEqual(self.hand.observe(s), [])
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
@@ -828,7 +825,6 @@ class TestHandHistory(unittest.TestCase):
         s["seats"]["TR"]["name"] = None
         self.hand.observe(s)
         s["seats"]["TR"].update(name="Other player", bet=12000, stack=55555)
-        # Fewer chips and a higher bet look like a bet counting up for one frame.
         self.assertEqual(self.hand.observe(s), [])
         events = self.hand.observe(s)
         self.assertEqual(actions(events), [])
@@ -845,8 +841,6 @@ class TestHandHistory(unittest.TestCase):
             )
 
     def test_seat_holding_cards_keeps_its_player_when_a_note_is_unread(self):
-        # Missing notes are not replacements. A different complete note still contradicts
-        # the old identity, even when the seat holds cards and its chips have not changed.
         s = frame()
         s["seats"]["TR"].update(name="Bсe oуa", label="moon")
         self.hand.observe(s)
@@ -855,15 +849,12 @@ class TestHandHistory(unittest.TestCase):
             self.assertFalse(
                 any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
             )
-        # A jump in chips still marks a replacement.
         s["seats"]["TR"].update(name="Other player", label="zeta", stack=50000)
         self.assertTrue(
             any(e.get("reason") == "player_changed" for e in self.hand.observe(s))
         )
 
     def test_bet_counting_up_is_not_a_new_player(self):
-        # 16:16 BL posted 2000: the stack showed 38.3K at once while the bet still counted up through
-        # 1.20K, so a card holder was logged as replaced and 1200 + 800 were split into two actions.
         s = frame()
         s["seats"]["TR"].update(
             name="livanıy", stack=40300, stack_step=100, stack_exact=False, bet=0
@@ -879,7 +870,6 @@ class TestHandHistory(unittest.TestCase):
         self.assertEqual([e["amount"] for e in actions(events)], [2000])
 
     def test_exact_raise_counting_up_is_skipped(self):
-        # 16:21 BL raised 2000 -> 7000: the stack showed 42.1K while the bet read an exact 2620.
         s = frame()
         s["seats"]["TR"].update(
             name="vaniy", stack=47100, stack_step=100, stack_exact=False, bet=2000
@@ -960,7 +950,6 @@ class TestHandHistory(unittest.TestCase):
                     self.assertTrue(hand.finish("new_hand", "now")["partial"])
 
     def test_real_k6_hand_keeps_separate_streets(self):
-        # Boards and bet sizes from bot.log at 08:53; transitions alone invent no actions.
         hand = history.HandHistory("s:k6", ["Ks", "6c"])
         s = frame(board=["3c", "3h", "Kd"], pot=8000)
         for rec in s["seats"].values():
@@ -1031,7 +1020,6 @@ class TestRoundedActions(unittest.TestCase):
             (event["action"], event["certainty"], event["rounded"]),
             ("bet", "inferred", True),
         )
-        # Sizing still needs exact chips.
         self.assertFalse(event["sizing"]["known"])
 
     def test_rounded_same_label_is_a_call_and_larger_is_a_raise(self):
@@ -1040,7 +1028,6 @@ class TestRoundedActions(unittest.TestCase):
         self.assertEqual(self.act("ME", 45000)["action"], "raise")
 
     def test_overlap_wider_than_a_big_blind_stays_unknown(self):
-        # '50K' printed in tens of thousands could hide a min-raise over 45000.
         self.act("TL", 45000, step=1)
         event = self.act("TR", 50000, step=10000)
         self.assertEqual(
@@ -1048,8 +1035,6 @@ class TestRoundedActions(unittest.TestCase):
         )
 
     def test_growing_our_own_leading_bet_is_not_a_raise(self):
-        # Replayed 2026-10-26 flop: BR '8.75K' -> '10K' with everyone else at 0 (an animation or a
-        # misread); nobody raises his own bet.
         self.act("TL", 8750, step=10)
         event = self.act("TL", 10000)
         self.assertEqual(event["action"], "contribution")
@@ -1060,7 +1045,6 @@ class TestRoundedActions(unittest.TestCase):
         self.assertEqual(self.act("TL", 15000)["action"], "contribution")
 
     def test_rounded_all_in_overlapping_the_price_stays_unknown(self):
-        # A short all-in may raise by less than a big blind; a rounded one is not even confirmed.
         self.act("TL", 15000)
         self.assertEqual(self.act("TR", 15000, stack=0)["action"], "contribution")
 
@@ -1089,7 +1073,6 @@ class TestSequencedActions(unittest.TestCase):
         return {e["seat"]: e for e in actions(hand.observe(s))}
 
     def test_raise_then_call_in_one_frame(self):
-        # Real preflop frame: TL and TR from 5000 to 25300 with BR to act - TL raised, TR called.
         hand, s = self.opening()
         acts = self.act(hand, s, {"TL": 25300, "TR": 25300}, "BR")
         self.assertEqual(
@@ -1103,14 +1086,10 @@ class TestSequencedActions(unittest.TestCase):
         acts = self.act(hand, s, {"TL": 25300, "TR": 25300}, None)
         self.assertEqual({e["action"] for e in acts.values()}, {"contribution"})
         hand, s = self.opening()
-        # TR acted after TL but bet less without an all-in: the order cannot be right.
         acts = self.act(hand, s, {"TL": 25300, "TR": 15300}, "BR")
         self.assertEqual({e["action"] for e in acts.values()}, {"contribution"})
 
     def test_blinds_against_an_unproven_pot_stay_unknown(self):
-        # Pot 0 contradicts the posted blinds, so forced_bets proves nothing: the wait for the
-        # blinds ends and they stay unknown contributions (2026-11-22). With the right pot they
-        # complete the start instead, see tests/test_pre_blind_start.py.
         hand = history.HandHistory("s:1", ["Qd", "Td"])
         seats = {n: dict(seat(400000, 0), name=n) for n in self.ORDER}
         s = frame(seats=seats, pot=0, bb=2000, seat_order=self.ORDER, actor=None)

@@ -16,7 +16,7 @@ from pokerbot.adapters.vision import image as screen_image
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop, tracking
-from pokerbot.engine.state import HandState, SessionState  # noqa: E402
+from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import strategy
 from tests.raise_fixtures import patch_raise_frame
 
@@ -39,7 +39,6 @@ def settled_hand(session, hole, dealer="BL", bb=10):
     session.balance_bb = bb
 
 
-# OCR output recorded from a real raise panel (blinds 5/10, pot 35).
 REAL_PANEL = [
     {"t": "Pot 100%", "x": 598, "y": 1343, "w": 231, "h": 54},
     {"t": "55", "x": 683, "y": 1409, "w": 60, "h": 43},
@@ -75,8 +74,6 @@ class TestParseAmount(unittest.TestCase):
             "1,5K": 1500,
             "37.50": 38,
             "1O0": 100,
-            # 14:28 and 15:01 2026-10-26: 'Call 13.0K' read as '13.OK' left the call unknown and
-            # folded KTs with a pair and an open-ender.
             "13.OK": 13000,
             "Pot: 25": 25,
             "2M": 2000000,
@@ -196,7 +193,6 @@ class TestParseAmount(unittest.TestCase):
                 ),
             ):
                 info = table_vision.read_table("unused")
-                # "1K" is 1.00K: three significant digits.
                 self.assertEqual((info["call"], info.get("call_step")), (1000, 10))
                 self.assertTrue(info["call_known"])
 
@@ -281,7 +277,6 @@ class TestPanel(unittest.TestCase):
         )
 
     def test_short_stack_panel_with_border_glued_to_cancel_is_confirmed(self):
-        # 12:52 2026-11-14, 8h4h flush on the river vs a 918 stack: OCR of the real frame.
         items = [
             {"t": "500", "x": 906, "y": 1161, "w": 92, "h": 46},
             {"t": "Max", "x": 661, "y": 1259, "w": 99, "h": 42},
@@ -290,7 +285,7 @@ class TestPanel(unittest.TestCase):
             {"t": "500", "x": 668, "y": 1679, "w": 92, "h": 44},
             {"t": "| Отмена", "x": 600, "y": 2010, "w": 206, "h": 44},
         ]
-        for border in ("| Отмена", "¡Отмена"):  # both reads of the same frame 9 s apart
+        for border in ("| Отмена", "¡Отмена"):
             items[-1] = dict(items[-1], t=border)
             with (
                 self.subTest(border=border),
@@ -344,7 +339,6 @@ class TestDoRaise(unittest.TestCase):
                 )[1],
             ),
             mock.patch.object(loop.time, "sleep"),
-            # A stub frame proves no stack of ours, so the panel's All-in stays unproven.
             mock.patch.object(actions, "_hero_total", return_value=None),
         ):
             result = actions.do_raise(
@@ -371,14 +365,12 @@ class TestDoRaise(unittest.TestCase):
         self.assertEqual(taps, [tuple(map(str, layout.PANEL_CANCEL))])
 
     def test_normal_raise_never_presses_allin(self):
-        # No All-in, and since 28.11 no 1% preset either (REGULAR_RAISE_MIN_PERCENT): cancel.
         result, taps = self.run_raise(5000, False, self.PRESETS)
         self.assertEqual(
             (result, taps), ("panel no safe preset; cancelled", [("712", "2121")])
         )
         result, taps = self.run_raise(50, False, self.PRESETS)
         self.assertEqual((result, taps), ("raised via pot=55", [("715", "1371")]))
-        # All-in 1730 is the only preset near 1500 (x1.15, above the floor): it stays excluded.
         result, taps = self.run_raise(1500, False, self.PRESETS)
         self.assertEqual(
             (result, taps), ("panel no safe preset; cancelled", [("712", "2121")])
@@ -496,10 +488,9 @@ class TestUnreadSafety(unittest.TestCase):
         self.assertEqual(self.turn(pot=None), (["left"], 0))
 
     def test_read_pot_plays_normally(self):
-        self.assertEqual(self.turn(pot=40)[1], 1)  # set of aces raises for value
+        self.assertEqual(self.turn(pot=40)[1], 1)
 
     def test_all_in_button_is_not_a_raise_panel(self):
-        # A right All-in reaches the fresh executor guard instead of a blind loop fallback.
         self.assertEqual(self.turn(pot=40, right=("All-in", 835, 2150)), ([], 1))
         self.assertFalse(self.raise_call.kwargs["allin"])
         self.assertEqual(self.raise_call.kwargs["minimum_amount"], 42)
@@ -509,7 +500,6 @@ class TestUnreadSafety(unittest.TestCase):
         )
 
     def test_lone_all_in_passes_push_and_raise_intent_to_executor(self):
-        # Both push and ordinary raise intent must be checked against the fresh action bar.
         for action, target, allin in (("allin", 500, True), ("raise", 40, False)):
             with self.subTest(action=action):
                 self.assertEqual(
@@ -525,17 +515,13 @@ class TestUnreadSafety(unittest.TestCase):
                 self.assertEqual(self.raise_call.kwargs["minimum_amount"], 10)
 
     def test_call_button_amount_becomes_the_increment(self):
-        # RST prints the total to call ('Call 120K'); strategy and pot ledger expect what we add.
-        # 12:59:04 AhAc had 57300 in front facing 120000: the bot priced 120000, not 62700.
         me = {"bet": None, "shown_bet": 57300, "bet_step": 100, "bet_exact": False}
         fold = ("fold", "t", 0)
         self.turn(pot=295500, seat_info={"ME": me}, call=120000, decision=fold)
-        # The rounded '57.3K' counts at its lowest chips: the increment can only be overstated.
         self.assertEqual(self.decide_args[2], 120000 - 57250)
         exact = {"bet": 2000, "shown_bet": 2000, "bet_step": 1, "bet_exact": True}
         self.turn(pot=22150, seat_info={"ME": exact}, call=7000, decision=fold)
         self.assertEqual(self.decide_args[2], 5000)
-        # Our bet unread: the shown amount stays, as before.
         self.turn(pot=22150, seat_info={"ME": {"bet": None}}, call=7000, decision=fold)
         self.assertEqual(self.decide_args[2], 7000)
 

@@ -2,7 +2,7 @@
 
 from pokerbot.adapters import logging as logger
 from pokerbot.engine import actions, events
-from pokerbot.poker import strategy
+from pokerbot.poker import limits, preflop
 
 
 def record(
@@ -53,7 +53,6 @@ def record(
         small_pair_limp=ctx["small_pair_limp"],
         stack_bound=ctx["stack_bound"],
         raise_allin_proof=ctx["raise_allin_proof"],
-        # Inputs of strategy.allin_raise_pair_call, so an audit can tell why it called or folded.
         raise_allin_kinds=ctx["raise_allin_kinds"],
         hero_stack_low=ctx.get("hero_stack_low"),
         owed_high=ctx.get("owed_high"),
@@ -62,7 +61,6 @@ def record(
         table_read=ctx["table_read"],
         villain=ctx["villain"],
         villain_info=villain_info,
-        # The audit of the regular lines proves position from the dealer the policies used.
         dealer=decision.dealer,
         money_known=bool((ctx.get("pots") or {}).get("known")),
         money_reasons=list((ctx.get("pots") or {}).get("reasons", [])),
@@ -70,26 +68,23 @@ def record(
         range_model_reasons=list(
             ((equity_result or {}).get("range_selection") or {}).get("reasons", [])
         ),
-        # Inputs of the preflop re-raise and all-in rules, so a later audit needs no reconstruction.
         aggressor=session.hand.aggressor,
         opponents=opp,
         shown_call=ctx.get("shown_call"),
         live_behind=ctx.get("live_behind"),
         villain_allin=ctx.get("villain_allin"),
         all_in_signal=ctx.get("all_in_signal"),
-        # The rest of the wider BB defence guard (strategy.bb_wide_blocked, 2026-12-02).
         single_raise=ctx.get("single_raise"),
         allin_badge_max=ctx.get("allin_badge_max"),
         hero_stack_conflict=ctx.get("hero_stack_conflict"),
         reraise_gate=(
-            strategy.cheap_reraise_diagnosis(
+            preflop.cheap_reraise_diagnosis(
                 hole, call, info["pot"], bb, dict(ctx, aggressor=True, opponents=opp)
             )
             if not board and action == "fold" and session.hand.aggressor and call > 0
             else None
         ),
     )
-    # Every raise intent goes through the same fresh-frame label and money guard.
     aggressive = decision.aggressive
     target = "ALL-IN" if action == "allin" else f"raise to ~{raise_to}"
     if aggressive and not args.dry_run:
@@ -108,8 +103,8 @@ def over_stack_note(action, raise_to, hero_stack_low) -> str:
     (actions._allin_covers_target, agreed 28.11), which --dry-run never reaches."""
     if (
         action != "raise"
-        or not strategy.valid_amount(raise_to, positive=True)
-        or not strategy.valid_amount(hero_stack_low, positive=True)
+        or not limits.valid_amount(raise_to, positive=True)
+        or not limits.valid_amount(hero_stack_low, positive=True)
         or raise_to < hero_stack_low
     ):
         return ""

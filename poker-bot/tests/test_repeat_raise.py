@@ -4,7 +4,6 @@ import unittest
 
 from pokerbot.poker import strategy as st
 
-# Real shapes from the journal: fd797616b5e4:1 and cfbb375f8d8d:23.
 SET_HOLE, SET_FLOP = ["4s", "4h"], ["3h", "6c", "4c"]
 TWO_PAIR_HOLE, TWO_PAIR_TURN = ["5s", "4h"], ["4d", "6s", "2s", "5h"]
 BB = 5000
@@ -38,7 +37,6 @@ class TestRepeatRaise(unittest.TestCase):
         self.assertEqual(action, "call")
 
     def test_repeat_raise_never_becomes_all_in(self):
-        # 3 x 30000 is above half of this stack: without the attempt it goes All-in.
         self.assertEqual(
             strong(SET_HOLE, SET_FLOP, 30000, 90000, eff=150000)[0], "allin"
         )
@@ -53,9 +51,7 @@ class TestRepeatRaise(unittest.TestCase):
         action, _, size = strong(
             SET_HOLE, SET_FLOP, 0, 40000, eff=500000, raised_this_street=True
         )
-        self.assertEqual(
-            (action, size), ("raise", 30000)
-        )  # HU draw-board value: 3/4 pot
+        self.assertEqual((action, size), ("raise", 30000))
 
 
 class TestRaisedByOpponent(unittest.TestCase):

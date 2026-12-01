@@ -10,7 +10,6 @@ RULES = (
         re.compile(r"^phone not answering for (\d+)s\b"),
         "⚠ Телефон не отвечает {0} с — бот остановлен",
     ),
-    # Only the throttled report with a duration (loop.report_screen_loss), not every frame.
     (
         re.compile(r"^screen=\w+: no verified poker table; duration=(\d+)s"),
         "⚠ Не вижу стол {0} с (лобби или окно поверх стола) — жду без нажатий",
@@ -19,7 +18,6 @@ RULES = (
         re.compile(r"^phone settings NOT restored\b"),
         "⚠ Настройки телефона не вернулись — вернутся при следующем запуске",
     ),
-    # Our right tap after a manual action selected a pre-action button (29.11 AhTh).
     (
         re.compile(r"^\s*pre-action (Call Any|Check/Fold|Check) selected\b"),
         "⚠ Включена предварительная кнопка «{0}»: ход уже сделан (возможно, вручную)."

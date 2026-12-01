@@ -54,7 +54,6 @@ class TestAllinEquityCall(unittest.TestCase):
         self.assertEqual(decide_ah6h(stack_bound=None)[0], "fold")
 
     def test_stack_behind_after_the_call_keeps_the_fold(self):
-        # A call that leaves betting behind is an ordinary bet: the hand rules decide.
         action, _, _ = strategy.decide(
             AH6H, AH6H_RIVER, 11000, 33950, 500, opponents=1, ctx=ah6h_ctx(eff=40000)
         )
@@ -83,7 +82,6 @@ class TestAllinEquityCall(unittest.TestCase):
         self.assertIn("allin overcards price14%", why)
 
     def test_flop_overcards_against_three_keep_the_fold(self):
-        # 13.11 13:13 AKo on 7c-9d-7h against three opponents (JJ showed): unchanged.
         hole, board = ["Ah", "Ks"], ["7c", "9d", "7h"]
         ctx = {"eff": 5460, "equity": {"known": False}}
         action, _, _ = strategy.decide(
@@ -99,8 +97,6 @@ class TestAllinEquityCall(unittest.TestCase):
         )
 
     def test_turn_short_all_in_without_model_is_no_equity_call(self):
-        # 13.11 15:57 AQo on 3d-6c-Ts-Td, 743 into 10650 with the model unknown: no equity call.
-        # Since 2026-11-16 the 6.5% price alone calls with overcards (strategy.CHEAP_CALL_WIDE_PRICE).
         hole, board = ["Ac", "Qs"], ["3d", "6c", "Ts", "Td"]
         ctx = {"eff": None, "eff_low": 8735, "equity": {"known": False}}
         action, why, _ = strategy.decide(

@@ -42,12 +42,10 @@ class TestIOSafety(unittest.TestCase):
         self.commands = []
         patches = {
             "run": mock.patch("subprocess.run", side_effect=self.fake_run),
-            # The persistent OCR server starts through Popen: no real process here either.
             "popen": mock.patch(
                 "subprocess.Popen",
                 side_effect=AssertionError("Test started a real process"),
             ),
-            # main starts the OCR server before the first frame; these scenes run without it.
             "ocr_server": mock.patch.object(
                 android, "persistent_ocr", contextlib.nullcontext
             ),
@@ -162,7 +160,6 @@ class TestIOSafety(unittest.TestCase):
         self.run.side_effect = subprocess.TimeoutExpired("tap", 5)
         with self.assertRaises(RuntimeError) as raised:
             actions.tap_at(self.session, 12, 34, "raise", requested_to=100)
-        # 13.11: a timed-out tap is its own uncertain kind; the loop waits instead of stopping.
         self.assertEqual(type(raised.exception).__name__, "InputTimedOut")
         self.assertIsInstance(raised.exception, actions.InputUncertain)
         self.assertNotIsInstance(raised.exception, IOError)
@@ -281,7 +278,6 @@ class TestIOSafety(unittest.TestCase):
         self.assertIsNone(self.session.history)
 
     def test_mock_report_source_does_not_close_stdout(self):
-        # open(MagicMock()) treats the mock as fd 1; preserve it even on regression.
         saved_stdout = os.dup(1)
         try:
             self.assertEqual(bot_main.main(), 0)
@@ -472,7 +468,6 @@ class TestIOSafety(unittest.TestCase):
         self.assert_bounded()
 
     def test_main_stops_after_two_input_timeouts_without_retry(self):
-        # 13.11: one timed-out tap waits for the turn to pass; a second within ten minutes stops.
         def input_timeout(cmd, **kwargs):
             if cmd[2:4] == ["input", "tap"]:
                 self.commands.append(cmd)

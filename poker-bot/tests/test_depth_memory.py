@@ -36,7 +36,6 @@ class TestDepthMemory(unittest.TestCase):
             return tracking.table_context(self.session, SimpleNamespace(), [])
 
     def test_hand_66_turn_keeps_the_hidden_villain_depth(self):
-        # 08:23:40 flop: TR '577K' and our '1.10M' are read before anyone acts.
         self.context(
             {
                 "ME": seat(1100000, 10000),
@@ -45,7 +44,6 @@ class TestDepthMemory(unittest.TestCase):
             },
             ["TR", "BR"],
         )
-        # 08:23:57 turn: TR check-called 130K and its stack hides under the check badge.
         _, _, _, eff = self.context(
             {
                 "ME": seat(973000, 1000),
@@ -54,15 +52,15 @@ class TestDepthMemory(unittest.TestCase):
             },
             ["TR"],
         )
-        self.assertIsNone(eff)  # All-in rules still see an unknown depth
+        self.assertIsNone(eff)
         low = self.session.hand.depth_low
         self.assertIsNotNone(low)
-        self.assertLessEqual(low, 447000)  # never above TR's real 447K
+        self.assertLessEqual(low, 447000)
         self.assertGreater(low, 430000)
 
     def test_a_villain_read_on_this_frame_needs_no_drop(self):
         self.context({"ME": seat(1100000, 10000), "TR": seat(577000, 1000)}, ["TR"])
-        self.assertEqual(self.session.hand.depth_low, 576500)  # lowest value of '577K'
+        self.assertEqual(self.session.hand.depth_low, 576500)
 
     def test_an_all_in_villain_has_no_remembered_depth(self):
         self.context({"ME": seat(100000), "TR": seat(50000)}, ["TR"])
@@ -110,13 +108,10 @@ class TestGapsClearTheMemoryOnce(unittest.TestCase):
         self.ledger.participant_resets += 1
 
     def test_reads_after_a_missed_action_are_remembered(self):
-        # Flop: both 5000 in front, so our 100000 total and TR's 60000 are read.
         self.context({"ME": seat(95000, bet=5000), "TR": seat(55000, bet=5000)}, ["TR"])
-        # The turn arrives without TR's flop call on any frame: the gap clears the old read once.
         self.gap("missing_street_action")
         self.context({"ME": seat(95000), "TR": seat(55000)}, ["TR"])
         self.assertEqual(self.session.hand.depth_low, 55000)
-        # River: TR's stack hides under a check badge; the read after the gap still bounds it.
         self.context({"ME": seat(95000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
         self.assertEqual(self.session.hand.depth_low, 55000)
 
@@ -131,14 +126,11 @@ class TestGapsClearTheMemoryOnce(unittest.TestCase):
         self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
         self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
         self.assertEqual(self.session.hand.depth_low, 60000)
-        # Another player now sits there: nothing read before may bound the new one.
         self.gap("player_changed")
         self.context({"ME": seat(100000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
         self.assertIsNone(self.session.hand.depth_low)
 
     def test_after_a_gap_the_exact_cache_never_overstates_eff(self):
-        # Review: the exact stack+bet cache does not subtract later chips; after a gap it must not
-        # come back as eff above the remembered lower bound (here 60000 vs the real 30000).
         self.gap("missing_street_action")
         self.context(
             {"ME": seat(70000, bet=30000), "TR": seat(30000, bet=30000)}, ["TR"]
@@ -150,7 +142,6 @@ class TestGapsClearTheMemoryOnce(unittest.TestCase):
         self.assertEqual(self.session.hand.depth_low, 30000)
 
     def test_a_second_change_of_the_same_kind_clears_again(self):
-        # The permanent set does not grow on a repeated reason; the reset counter does.
         self.gap("player_changed")
         self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
         self.context({"ME": seat(100000), "TR": seat(60000)}, ["TR"])
@@ -168,7 +159,6 @@ class TestGapsClearTheMemoryOnce(unittest.TestCase):
 
 class TestLedgerCountsParticipantResets(unittest.TestCase):
     def test_a_real_missed_closing_call_counts(self):
-        # Review: the counter must come from the ledger's own street check, not only from tests.
         from tests.test_pots import snapshot
 
         ledger = pots.PotLedger()
@@ -182,7 +172,6 @@ class TestLedgerCountsParticipantResets(unittest.TestCase):
         self.assertEqual(ledger.participant_resets, 1)
 
     def test_every_permanent_reason_goes_through_one_place(self):
-        # Review: only reasons in PARTICIPANT_RESET_REASONS count, wherever they are added.
         ledger = pots.PotLedger()
         for reason in ("late_start", "skipped_street", "missing_street_data"):
             ledger._mark(reason)
@@ -197,7 +186,7 @@ class TestLedgerCountsParticipantResets(unittest.TestCase):
         ledger.invalidate("player_changed")
         ledger.invalidate("seat_changed")
         self.assertEqual(ledger.participant_resets, 3)
-        ledger.invalidate("money_conflict")  # not a participant change
+        ledger.invalidate("money_conflict")
         self.assertEqual(ledger.participant_resets, 3)
 
 
@@ -237,7 +226,6 @@ class TestResetsForgetOnlyTheirSeats(unittest.TestCase):
         self.assertEqual(reads, {})
 
     def test_a_ledger_without_seat_lists_clears_everything(self):
-        # Test doubles and older ledgers only count resets.
         reads = {"TR": "tr"}
         tracking.forget_reset_seats(reads, None, 0, 1)
         self.assertEqual(reads, {})
@@ -283,7 +271,6 @@ class TestDepthFromEveryFrame(unittest.TestCase):
             return tracking.table_context(self.session, SimpleNamespace(), [])
 
     def test_a_read_between_our_turns_bounds_the_decision(self):
-        # TR's stack is visible while others act, then hides under his call badge on our turn.
         self.frame({"ME": seat(95000), "TR": seat(55000)})
         self.context({"ME": seat(95000), "TR": seat(0, 0, badge="check_call")}, ["TR"])
         self.assertEqual(self.session.hand.depth_low, 55000)
@@ -320,7 +307,6 @@ class TestDepthFromEveryFrame(unittest.TestCase):
         self.assertEqual(self.session.hand.depth_reads, {})
 
     def test_a_deferred_frame_reads_nothing(self):
-        # Review 2026-11-18: our 7000 bet still counting up (2620 shown) understates our total.
         self.ledger.resolved = None
         frame = SimpleNamespace(
             _bot_amounts={
@@ -333,7 +319,6 @@ class TestDepthFromEveryFrame(unittest.TestCase):
         self.assertEqual(self.session.hand.depth_reads, {})
 
     def test_an_impossible_own_stack_reads_nothing(self):
-        # 13.11 11:41: our 114K read as '4' would make every later drop zero.
         self.session.hand.hero_stack_floor = 114000
         self.frame({"ME": seat(4), "TR": seat(55000)})
         self.assertEqual(self.session.hand.depth_reads, {})
@@ -352,7 +337,6 @@ class TestOnePairCapsUseTheLowerBound(unittest.TestCase):
     board = ["Qc", "Th", "6s", "2d"]
 
     def test_hand_66_turn_bet_is_capped_by_the_remembered_depth(self):
-        # Was: eff unknown, 3/4 pot (292125) into 389500 with top pair.
         ctx = {"eff": None, "eff_low": 440000}
         action, why, size = strategy.decide(
             ["Ac", "Qd"], self.board, 0, 389500, 20000, "BTN", 5, False, 1, ctx
@@ -376,7 +360,6 @@ class TestOnePairCapsUseTheLowerBound(unittest.TestCase):
         self.assertEqual((action, size), ("raise", 292125))
 
     def test_one_pair_call_limit_uses_the_lower_bound(self):
-        # A 160K river-sized bet is over a third of a remembered 440K depth.
         ctx = {"eff": None, "eff_low": 440000}
         action, _, _ = strategy.decide(
             ["Ac", "Qd"], self.board, 160000, 549500, 20000, "BTN", 5, False, 1, ctx

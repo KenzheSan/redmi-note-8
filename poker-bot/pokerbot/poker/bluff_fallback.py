@@ -11,11 +11,9 @@ scope check) and only for the proofs listed below; any other refusal, such as a 
 window's own stack cap or unproven participation, keeps the check.
 """
 
-from pokerbot.poker import strategy
+from pokerbot.poker import hand_eval, limits, strategy
 
 VERSION = "bluff-fallback-v1"
-# Window refusals that leave the strategy's bluff to decide: missing all-in/depth proofs, an unproven
-# check (our turn with nothing to call), and the window's own overcard-plus-backdoor hand filter.
 RESTORABLE = frozenset(
     (
         "hand_ineligible",
@@ -45,7 +43,7 @@ def evaluate(
     """Restore the strategy's bluff c-bet at its own size under `limit`, or explain the refusal.
 
     `rule` is the strategy's (action, why, bet_to) before the window replaced it and `refusal` the
-    window's reasons. `limit` is strategy.bluff_limit for the current depths. A money conflict also
+    window's reasons. `limit` is limits.bluff_limit for the current depths. A money conflict also
     needs the whole bet inside `conflict_cap` (a third of min(40 BB, our stack)): the pot it was
     sized from is in doubt, and a cut bluff is called by this pool (agreed 2026-11-14).
     """
@@ -70,11 +68,10 @@ def evaluate(
         isinstance(hole, list)
         and isinstance(board, list)
         and len(hole) == 2
-        and strategy.valid_cards(hole, board)
+        and hand_eval.valid_cards(hole, board)
     ):
         reasons.append("cards_invalid")
-    elif strategy.paired_hole(hole, board):
-        # A pocket pair or a paired hole card has showdown value: the window never bluffs it either.
+    elif hand_eval.paired_hole(hole, board):
         reasons.append("showdown_value")
     if not isinstance(board, list) or len(board) != 3:
         reasons.append("street_outside")
@@ -83,23 +80,22 @@ def evaluate(
     if attempted:
         reasons.append("already_attempted")
     if checked:
-        # A check already sent on this street may have passed the turn: never act on top of it.
         reasons.append("already_checked")
     if all_in:
         reasons.append("opponent_all_in")
-    if not strategy.valid_amount(amount, positive=True):
+    if not limits.valid_amount(amount, positive=True):
         reasons.append("amount_unknown")
-    if not strategy.valid_amount(limit, positive=True):
+    if not limits.valid_amount(limit, positive=True):
         reasons.append("stack_limit_unknown")
     if reasons:
         return result
     size = min(amount, limit)
     if "money_conflict" in refusal:
-        if not strategy.fits_unknown_depth(size, conflict_cap):
+        if not limits.fits_unknown_depth(size, conflict_cap):
             reasons.append("conflict_over_cap")
             return result
         limit = min(limit, conflict_cap)
-    if not strategy.valid_amount(bb, positive=True) or size < bb:
+    if not limits.valid_amount(bb, positive=True) or size < bb:
         reasons.append("below_minimum_bet")
         return result
     result.update(action="raise", amount=size, max_amount=limit)

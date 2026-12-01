@@ -6,7 +6,6 @@ from pokerbot.poker import strategy
 
 
 class TestRiverRaiseOnePair(unittest.TestCase):
-    # d54eacecaa2d:126 / 83ad12f3fc77:30, audited as S3 / S1 in step 0.
     paired_hole = ["Qc", "5d"]
     paired_board = ["Jh", "6c", "Qs", "9h", "6d"]
     unpaired_hole = ["Ks", "7s"]
@@ -141,14 +140,13 @@ class TestRiverRaiseOnePair(unittest.TestCase):
                 )
 
     def test_real_showdown_hands_outside_one_pair_are_unchanged(self):
-        # Real pool showdowns from step 0, plus its S2 flush and S4 underpair.
         for hole, board in (
-            ("Kh 5c", "5d Kd Ts 4c As"),  # e1faae8ca2da:4: two own pairs.
-            ("Ac 9h", "2c 7d As 9d 2s"),  # 7558d78add4d:1: two own pairs, paired board.
-            ("Qh 6s", "Jh 6c Qs 9h 6d"),  # S3 opponent: full house.
-            ("7d 5d", "6c 9d 4s 2d 6d"),  # S2: two-card flush.
-            ("Ks Th", "4c 4d 3c 5d Ac"),  # 24ac4f7d590f:8: board pair only.
-            ("6s 6c", "8d 3h 4c Ad 5c"),  # S4: weak underpair.
+            ("Kh 5c", "5d Kd Ts 4c As"),
+            ("Ac 9h", "2c 7d As 9d 2s"),
+            ("Qh 6s", "Jh 6c Qs 9h 6d"),
+            ("7d 5d", "6c 9d 4s 2d 6d"),
+            ("Ks Th", "4c 4d 3c 5d Ac"),
+            ("6s 6c", "8d 3h 4c Ad 5c"),
         ):
             with self.subTest(hole=hole):
                 self.assertIsNone(
@@ -162,7 +160,6 @@ class TestRiverRaiseOnePair(unittest.TestCase):
                 )
 
     def test_set_and_one_card_straight_flush_do_not_trigger(self):
-        # Variants of the real S3 board and existing one-card regression hands.
         for hole, board in (
             ("Qh Qd", "Jh 6c Qs 9h 6d"),
             ("Ac 2d", "Th Js Qd Kc Kh"),
@@ -180,7 +177,6 @@ class TestRiverRaiseOnePair(unittest.TestCase):
                 )
 
     def test_overpair_and_middle_pair_use_same_guard(self):
-        # Real S1 board with pocket AA or a nine instead of its top pair.
         for hole in (["Ah", "Ac"], ["9h", "7s"]):
             with self.subTest(hole=hole):
                 self.assertIsNotNone(

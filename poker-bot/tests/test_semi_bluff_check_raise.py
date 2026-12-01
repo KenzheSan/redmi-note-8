@@ -5,7 +5,7 @@ folded and our check-raising range held only sets, so it was easy to read. Not a
 
 import unittest
 
-from pokerbot.poker import strategy
+from pokerbot.poker import facing_bet, strategy
 
 
 def ctx(**changes):
@@ -25,7 +25,6 @@ def ctx(**changes):
 
 
 class TestSemiBluffCheckRaise(unittest.TestCase):
-    # 17.11 00:50 9c7s on As-Ts-Js: we checked, a pot-sized 3000 bet into 2995, we folded.
     hole, board, call, pot = ["9c", "7s"], ["As", "Ts", "Js"], 3000, 5995
 
     def decide(self, **changes):
@@ -45,11 +44,10 @@ class TestSemiBluffCheckRaise(unittest.TestCase):
     def test_real_pot_sized_bet_is_raised_three_times(self):
         action, why, size = self.decide()
         self.assertEqual(action, "raise", why)
-        self.assertIn(strategy.SEMI_BLUFF_CHECK_RAISE, why)
+        self.assertIn(facing_bet.SEMI_BLUFF_CHECK_RAISE, why)
         self.assertEqual(size, 9000)
 
     def test_real_two_thirds_bet_that_used_to_be_called_raises_too(self):
-        # 15.11 14:12 5h5c on 2c-Ac-3c: 1000 into 1495 after our check, eff_low 29950.
         action, why, size = self.decide(
             hole=["5h", "5c"],
             board=["2c", "Ac", "3c"],
@@ -61,25 +59,23 @@ class TestSemiBluffCheckRaise(unittest.TestCase):
 
     def test_old_answers_stay_outside_the_window(self):
         for changes in (
-            dict(context=dict(checked_this_street=False)),  # a donk bet, not our check
-            dict(context=dict(bet_delivered_this_street=True)),  # a raise of our bet
-            dict(context=dict(raised_this_street=True)),  # one attempt per street
+            dict(context=dict(checked_this_street=False)),
+            dict(context=dict(bet_delivered_this_street=True)),
+            dict(context=dict(raised_this_street=True)),
             dict(context=dict(villain="station")),
             dict(context=dict(villain="nit")),
             dict(context=dict(villain="reg")),
             dict(context=dict(villain_allin=True)),
-            dict(call=3300, pot=6295),  # more than 105% of the pot
+            dict(call=3300, pot=6295),
             dict(opponents=2),
-            dict(board=["As", "Ts", "Js", "2d"]),  # flop only
-            dict(hole=["9c", "2h"], board=["As", "Ts", "3d"]),  # no draw
+            dict(board=["As", "Ts", "Js", "2d"]),
+            dict(hole=["9c", "2h"], board=["As", "Ts", "3d"]),
         ):
             with self.subTest(changes=changes):
                 _, why, _ = self.decide(**changes)
-                self.assertNotIn(strategy.SEMI_BLUFF_CHECK_RAISE, why)
+                self.assertNotIn(facing_bet.SEMI_BLUFF_CHECK_RAISE, why)
 
     def test_a_short_lower_bound_counts_as_an_unknown_depth(self):
-        # 2026-11-18: half of eff_low 12000 (6000) is below the unknown-depth cap, so that cap
-        # applies and the 9000 raise fits it, as with eff_low unread.
         action, why, size = self.decide(context=dict(eff_low=12000))
         self.assertEqual((action, size), ("raise", 9000), why)
 
@@ -88,16 +84,14 @@ class TestSemiBluffCheckRaise(unittest.TestCase):
         self.assertEqual(action, "raise", why)
 
     def test_unknown_depth_raises_only_inside_the_unknown_depth_cap(self):
-        # min(40 BB, own stack) / 3 = 13333 holds 9000; 3 x 5000 = 15000 does not fit.
         action, _, size = self.decide(context=dict(eff_low=None))
         self.assertEqual((action, size), ("raise", 9000))
         _, why, _ = self.decide(call=5000, pot=10995, context=dict(eff_low=None))
-        self.assertNotIn(strategy.SEMI_BLUFF_CHECK_RAISE, why)
+        self.assertNotIn(facing_bet.SEMI_BLUFF_CHECK_RAISE, why)
 
 
 class TestSemiBluffCheckRaiseRuntime(unittest.TestCase):
     def test_known_depth_binds_the_executor_to_the_bluff_limit(self):
-        # Review 2026-11-18: a preset may round up, so the limit must reach do_raise at any depth.
         from tests import test_cbet_runtime as scenes
 
         _, bet, _, _ = scenes.TestCbetRuntime().run_turn(
@@ -109,7 +103,7 @@ class TestSemiBluffCheckRaiseRuntime(unittest.TestCase):
             aggressor=False,
             baseline_decision=(
                 "raise",
-                "draw flop wet vs1 outs12" + strategy.SEMI_BLUFF_CHECK_RAISE,
+                "draw flop wet vs1 outs12" + facing_bet.SEMI_BLUFF_CHECK_RAISE,
                 300,
             ),
             analysis_result=dict(known=False, required=False, reasons=["unknown"]),

@@ -33,17 +33,14 @@ class TestCaptureStream(unittest.TestCase):
         (command,) = sender.commands
         self.assertEqual(command[:2], ["adb", "shell"])
         self.assertEqual(COMMAND.match(command[2]).group(2), tunnel.split(":")[1])
-        # Review 14.11: the adb shell client must not read the bot's terminal.
         self.assertIs(sender.kwargs[0]["stdin"], subprocess.DEVNULL)
         self.log.assert_not_called()
 
     def test_failed_pipeline_is_no_frame_and_logs_why(self):
-        # pipefail: a full frame from a screencap that then failed is not trusted.
         self.assertEqual(self.capture(FakeSender(code=1)), b"")
         self.assertIn("phone command exit 1", self.log.call_args.args[0])
 
     def test_phone_command_ending_without_a_connection_fails_fast(self):
-        # Review 14.11: no nc / device offline used to wait the whole timeout.
         start = time.monotonic()
         self.assertEqual(self.capture(FakeSender(connect=False, code=127)), b"")
         self.assertLess(time.monotonic() - start, 0.5)
@@ -64,7 +61,6 @@ class TestCaptureStream(unittest.TestCase):
         self.assertEqual(self.capture(FakeSender(payload=FRAME + b"x" * 64)), b"")
 
     def test_refused_tunnel_is_never_removed(self):
-        # --no-rebind refused: the phone port may be another tool's tunnel.
         sender = FakeSender()
         self.assertEqual(self.capture(sender, reverse_code=1), b"")
         self.assertEqual(sender.commands, [])

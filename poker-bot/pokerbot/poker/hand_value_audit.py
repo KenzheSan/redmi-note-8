@@ -1,6 +1,7 @@
 """Rate recorded made-hand decisions offline, from each decision's verified prefix only."""
 
 from pokerbot.poker import (
+    hand_eval,
     hand_value,
     opponent_ranges,
     range_predictions,
@@ -62,7 +63,6 @@ def turn_plan(hole, board, ranges, pot, bb, aggressor, villain, betting=True):
         action = strategy.postflop(
             hole, board + [card], 0, pot, aggressor, len(ranges), context
         )[0]
-        # A one-pair bet here would become a check in the game, so only other bets remain listed.
         if (
             value["bucket"] == "bluff_catcher"
             and action in ("raise", "allin")
@@ -83,7 +83,7 @@ def _audit_decision(decision, hole, hand_rows):
         "seq": decision["seq"],
         "hole": hole,
         "board": board,
-        "kind": strategy.classify(hole, board),
+        "kind": hand_eval.classify(hole, board),
         "action": decision.get("action"),
         "requested_to": decision.get("requested_to"),
         "call": decision.get("call"),
@@ -136,7 +136,7 @@ def audit(rows):
             if (
                 decision.get("type") != "decision"
                 or not board
-                or not strategy.valid_cards(hole or [], board)
+                or not hand_eval.valid_cards(hole or [], board)
             ):
                 continue
             row = _audit_decision(decision, hole, hand_rows)

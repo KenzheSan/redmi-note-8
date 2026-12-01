@@ -32,7 +32,6 @@ def seats(**bets):
 
 
 def frame(time, pot, pot_step, at_start, **bets):
-    # The real 2960df39872b:1 frames of 18.11 23:30:56-57 (dealer TL: SB TR, BB BR).
     return {
         "time": time,
         "board": [],
@@ -87,7 +86,6 @@ class PreBlindStartTests(unittest.TestCase):
         self.assertEqual(gap_reasons(hand), [])
 
     def test_an_open_seen_with_the_blinds_stays_an_action(self):
-        # Review: the open must keep its contribution event (last_preflop_raiser needs it).
         opened = frame("t2", 4500, 1, False, TR=500, BR=1000, BL=3000)
         hand = observe(PRE_BLIND, opened)
         self.assertEqual(kinds(hand, "blinds_posted"), [])
@@ -97,7 +95,6 @@ class PreBlindStartTests(unittest.TestCase):
         self.assertIs(hand.partial, True)
 
     def test_badge_or_pot_contradiction_keeps_the_start_partial(self):
-        # Review: 5c6d8dd1a1c5:13 showed the blind sum with a check_call badge and pot 1250.
         badged = deepcopy(BLINDS)
         badged["seats"]["BL"]["badge"] = "check_call"
         wrong_pot = frame("t2", 2500, 1, True, TR=500, BR=1000)
@@ -108,7 +105,6 @@ class PreBlindStartTests(unittest.TestCase):
                 self.assertFalse(history_events.start_complete(hand.events))
 
     def test_label_change_between_frames_ends_the_wait(self):
-        # Review: a different full label on the zero frame and on the blinds frame.
         first, second = deepcopy(PRE_BLIND), deepcopy(BLINDS)
         first["seats"]["BL"].update(name="Alpha Player", label="bot101")
         second["seats"]["BL"].update(name="Omega Gamer", label="bot202")
@@ -119,7 +115,6 @@ class PreBlindStartTests(unittest.TestCase):
     def test_first_frame_with_an_action_or_badge_does_not_wait(self):
         limp = frame("t1", 2500, 1, False, TR=500, BR=1000, BL=1000)
         cases = [limp]
-        # A seat without cards and with nothing in front of it sits out (test_sit_out_blinds).
         for change in ({"cards": None}, {"badge": "fold"}, {"badge": "allin"}):
             first = deepcopy(PRE_BLIND)
             first["seats"]["BL"].update(change)
@@ -134,7 +129,6 @@ class PreBlindStartTests(unittest.TestCase):
                 self.assertFalse(history_events.start_complete(hand.events))
 
     def test_journal_starts_on_the_first_frame(self):
-        # Review: nothing is skipped, so service events never precede hand_start.
         hand = observe(PRE_BLIND)
         self.assertEqual(hand.events[0]["type"], "hand_start")
         self.assertEqual(hand.events[0]["frame"], 1)
@@ -156,7 +150,6 @@ class PreBlindStartTests(unittest.TestCase):
 
 class ReviewTests(unittest.TestCase):
     def test_moved_dealer_ends_the_wait(self):
-        # Review: the button still on BL in the zero frame, on TL once the blinds are up.
         first = deepcopy(PRE_BLIND)
         first["dealer"] = "BL"
         hand = observe(first, BLINDS)
@@ -164,7 +157,6 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(history_events.start_complete(hand.events))
 
     def test_lagging_pot_keeps_waiting(self):
-        # Review: both blinds visible but the pot still unread, then the proof.
         unpriced = frame("t2", None, 0, False, TR=500, BR=1000)
         hand = observe(PRE_BLIND, unpriced, BLINDS)
         self.assertEqual(len(kinds(hand, "blinds_posted")), 1)
@@ -172,7 +164,6 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(gap_reasons(hand), [])
 
     def test_raise_levels_known_after_blinds_posted(self):
-        # Review: range_lines labelled the open and the 3-bet raise_order_unknown.
         opened = frame("t3", 4500, 1, False, TR=500, BR=1000, BL=3000)
         opened["actor"] = "TL"
         threebet = frame("t4", 13500, 1, False, TR=500, BR=1000, BL=3000, TL=9000)
@@ -186,7 +177,6 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(labels, [("BL", "open"), ("TL", "3bet")])
 
     def test_readable_pot_above_the_blinds_ends_the_wait(self):
-        # Review: a 4500 pot with SB/BB visible and a stack unread is no blind animation.
         unpriced = frame("t2", 4500, 1, False, TR=500, BR=1000)
         unpriced["seats"]["ME"]["stack"] = None
         counting = frame("t2", 4500, 1, False, TR=125, BR=62)
@@ -195,7 +185,6 @@ class ReviewTests(unittest.TestCase):
                 hand = observe(PRE_BLIND, second, BLINDS)
                 self.assertEqual(kinds(hand, "blinds_posted"), [])
                 self.assertFalse(history_events.start_complete(hand.events))
-        # A pot leading the counters within the blinds keeps waiting.
         leading = frame("t2", 1500, 1, False, TR=125, BR=62)
         hand = observe(PRE_BLIND, leading, BLINDS)
         self.assertTrue(history_events.start_complete(hand.events))
@@ -263,8 +252,6 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertFalse(history_events.start_complete(hand.events))
 
     def test_recovered_amount_above_the_blind_reaches_classification(self):
-        # Review 4: a 1K label recovered as 1,005 (pot 1,505): the wait ends and _changes
-        # records the contribution instead of moving the baseline silently.
         hand = history.HandHistory("s:11", ["Kd", "6d"])
         hand.observe(deepcopy(PRE_BLIND))
         original = hand.pot_ledger.observe
@@ -284,7 +271,6 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertIn("BR", {e["seat"] for e in kinds(hand, "action")})
 
     def test_confirmed_short_all_in_ends_the_wait(self):
-        # Review 5: the BB posts its last 300 chips; the ledger confirms the all-in.
         hand = history.HandHistory("s:12", ["Kd", "6d"])
         hand.observe(deepcopy(PRE_BLIND))
         second = frame("t2", None, 0, False, TR=500, BR=300)
@@ -301,7 +287,6 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertFalse(history_events.start_complete(hand.events))
 
     def test_recovered_overpayment_with_raw_label_ends_the_wait(self):
-        # Review 6: the ledger reports SB 1,005 recovered but keeps the raw 1K label.
         hand = history.HandHistory("s:13", ["Kd", "6d"])
         hand.observe(deepcopy(PRE_BLIND))
         original = hand.pot_ledger.observe
@@ -324,7 +309,6 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertEqual(kinds(hand, "blinds_posted"), [])
 
     def test_pending_short_blind_wager_is_kept(self):
-        # Review 6: BB posts its last 300 with the pot unread; the all-in is confirmed later.
         hand = history.HandHistory("s:14", ["Kd", "6d"])
         hand.observe(deepcopy(PRE_BLIND))
         hand.observe(frame("t2", None, 0, False, TR=500, BR=300))

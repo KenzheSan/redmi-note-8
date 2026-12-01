@@ -2,7 +2,7 @@
 
 from itertools import combinations
 
-from pokerbot.poker import hand_codes, strategy
+from pokerbot.poker import hand_codes, hand_eval, preflop, strategy
 from pokerbot.poker import ranges as preflop_ranges
 from pokerbot.poker.equity import rank
 
@@ -13,15 +13,13 @@ STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
 
 def _supports(cards, board, action):
     score = rank(list(cards) + board)
-    bcat = strategy.board_category(board)
+    bcat = hand_eval.board_category(board)
     hv = [hand_codes.RV[c[0]] for c in cards]
     bv = [hand_codes.RV[c[0]] for c in board]
     pair = hv[0] == hv[1] or bool(set(hv) & set(bv))
     top = max(bv) in hv or (hv[0] == hv[1] and hv[0] > max(bv))
     if len(board) == 5 and score == rank(board):
-        pair = top = (
-            False  # Hole pairs do not improve a hand played entirely from the board.
-        )
+        pair = top = False
     made = score[0] >= 2 and (
         score[0] > bcat or (len(board) == 5 and score > rank(board))
     )
@@ -51,12 +49,12 @@ def build(hole, board, seats, events, profiles=None, positions=None, table_size=
         len(hole) != 2
         or len(board) not in STREETS
         or len(set(known)) != len(known)
-        or any(c not in strategy.DECK for c in known)
+        or any(c not in hand_eval.DECK for c in known)
         or "ME" in seats
         or len(set(seats)) != len(seats)
     ):
         raise ValueError("invalid cards or opponent seats")
-    combos = list(combinations([c for c in strategy.DECK if c not in known], 2))
+    combos = list(combinations([c for c in hand_eval.DECK if c not in known], 2))
     boards = {STREETS[len(board)]: list(board)}
     for e in events:
         if e.get("type") in ("street", "snapshot"):
@@ -115,7 +113,7 @@ def build(hole, board, seats, events, profiles=None, positions=None, table_size=
                         x["seat"] != seat for x in pre_raises[: pre_raises.index(e)]
                     )
                 ):
-                    group, label = strategy.VS_BIG_RAISE, "confirmed_reraise"
+                    group, label = preflop.VS_BIG_RAISE, "confirmed_reraise"
                 elif e["action"] in ("raise", "bet"):
                     group, label = (
                         strategy.open_range(positions.get(seat), table_size),

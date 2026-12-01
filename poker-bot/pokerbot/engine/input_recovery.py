@@ -6,13 +6,9 @@ from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import table
 from pokerbot.engine import actions, events, player_notes
 
-# 13.11 two of 1397 game taps outlived the 5 s adb timeout and stopped the bot (median 0.56 s).
-# Agreed with the user: no retry, wait for the turn to pass; repeated timeouts still stop.
 INPUT_TIMEOUT_LIMIT = 2
 INPUT_TIMEOUT_WINDOW = 600.0
-# A late delivery lands within this time after the timeout; only later frames may clear the block.
 INPUT_TIMEOUT_SETTLE = 3.0
-# The game's turn timer ends our turn well before this; a still-active turn means stop.
 INPUT_BLOCK_MAX = 60.0
 
 
@@ -49,7 +45,6 @@ def recover_input_timeout(session, exc, board=None):
         )
         return
     if exc.action == "open_raise_panel":
-        # A late-opened panel must be handled as ours, never as an unknown overlay.
         session.hand.raise_panel_pending = True
     events.emit_history(
         session, "decision_wait", reason="input_timeout", action=exc.action
@@ -76,8 +71,6 @@ def input_blocked(session, info, board):
     if input_settling(session):
         return True
     if block.get("note"):
-        # A note tap is not our game action: after the settle, close_stray and window_suspect
-        # keep game input away from a window that may still cover the table.
         session.input_block = None
         events.emit_history(
             session,

@@ -28,7 +28,6 @@ class TestLimpedMoneyUncertainty(unittest.TestCase):
         self.assertEqual(raw, before)
 
     def test_still_positive_stack_of_the_actor_does_not_disprove_short_allin(self):
-        # The same pixels can show a 4999-chip shove as 5K, a 12499 pot as 12.5K, and a stale stack.
         raw = live_limp()
         raw["seats"]["TR"].update(stack=5000, stack_step=10, stack_exact=False)
         raw["seats"]["ME"].update(stack_step=1, stack_exact=True)

@@ -123,7 +123,6 @@ class FileIsolation:
         self.stack.enter_context(
             mock.patch.object(logging, "GAME_LOG", str(root / "game.log"))
         )
-        # keep_debug may read an existing screenshot, but its destination is disposable.
         self.stack.enter_context(mock.patch.object(storage, "HERE", str(root)))
         sys.addaudithook(self.guard.audit)
         self.guard.active = True

@@ -304,9 +304,6 @@ class TestShortStackCallPolicy(unittest.TestCase):
         self.assertEqual(action, "call")
         self.assertIn("upper", why)
 
-    # Since 2026-11-18 a call up to 10% is not capped by a third of eff_low
-    # (strategy.CHEAP_PAIR_CALL_PRICE): the real 5.4% call goes through without the proof. The proof
-    # tests use a pot of 80000 (10.9%), where only the proof can lift the cap.
     DEAR = 80000
 
     def test_the_real_cheap_call_needs_no_proof_since_18_11(self):
@@ -323,7 +320,7 @@ class TestShortStackCallPolicy(unittest.TestCase):
             {"upper": True},
             {"upper": -1},
             {"upper": 8745},
-            {"upper": 9500},  # a call cannot exceed the proven effective total
+            {"upper": 9500},
             {"upper": 200000},
             {"board": ["Qh", "5h", "2s"]},
             {"hole": ["Qd", "Jc"]},

@@ -6,7 +6,6 @@ from pokerbot.poker import strategy
 
 
 class TestRiverFullHouseSize(unittest.TestCase):
-    # 2026-11-12 11:10:27: 33 made a full house after a free BB flop.
     hole = ["3h", "3c"]
     board = ["3d", "2h", "2s", "5s", "Jh"]
 
@@ -45,7 +44,6 @@ class TestRiverFullHouseSize(unittest.TestCase):
                 self.assertIn("river raise for value pot-sized", result[1])
 
     def test_larger_bet_multiplier_and_equal_size_do_not_get_suffix(self):
-        # Same real board with alternative price/pot observations.
         for call, pot in ((4000, 13250), (2400, 10000)):
             with self.subTest(call=call, pot=pot):
                 self.assertEqual(
@@ -58,7 +56,6 @@ class TestRiverFullHouseSize(unittest.TestCase):
                 )
 
     def test_full_current_price_still_sets_multiplier(self):
-        # A previously paid amount makes the displayed full price greater than Call.
         self.assertEqual(
             self.decide(eff=100000, shown_call=4000),
             ("raise", "strong river dry vs2 river raise for value", 10000),

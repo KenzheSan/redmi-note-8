@@ -156,8 +156,6 @@ class TestRaiseButtonGuard(unittest.TestCase):
         )
 
     def test_open_panel_hiding_the_right_button_never_redirects_to_fold(self):
-        # Live AsAh 2026-11-18 00:01:23: a raise panel still covered the right button, its
-        # label read None and the 4-bet attempt tapped Fold. No input until the panel is gone.
         self.info = controls("???", "Call 10.5K", call=7505, step=0)
         with mock.patch.object(
             table, "panel_from_items", return_value=labelled(max=(48200, 712, 1240))
@@ -399,10 +397,6 @@ class TestRaiseButtonGuard(unittest.TestCase):
             self.raise_now()
         self.tap.assert_called_once_with(*layout.BUTTONS["right"])
 
-    # 19.11 09:14 AsAh BTN vs the maniac's re-raise to 98600 (6460 behind, no all-in): our 85.8K
-    # behind, Call 85950. The bar still showed Raise, the panel never opened three times and the
-    # turn timer folded AA (user confirmed 29.11: nobody touched the phone). A Call that takes our
-    # whole stack is the all-in: it goes through the proven middle Call.
     def aa_frame(self, call=85950, step=1, stack=85800, stack_step=100):
         self.info = controls("Raise", f"Call {call}", call=call, step=step)
         self.seats.return_value = {
@@ -422,7 +416,6 @@ class TestRaiseButtonGuard(unittest.TestCase):
         self.assert_redirect("call", "mid")
 
     def test_a_stack_that_may_exceed_the_call_still_opens_the_panel(self):
-        # 85.9K may be up to 85999: chips may stay behind the 85950 call, a raise may be possible.
         self.aa_frame(stack=85900)
         self.raise_now(98400, allin=True)
         self.assertEqual(

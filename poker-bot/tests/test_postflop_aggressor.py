@@ -17,7 +17,6 @@ def play(hole, board, prev=None, aggressor=True, opponents=1, **ctx):
 
 class TestFlopMiddlePair(unittest.TestCase):
     def test_middle_pair_c_bets_a_third_on_a_dry_low_board(self):
-        # 99 on T-6-2 rainbow: protection against overcards, thin value from worse pairs.
         self.assertEqual(play(["9s", "9d"], ["Td", "6c", "2h"]), ("raise", 33))
         self.assertEqual(
             play(["9s", "9d"], ["Td", "6c", "2h"], villain="station"), ("raise", 33)
@@ -30,9 +29,6 @@ class TestFlopMiddlePair(unittest.TestCase):
         )
 
     def test_air_on_a_low_dry_board_bets_since_27_11(self):
-        # Agreed 2026-11-27: low dry flops folded 52% to our heads-up c-bets (30 of 58), the board
-        # height no longer blocks the air c-bet against an unknown player; a regular keeps the check.
-        # Only a confirmed unclassified player counts as unknown (review 2026-11-27).
         action, amount = play(
             ["Kh", "3c"], ["Td", "8c", "2h"], villain_reason="too_few_known_hands"
         )
@@ -46,7 +42,6 @@ class TestFlopMiddlePair(unittest.TestCase):
 
 class TestTurnAfterOurFlopBet(unittest.TestCase):
     def test_combo_draw_barrels_two_thirds(self):
-        # JhTh on 9h-8c-2h-3d: flush and open-ended straight draw, 15 outs.
         board = ["9h", "8c", "2h", "3d"]
         self.assertEqual(play(["Jh", "Th"], board, prev="raise"), ("raise", 66))
 
@@ -66,8 +61,8 @@ class TestDelayedCBet(unittest.TestCase):
 
     def test_no_delayed_c_bet_without_a_checked_flop_or_the_lead(self):
         for kwargs in (
-            dict(prev="call"),  # we called a flop bet: not a delayed c-bet
-            dict(prev=None),  # unknown flop line
+            dict(prev="call"),
+            dict(prev=None),
             dict(prev="check", aggressor=False),
             dict(prev="check", opponents=2),
         ):

@@ -11,7 +11,7 @@ from unittest import mock
 
 from pokerbot.engine import loop
 from pokerbot.engine.state import HandState, SessionState
-from pokerbot.poker import strategy
+from pokerbot.poker import hand_eval, strategy
 from pokerbot.poker.history import HandHistory
 from tests.test_cbet_context import current_hand
 from tests.test_history import frame, seat
@@ -273,7 +273,6 @@ class TestRiverRaiseNonNut(unittest.TestCase):
             self.assertEqual(
                 self.decide(call=120000, pot=180000, history_events=events)[0], "call"
             )
-        # An observation gap or input between the two serialized actions forbids reordering.
         for barrier in (
             dict(type="gap", street="river", reason="unread_bet"),
             dict(type="input_sent", street="river", action="check"),
@@ -460,5 +459,5 @@ class TestRiverRaiseNonNut(unittest.TestCase):
         ):
             with self.subTest(hole=hole, board=board):
                 self.assertEqual(
-                    strategy.flush_beaten_by(hole.split(), board.split()), expected
+                    hand_eval.flush_beaten_by(hole.split(), board.split()), expected
                 )

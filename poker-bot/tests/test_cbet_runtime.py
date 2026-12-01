@@ -8,7 +8,7 @@ from unittest import mock
 
 from pokerbot.engine import loop
 from pokerbot.engine.state import HandState, SessionState
-from pokerbot.poker import players, strategy
+from pokerbot.poker import limits, players, strategy
 from pokerbot.poker.history import HandHistory
 from tests.test_cbet_context import current_hand
 
@@ -228,9 +228,9 @@ class TestCbetRuntime(unittest.TestCase):
             patch(loop.logger, "log")
             patch(loop.logger, "safe_log")
             if baseline_decision is not None:
-                patch(loop.strategy, "decide", return_value=baseline_decision)
+                patch(strategy, "decide", return_value=baseline_decision)
             elif facing_bet:
-                patch(loop.strategy, "decide", return_value=("call", "legacy", 0))
+                patch(strategy, "decide", return_value=("call", "legacy", 0))
             raise_bet = patch(
                 loop.actions,
                 "do_raise",
@@ -294,7 +294,6 @@ class TestCbetRuntime(unittest.TestCase):
         return rows, raise_bet, tap, session
 
     def test_value_and_bluff_reach_executor_with_their_target_and_one_cap(self):
-        # The bluff bets 2/3 on this dry flop since 2026-11-18 (one size per board; was 3/4).
         for hole, line, target in (
             (["Ah", "Qh"], "cbet_bluff", 2000),
             (["Ad", "Kh"], "cbet_value", 950),
@@ -316,10 +315,8 @@ class TestCbetRuntime(unittest.TestCase):
             self.assertEqual(session.hand.raised_board, ("Kd", "7h", "2c"))
 
     def test_bluff_stack_limit_reaches_the_executor(self):
-        # AK on 9-9-3: a paired flop is outside the policy window, so the strategy's own bluff runs.
-        # Its requested size alone would let a preset round past half the stack.
         board = ["9h", "9c", "3s"]
-        with mock.patch.object(strategy, "bluff_limit", return_value=500) as limit:
+        with mock.patch.object(limits, "bluff_limit", return_value=500) as limit:
             rows, bet, _, session = self.run_turn(["Ah", "Kd"], board_cards=board)
         limit.assert_called()
         self.assertEqual(bet.call_args.kwargs["max_amount"], 500)
@@ -339,8 +336,6 @@ class TestCbetRuntime(unittest.TestCase):
         )
 
     def test_unknown_depth_bluff_takes_the_one_pair_share_to_the_executor(self):
-        # Agreed 2026-11-14: eff and eff_low unknown, bb 10 and our 10000 read: the cap is
-        # min(40 BB, 10000) // 3 = 133. A 150 pot fits 3/4 (112), so the bluff bets within it.
         _, bet, _, _ = self.run_turn(
             ["Ah", "Kd"],
             board_cards=["9h", "9c", "3s"],
@@ -351,7 +346,6 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertLessEqual(bet.call_args.args[1], 133)
 
     def test_unknown_depth_and_unread_own_stack_check_without_the_panel(self):
-        # Review: with our stack unread too, the old "bluff stack limit unknown" check stays.
         with mock.patch.object(loop.tracking, "hero_stack_low", return_value=None):
             rows, bet, tap, _ = self.run_turn(
                 ["Ah", "Kd"],
@@ -388,8 +382,6 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(decision["money_reasons"], [])
 
     def test_conflict_and_repeated_attempt_never_open_panel(self):
-        # A missing check alone restores the bounded bluff since 2026-11-15 (tests below); a money
-        # conflict too big for the unknown-depth cap and a repeated attempt still check.
         for kwargs in ({"conflict": True}, {"attempted": True}):
             rows, bet, tap, _ = self.run_turn(**kwargs)
             bet.assert_not_called()
@@ -428,7 +420,6 @@ class TestCbetRuntime(unittest.TestCase):
         self.assertEqual(tap.call_args.kwargs["action"], "check")
 
     def assert_bounded_value(self, rows, bet, tap):
-        # The fallback still proposes half; the deep one-pair cap is applied last.
         self.assertEqual(bet.call_args.args[1], 950)
         self.assertEqual(bet.call_args.kwargs["max_amount"], 1000)
         self.assertFalse(bet.call_args.kwargs["allin"])
@@ -562,9 +553,6 @@ class TestCbetRuntime(unittest.TestCase):
         return next(r for r in rows if r["type"] == "bluff_fallback")
 
     def test_unproven_check_keeps_a_bounded_bluff_cbet(self):
-        # Agreed 2026-11-15: the window refused only for proofs, so the strategy's bluff returns
-        # under bluff_limit (half the 10000 stack), as a regular raise without our All-in. Its size
-        # is 2/3 on this dry board since 2026-11-18 (one size per board; was 3/4).
         rows, bet, tap, _ = self.run_turn(checked=False)
         self.assertEqual(bet.call_args.args[1], 2000)
         self.assertEqual(bet.call_args.kwargs["max_amount"], 5000)
@@ -583,7 +571,6 @@ class TestCbetRuntime(unittest.TestCase):
 
     def test_bluff_fallback_refusals_keep_the_check(self):
         cases = {
-            # Lost history: a table-only refusal never grants a bet.
             "table_only_refusal": dict(stale=True),
             "opponent_all_in": dict(checked=False, badge="allin"),
             "already_checked": dict(checked=False, current_action="check"),

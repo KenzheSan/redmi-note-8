@@ -294,7 +294,6 @@ class TestFlopFloat(unittest.TestCase):
             self.assertEqual(
                 decision(policy=policy, board=board), decision(board=board)
             )
-        # A pair made solely by the board is not our improvement.
         policy = proposal(board=["3h", "6h", "Kc", "6s"], prior=attempted())
         self.assertEqual(policy["action"], "fold")
 

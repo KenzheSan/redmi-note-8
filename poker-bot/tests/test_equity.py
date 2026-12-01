@@ -7,7 +7,7 @@ import unittest
 from itertools import combinations
 from unittest.mock import patch
 
-from pokerbot.poker import equity, strategy
+from pokerbot.poker import equity, hand_eval
 
 
 def fixed(*cards):
@@ -16,7 +16,7 @@ def fixed(*cards):
 
 class RankTests(unittest.TestCase):
     def assert_rank_matches(self, cards):
-        expected = strategy.best(cards)
+        expected = hand_eval.best(cards)
         self.assertEqual(equity.rank(cards), (expected[0], tuple(expected[1])))
 
     def test_all_categories_and_seven_card_edge_cases(self):
@@ -30,9 +30,9 @@ class RankTests(unittest.TestCase):
             "Ah Ad As Kc Kd",
             "Ah Ad As Ac Kd",
             "9h Th Jh Qh Kh",
-            "Ah Ad As Kh Kd Ks 2h",  # Two trips make the highest full house.
-            "Ah Ad Kh Kd Qh Qd Js",  # Third pair supplies the kicker.
-            "Ah Qh Jh 9h 7h 3h 2h",  # The best five flush kickers.
+            "Ah Ad As Kh Kd Ks 2h",
+            "Ah Ad Kh Kd Qh Qd Js",
+            "Ah Qh Jh 9h 7h 3h 2h",
             "Ah 2h 3h 4h 5h 6c Kd",
             "Ah Ad As Ac Kh Kd Ks",
             "Ah 2d 3s 4c 5d 6h 7h",
@@ -45,7 +45,7 @@ class RankTests(unittest.TestCase):
         rng = random.Random(4171)
         for size in (5, 6, 7):
             for _ in range(350):
-                cards = rng.sample(strategy.DECK, size)
+                cards = rng.sample(hand_eval.DECK, size)
                 self.assert_rank_matches(cards)
 
     def test_rank_rejects_invalid_cards(self):
@@ -218,11 +218,11 @@ class EquityTests(unittest.TestCase):
         for board in (["Ah", "Kd", "Qc"], ["Ah", "Kd", "Qc", "Js"]):
             with self.subTest(board=board):
                 blocked = set(hole + opponent + board)
-                remaining = [card for card in strategy.DECK if card not in blocked]
+                remaining = [card for card in hand_eval.DECK if card not in blocked]
                 total, count = 0.0, 0
                 for runout in combinations(remaining, 5 - len(board)):
-                    ours = strategy.best(hole + board + list(runout))
-                    theirs = strategy.best(opponent + board + list(runout))
+                    ours = hand_eval.best(hole + board + list(runout))
+                    theirs = hand_eval.best(opponent + board + list(runout))
                     total += 1 if ours > theirs else 0.5 if ours == theirs else 0
                     count += 1
                 result = equity.estimate(
@@ -239,8 +239,6 @@ class EquityTests(unittest.TestCase):
                 self.assertAlmostEqual(result["equity"], total / count, delta=0.018)
 
     def test_joint_rejection_does_not_bias_opponent_distribution(self):
-        # A's first combo conflicts with B 90% of the time. Valid tuples weight
-        # (A1,B2):(A2,B1):(A2,B2) = 1:9:1, so hero wins 1/11, not 1/2.
         ranges = {
             "A": [(("Ts", "Jh"), 1), (("Kh", "Kd"), 1)],
             "B": [(("Ts", "6h"), 9), (("3h", "4h"), 1)],
@@ -270,7 +268,6 @@ class EquityTests(unittest.TestCase):
         self.assertIsNone(result["call_ev"])
 
     def test_large_joint_impossibility_is_bounded_by_time_budget(self):
-        # Nine seats cannot all receive two cards from this eight-card subset.
         cards = ["Kh", "Kd", "Ks", "Kc", "Qh", "Qd", "Qs", "Qc"]
         combos = [(pair, 1) for pair in combinations(cards, 2)]
         ranges = {str(i): combos for i in range(9)}

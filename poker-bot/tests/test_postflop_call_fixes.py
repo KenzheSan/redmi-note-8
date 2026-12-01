@@ -4,6 +4,7 @@ import unittest
 
 from pokerbot.engine import tracking
 from pokerbot.engine.state import SessionState
+from pokerbot.poker import facing_bet, hand_eval
 from pokerbot.poker import strategy as st
 
 
@@ -20,7 +21,9 @@ class TestDrawCallCorrections(unittest.TestCase):
 
     def test_three_suited_board_removes_overcard_bonus_even_heads_up(self):
         hole, board = ["Kh", "Tc"], ["3c", "7s", "5c", "2c"]
-        self.assertEqual(st.draw_outs(hole, board, st.outs(hole, board)), 9)
+        self.assertEqual(
+            facing_bet.draw_outs(hole, board, hand_eval.outs(hole, board)), 9
+        )
         self.assertEqual(play(hole, board, 22500, 67450)[0], "fold")
 
     def test_heads_up_keeps_its_bonus_but_multiway_does_not(self):
@@ -34,7 +37,7 @@ class TestDrawCallCorrections(unittest.TestCase):
         self.assertIn("draw9", why)
 
     def test_overcards_alone_are_not_a_draw(self):
-        self.assertEqual(st.draw_outs(["Kh", "Tc"], ["3c", "7s", "5d"], 0), 0)
+        self.assertEqual(facing_bet.draw_outs(["Kh", "Tc"], ["3c", "7s", "5d"], 0), 0)
 
 
 class TestRepeatedMiddlePairCalls(unittest.TestCase):
@@ -43,8 +46,6 @@ class TestRepeatedMiddlePairCalls(unittest.TestCase):
     turn = ["Ad", "8c", "7c", "Ts"]
 
     def test_oleg_a7_turn_does_not_pay_again_just_because_vpip_is_high(self):
-        # 4beb8d2eef5a:6: Ad7d called 45000 on 7s5hTd, then faced Oleg's 90000 on 2c.
-        # The flop bettor was not established; the station label is not proof of a bluff.
         action, why, _ = play(
             ["Ad", "7d"],
             ["7s", "5h", "Td", "2c"],
@@ -137,7 +138,7 @@ class TestRepeatedMiddlePairCalls(unittest.TestCase):
 
     def test_middle_pair_can_still_pay_for_a_sufficient_independent_draw(self):
         hole, board = ["9s", "9d"], ["Th", "8c", "6s", "2d"]
-        self.assertEqual(st.classify(hole, board), "pair_mid")
+        self.assertEqual(hand_eval.classify(hole, board), "pair_mid")
         action, why, _ = play(hole, board, 1000, 49950, prev_street_action="call")
         self.assertEqual(action, "call")
         self.assertIn("draw4", why)

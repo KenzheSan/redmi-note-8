@@ -16,14 +16,14 @@ def expand(spec):
     """'AA-77, A8s+, KTs+, ATo+, KQo' -> set of hand codes."""
     out = set()
     for part in [p.strip() for p in spec.split(",") if p.strip()]:
-        if "-" in part and part[0] == part[1]:  # pair range AA-77
+        if "-" in part and part[0] == part[1]:
             hi, lo = RV[part[0]], RV[part[3]]
             out |= {RANKS[v - 2] * 2 for v in range(lo, hi + 1)}
         elif part.endswith("+"):
             base = part[:-1]
-            if base[0] == base[1]:  # 22+
+            if base[0] == base[1]:
                 out |= {RANKS[v - 2] * 2 for v in range(RV[base[0]], 15)}
-            else:  # A8s+ : raise kicker up to just below first card
+            else:
                 hi, lo, kind = base[0], RV[base[1]], base[2]
                 out |= {hi + RANKS[v - 2] + kind for v in range(lo, RV[hi])}
         else:

@@ -113,7 +113,6 @@ class TestDiagnosticBetResponses(unittest.TestCase):
         events.insert(
             4, {"type": "gap", "seq": 4.5, "reason": "cards_disappeared", "seat": "TL"}
         )
-        # All journal sequence numbers are integers; keep the inserted boundary valid.
         for index, event in enumerate(events):
             event["seq"] = index + 1
         self.assertEqual((row(events)["unknown"], row(events)["fold"]), (1, 0))
@@ -400,7 +399,6 @@ class TestDiagnosticBetResponses(unittest.TestCase):
 
     def test_same_frame_unordered_bet_and_fold_do_not_prove_a_response(self):
         events = hand((("TL", "fold"),))
-        # Both actions were emitted before a single capture; serialization order is not play order.
         events[4]["frame"] = 2
         events[5]["frame"] = 2
         del events[3]

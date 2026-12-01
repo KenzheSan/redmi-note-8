@@ -114,7 +114,6 @@ class TestFileIsolation(unittest.TestCase):
                 "from pokerbot import settings\n"
                 f"settings.HERE = {str(fake_project)!r}\n"
                 f"settings.LOG = {str(fake_project / 'bot.log')!r}\n"
-                # Explicitly skip tests/__init__.py: load_tests must suffice on its own.
                 "package = types.ModuleType('tests')\n"
                 f"package.__path__ = {[str(PROJECT / 'tests')]!r}\n"
                 "sys.modules['tests'] = package\n"

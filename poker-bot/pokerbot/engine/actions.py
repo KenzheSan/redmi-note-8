@@ -10,32 +10,17 @@ from pokerbot.adapters import android, storage
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards, image, layout, table
 from pokerbot.engine import events, observations, raise_watch, timings
-from pokerbot.poker import amounts, strategy
+from pokerbot.poker import amounts, hand_eval, limits
 
-# The panel has no 3/4-pot preset: a regular raise may round up to this multiple of the target
-# (3/4 pot -> Pot 100%, a 1/3-pot c-bet -> Pot 50%) rather than always rounding down (agreed with the user).
 PRESET_OVERSHOOT = 1.5
-# The All-in preset is the whole remaining depth; on K tables both it and our depth estimate are
-# three-significant-digit labels, so they may differ by under 1% (agreed with the user).
 ALLIN_DISPLAY_ERROR = 0.01
-# A preset this close to the target is pressed; otherwise the slider selects the exact size.
 SLIDER_PRESET_TOLERANCE = 0.05
-# The slider may only overshoot the target by the same share, including every known error.
 SLIDER_MAX_ERROR = 0.05
-# Live slider bets missed the model by up to 1.3% (2026-10-26).
 SLIDER_DRIFT = 0.015
-# A regular size never slides within this share of the top preset (the whole stack or Max).
 SLIDER_TOP_SHARE = 0.9
-# A push while we are deeper bets the effective stack plus this margin: the depth is the lowest
-# value of a rounded label and the slider lands up to ~1.3% short (agreed 2026-10-26).
 COVER_MARGIN = 0.03
-# Protected value raises may use a nearby preset, never a tiny fallback (AJ, 17.11).
 VALUE_RAISE_MIN_PERCENT = 90
-# Any other regular bet sends at least this share of its target, else the panel is cancelled:
-# six live panels 25-28.11 sent +2BB for targets of 1.4-53x that (AA 28.11 00:52: 53250 -> 1000).
 REGULAR_RAISE_MIN_PERCENT = 75
-# The raise panel slides in from the right in ~0.13 s (screen recording 2026-11-14). After this
-# wait a frame is checked for settled preset columns; a moving one gets one more frame.
 PANEL_SLIDE_WAIT = 0.2
 PANEL_SETTLE_RETRIES = 1
 
@@ -48,7 +33,6 @@ class InputTimedOut(InputUncertain):
     """The adb input command outlived its timeout: the input may still reach the phone late."""
 
     def __init__(self, message, action=None):
-        # `action` stays out of args: copy/pickle rebuild the exception from the message alone.
         super().__init__(message)
         self.action = action
 
@@ -114,7 +98,6 @@ def _send(session, send, coordinates, action, details) -> subprocess.CompletedPr
                 **details,
             )
         finally:
-            # Even a failed journal/log must not turn this into a retryable I/O error.
             raise InputTimedOut(
                 f"{action} input timed out; delivery unknown", action=action
             ) from exc
@@ -157,8 +140,6 @@ def cancel_raise_panel(
         presets = timings.call(session, "ocr", table.read_panel, png)
     state = table.panel_ready(presets)
     if state != "ready":
-        # Cancel read on a panel still sliding in lands right of the button once it stops,
-        # towards the confirm arrow (review 2026-11-14): wait for a settled frame instead.
         return f"panel {'still moving' if state == 'moving' else 'not confirmed'}; waiting without input"
     cancel = presets["cancel"]
     result = tap_at(session, cancel[1], cancel[2], "cancel_raise")
@@ -195,21 +176,21 @@ def do_raise(
     1% tolerance and the cover raise).
     A block bet needs a fresh free Check and a pot compatible with its accepted proof."""
     if (
-        not strategy.valid_amount(raise_to, positive=True)
+        not limits.valid_amount(raise_to, positive=True)
         or (
             minimum_amount is not None
-            and not strategy.valid_amount(minimum_amount, positive=True)
+            and not limits.valid_amount(minimum_amount, positive=True)
         )
         or (
             max_amount is not None
             and (
-                not strategy.valid_amount(max_amount, positive=True)
+                not limits.valid_amount(max_amount, positive=True)
                 or allin
                 or raise_to > max_amount
             )
         )
         or expected_cards is None
-        or not strategy.valid_cards(*expected_cards)
+        or not hand_eval.valid_cards(*expected_cards)
     ):
         return "invalid raise target; cancelled"
     before = timings.capture(session)
@@ -222,22 +203,16 @@ def do_raise(
         info = observations.read_frame_table(before)
         on_table = table.screen_kind(info) == "table"
         turn_current = on_table and table.button_state(info) == "active"
-    # A verified table under a cover, its controls perhaps unreadable too: a wait (review
-    # 2026-11-22); a frame that is no table stays a changed state.
     if on_table and observations.felt_covered(before):
-        # No input on a covered frame (agreed 2026-11-22); the open panel's own frames come later.
-        # A distinct result: the loop keeps the street unattempted and sets no cooldown.
         return FELT_COVERED
     state_changed = (
         not turn_current
         or unknown
-        or not strategy.valid_cards(hole, board)
+        or not hand_eval.valid_cards(hole, board)
         or (tuple(hole), tuple(board)) != expected_cards
     )
     if not state_changed:
         info = observations.read_frame_table(before) if info is None else info
-        # An open panel hides the right button: its unread label must not redirect to Fold
-        # (live AA 2026-11-18 00:01:23). The loop cancels the panel on a later frame.
         state_changed = table.button_state(info) != "active" or _panel_covers_controls(
             info
         )
@@ -259,7 +234,6 @@ def do_raise(
                     )
                     return _raise_fallback_input(session, "mid", "check")
     if state_changed:
-        # Keep the frame: a lost turn ring after a fresh decision needs evidence, not a guess.
         timings.call(session, "png", image.png_from, before)
         return (
             f"raise state changed; waiting; shot {storage.keep_debug('raise-changed')}"
@@ -267,13 +241,9 @@ def do_raise(
     label = table.right_button_label(info)
     minimum = info.get("bb") if minimum_amount is None else minimum_amount
     below_minimum = (
-        not allin
-        and strategy.valid_amount(minimum, positive=True)
-        and raise_to < minimum
+        not allin and limits.valid_amount(minimum, positive=True) and raise_to < minimum
     )
     if label in ("raise", "bet") and _call_covers_stack(session, before, info):
-        # 19.11 09:14 AsAh: Call 85950 against our 85.8K, the bar still showed Raise, the panel
-        # never opened and the timer folded AA. The Call is our all-in: press it instead.
         _diagnose_raise_redirect(
             session, before, label, raise_to, allin, "call", "call_covers_stack"
         )
@@ -336,8 +306,6 @@ def _settled_panel(session):
         state = table.panel_ready(presets)
         if state == "ready":
             break
-        # Nothing is tapped from this frame: mid-slide labels are cut at the screen edge or
-        # stand right of their column.
         logger.safe_log(
             f"  panel {state} after attempt {attempt + 1}: {table.panel_positions(presets)}"
         )
@@ -370,8 +338,6 @@ def _raise_from_open_panel(
     opened, presets, state = _settled_panel(session)
     if state != "ready":
         shot = storage.keep_debug("panel-not-opened")
-        # The turn may already be over (29.11 AhTh: a manual check, then our tap selected Call
-        # Any). Report it; the bar is never tapped again.
         selected = table.pre_button_selected(opened)
         extra = {"pre_selected": selected} if selected else {}
         try:
@@ -396,14 +362,12 @@ def _raise_from_open_panel(
                 "open_raise_panel input sent but diagnostic history failed; stopping without retry"
             ) from exc
         if selected:
-            # turn_execution logs the result; notices shows it in the bot's window.
             return (
                 f"pre-action {table.PRE_BUTTON_NAMES[selected]} selected after our right tap;"
                 f" turn already over (manual action?); no input, clear it on the phone;"
                 f" shot {shot}"
             )
         status = "still moving" if state == "moving" else "not confirmed"
-        # 31 of 45 such taps 13-29.11 were delivered calls of an all-in (no Raise was possible).
         return (
             f"panel {status} (the tap may have acted: a call, an all-in or a pre-action);"
             f" waiting without input; shot {shot}"
@@ -413,16 +377,12 @@ def _raise_from_open_panel(
     )
     read_same = (
         not unknown
-        and strategy.valid_cards(hole, board)
+        and hand_eval.valid_cards(hole, board)
         and (tuple(hole), tuple(board)) == expected_cards
     )
-    # A wide right-card rank (K) loses its edge under the panel shadow: the board still reads,
-    # and the hole cards are proven by the uncovered pixels of the frame verified above.
     if not read_same and not (
         tuple(board) == expected_cards[1] and cards.hole_unchanged(before, opened)
     ):
-        # Keep both frames and the pixel difference: false cancels (13.11 KQs, AJs with the cards
-        # unchanged on the shot) need the frame before the panel to find what moved.
         changed, compared, largest = cards.hole_difference(before, opened)
         timings.call(session, "png", image.png_from, before)
         before_shot = storage.keep_debug("panel-cards-before")
@@ -438,7 +398,7 @@ def _raise_from_open_panel(
         minimum_amount is not None
         and not allin
         and minimum_preset is not None
-        and strategy.valid_amount(minimum_preset[0], positive=True)
+        and limits.valid_amount(minimum_preset[0], positive=True)
         and raise_to < minimum_preset[0]
     ):
         try:
@@ -455,37 +415,25 @@ def _raise_from_open_panel(
     )
     if max_amount is not None:
         limit = min(limit, max_amount)
-    # A shorter opponent's "Max" caps the panel like All-in: neither is a regular size. An unread
-    # top amount leaves that cap unknown, so no regular size is proven below it.
     tops = [presets[k] for k in ("allin", "max") if k in presets]
-    top_unread = any(not strategy.valid_amount(v[0], positive=True) for v in tops)
+    top_unread = any(not limits.valid_amount(v[0], positive=True) for v in tops)
     shove = None if top_unread or not tops else tops[0]
     sizes = {
         k: v
         for k, v in presets.items()
-        # A push may press "Max": it puts the shorter opponent all-in (agreed 2026-10-26).
         if (
             k in ("allin", "max")
             if allin
             else k not in ("cancel", "allin", "max", "slider")
         )
-        and strategy.valid_amount(v[0], positive=True)
-        and strategy.valid_amount(getattr(v, "max_amount", v[0]), positive=True)
-        # A push compares two rounded labels within the agreed 1% tolerance.
-        # Its preset must itself have <=1% display uncertainty; adding that
-        # uncertainty to the already lowered effective stack rejects 113K/112.5K.
-        # Regular raises still include every chip of uncertainty in their cap.
+        and limits.valid_amount(v[0], positive=True)
+        and limits.valid_amount(getattr(v, "max_amount", v[0]), positive=True)
         and (
-            # "Max" is the shorter villain's whole stack, never ours: pressing it is the push
-            # itself above a lower-bound target (eff_low). Live AA 2026-11-18 00:01: target
-            # 46646, Max 48.2K was rejected, the panel cancelled and the hand folded. A target
-            # from a read eff keeps the tolerance: a misread short stack must not push 10x.
             (v[0] <= limit or (k == "max" and lower_bound_push and not preset_only))
             and getattr(v, "max_amount", v[0]) <= v[0] * (1 + ALLIN_DISPLAY_ERROR)
             if allin
             else getattr(v, "max_amount", v[0]) <= limit
         )
-        # Rounding up must never reach our whole stack: that preset is an All-in in disguise.
         and (
             allin
             or (
@@ -501,7 +449,6 @@ def _raise_from_open_panel(
             )
         )
         and (allin or minimum_amount is None or v[0] >= minimum_amount)
-        # The upper bound plus one chip: 2/3 pot truncated to whole chips still takes Pot 50%.
         and (
             allin
             or (getattr(v, "max_amount", v[0]) + 1) * 100
@@ -524,9 +471,6 @@ def _raise_from_open_panel(
             or getattr(top_max, "max_amount", top_max[0]) <= max_amount
         )
     ):
-        # A bet of at least the shorter villain's whole stack: "Max" puts exactly that in
-        # (agreed 2026-10-26), also under a cap it fits (KK 27.11 11:47 sent +2BB instead).
-        # Our own All-in stays out of regular raises except under _allin_covers_target.
         return press_preset(session, "max", top_max, raise_to)
     hero_total = (
         None
@@ -534,9 +478,6 @@ def _raise_from_open_panel(
         else _allin_covers_target(presets, raise_to, before, info, max_amount)
     )
     if hero_total is not None:
-        # Agreed 28.11 (the 10.11 direct All-in rule inside the panel): a regular target of at
-        # least our whole proven stack is an All-in. "All-in" (not "Max") on top proves the
-        # villain covers us. AA 28.11 00:52 sent +2BB, then checked.
         _keep_panel_allin(
             session, before, opened, raise_to, presets["allin"], hero_total
         )
@@ -544,7 +485,6 @@ def _raise_from_open_panel(
             session, "allin", presets["allin"], raise_to, action="allin"
         )
     if allin and not sizes and shove is not None and shove[0] > limit:
-        # We are deeper: the All-in button would risk our whole stack for a shorter villain.
         return cover_raise(
             session, opened, raise_to, presets, shove, preset_only=preset_only
         )
@@ -552,10 +492,8 @@ def _raise_from_open_panel(
         None if allin or near or preset_only else slider_plan(raise_to, presets, shove)
     )
     if plan is not None and max_amount is not None and plan.upper > max_amount:
-        # Releasing the slider sends the bet: even its error bound must fit the cap.
         plan = None
     if plan is not None and minimum_amount is not None and plan.lower < minimum_amount:
-        # A protected value raise may not silently shrink into a cheap preset or swipe.
         plan = None
     if plan is not None:
         return slide_raise(session, raise_to, plan)
@@ -571,19 +509,15 @@ def _raise_from_open_panel(
         aim, lowered_plan = lowered
         return slide_raise(session, raise_to, lowered_plan, actual_to=aim)
     if not allin and not near:
-        # A size between presets that still takes a preset: journal what the slider scale read as.
         labels = slider_labels(presets, shove)
         if labels["top"] is None and session.history is not None:
-            # No All-in/Max label: keep the panel frame to learn how the top preset reads.
             try:
                 labels["shot"] = storage.keep_debug("panel-no-top")
             except OSError:
-                pass  # a missing diagnostic frame never affects the raise
+                pass
         events.emit_history(session, "slider_skipped", **labels)
     if not sizes:
         return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
-    # Nearest by ratio, so 3/4 pot is nearer Pot (x1.33) than Pot 50% (x0.67); a tie goes to the
-    # larger size (value bets against callers).
     key, selected = min(
         sizes.items(),
         key=lambda kv: (abs(math.log(kv[1][0] / raise_to)), -kv[1][0]),
@@ -654,7 +588,7 @@ def _proven_middle_call(session, before, info):
     step, value = view.get("call_step", 0), view.get("call")
     return (
         view.get("call_known") is True
-        and strategy.valid_amount(value, positive=True)
+        and limits.valid_amount(value, positive=True)
         and type(step) is int
         and (step == 1 or observations._precise_enough(value, step))
     )
@@ -775,10 +709,10 @@ def _raise_fallback_input(session, button, action):
 
 def _span(preset) -> Optional[Tuple[int, int]]:
     """A read amount label as (value, upper bound), or None when unread."""
-    if preset is None or not strategy.valid_amount(preset[0], positive=True):
+    if preset is None or not limits.valid_amount(preset[0], positive=True):
         return None
     upper = getattr(preset, "max_amount", preset[0])
-    return (preset[0], upper) if strategy.valid_amount(upper, positive=True) else None
+    return (preset[0], upper) if limits.valid_amount(upper, positive=True) else None
 
 
 class SliderPlan(NamedTuple):
@@ -806,8 +740,6 @@ def slider_plan(raise_to: int, presets, shove) -> Optional[SliderPlan]:
         return None
     if not lo_high < raise_to <= SLIDER_TOP_SHARE * top_low:
         return None
-    # The amount grows with both ends of the scale: aim with the lowest values, bound with the
-    # highest ones.
     finger_y = table.slider_finger_y(raise_to, lo, top_low)
     if finger_y > layout.PANEL_CONFIRM[1] - layout.SLIDER_MIN_TRAVEL:
         return None
@@ -839,11 +771,10 @@ def _allin_covers_target(presets, raise_to, before, info, max_amount):
         return None
     low, high = shove[0], getattr(shove, "max_amount", shove[0])
     if not (
-        strategy.valid_amount(low, positive=True)
-        and strategy.valid_amount(high, positive=True)
+        limits.valid_amount(low, positive=True)
+        and limits.valid_amount(high, positive=True)
         and _coherent_top(shove, presets)
         and high <= raise_to
-        # Defensive: do_raise already refuses a target above its cap.
         and (max_amount is None or high <= max_amount)
     ):
         return None
@@ -879,7 +810,7 @@ def _coherent_top(top, presets) -> bool:
     """A Max label above every small preset: '40.0K' read as '40' must not pass a cap (review 28.11)."""
     for key in ("min", "plus2"):
         small = presets.get(key)
-        if small is not None and strategy.valid_amount(small[0], positive=True):
+        if small is not None and limits.valid_amount(small[0], positive=True):
             if top[0] <= getattr(small, "max_amount", small[0]):
                 return False
     return True
@@ -895,7 +826,7 @@ def _lowered_slider(
     Aim lower, under the cap and the top share, and keep it only if even its lowest outcome is
     VALUE_RAISE_MIN_PERCENT of the target and meets the executor's minimum."""
     aim = raise_to
-    if shove is not None and strategy.valid_amount(shove[0], positive=True):
+    if shove is not None and limits.valid_amount(shove[0], positive=True):
         aim = min(aim, math.floor(SLIDER_TOP_SHARE * shove[0]))
     if max_amount is not None:
         aim = min(aim, math.floor(max_amount / (1 + SLIDER_MAX_ERROR)))
@@ -942,7 +873,7 @@ def cover_raise(
         k: v
         for k, v in presets.items()
         if k in ("pot", "half", "plus2", "min")
-        and strategy.valid_amount(v[0], positive=True)
+        and limits.valid_amount(v[0], positive=True)
         and v[0] >= floor
         and getattr(v, "max_amount", v[0]) < shove[0]
     }
@@ -1078,6 +1009,6 @@ def button_for(action, info):
         action = "check"
     if action == "check" and not free:
         action = "fold"
-    if action in ("raise", "allin"):  # fallback button if the raise panel can't be used
+    if action in ("raise", "allin"):
         action = "check" if free else "call"
     return {"fold": "left", "check": "mid", "call": "mid"}[action], action

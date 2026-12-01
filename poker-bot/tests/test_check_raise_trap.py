@@ -12,7 +12,6 @@ from pokerbot.poker import strategy, varied_lines
 
 
 def scene(**changes):
-    # 13.11 23:56 AdKd on Ks-Ah-5c, first to act heads-up, bet 3745 (the stored evidence fields).
     value = dict(
         hole=["Ad", "Kd"],
         board=["Ks", "Ah", "5c"],
@@ -71,7 +70,6 @@ class TestCheckRaiseTrap(unittest.TestCase):
             self.assertEqual(r["action"] == "check", r["mix"]["sample"] < 1 / 3)
             if r["action"] == "raise":
                 self.assertEqual(r["amount"], 3745)
-        # The real hand drew 0.87: it kept the bet, and the choice is stable per hand.
         real = varied_lines.evaluate(scene(), bet())
         self.assertEqual(real["action"], "raise")
         self.assertEqual(real, varied_lines.evaluate(scene(), bet()))
@@ -83,12 +81,11 @@ class TestCheckRaiseTrap(unittest.TestCase):
         self.assertEqual({r["action"] for r in results}, {"check", "raise"})
 
     def test_two_tone_and_connected_flops_mix_since_the_widening(self):
-        # 13-18.11 first-to-act sets/two pair: 8 of 9 were on such flops and all were bet.
         for hole, board, opponents in (
-            (["7h", "4c"], ["As", "7s", "4h"], ["TL", "TR", "BL"]),  # 16.11 04:49
-            (["Th", "8h"], ["Tc", "Qd", "8s"], ["TL", "TR"]),  # 17.11 15:27
-            (["Jh", "Jd"], ["8c", "Jc", "6d"], ["BL"]),  # 16.11 12:14
-            (["9d", "4d"], ["4s", "6h", "9h"], ["TL", "TR"]),  # 14.11 11:14
+            (["7h", "4c"], ["As", "7s", "4h"], ["TL", "TR", "BL"]),
+            (["Th", "8h"], ["Tc", "Qd", "8s"], ["TL", "TR"]),
+            (["Jh", "Jd"], ["8c", "Jc", "6d"], ["BL"]),
+            (["9d", "4d"], ["4s", "6h", "9h"], ["TL", "TR"]),
         ):
             with self.subTest(hole=hole, board=board):
                 results = choices(hole=hole, board=board, opponents=opponents)
@@ -98,18 +95,15 @@ class TestCheckRaiseTrap(unittest.TestCase):
 
     def test_outside_the_window_the_bet_stays(self):
         for changes in (
-            # 17.11 05:34 QhJd on Qc-Jc-6c: a flush on the board.
             dict(board=["Qc", "Jc", "6c"], hole=["Qh", "Jd"]),
-            dict(board=["Ks", "Kh", "5c"], hole=["Ad", "5d"]),  # paired board
-            dict(
-                hero_first=False
-            ),  # in position: a check back is a slowplay, not a check-raise
+            dict(board=["Ks", "Kh", "5c"], hole=["Ad", "5d"]),
+            dict(hero_first=False),
             dict(villain="station"),
             dict(opponent_kinds={"BL": {"kind": "nit"}}),
             dict(possible_all_in=True, trap_possible_all_in=True),
             dict(money_conflicts=["pot_mismatch"]),
-            dict(board=["Ks", "Ah", "5c", "9d"]),  # flop only
-            dict(hole=["Ac", "Qd"]),  # one pair
+            dict(board=["Ks", "Ah", "5c", "9d"]),
+            dict(hole=["Ac", "Qd"]),
         ):
             with self.subTest(changes=changes):
                 for r in choices(**changes)[:60]:
@@ -118,7 +112,6 @@ class TestCheckRaiseTrap(unittest.TestCase):
                     )
 
     def test_missing_opponent_kinds_does_not_crash(self):
-        # Review 2026-11-18: opponent_kinds=None is accepted elsewhere (_careful).
         result = varied_lines.evaluate(scene(opponent_kinds=None), bet())
         self.assertIn(result["action"], ("check", "raise"))
 
@@ -133,7 +126,6 @@ class TestCheckRaiseTrap(unittest.TestCase):
 
 class TestMultiwayValueSize(unittest.TestCase):
     def test_sets_bet_three_quarters_multiway(self):
-        # 16.11 04:49 7h4c on As-7s-4h, three opponents: 2245 into 2245 before, 3/4 now.
         action, _, size = strategy.postflop(
             ["7h", "4c"], ["As", "7s", "4h"], 0, 2245, False, 3, {"eff": 60000}
         )

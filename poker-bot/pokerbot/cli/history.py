@@ -155,7 +155,6 @@ def render(rows):
 
 SHORT_LAST = 20
 FOLLOW_INTERVAL = 2.0
-# hands.csv gets its row a moment after the hand ends; wait that long before printing without it.
 RESULT_WAIT = 15.0
 
 
@@ -167,7 +166,6 @@ def short(path, last, follow):
     """Print the short story; with `follow`, then each hand once it has ended."""
     rows, offset = journal.read_from(path, 0)
     groups = hand_story.by_hand(rows)
-    # While following, the hand in play is printed when it ends, not half-played now.
     done = [g for g in groups if _finished(g)] if follow else groups
     lines = hand_story.story([e for g in done for e in g], storage.load_hands(), last)
     print("\n".join(lines) if lines else "Раздач с нашими действиями нет.", flush=True)
@@ -355,7 +353,6 @@ def main():
         or args.range_sizing
         or args.reveal
     ):
-        # dry-run decisions never act, and --rules always reads every hand of the journals.
         parser.error(
             "--rules запускается отдельно: без --dry-run, --last, --hand и аудитов"
         )

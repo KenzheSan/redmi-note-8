@@ -10,8 +10,6 @@ MONEY_CONFLICTS = {
     "all_in_closure_invalidated",
     "money_frame_deferred",
 }
-# An incomplete blind ledger reports call_mismatch in both reference hands.
-# Preflop uses the fresh displayed Call; cold sizing also proves its total below.
 PREFLOP_CONFLICTS = MONEY_CONFLICTS - {"call_mismatch"}
 
 
@@ -75,7 +73,6 @@ def preflop_context(events, bb):
                 return None
             if any(old[n].get("label") != event["seats"][n].get("label") for n in bets):
                 return None
-            # All active bets disappeared together: collection, not a new price anchor.
             collected = all(
                 bets[n] == (0, 0) for n, r in event["seats"].items() if r.get("cards")
             )
@@ -106,14 +103,13 @@ def preflop_context(events, bb):
                     price = bound
                 maximum = max(bets.values(), key=lambda b: b[0])
                 if maximum[0] > price[1]:
-                    return None  # an increase without a classified raise
+                    return None
                 if raises and maximum[1] < price[0]:
-                    return None  # partial collection / regression
+                    return None
                 for n, bound in bets.items():
                     prior = _bets(previous)[n]
                     if bound[1] < prior[0] and event["seats"][n].get("cards"):
                         return None
-                    # Unknown contributions cannot conceal another raise below a newly raised price.
                     if bound[0] > before[1] and not any(
                         r["seat"] == n and r["to"] == event["seats"][n]["bet"]
                         for r in raises

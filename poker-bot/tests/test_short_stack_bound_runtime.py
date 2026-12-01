@@ -120,8 +120,6 @@ class TestShortStackBoundRuntime(unittest.TestCase):
         tap.assert_called_once_with(session, "mid", action="call")
 
     def test_a_stale_frame_or_intervening_gap_rejects_the_proof(self):
-        # The proof is still refused; since 2026-11-18 the 5.4% call itself no longer needs it
-        # (strategy.CHEAP_PAIR_CALL_PRICE lifts the eff_low third), so the scene calls anyway.
         for params in ({"stale": True}, {"gap": True}):
             with self.subTest(params=params):
                 selected, tap, session = self.run_scene(**params)

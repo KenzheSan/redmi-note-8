@@ -3,12 +3,12 @@
 import unittest
 from itertools import combinations, product
 
+from pokerbot.poker import preflop
 from pokerbot.poker import strategy as st
 
 
 class TestSmallPairPolicy(unittest.TestCase):
     def test_real_44_co_and_33_sb_opens_are_now_folds(self):
-        # 4beb8d2eef5a:26 and :28 used to open 15000 and isolate to 30000.
         for hole, call, pot, pos in (
             (["4d", "4c"], 5000, 7495, "CO"),
             (["3s", "3d"], 2505, 17450, "SB"),
@@ -19,7 +19,7 @@ class TestSmallPairPolicy(unittest.TestCase):
                 )
 
     def test_66_no_longer_opens_the_real_five_seat_mp_chart(self):
-        self.assertEqual(st.preflop(["6c", "6d"], 10, 10, "MP", 5, 15)[0], "fold")
+        self.assertEqual(preflop.preflop(["6c", "6d"], 10, 10, "MP", 5, 15)[0], "fold")
 
     def test_each_small_pair_folds_outside_the_new_limp_window(self):
         for rank, suits, size, pos in product(
@@ -32,7 +32,6 @@ class TestSmallPairPolicy(unittest.TestCase):
             with self.subTest(hole=hole, size=size, pos=pos):
                 for call, pot in ((5, 25), (10, 15), (30, 45), (40, 55)):
                     for eff in (None, 100, 600, 10000):
-                        # These deep cheap limps are covered explicitly in test_limped_pots.
                         if (
                             size == 5
                             and pos in ("SB", "CO", "BTN")
@@ -40,8 +39,6 @@ class TestSmallPairPolicy(unittest.TestCase):
                             and eff in (600, 10000)
                         ):
                             continue
-                        # The deep BB set-mine of a raise up to 4bb (2026-12-02) is covered in
-                        # test_bb_defense_wider; a 5bb raise (call 40) still folds here.
                         if (
                             size == 5
                             and pos == "BB"
@@ -75,7 +72,7 @@ class TestSmallPairPolicy(unittest.TestCase):
     def test_exclusion_also_applies_after_a_previous_preflop_raise(self):
         for rank in "23456":
             with self.subTest(rank=rank):
-                result = st.preflop(
+                result = preflop.preflop(
                     [rank + "c", rank + "d"],
                     40,
                     10,
@@ -87,9 +84,9 @@ class TestSmallPairPolicy(unittest.TestCase):
                 self.assertEqual(result[0], "fold")
 
     def test_77_keeps_its_existing_open_and_short_push(self):
-        self.assertEqual(st.preflop(["7c", "7d"], 10, 10, "MP", 5, 15)[0], "raise")
+        self.assertEqual(preflop.preflop(["7c", "7d"], 10, 10, "MP", 5, 15)[0], "raise")
         self.assertEqual(
-            st.preflop(["7c", "7d"], 5, 10, "SB", 5, 15, {"eff": 100})[0],
+            preflop.preflop(["7c", "7d"], 5, 10, "SB", 5, 15, {"eff": 100})[0],
             "allin",
         )
 
@@ -103,7 +100,6 @@ class TestSmallPairPolicy(unittest.TestCase):
                 for pos in ("SB", "CO", "BTN", "MP", "BB", None):
                     self.assertEqual(
                         st.playable_preflop([rank + "c", rank + "d"], pos, 5, 100, 10),
-                        # The BB joined on 2026-12-02 (set-mine).
                         pos in ("SB", "CO", "BTN", "BB"),
                     )
 

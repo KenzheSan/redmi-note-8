@@ -13,37 +13,35 @@ results: judge a rule over distance (user's plan 2026-12-02).
 
 import math
 
-from pokerbot.poker import strategy
+from pokerbot.poker import facing_bet, preflop, strategy
 
 PREFLOP, POSTFLOP = "preflop", "postflop"
-# (key, Russian label, marker in the decision reason, decision actions, street). The first matching
-# row wins, so a narrower marker precedes the one it contains.
 RULES = (
     (
         "bb_wide_suited",
         "Широкая защита BB одномастной",
-        strategy.BB_WIDE_SUITED,
+        preflop.BB_WIDE_SUITED,
         ("call",),
         PREFLOP,
     ),
     (
         "bb_wide_offsuit_hu",
         "Защита BB разномастной один на один",
-        strategy.BB_WIDE_OFFSUIT_HU,
+        preflop.BB_WIDE_OFFSUIT_HU,
         ("call",),
         PREFLOP,
     ),
     (
         "bb_vs_raise_hu",
         "Защита BB против рейза 2,5–4 ББ один на один",
-        strategy.BB_WIDE_HU_RAISE,
+        preflop.BB_WIDE_HU_RAISE,
         ("call",),
         PREFLOP,
     ),
     (
         "bb_set_mine",
         "Колл BB малой парой ради сета",
-        strategy.BB_SET_MINE,
+        preflop.BB_SET_MINE,
         ("call",),
         PREFLOP,
     ),
@@ -127,7 +125,7 @@ RULES = (
     (
         "semi_bluff_check_raise",
         "Чек-рейз комбо-дро",
-        strategy.SEMI_BLUFF_CHECK_RAISE,
+        facing_bet.SEMI_BLUFF_CHECK_RAISE,
         ("raise",),
         POSTFLOP,
     ),
@@ -169,7 +167,7 @@ RULES = (
     (
         "multiway_flop_draw_call",
         "Колл хорошего дро на флопе против двоих и более",
-        strategy.MULTIWAY_FLOP_DRAW,
+        facing_bet.MULTIWAY_FLOP_DRAW,
         ("call",),
         POSTFLOP,
     ),
@@ -188,18 +186,15 @@ RULES = (
         POSTFLOP,
     ),
 )
-# The inputs that carry out each decision action (the raise panel opening is not the bet yet).
 SENT = {
     "raise": ("raise", "allin"),
     "allin": ("allin", "raise"),
     "call": ("call",),
     "fold": ("fold",),
 }
-# Record types the report reads, so a caller can stream only these.
 TYPES = ("decision", "input_sent", "hand_result", "unattributed_balance_change")
 RESULT_TYPES = ("hand_result", "unattributed_balance_change")
 MIN_HANDS = 20
-# Two-sided 95% Student t quantiles by degrees of freedom; above the table the normal 1.96.
 T95 = {
     19: 2.093,
     20: 2.086,
@@ -221,9 +216,9 @@ EMPTY = "Правила в журнале не срабатывали"
 def rule_of(event):
     """The RULES row whose marker is in this decision's reason on its street, or None."""
     why = event.get("why") or ""
-    preflop = event.get("street") == PREFLOP
+    is_preflop = event.get("street") == PREFLOP
     for row in RULES:
-        if row[2] in why and preflop == (row[4] == PREFLOP):
+        if row[2] in why and is_preflop == (row[4] == PREFLOP):
             return row
     return None
 

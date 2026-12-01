@@ -71,8 +71,6 @@ class TestLabelVision(unittest.TestCase):
         self.assertNotIn("label", self.read(items)["TL"])
 
     def test_showdown_captions_are_not_player_notes(self):
-        # 2026-11-05 17:15-17:18: TL's 'aarrs' was replaced by 'Ong pair'
-        # and 'Straight', producing false player_changed events at showdown.
         for caption in (
             "High card",
             "One pair",
@@ -157,9 +155,7 @@ class TestLabeledHistory(unittest.TestCase):
         hand = history.HandHistory("labels:1", ["Ah", "Qh"])
         s = self.opening()
         hand.observe(s)
-        s["seats"]["TR"].update(
-            label="BRAVO", stack=55555
-        )  # a new player brings his own chips
+        s["seats"]["TR"].update(label="BRAVO", stack=55555)
         events = hand.observe(s)
         gap = next((e for e in events if e.get("reason") == "player_changed"), None)
         self.assertIsNotNone(gap)
@@ -250,8 +246,6 @@ class TestLabeledHistory(unittest.TestCase):
         s = self.opening()
         del s["seats"]["TR"]["label"]
         hand.observe(s)
-        # The same nickname read in two scripts, cards held and chips unchanged: OCR noise, not a new
-        # player (this pair used to reset the pot ledger; changed 2026-10-26).
         s["seats"]["TR"]["name"] = "Руопані"
         self.assertFalse(
             any(e.get("reason") == "player_changed" for e in hand.observe(s))
@@ -358,7 +352,6 @@ class TestLabeledAmounts(unittest.TestCase):
 
 class TestLabeledEquity(unittest.TestCase):
     def test_label_preserves_equity_on_a_controlled_variant_of_a_recorded_hand(self):
-        # The established AsAd all-in fixture, with the supplied Pyonari OCR variants.
         hole, board = ["As", "Ad"], ["Ac", "7d", "2s"]
         hand = history.HandHistory("labels:1", hole)
         opening = snapshot({"ME": 100, "A": 100}, {"ME": 1000, "A": 100})

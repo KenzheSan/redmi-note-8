@@ -1,6 +1,12 @@
 """Select one range model from explicit current-hand evidence without I/O."""
 
-from pokerbot.poker import history_events, opponent_ranges, range_lines, strategy
+from pokerbot.poker import (
+    hand_eval,
+    history_events,
+    limits,
+    opponent_ranges,
+    range_lines,
+)
 
 POSITIONS = {"BTN", "SB", "BB", "UTG", "EP", "MP", "CO"}
 
@@ -55,7 +61,7 @@ def _history_reasons(events, board):
                 or street not in streets
                 or action in ("bet", "raise", "call")
                 and not all(
-                    strategy.valid_amount(event.get(f), positive=True)
+                    limits.valid_amount(event.get(f), positive=True)
                     for f in ("to", "amount")
                 )
             ):
@@ -74,7 +80,7 @@ def evaluate(hand, hole, board, opponents, positions, observed_at):
         reasons=[],
     )
     reasons = result["reasons"]
-    if not strategy.valid_cards(hole, board) or len(board) not in (3, 4, 5):
+    if not hand_eval.valid_cards(hole, board) or len(board) not in (3, 4, 5):
         reasons.append("postflop_cards_required")
         return result
     events = getattr(hand, "events", None)

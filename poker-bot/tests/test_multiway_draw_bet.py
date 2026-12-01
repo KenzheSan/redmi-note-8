@@ -9,23 +9,19 @@ import unittest
 
 from pokerbot.poker import strategy, varied_lines
 
-# hole, board, pot, ctx — three-way free flops as the preflop raiser (history.jsonl).
 DRAWS = {
-    # 25.11 23:15: QdTd on 8h-3d-7d, flush draw.
     "QdTd 25.11": (
         ["Qd", "Td"],
         ["8h", "3d", "7d"],
         7545,
         {"bb": 500, "hero_stack_low": 60000},
     ),
-    # 27.11 23:01: KsQd on 3d-Jh-Th, open-ended.
     "KsQd 27.11": (
         ["Ks", "Qd"],
         ["3d", "Jh", "Th"],
         7535,
         {"bb": 500, "hero_stack_low": 60000},
     ),
-    # 29.11 01:03: QcTc on 9c-Ad-2c, flush draw (made the flush, +60.2 BB).
     "QcTc 29.11": (
         ["Qc", "Tc"],
         ["9c", "Ad", "2c"],
@@ -110,7 +106,6 @@ class TestMultiwayDrawStrategy(unittest.TestCase):
             )
 
     def test_unknown_depth_does_not_shrink_the_bet(self):
-        # 27.11 16:24 Td9d: 2/3 of 11150 does not fit the unknown-depth cap at BB 500 -> check.
         action, why, _ = decide(
             ["Td", "9d"],
             ["7d", "4d", "Jh"],
@@ -146,7 +141,6 @@ class TestMultiwayDrawMix(unittest.TestCase):
             self.assertEqual(result["action"], "check")
 
     def test_other_bets_are_not_touched(self):
-        # A normal value bet multiway is no multiway draw bet.
         value = dict(
             action="raise",
             amount=3000,
@@ -161,14 +155,12 @@ class TestReviewFixes(unittest.TestCase):
     """Review 2026-11-29 of the three-way draw bet."""
 
     def test_an_all_in_opponent_keeps_the_check(self):
-        # A player who is all-in cannot fold: "both fold" no longer holds.
         hole, board, pot, ctx = DRAWS["QdTd 25.11"]
         self.assertEqual(
             decide(hole, board, pot, dict(ctx, pots={"all_in": True}))[0], "check"
         )
 
     def test_a_monotone_flop_keeps_the_check(self):
-        # One card of the suit on a three-flush flop: the flush is often already made.
         hole, _, pot, ctx = DRAWS["QdTd 25.11"]
         self.assertEqual(decide(["Qc", "2h"], ["Kh", "8h", "4h"], pot, ctx)[0], "check")
         self.assertEqual(decide(["Ah", "Tc"], ["Kh", "8h", "4h"], pot, ctx)[0], "check")
@@ -193,8 +185,6 @@ class TestReviewFixes(unittest.TestCase):
         )
 
     def test_no_turn_or_river_chain_after_the_three_way_bet(self):
-        # After the three-way flop bet one player folded and one called: heads-up on the turn the
-        # second barrel and the combo semi-bluff must not fire off that bet (review 2026-11-29).
         ctx = {
             "bb": 500,
             "eff": 40000,
@@ -204,17 +194,14 @@ class TestReviewFixes(unittest.TestCase):
             "flop_bet_delivered": True,
             "flop_multiway_draw": True,
         }
-        # 8 outs: the turn barrel.
         action, why, _ = strategy.postflop(
             ["Ks", "Qd"], ["3d", "Jh", "Th", "2c"], 0, 17600, True, 1, dict(ctx)
         )
         self.assertEqual(action, "check", why)
-        # 12+ outs: the combo semi-bluff barrel.
         action, why, _ = strategy.postflop(
             ["Qd", "Td"], ["8h", "3d", "7d", "9c"], 0, 17600, True, 1, dict(ctx)
         )
         self.assertEqual(action, "check", why)
-        # River after a checked turn bet from the flop alone: no "river bluff after our bet".
         river = dict(ctx, prev_street_action="raise", earlier_bet_delivered=True)
         self.assertEqual(
             strategy.river_bluff(
@@ -222,7 +209,6 @@ class TestReviewFixes(unittest.TestCase):
             ),
             None,
         )
-        # Without the marker the same turn still barrels (agreed 16.11 rule unchanged).
         self.assertEqual(
             strategy.postflop(
                 ["Ks", "Qd"],

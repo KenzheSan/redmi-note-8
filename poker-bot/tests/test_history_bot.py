@@ -76,7 +76,6 @@ class TestHistoryBot(unittest.TestCase):
             self.assertNotIn("TR", self.session.hand.depth_reads)
 
     def test_dry_run_shows_each_finished_hand_in_the_window(self):
-        # Dry-run writes no hands.csv, so the window shows the hand when the journal closes it.
         raw = deepcopy(opening()["seats"])
         info = dict(items=[], bb=2000, pot=3000)
         for dry_run, shown in ((True, 1), (False, 0)):
@@ -95,7 +94,6 @@ class TestHistoryBot(unittest.TestCase):
                     mock.patch.object(table_vision, "acting_seat", return_value=None),
                     mock.patch.object(table_vision, "dealer_seat", return_value="BR"),
                     mock.patch.object(observations.game_log, "dry_run_hand") as show,
-                    # Play mode saves opponent profiles for the finished hand.
                     mock.patch("pokerbot.adapters.storage.save_players"),
                 ):
                     for history_id in (1, 2):
@@ -289,7 +287,6 @@ class TestHistoryBot(unittest.TestCase):
             )
         observe.assert_called_once()
         confirm.assert_not_called()
-        # The pending start is still measured passively; pre_step never sends input.
         pre.assert_called_once()
         tap.assert_not_called()
 
@@ -324,7 +321,6 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(
                 table_vision,
                 "read_panel",
-                # Settled positions of a live panel (2026-11-14 log): x is checked now.
                 return_value={
                     "pot": (11000, 715, 1370),
                     "allin": (99000, 711, 1190),
@@ -402,7 +398,6 @@ class TestHistoryBot(unittest.TestCase):
         self.assertGreater(self.session.action_ready_at, 0)
 
     def test_same_hole_new_dealer_gets_new_history_key(self):
-        # A settled hand and two agreeing frames: the moved dealer chip is a new deal.
         self.session.hand.seen_at = (
             time.monotonic() - 2 * tracking.DEALER_INITIAL_SECONDS
         )
@@ -421,7 +416,6 @@ class TestHistoryBot(unittest.TestCase):
             bb=2000,
             pot=13000,
             pot_step=1000,
-            # RST prints the total to call: 1000 in front + 11345 owed reads 'Call 12K'.
             call=12000,
             call_step=1000,
             call_known=True,
@@ -599,7 +593,6 @@ class TestHistoryBot(unittest.TestCase):
         ctx = [e for e in rows if e["type"] == "pot_context"][-1]
         self.assertTrue(ctx["known"])
         self.assertEqual((ctx["eligible_pot_after_call"], ctx["call_cost"]), (700, 100))
-        # Closing all-ins now use full-runout range equity instead of the old one-card outs rule.
         equity = [e for e in rows if e["type"] == "equity_context"][-1]
         self.assertTrue(equity["known"] and equity["required"])
         self.assertEqual(equity["eligible_pot_after_call"], 700)
@@ -724,7 +717,6 @@ class TestHistoryBot(unittest.TestCase):
             raw,
             info,
             dry_run=False,
-            # turn_step decides from the button bar; the ring is checked only after the analysis.
             our_turns=[False],
             fresh_info={
                 "items": table_header(10),

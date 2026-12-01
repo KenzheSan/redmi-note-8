@@ -3,7 +3,10 @@
 from pokerbot.poker import (
     call_bounds,
     cbet_context,
+    facing_bet,
+    hand_eval,
     history_events,
+    limits,
     opponent_responses,
     players,
     strategy,
@@ -11,12 +14,9 @@ from pokerbot.poker import (
 from pokerbot.poker import postflop_history as betting
 
 STREET_CARDS = {"flop": 3, "turn": 4, "river": 5}
-# Thresholds agreed 2026-11-25. An overpair folds to a second barrel costing more than this share of the
-# pot after its call; the thin value bet is a third of the pot within half of the shorter stack.
 OVERPAIR_FOLD_MIN_PRICE_PERCENT = 25
 THIN_VALUE_POT_DIVISOR = 3
 THIN_VALUE_STACK_DIVISOR = 2
-# The ordinary action each line replaces, and the action it plays instead.
 REPLACES = {
     "overpair_turn": ("call", "fold"),
     "river_bluff": ("raise", "check"),
@@ -60,8 +60,8 @@ def _new_straights(board):
 
 
 def _second_pair(hole, board):
-    made = strategy.best(hole + board)
-    if made[0] != 1 or not strategy.own_one_pair(hole, board):
+    made = hand_eval.best(hole + board)
+    if made[0] != 1 or not hand_eval.own_one_pair(hole, board):
         return False
     pair = made[1][0]
     return sum(strategy.hand_codes.RV[card[0]] > pair for card in board) == 1
@@ -72,8 +72,8 @@ def select_line(decision, hole, board):
     if len(board) == 4:
         if (
             action == "call"
-            and strategy.is_overpair(hole, board)
-            and strategy.own_one_pair(hole, board)
+            and hand_eval.is_overpair(hole, board)
+            and hand_eval.own_one_pair(hole, board)
         ):
             return "overpair_turn"
     elif len(board) == 5 and decision.get("call") == 0:
@@ -144,8 +144,8 @@ def _profitable_call(equity, snap, hole, call):
         and equity.get("board") == snap["board"]
         and equity.get("hole") == hole
         and equity.get("call_cost") == call
-        and strategy._finite(margin)
-        and strategy._finite(ev)
+        and limits.finite(margin)
+        and limits.finite(ev)
         and margin >= 0
         and ev > 2 * margin
     )
@@ -155,12 +155,12 @@ def _overpair(prefix, decision, hole, board, snap, opponent, label, stacks, equi
     if decision.get("villain") == "maniac":
         return "против maniac"
     if not (
-        strategy.suits_on(board) >= 3 > strategy.suits_on(board[:-1])
+        hand_eval.suits_on(board) >= 3 > hand_eval.suits_on(board[:-1])
         or _new_straights(board)
     ):
         return "тёрн не закрыл угрозу"
     call, pot = decision["call"], decision["pot"]
-    if not strategy.valid_amount(call, positive=True):
+    if not limits.valid_amount(call, positive=True):
         return "доплата не прочитана"
     bettor = betting.facing_bettor(prefix, board, call, pot)
     if not bettor or not betting.matched_wager(
@@ -178,8 +178,8 @@ def _overpair(prefix, decision, hole, board, snap, opponent, label, stacks, equi
     ):
         return "короткий стек или доказанный выгодный колл"
     if (
-        strategy.straight_flush_draw_outs(hole, board)
-        >= strategy.SECOND_BARREL_DRAW_OUTS
+        hand_eval.straight_flush_draw_outs(hole, board)
+        >= facing_bet.SECOND_BARREL_DRAW_OUTS
     ):
         return "сильное дро"
     return None
@@ -191,7 +191,7 @@ def _river_bluff(prefix, hole, board, opponent, label):
         hole[1][1] != suit
         or sum(card[1] == suit for card in board[:-1]) != 2
         or board[-1][1] == suit
-        or strategy.suits_on(board) >= 3
+        or hand_eval.suits_on(board) >= 3
         or board[-1][0] in {card[0] for card in board[:-1]}
         or _new_straights(board)
     ):
@@ -200,7 +200,7 @@ def _river_bluff(prefix, hole, board, opponent, label):
         e.get("type") == "input_sent"
         and e.get("street") == "turn"
         and e.get("action") == "raise"
-        and strategy.valid_amount(e.get("actual_to"), positive=True)
+        and limits.valid_amount(e.get("actual_to"), positive=True)
         for e in prefix
     ) or not betting.matched_wager(
         prefix, board[:4], board, opponent, label, "ME", "opening"
@@ -232,7 +232,7 @@ def _checked_through(prefix, street, opponent):
 def _thin_value(prefix, decision, snap, board, opponent):
     if decision.get("villain") not in (None, "station"):
         return "профиль вне окна тонкого добора"
-    if strategy.scary(board) or _new_straights(board):
+    if hand_eval.scary(board) or _new_straights(board):
         return "опасный ривер"
     if (
         opponent_responses.after_hero(
@@ -266,7 +266,6 @@ def evaluate(prefix, decision, hole, board, line, *, ledger=None, equity=None):
     if ledger is None:
         ledger = _latest_on_frame(prefix, snap, "pot_context")
     if not isinstance(ledger, dict) or "required" not in ledger:
-        # Without the pot ledger side pots are unknown: no line may change the decision.
         return None, None, "учёт банка не прочитан", None
     pot = betting._pot(snap)
     displayed_pot = decision.get("pot")
@@ -274,9 +273,9 @@ def evaluate(prefix, decision, hole, board, line, *, ledger=None, equity=None):
     if (
         not pot
         or not pot[0]
-        or not strategy.valid_amount(displayed_pot, positive=True)
+        or not limits.valid_amount(displayed_pot, positive=True)
         or not pot[0] <= displayed_pot <= pot[1]
-        or not strategy.valid_amount(decision.get("bb"), positive=True)
+        or not limits.valid_amount(decision.get("bb"), positive=True)
         or any(not stack or not stack[0] for stack in stacks)
         or decision.get("all_in_signal")
         or decision.get("villain_allin")

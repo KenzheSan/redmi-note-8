@@ -82,7 +82,6 @@ class TestSizeCancelRetry(unittest.TestCase):
                     )
                     self.assertEqual(got[0], want)
                     self.assertEqual(got[2], 0)
-        # A new street, or a call/check decision, is left alone.
         self.assertEqual(
             turn_policies.after_size_cancel(
                 hand, ["6d", "3h", "8c"], free, "raise", "x", 9000

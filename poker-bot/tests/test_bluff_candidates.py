@@ -49,7 +49,7 @@ class TestBluffCandidates(unittest.TestCase):
         self.assertTrue(result["candidate"])
         self.assertEqual(result["category"], "semi_bluff")
         self.assertEqual(result["outs"], 9)
-        self.assertEqual(result["clean_outs"], 8)  # Js pairs the board.
+        self.assertEqual(result["clean_outs"], 8)
         self.assertEqual(result["amount"], 100)
         self.assertEqual(result["max_amount"], 333)
         self.assertEqual(result["zero_equity_fold_threshold"], 0.25)
@@ -195,13 +195,12 @@ class TestBluffCandidates(unittest.TestCase):
         result = self.reject(
             "clean_outs_insufficient", hole=["3s", "4s"], board=["5s", "6s", "Kd"]
         )
-        # 2s makes our nut straight flush; 7s loses to an opponent holding 8s9s.
         self.assertEqual((result["outs"], result["clean_outs"]), (15, 4))
 
     def test_flush_completions_allowing_opponent_straight_flush_are_not_clean(self):
         result = self.reject("clean_outs_insufficient", board=["2s", "5s", "Jd"])
         self.assertEqual(result["outs"], 9)
-        self.assertEqual(result["clean_outs"], 5)  # 3s/4s/6s allow a straight flush.
+        self.assertEqual(result["clean_outs"], 5)
 
     def test_wheel_straight_flush_can_beat_king_high_nut_flush(self):
         result = self.reject(
@@ -219,7 +218,7 @@ class TestBluffCandidates(unittest.TestCase):
             "clean_outs_insufficient", hole=["8c", "7c"], board=["2d", "9h", "Tc"]
         )
         self.assertEqual(result["outs"], 8)
-        self.assertEqual(result["clean_outs"], 4)  # J permits a higher KQ straight.
+        self.assertEqual(result["clean_outs"], 4)
 
     def test_wheel_ace_and_six_are_both_nut_straight_completions(self):
         result = self.evaluate(context(hole=["4c", "3c"], board=["2d", "5h", "Ks"]))

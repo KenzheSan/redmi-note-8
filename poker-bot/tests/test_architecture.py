@@ -6,6 +6,7 @@ import importlib.util
 import io
 import runpy
 import sys
+import tokenize
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -110,6 +111,51 @@ class TestArchitecture(unittest.TestCase):
 
         for name in graph:
             visit(name, [])
+
+    def test_strategy_modules_import_only_downwards(self):
+        """strategy -> preflop/facing_bet -> limits, hand_eval (strategy split 2026-12-02)."""
+        forbidden = {
+            "preflop": {"strategy"},
+            "facing_bet": {"strategy", "preflop"},
+            "limits": {"strategy", "preflop", "facing_bet"},
+            "hand_eval": {"strategy", "preflop", "facing_bet", "limits"},
+        }
+        for module, banned in forbidden.items():
+            path = PROJECT / "pokerbot" / "poker" / f"{module}.py"
+            imported = set()
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.ImportFrom) and node.module == "pokerbot.poker":
+                    imported.update(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and (
+                    node.module or ""
+                ).startswith("pokerbot.poker."):
+                    imported.add(node.module.rpartition(".")[2])
+                elif isinstance(node, ast.Import):
+                    imported.update(
+                        alias.name.rpartition(".")[2]
+                        for alias in node.names
+                        if alias.name.startswith("pokerbot.poker.")
+                    )
+            with self.subTest(module=module):
+                self.assertFalse(imported & banned, (module, sorted(imported & banned)))
+
+    def test_code_has_no_comments(self):
+        """No comments inside the code (user 2026-12-02): docstrings and docs/ explain instead."""
+        skip = {".venv", ".git", ".claude", ".agents", "debug"}
+        found = []
+        for path in sorted(PROJECT.rglob("*.py")):
+            if skip & set(path.relative_to(PROJECT).parts):
+                continue
+            source = path.read_text(encoding="utf-8")
+            for token in tokenize.generate_tokens(io.StringIO(source).readline):
+                if token.type == tokenize.COMMENT:
+                    found.append(f"{path.relative_to(PROJECT)}:{token.start[0]}")
+        for line_no, line in enumerate(
+            (PROJECT / "ocr.swift").read_text(encoding="utf-8").splitlines(), 1
+        ):
+            if line.lstrip().startswith("//"):
+                found.append(f"ocr.swift:{line_no}")
+        self.assertEqual(found, [], f"{len(found)} comments, first: {found[:5]}")
 
     def test_external_processes_are_confined_to_android_adapter(self):
         for path in (PROJECT / "pokerbot").rglob("*.py"):

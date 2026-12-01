@@ -120,7 +120,6 @@ def _offer(event, proof, folded, allin, hero):
     seats = before.get("seats", {})
     actor = event.get("seat")
     active = {seat for seat, rec in seats.items() if rec.get("cards") is True} - folded
-    # Unknown card presence cannot establish heads-up versus multiway.
     if (
         actor not in active
         or not _ordered_frame(proof)
@@ -211,7 +210,6 @@ def collect(events, hero="ME"):
                 flush()
             elif pending and actor in response_order:
                 flush(set(response_order[: response_order.index(actor)]))
-            # Vanishing cards/labels prove neither a fold nor a call.
             flush(
                 {
                     seat
@@ -234,7 +232,6 @@ def collect(events, hero="ME"):
                 known = trusted and proof["identity"] == identity
                 _record(profiles, identity, key, action if known else "unknown")
             if not trusted:
-                # An unread action can change the price/order for every pending seat.
                 flush()
                 continue
             if action == "fold":
@@ -252,7 +249,6 @@ def collect(events, hero="ME"):
                     origin = seat
                     at = order.index(seat)
                     response_order = order[at + 1 :] + order[:at]
-                # Earlier unresponded offers are superseded, never fake folds/calls.
                 flush(pending.keys() - offered.keys())
                 pending.update(offered)
     flush()

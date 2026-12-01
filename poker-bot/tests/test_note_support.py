@@ -127,7 +127,6 @@ class TestNoteSupport(unittest.TestCase):
         ):
             with self.assertRaises(IOError):
                 android.grab_once(timeout=0.2)
-        # One tunnel attempt within the 0.2 s deadline, then only its bounded removal.
         tunnel, remove = run.call_args_list
         self.assertGreater(tunnel.kwargs["timeout"], 0)
         self.assertLessEqual(tunnel.kwargs["timeout"], 0.2)

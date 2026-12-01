@@ -11,9 +11,7 @@ from pokerbot.poker import strategy as st
 
 CHECKED_TURN = {"prev_street_action": "check"}
 
-# hole, board, pot, aggressor, ctx — river checks with air after a checked turn.
 BLUFFS = {
-    # 25.11 09:05: J8 on 4-5-3-2-9.
     "Js8s 25.11": (
         ["Js", "8s"],
         ["4h", "5d", "3c", "2d", "9c"],
@@ -21,7 +19,6 @@ BLUFFS = {
         True,
         {"eff": 18050, "eff_low": 18050, "bb": 500},
     ),
-    # 26.11 12:50: QJ on 5-K-T-2-3, without preflop initiative.
     "QcJd 26.11": (
         ["Qc", "Jd"],
         ["5h", "Kc", "Ts", "2d", "3s"],
@@ -29,7 +26,6 @@ BLUFFS = {
         False,
         {"eff": 51150, "eff_low": 51150, "bb": 1000},
     ),
-    # 26.11 18:52: KJ on 2-3-A-9-5.
     "KhJd 26.11": (
         ["Kh", "Jd"],
         ["2s", "3s", "Ad", "9h", "5d"],
@@ -52,12 +48,10 @@ class TestRiverDelayedBluff(unittest.TestCase):
             with self.subTest(name):
                 action, why, size = decide(hole, board, pot, aggressor, ctx)
                 self.assertEqual((action, size), ("raise", pot // 2), why)
-                # The executor caps it by bluff_limit like the 16.11 river bluff.
                 self.assertIn(st.RIVER_BLUFF, why)
                 self.assertIn("checked turn", why)
 
     def test_a_station_keeps_the_check(self):
-        # 25.11 14:10: 98 on 2-A-3-T-6 against a station checked; stations call.
         action, _, _ = decide(
             ["9d", "8d"],
             ["2c", "Ad", "3c", "Ts", "6h"],
@@ -85,7 +79,6 @@ class TestRiverDelayedBluff(unittest.TestCase):
                 decide(hole, board, pot, aggressor, ctx, opponents=2)[0], "check"
             )
         with self.subTest("ace-high keeps its showdown check"):
-            # Not on 4-5-3-2-9, where any ace makes a straight.
             hole2, board2, pot2, aggressor2, ctx2 = BLUFFS["QcJd 26.11"]
             self.assertEqual(
                 decide(["As", "7h"], board2, pot2, aggressor2, ctx2)[0], "check"
@@ -96,7 +89,6 @@ class TestRiverDelayedBluff(unittest.TestCase):
             )
 
     def test_unknown_depth_does_not_shrink_the_bluff(self):
-        # bounded_bluff: no eff and no eff_low — the bet must fit the unknown-depth cap or check.
         hole, board, pot, aggressor, _ = BLUFFS["QcJd 26.11"]
         action, _, size = decide(
             hole, board, pot, aggressor, {"bb": 1000, "hero_stack_low": 200000}

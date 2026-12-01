@@ -167,7 +167,7 @@ def keep_debug(tag):
         for old in shots[:-KEEP_SHOTS]:
             os.remove(os.path.join(folder, old))
     except OSError:
-        pass  # the shot is saved; the rotation catches up on the next one
+        pass
     return dst
 
 

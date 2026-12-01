@@ -224,8 +224,6 @@ class TestRosterThroughSeatChanges(unittest.TestCase):
         self.assertIsNone(analysis.showdown_opponents(hand))
 
     def test_occupied_seat_never_dealt_in_keeps_the_roster(self):
-        # 15:55 KhTh CO 4of5: BR sat without cards and without a badge the whole hand, so the flop,
-        # turn and river had no equity (participants_unknown).
         hand = history.HandHistory("s:1", ["Kh", "Th"])
         s = snapshot({"ME": 0, "TL": 0, "BR": 0}, board=["2d", "7d", "2c"], pot=14000)
         s["seats"]["BR"].update(cards=False, stack=40000)
@@ -240,7 +238,6 @@ class TestRosterThroughSeatChanges(unittest.TestCase):
         self.assertIsNone(analysis.showdown_opponents(hand))
 
     def test_identity_change_of_a_folded_player_keeps_the_roster(self):
-        # 16:17 As3h BB: TL had folded when its note flickered and a player_changed gap was logged.
         hand = history.HandHistory("s:1", ["As", "3h"])
         s = snapshot({"ME": 0, "A": 0, "B": 0}, board=["6c", "9h", "Jc"], pot=9000)
         s["seats"]["B"]["label"] = "BEFORE"

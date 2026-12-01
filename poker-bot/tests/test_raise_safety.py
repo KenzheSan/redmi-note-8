@@ -15,7 +15,6 @@ from pokerbot.engine.state import HandState, SessionState
 from tests.raise_fixtures import patch_raise_frame
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER
 
-# Only a labelled panel is confirmed: Cancel plus at least two aligned presets above it.
 CANCEL = (None, 712, 2120)
 LABELLED_PANEL = {"items": TABLE_HEADER + REAL_PANEL, "buttons": []}
 REAL_CANCEL = table_vision.panel_from_items(REAL_PANEL)["cancel"]
@@ -112,27 +111,21 @@ class TestRaiseSafety(unittest.TestCase):
             "half": (38, 711, 1552),
             "allin": (100, 712, 1190),
         }
-        # 3/4 pot (50) rounds up to Pot (55); 30 may reach 42, so Pot 55 is out and Pot 50% wins.
         for target, want in ((50, (715, 1371)), (30, (711, 1552))):
             with self.subTest(target=target):
                 self.assertEqual(self.raise_tap(presets, target), want)
 
     def test_live_three_quarter_pot_bet_rounds_up_to_pot(self):
-        # 14:48:45 QJs on Ts Jd 8s: target 8962 into 12K chose Pot 50% (6000) by chip distance.
         presets = {
             "half": (6000, 711, 1552),
             "pot": (12000, 715, 1371),
             "allin": (200000, 712, 1190),
         }
         self.assertEqual(self.raise_tap(presets, 8962), (715, 1371))
-        # Without a proven slider scale (a rounded Min), a 1/3-pot c-bet (4000) takes Pot 50%
-        # rather than a smaller preset.
         presets["min"] = table_vision.PanelPreset(2000, 700, 1700, 2099)
         self.assertEqual(self.raise_tap(presets, 4000), (711, 1552))
 
     def test_rounding_up_never_reaches_the_all_in_amount(self):
-        # Pot 100 is in ratio range of 80 (x1.25) and above the 75% floor: only the All-in guard
-        # (upper < shove) keeps it out, so the farther Pot 50% 60 is sent (review 28.11).
         presets = {
             "pot": (100, 715, 1371),
             "half": (60, 711, 1552),
@@ -141,8 +134,6 @@ class TestRaiseSafety(unittest.TestCase):
         self.assertEqual(self.raise_tap(presets, 80), (711, 1552))
 
     def test_rounded_all_in_label_matches_rounded_depth_within_one_percent(self):
-        # 15:56:02 QJs: the villain had '6.13K' behind; depth is its lowest value 6125 while the All-in
-        # preset reads '6.13K' (6130..6139). A two-times-larger All-in stays refused.
         for preset, want in (
             (table_vision.PanelPreset(6130, 712, 1190, 6139), "allin"),
             (table_vision.PanelPreset(12300, 712, 1190, 12349), "cancel_raise"),
@@ -253,7 +244,6 @@ class TestRaiseSafety(unittest.TestCase):
             mock.patch.object(
                 table_vision, "read_panel", return_value={"min": (20, 713, 1911)}
             ),
-            # The kept frame is a file copy; a clean checkout has no debug/last.png.
             mock.patch.object(
                 actions.storage, "keep_debug", return_value="debug/x.png"
             ),
@@ -348,7 +338,6 @@ class TestRaiseSafety(unittest.TestCase):
             {"t": "1.2K", "x": 682, "y": 1949, "w": 63, "h": 44},
             {"t": "Отмена", "x": 619, "y": 2098, "w": 186, "h": 44},
         ]
-        # "1.2K" (1.20K) may be up to 1209: 800 allows 1200 (cancel), 810 allows 1215 (raise).
         for target in (800, 810):
             with (
                 self.subTest(target=target),
@@ -394,7 +383,6 @@ class TestRaiseSafety(unittest.TestCase):
     def _frame(self, shade_from=None, mark=None):
         w, h = layout.SCREEN_SIZE
         data = bytearray(b"\xff" * (w * h * 4))
-        # Clear green felt under the board: an input frame must show it (table.felt_covered).
         x0, y0, x1, y1 = layout.TABLE_SAMPLE
         for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1):
@@ -412,7 +400,6 @@ class TestRaiseSafety(unittest.TestCase):
         return screen_image.Screen(bytes(data), w, h, 0)
 
     def _raise_with_panel_frame(self, panel, before=None):
-        # 09:26 AdKh BTN 3-bet: the panel shadow cut the K corner, the panel frame read ['Ad', '?h'].
         before = self._frame() if before is None else before
         state = {"opened": False}
 
@@ -458,7 +445,6 @@ class TestRaiseSafety(unittest.TestCase):
         return result, tap
 
     def test_covered_input_frame_opens_no_panel(self):
-        # Agreed 2026-11-22: no input while the felt sample is covered (here no felt at all).
         w, h = layout.SCREEN_SIZE
         covered = screen_image.Screen(b"\xff" * (w * h * 4), w, h, 0)
         result, tap = self._raise_with_panel_frame(self._frame(), before=covered)
@@ -496,13 +482,12 @@ class TestSlider(unittest.TestCase):
         self.session = SessionState(hand=HandState(hole=("As", "Ad"), history_id=101))
 
     def test_finger_position_matches_live_bets(self):
-        # Swipes to these positions posted 9870 and 2980.
         self.assertEqual(table_vision.slider_finger_y(10000, 400, 40100), 1624)
         self.assertEqual(table_vision.slider_finger_y(3000, 200, 37500), 1775)
         self.assertAlmostEqual(table_vision.slider_amount(1775, 200, 37500), 3000, -1)
 
     def test_plan_logs_a_proven_upper_bound(self):
-        top = table_vision.PanelPreset(37500, 712, 1190, 37599)  # "37.5K"
+        top = table_vision.PanelPreset(37500, 712, 1190, 37599)
         plan = actions.slider_plan(3000, self.panel(allin=top), top)
         self.assertEqual(plan.finger_y, 1775)
         self.assertGreaterEqual(plan.upper, 3000)
@@ -520,7 +505,6 @@ class TestSlider(unittest.TestCase):
             "unread thumb amount": (3000, {"slider": None}),
             "not above Min": (200, {}),
             "near the whole stack": (34000, {}),
-            # A move under SLIDER_MIN_TRAVEL px could act as a tap on the confirm arrow.
             "too short a move": (230, {}),
         }
         for name, (target, changes) in cases.items():
@@ -535,8 +519,6 @@ class TestSlider(unittest.TestCase):
         self.assertIsNone(actions.slider_plan(3000, self.panel(), None))
 
     def test_rounded_k_table_min_counts_its_error_instead_of_blocking(self):
-        # Live 02:16:56: Min and thumb read "10.0K" (10000..10099), top "204K"; the 20K isolation
-        # went out as Pot 22.5K because the Min was not exact.
         rounded = table_vision.PanelPreset(10000, 712, 1910, 10099)
         panel = self.panel(
             min=rounded, slider=table_vision.PanelPreset(10000, 949, 1187, 10099)
@@ -563,7 +545,6 @@ class TestSlider(unittest.TestCase):
         self.assertIsNone(actions.slider_plan(20000, moved, top))
 
     def test_rounded_top_label_may_not_overshoot_past_the_tolerance(self):
-        # Min 40 exact, top "1.2K" (up to 1299): a 600 target could post ~638.
         rounded_top = table_vision.PanelPreset(1200, 712, 1190, 1299)
         panel = self.panel(min=exact(40), slider=exact(40, x=949, y=1187))
         self.assertIsNone(actions.slider_plan(600, panel, rounded_top))
@@ -611,7 +592,7 @@ class TestSlider(unittest.TestCase):
     def panel(self, **extra):
         presets = dict(
             min=exact(200),
-            slider=exact(200, x=949, y=1187),  # the thumb's amount above the track
+            slider=exact(200, x=949, y=1187),
             plus2=(600, 709, 1729),
             half=(450, 712, 1551),
             pot=(900, 715, 1371),
@@ -629,7 +610,6 @@ class TestSlider(unittest.TestCase):
         self.assertFalse(self.session.hand.raise_panel_pending)
 
     def test_value_floor_rejects_the_tiny_preset_when_the_slider_is_unproven(self):
-        # 17.11 AJ's 61212 target must not fall back to the old plus2=15000.
         panel = labelled(
             min=exact(10000),
             plus2=exact(15000, y=1729),
@@ -659,13 +639,12 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(tap.call_args.args[3], "cancel_raise")
 
     def test_a_skipped_slider_records_the_labels_it_read(self):
-        # Live K table: 3-bet to 52.5K went out as Pot 50% (47.5K) with no reason in the log.
         panel = self.panel(
-            min=table_vision.PanelPreset(10000, 712, 1910, 10999),  # "10K"
+            min=table_vision.PanelPreset(10000, 712, 1910, 10999),
             slider=table_vision.PanelPreset(10000, 949, 1187, 10999),
             half=(47500, 712, 1551),
             pot=(95000, 715, 1371),
-            allin=table_vision.PanelPreset(978000, 712, 1190, 978999),  # "978K"
+            allin=table_vision.PanelPreset(978000, 712, 1190, 978999),
         )
         with mock.patch.object(actions.events, "emit_history") as emit:
             result, _, swipe = self.raise_with(panel, 52500)
@@ -686,8 +665,6 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(result, "raised via pot=900")
 
     def test_near_shove_size_never_slides_toward_all_in(self):
-        # The slider never aims above SLIDER_TOP_SHARE of the whole stack: a 34000 target slides to
-        # 90% of 37500 (28.11; it used to send Pot 900). Further below 90% of it, it cancels.
         result, tap, swipe = self.raise_with(self.panel(), 34000)
         self.assertEqual(result, "raised via slider=33750")
         plan = actions.slider_plan(33750, self.panel(), self.panel()["allin"])
@@ -705,10 +682,9 @@ class TestSlider(unittest.TestCase):
             )
 
     def test_push_against_a_shorter_opponent_presses_max(self):
-        # Agreed 2026-10-26: the "Max" preset puts the shorter opponent all-in, like All-in.
         panel = self.panel()
         panel.pop("allin")
-        panel["max"] = table_vision.PanelPreset(6130, 712, 1190, 6139)  # "6.13K"
+        panel["max"] = table_vision.PanelPreset(6130, 712, 1190, 6139)
         with (
             mock.patch.object(
                 actions, "tap", return_value=SimpleNamespace(returncode=0)
@@ -763,7 +739,6 @@ class TestSlider(unittest.TestCase):
         return result, tap, swipe
 
     def deep_panel(self, **extra):
-        # Live 02:04: we had 891K against 60.1K and 67.1K; the push target was 67050.
         presets = dict(
             min=exact(10000),
             slider=exact(10000, x=949, y=1187),
@@ -775,7 +750,6 @@ class TestSlider(unittest.TestCase):
         return labelled(**presets)
 
     def test_a_push_while_deeper_covers_the_villain_with_the_slider(self):
-        # Agreed 2026-10-26: the bet covers the effective stack (+3% for its rounded label).
         result, tap, swipe = self.cover(self.deep_panel())
         self.assertEqual(result, "raised via slider=69062")
         swipe.assert_called_once()
@@ -803,9 +777,6 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(result, "raised via allin=67100")
 
     def test_live_113k_push_matches_rounded_effective_stack(self):
-        # Live KK river, 2026-11-09: effective 112500 from a 113K stack.
-        # The 113K preset itself is within 1%; adding its display interval again
-        # wrongly rejected the push and cancelled the panel.
         for key in ("max", "allin"):
             with self.subTest(key=key):
                 panel = self.deep_panel()
@@ -838,9 +809,6 @@ class TestSlider(unittest.TestCase):
         self.assertNotEqual(tap.call_args.args[1:3], (712, 1190))
 
     def test_live_aa_push_presses_max_above_a_lower_bound_target(self):
-        # Live AsAh MP 2026-11-18 00:01: 4-bet commit by eff_low=46646 against a 3-bet to 10.5K.
-        # The panel read Max 48.2K (the villain's whole stack), Pot 33K, Pot 50% 25.5K, Min 18K;
-        # Max was 3.3% above the target, the panel was cancelled and the hand later folded.
         panel = labelled(
             max=table_vision.PanelPreset(48200, 712, 1240, 48299),
             pot=table_vision.PanelPreset(33000, 712, 1480, 33099),
@@ -854,8 +822,6 @@ class TestSlider(unittest.TestCase):
         self.assertEqual(tap.call_args.args[1:4], (712, 1240, "allin"))
 
     def test_review_read_short_target_does_not_press_a_far_bigger_max(self):
-        # Review 2026-11-18 (P1): a push sized by a read eff (here a misread 11400) must not press
-        # "Max 114K": only a lower-bound eff_low target may go above. The cover raise stays.
         panel = self.deep_panel()
         panel.pop("allin")
         panel["max"] = table_vision.PanelPreset(114000, 712, 1190, 114999)
@@ -863,7 +829,6 @@ class TestSlider(unittest.TestCase):
         self.assertNotEqual(result, "raised via max=114000")
 
     def test_a_bet_at_least_max_presses_max(self):
-        # Live 02:17:28: 82125 into a villain with 12.5K behind went out as +2BB (10K).
         panel = self.panel(
             plus2=(10000, 709, 1729),
             max=table_vision.PanelPreset(12500, 712, 1190, 12599),
@@ -873,7 +838,6 @@ class TestSlider(unittest.TestCase):
         swipe.assert_not_called()
         self.assertEqual(tap.call_args.args[1:4], (712, 1190, "raise"))
         self.assertEqual(result, "raised via max=12500")
-        # Below Max the regular sizes decide as before (here the slider).
         result, _, _ = self.raise_with(panel, 9000)
         self.assertEqual(result, "raised via slider=9000")
 
@@ -881,11 +845,9 @@ class TestSlider(unittest.TestCase):
         stray = {"t": "J", "x": 930, "y": 1160, "w": 40, "h": 50}
         self.assertEqual(table_vision.panel_from_items([stray]), {})
         presets = table_vision.panel_from_items(REAL_PANEL + [stray])
-        self.assertNotIn("slider", presets)  # not an amount: the slider stays unproven
+        self.assertNotIn("slider", presets)
 
     def test_max_label_with_a_stray_glyph_still_reads(self):
-        # 10:13:19 AKs 3-bet to 74800: OCR read the top label as 'Maxр', the top preset was lost and
-        # the slider skipped, so Pot 55K was pressed. OCR items of debug/101319-panel-no-top.png.
         items = [
             {"x": 661, "w": 100, "y": 1169, "h": 42, "t": "Maxр"},
             {"x": 649, "w": 126, "y": 1229, "h": 44, "t": "951K"},
@@ -903,17 +865,15 @@ class TestSlider(unittest.TestCase):
         presets = table_vision.panel_from_items(items)
         self.assertEqual(presets["max"].amount, 951000)
         self.assertIsNotNone(actions.slider_plan(74800, presets, presets["max"]))
-        # Only one stray non-Latin glyph on a Latin label is forgiven.
         for text in ("Maxрр", "Maxx", "Mа"):
             stray = dict(items[0], t=text)
             self.assertNotIn("max", table_vision.panel_from_items([stray] + items[1:]))
 
     def test_max_label_caps_the_slider_and_is_never_a_regular_raise(self):
-        # A shorter opponent: the top preset reads "Max 40.0K" instead of "All-in".
         items = [
             {"t": "Max", "x": 658, "y": 1166, "w": 100, "h": 47},
             {"t": "40.0K", "x": 638, "y": 1227, "w": 140, "h": 44},
-            {"t": "400", "x": 903, "y": 1163, "w": 95, "h": 48},  # thumb amount
+            {"t": "400", "x": 903, "y": 1163, "w": 95, "h": 48},
         ] + REAL_PANEL
         presets = table_vision.panel_from_items(items)
         self.assertEqual(presets["max"].amount, 40000)
@@ -924,8 +884,6 @@ class TestSlider(unittest.TestCase):
         panel["max"] = exact(37500, y=1190)
         result, _, swipe = self.raise_with(panel, 3000)
         self.assertEqual(swipe.call_args.args[3], 1775)
-        # Near Max the slider stops at 90% of it (28.11; it used to send Pot 900); at or above Max,
-        # "Max" itself puts the shorter opponent all-in (agreed 2026-10-26).
         result, tap, swipe = self.raise_with(panel, 36000)
         self.assertEqual(result, "raised via slider=33750")
         result, tap, swipe = self.raise_with(panel, 38000)

@@ -5,13 +5,11 @@ already built for this decision and no new observation. HS alone stays cheap, bu
 redraws, so stronger hands and strong draws keep today's rules.
 """
 
-from pokerbot.poker import hand_value, strategy
+from pokerbot.poker import hand_eval, hand_value
 
 VERSION = "turn-value-v1"
-# Owned here, apart from the report's draft classes: changing this threshold changes the game.
 CHECK_BELOW_HS = 0.5
 REDRAW_MIN_OUTS = 8
-# These hide what an opponent did. Most other gaps in the journal only concern reading a frame.
 ACTION_UNKNOWN_GAPS = {
     "ambiguous_actions",
     "player_changed",
@@ -27,9 +25,9 @@ def checks(hole, board, value):
     return (
         hs is not None
         and hs < CHECK_BELOW_HS
-        and strategy.classify(hole, board) == "pair_top"
-        and strategy.one_card_straight(hole, board) is None
-        and strategy.outs(hole, board) < REDRAW_MIN_OUTS
+        and hand_eval.classify(hole, board) == "pair_top"
+        and hand_eval.one_card_straight(hole, board) is None
+        and hand_eval.outs(hole, board) < REDRAW_MIN_OUTS
     )
 
 
@@ -40,7 +38,6 @@ def _concerns(event, seats):
 
 
 def _action_unknown(events, seats):
-    # A street's unseen end is recorded on the next one: "turn" here also closes the flop.
     return any(
         event.get("type") == "gap"
         and event.get("reason") in ACTION_UNKNOWN_GAPS
@@ -97,8 +94,8 @@ def evaluate(
         or call != 0
         or action not in ("raise", "allin")
         or not flop_bet_delivered
-        or possible_all_in  # a seat all-in cannot pay a bet, yet it would count in HS
-        or strategy.classify(hole, board) != "pair_top"
+        or possible_all_in
+        or hand_eval.classify(hole, board) != "pair_top"
         or not _observed(ranges, hole, board, in_hand, events, stacks)
     ):
         return None

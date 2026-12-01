@@ -41,7 +41,6 @@ def real_hand(number):
 
 
 def finished(number):
-    # As a journal HandHistory: its id is not this session's, so nothing is attributed.
     return SimpleNamespace(hand_id=f"5d84b1ad016a:{number}", events=real_hand(number))
 
 
@@ -134,27 +133,25 @@ class TestHandFinished(GameLogCase):
         self.assertEqual(self.out.getvalue(), text)
 
     def test_other_hand_in_memory_writes_nothing(self):
-        # The row is A♦Q♥, the finished hand in memory is 6♠5♠: no wrong story.
         game_log.hand_finished(SessionState(finished_history=finished(94)), ROW)
         game_log.hand_finished(SessionState(), ROW)
         self.assertEqual(self.written(), "")
         self.assertEqual(self.out.getvalue(), "")
 
     def test_a_failing_file_keeps_the_window_and_the_game(self):
-        os.mkdir(self.game_log)  # opening it for append fails
+        os.mkdir(self.game_log)
         session = SessionState(finished_history=finished(93))
         with mock.patch.object(game_log.logger, "safe_log") as log:
             game_log.hand_finished(session, ROW)
             game_log.hand_finished(session, ROW)
         self.assertEqual(self.out.getvalue().count("22:31  A♦Q♥ · CO · ББ 500"), 2)
-        # One message, then the file is off for the session.
         self.assertEqual(log.call_count, 1)
         self.assertIn("game.log", log.call_args.args[0])
         self.assertTrue(session.game_log_off)
 
     def test_a_broken_event_does_not_stop_the_game(self):
         broken = finished(93)
-        broken.events[0] = dict(broken.events[0], bb="500 BB")  # not a number
+        broken.events[0] = dict(broken.events[0], bb="500 BB")
         with mock.patch.object(game_log.logger, "safe_log") as log:
             game_log.hand_finished(SessionState(finished_history=broken), ROW)
         self.assertEqual(self.out.getvalue(), "")
@@ -192,7 +189,7 @@ class TestSessionEnd(GameLogCase):
 class TestWrittenWithHandsCsv(GameLogCase):
     def test_csv_row_and_story_together(self):
         session = SessionState(hand=HandState(hole=("Ad", "Qh"), start_pending=True))
-        for _ in range(2):  # a start needs two agreeing frames
+        for _ in range(2):
             tracking.record_hand_start(
                 session, {"ME": {"stack": 70000, "bet": 0}}, 500, "CO"
             )

@@ -22,9 +22,9 @@ def river(hole, board, pot=8000, opponents=1, **ctx):
 class TestRiverBluff(unittest.TestCase):
     def test_real_missed_hands_bluff_half_pot(self):
         for hole, board in (
-            (["Kd", "Jc"], ["3h", "9h", "9d", "2c", "5h"]),  # 10.11 00:16
-            (["Qh", "Jh"], ["2s", "Ts", "9s", "2c", "6h"]),  # 10.11 17:24, -6.5 BB
-            (["Qc", "Tc"], ["8h", "9s", "7d", "7c", "Kh"]),  # 13.11 15:47, -14.5 BB
+            (["Kd", "Jc"], ["3h", "9h", "9d", "2c", "5h"]),
+            (["Qh", "Jh"], ["2s", "Ts", "9s", "2c", "6h"]),
+            (["Qc", "Tc"], ["8h", "9s", "7d", "7c", "Kh"]),
         ):
             with self.subTest(hole=hole):
                 action, why, size = river(hole, board)
@@ -36,13 +36,13 @@ class TestRiverBluff(unittest.TestCase):
             (
                 ["Ad", "4d"],
                 ["3c", "3h", "Qs", "7h", "Td"],
-            ),  # 07.11 22:19, won +14.6 at showdown
-            (["Ad", "4d"], ["8d", "5h", "Jd", "Th", "5s"]),  # 15.11 03:46
-            (["Jd", "Tc"], ["Ks", "Th", "4c", "2d", "7s"]),  # middle pair
+            ),
+            (["Ad", "4d"], ["8d", "5h", "Jd", "Th", "5s"]),
+            (["Jd", "Tc"], ["Ks", "Th", "4c", "2d", "7s"]),
             (
                 ["6d", "6c"],
                 ["Ks", "Th", "4c", "2d", "7s"],
-            ),  # pocket pair under the board
+            ),
         ):
             with self.subTest(hole=hole, board=board):
                 self.assertEqual(river(hole, board)[0], "check")
@@ -63,7 +63,6 @@ class TestRiverBluff(unittest.TestCase):
         hole, board = ["Qc", "Tc"], ["8h", "9s", "7d", "7c", "Kh"]
         self.assertEqual(river(hole, board, eff=6000)[2], 3000)
         unknown = dict(eff=None, eff_low=None, hero_stack_low=100000)
-        # A third of min(40 BB, our stack) = 6666 carries half of an 8000 pot, not of a 16000 one.
         self.assertEqual(river(hole, board, **unknown)[0], "raise")
         self.assertEqual(river(hole, board, pot=16000, **unknown)[0], "check")
         self.assertEqual(river(hole, board, eff=None, eff_low=None)[0], "check")
@@ -88,7 +87,6 @@ class TestEarlierBetDelivered(unittest.TestCase):
         self.assertFalse(
             decision_context._earlier_bet_delivered(("2c", "3d", "4h"), board, bet)
         )
-        # Review 2026-11-16: our flop c-bet was raised and we called it.
         self.assertFalse(
             decision_context._earlier_bet_delivered(
                 tuple(board[:3]), board, {3: "call", 4: "check"}

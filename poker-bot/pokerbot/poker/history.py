@@ -13,10 +13,6 @@ from pokerbot.poker import (
 )
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
-# The first frame of a hand often comes before the blinds are posted (18-21.11: 2923 of 2937
-# hands, bets 0 or mid-animation). The journal still starts on it, marked awaiting_blinds; frames
-# of the posting animation only move the baseline, and the frame where forced_bets proves the
-# blinds (and nothing else) completes the start with a blinds_posted event.
 
 
 def _table_key(snapshot):
@@ -42,7 +38,7 @@ def _blind_wait(snapshot, out):
     complete = True
     for seat, record in snapshot["seats"].items():
         if record.get("cards") is not True:
-            continue  # sits out: blind_seats proved it shows nothing
+            continue
         if record.get("badge") is not None:
             return None
         bet = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
@@ -137,8 +133,6 @@ def reconciled_within_blinds(snapshot, out=frozenset()):
     pot = snapshot.get("pot")
     if pot is not None and pot > bb + bb // 2:
         return False
-    # The ledger may report a recovered amount while keeping the raw label (an unread pot):
-    # 1,005 recovered under a 1K label is an overpayment (review 2026-11-22).
     for item in (snapshot.get("amount_recovery") or {}).get("recoveries") or ():
         value, field = item.get("value"), item.get("field")
         if not isinstance(value, int):
@@ -290,9 +284,7 @@ class HandHistory:
     def __init__(self, hand_id, hole, dry_run=False):
         self.hand_id, self.hole, self.dry_run = hand_id, list(hole), dry_run
         self.events, self.previous, self.bets = [], None, {}
-        # The last frames were skipped as covered: a hand ending so missed its last actions.
         self.covered = False
-        # Rounding interval behind each entry of self.bets; None once that seat's bet is unproven.
         self.bounds = {}
         self.street, self.frame, self.partial = None, 0, True
         self.folded, self.uncertain = set(), set()
@@ -303,7 +295,6 @@ class HandHistory:
         self.identity_history = {}
         self.identity_blocked = set()
         self.pot_ledger = pots.PotLedger()
-        # Raw last accepted frame and the seats whose bet was counting up in the skipped one after it.
         self.previous_raw, self.counting = None, set()
         self.pot_counting = False
         self.pending_pot_snapshot = None
@@ -315,9 +306,7 @@ class HandHistory:
         self.fingerprint, self.invalid = None, None
         self.awaiting_blinds = False
         self.start_table = None
-        # Seats seen with cards while the journal awaits the blinds; losing them is a fold.
         self.wait_dealt = set()
-        # Seats proven to sit out before the blinds (sat_out_before_blinds).
         self.sat_out = frozenset()
 
     def record(self, kind, time, **fields):
@@ -335,8 +324,6 @@ class HandHistory:
         }
         if history_events.is_observation_gap(event):
             self.partial = True
-            # A lost observation (an unread board, say) may hide cards at a seat: the wait cannot
-            # prove a sit-out across it (review 2026-11-22).
             self.awaiting_blinds = False
         self.events.append(event)
         return event
@@ -372,10 +359,6 @@ class HandHistory:
     def observe(self, snapshot):
         if snapshot.get("felt_covered") is True:
             self.skip_covered()
-            # The felt sample is covered (showdown chips, a profile card, the bet panel, the emoji
-            # menu): seats and card backs read as gone or as invented (1337 frames 18-22.11 lost
-            # seats that came back). The frame is skipped like a repeat; the next clean frame shows
-            # every change (review 2026-11-22).
             return []
         start = len(self.events)
         pending = self.pending_pot_snapshot
@@ -392,8 +375,6 @@ class HandHistory:
             pending = None
         self._observe(snapshot, restored)
         if pending is not None and unread:
-            # An unread amount is not collection or a settled replacement.
-            # Readable wagers may already have been published by _observe.
             published = {
                 e.get("seat")
                 for e in self.events[start:]
@@ -438,8 +419,6 @@ class HandHistory:
         self.pending_pot_snapshot = None
         self.pending_pot_seats = set()
         self.price_unconfirmed = True
-        # Collection or a refund proves neither the final wager nor a missed call.
-        # Preserve unknown contributions and the raw evidence without publishing them twice.
         reason = "bet_decreased"
         if len(board) > len(pending["board"]):
             reason = "street_transition"
@@ -476,13 +455,10 @@ class HandHistory:
         )
         for seat, change in identity_changes.items():
             if change["money_reason"]:
-                # Identity evidence must revoke anchors even on a deferred frame.
                 self.pot_ledger.invalidate(change["money_reason"], seat)
         if deferred:
             self._defer_frame(snapshot, identity_changes)
             return
-        # Before any return or gap of this frame (unread board, collection animation, a repeat):
-        # participation at a sit-out seat counts on every frame (reviews 2026-11-22).
         self._sit_out_contradicted(snapshot, snapshot["time"])
         s = deepcopy(snapshot)
         financial_known = self.pot_ledger.sizing_anchor_known
@@ -536,16 +512,11 @@ class HandHistory:
                 or not self.wait_dealt <= _dealt(snapshot)
                 or not blind_wait_frame(snapshot, out)
             ):
-                # The dealer, seat order or blind changed on a held-back frame, or a seat lost its
-                # cards: positions in hand_start are no longer proven (reviews 2026-11-22).
                 self.awaiting_blinds = False
             else:
                 self.sat_out = out
                 self.wait_dealt |= _dealt(snapshot)
-        # Participation shows on a held-back frame too; its amounts stay unaccepted. Checked
-        # before this frame records its own gaps (review 2026-11-22).
         self._sit_out_contradicted(snapshot, snapshot["time"])
-        # A duplicate can invalidate a profile without changing the occupant of any seat.
         replaced = (
             self._identities(snapshot, identity_changes, changed_only=True)
             if identity_changes or players.duplicate_labels(snapshot.get("seats", {}))
@@ -578,7 +549,6 @@ class HandHistory:
             {k: v for k, v in s.items() if k != "time"}, sort_keys=True
         )
         if signature == self.fingerprint:
-            # The same state as the last accepted frame: nothing hid under a cover in between.
             self.covered = False
             return False
         self.fingerprint = signature
@@ -592,7 +562,6 @@ class HandHistory:
         return True
 
     def _reject_board(self, s, board, identity_changes, *, unread):
-        # Rejected money is unusable, but complete contradictory notes still revoke identity.
         now = s["time"]
         self.pot_ledger.resolved = None
         if unread:
@@ -683,7 +652,6 @@ class HandHistory:
             for n, bet in self.bets.items()
             if bet is None or not seats[n].get("bet_exact", True)
         }
-        # An already visible action belongs to an unobserved part of the new street.
         for n, rec in seats.items():
             if rec.get("badge") == "fold" and rec.get("cards") is False:
                 self.folded.add(n)
@@ -691,8 +659,6 @@ class HandHistory:
             self._gap(now, "street_started_before_capture")
 
     def _record_snapshot(self, raw, s, board):
-        # A usable frame of this hand supersedes skipped covered frames; a rejected one (unread or
-        # shortened board, card collection) does not (review 2026-11-22).
         self.covered = False
         self.record(
             "snapshot",
@@ -735,18 +701,13 @@ class HandHistory:
             return False
         seats = s["seats"]
         out = self.sat_out | sat_out_before_blinds(raw)
-        # The button may still move after the first frame (DEALER_SETTLE_SECONDS): positions in
-        # hand_start come from its dealer, so a moved dealer, seat order or blind ends the wait.
         settled = (
             not disturbed
             and self.street == "preflop"
             and _table_key(raw) == self.start_table
-            # PotLedger rejected an amount on this frame (review 2026-11-22).
             and not (s.get("amount_recovery") or {}).get("conflicts")
-            # A confirmed all-in (a blind's last chips) is a wager, not animation (review 2026-11-22).
             and not self.pot_ledger.all_in
             and set(seats) == set(self.bets)
-            # A seat that held cards and shows none folded: a sitting-out seat never had them.
             and self.wait_dealt <= _dealt(raw)
             and all(
                 seats[n]["bet"] is not None
@@ -766,9 +727,6 @@ class HandHistory:
                 and blind_wait_frame(raw, out)
                 and reconciled_within_blinds(s, out)
             ):
-                # The baseline stays on the first frame: if the wait ends later, _changes sees
-                # the whole delta (a short blind's last chips, an overpayment) and keeps it
-                # (review 2026-11-22: a moved baseline lost such wagers).
                 self.wait_dealt |= _dealt(raw)
                 self.sat_out = out
                 return True
@@ -782,9 +740,7 @@ class HandHistory:
             small=small,
             big=big,
             bets={small: seats[small]["bet"], big: seats[big]["bet"]},
-            # Seated without cards since before the blinds: outside this deal.
             sitting_out=sorted(set(raw["seats"]) - _dealt(raw)),
-            # The dealer read of this frame, proven by the posted blinds.
             button=raw["dealer"],
             dealt=sorted(_dealt(raw)),
             certainty="observed",
@@ -886,7 +842,6 @@ class HandHistory:
         fresh_pot = bool(pot_seats) and not self.pot_counting
         if fresh_pot:
             self.pending_pot_snapshot = deepcopy(snapshot)
-            # Deferral withholds every changed monetary field, including readable bets.
             self.pending_pot_seats = {
                 n
                 for n, rec in snapshot.get("seats", {}).items()
@@ -939,7 +894,6 @@ class HandHistory:
                 ):
                     reason = "player_changed"
             if reason:
-                # A new observer has no previous contribution or monetary state.
                 idle_join = (
                     reason == "seat_joined"
                     and seat not in self.pot_ledger.bets
@@ -968,7 +922,6 @@ class HandHistory:
             label=seats.get(seat, {}).get("label"),
             identity_reason=identity_reason,
         )
-        # A newly different note cannot relabel earlier actions in this hand.
         if reason == "player_changed":
             self.identity_blocked.add(seat)
         self.labels.pop(seat, None)
@@ -988,7 +941,6 @@ class HandHistory:
             after = current.get(seat)
             change = changes.get(seat)
             if not change and self.profile_ids.get(seat) and not after:
-                # A lost/ambiguous OCR note removes profile evidence, not the card holder.
                 self.record("identity_unavailable", now, seat=seat)
             if change:
                 self._record_identity_change(
@@ -1058,7 +1010,7 @@ class HandHistory:
             return {}
         price = (max(b[0] for b in others + before), max(b[1] for b in others + before))
         if self.street == "preflop" and bb and price[1] < bb:
-            return {}  # blinds still being posted
+            return {}
         here = order.index(actor)
         records = {n: rec for n, rec, _ in changed}
         result = {}
@@ -1128,9 +1080,7 @@ class HandHistory:
             )
             bb = s.get("bb")
             if self.street == "preflop" and bb and price < bb and bet <= bb:
-                certain = (
-                    False  # blinds may have appeared after our first baseline frame
-                )
+                certain = False
             action, rounded = "contribution", False
             if certain:
                 if bet > price:
@@ -1144,7 +1094,6 @@ class HandHistory:
                 and not replaced
                 and not (self.street == "preflop" and bb and price < bb and bet <= bb)
             ):
-                # K/M labels (2026-10-26: 388 of 396 single opponent actions stayed unknown).
                 guess = _rounded_action(
                     _bet_bounds(rec),
                     self._price_against(n),
@@ -1205,8 +1154,6 @@ class HandHistory:
                 and n not in self.folded
             ):
                 self._gap(now, "cards_disappeared", seat=n, name=rec.get("name"))
-            # A tick can mean either Check or Call. Only a new tick at zero price after a known actor
-            # leaves the turn identifies a free postflop Check; otherwise keep the raw observation.
             if (
                 n not in acted
                 and self.street != "preflop"

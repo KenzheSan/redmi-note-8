@@ -74,7 +74,6 @@ class TestWeakTopPairTurnRaise(unittest.TestCase):
         )
 
     def test_a_proven_profitable_closing_call_keeps_priority(self):
-        # Controlled proof variant, not a claim that the recorded turn had known money.
         equity = dict(
             self.equity,
             required=True,

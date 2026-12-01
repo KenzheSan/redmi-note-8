@@ -37,7 +37,6 @@ def evaluate(
     )
     policy = timings.call(session, "policies", cbet_policy.evaluate, evidence)
     if not policy["handled"]:
-        # Table geometry alone can establish a refusal. A bet requires accepted history.
         order = [name for name, _, _ in seats]
         after_hero = opponent_responses.after_hero(
             order, dealer, {"ME", *in_hand}, "ME"
@@ -45,7 +44,6 @@ def evaluate(
         scope = dict(
             evidence,
             opponents=list(in_hand),
-            # Unknown position can also select a refusal in a potential window.
             last_to_act=after_hero is None or after_hero == [],
             participation_known=False,
             scope_only=True,
@@ -60,6 +58,5 @@ def evaluate(
     if action != "raise":
         return evidence, policy, (action, why, 0, None)
     if len(board) == 3 and session.hand.aggressor:
-        # Opponent statistics recognize flop c-bets by this marker.
         why += " c-bet"
     return evidence, policy, (action, why, policy["amount"], policy["max_amount"])

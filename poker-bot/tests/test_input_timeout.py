@@ -16,7 +16,6 @@ def timed_out(action="fold"):
 
 class TestTimedOutTapIsUncertain(unittest.TestCase):
     def test_adb_timeout_raises_a_timed_out_uncertain_input(self):
-        # 13.11 21:16:20: adb `input tap 179 2106` (Fold) did not return within 5 s.
         session = SessionState()
         with (
             mock.patch.object(
@@ -51,7 +50,6 @@ class TestRecovery(unittest.TestCase):
         self.assertFalse(self.session.hand.raise_panel_pending)
 
     def test_timed_out_panel_opening_marks_the_panel_as_ours(self):
-        # 13.11 17:11:36: open_raise_panel timed out; a late panel must be cancelled as ours.
         input_recovery.recover_input_timeout(
             self.session, timed_out("open_raise_panel")
         )
@@ -67,7 +65,6 @@ class TestRecovery(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, actions.InputTimedOut)
 
     def test_timeouts_further_apart_keep_running(self):
-        # 17:11 and 21:16 on 13.11 were four hours apart.
         input_recovery.recover_input_timeout(
             self.session, timed_out("open_raise_panel")
         )
@@ -77,7 +74,6 @@ class TestRecovery(unittest.TestCase):
         self.assertEqual(len(self.session.input_timeouts), 1)
 
     def test_note_input_timeout_ends_the_note_attempt_and_keeps_playing(self):
-        # 18.11 14:45-15:05: four note taps timed out and each stopped the bot.
         self.session.player_notes["attempt"] = {
             "seat": "TL",
             "name": "alex",
@@ -182,7 +178,6 @@ class TestBlockedTurn(unittest.TestCase):
             self.blocked()
 
     def test_new_hand_after_a_minute_away_does_not_stop(self):
-        # The table can be away for over a minute; our new turn in a new hand is not the old one.
         self.clock.return_value = 1100.0
         self.state.return_value = "active"
         self.session.hand.history_id = 49
@@ -220,7 +215,6 @@ class StopStep(Exception):
 
 class TestNoInputWhileSettling(unittest.TestCase):
     def test_settling_skips_stray_window_close_and_panel_cancel(self):
-        # Review 13.11: a timed-out cancel_raise must not be pressed again within 3 s.
         session = SessionState()
         session.history = mock.Mock()
         session.input_block = {

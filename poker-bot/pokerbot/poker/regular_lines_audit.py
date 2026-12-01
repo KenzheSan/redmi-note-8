@@ -4,7 +4,9 @@ from collections import Counter
 
 from pokerbot.poker import (
     call_bounds,
+    hand_eval,
     history_events,
+    limits,
     regular_lines,
     session_report,
     strategy,
@@ -18,7 +20,6 @@ LABELS = {
     "river_bluff": "Блеф с промахнувшимся флеш-дро",
     "thin_value": "Добор со второй парой",
 }
-# Play does not evaluate the lines after these guards or a policy that handled the decision.
 GUARDED_WHY = ("small pair limp no set", "sub_bb_opponent check", "4bet flop commit")
 
 
@@ -58,8 +59,8 @@ def _fold_chips(result, decision, snap, tail):
     if (
         not stack
         or stack[0] != stack[1]
-        or not strategy.valid_amount(start)
-        or not strategy.valid_amount(end)
+        or not limits.valid_amount(start)
+        or not limits.valid_amount(end)
         or end - start != result["delta"]
     ):
         return None
@@ -135,7 +136,7 @@ def audit(rows, *, outcomes=None):
             if (
                 not isinstance(hole, list)
                 or not isinstance(board, list)
-                or not strategy.valid_cards(hole, board)
+                or not hand_eval.valid_cards(hole, board)
             ):
                 continue
             line, original = regular_lines.applied_line(decision)
@@ -150,7 +151,6 @@ def audit(rows, *, outcomes=None):
             evidence = events[: i + 1]
             sequence = [e.get("seq") for e in evidence]
             if applied:
-                # The bot already played the line: the outcome of the replaced action is unknown.
                 candidate, amount, refusal, snap = (
                     decision["action"],
                     decision.get("requested_to"),

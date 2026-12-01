@@ -271,7 +271,6 @@ class TestAnalysisContext(unittest.TestCase):
         estimate.assert_called_once()
 
     def test_nine_seat_positions_match_existing_vision_mapping(self):
-        # The poker history keeps 9-max positions; the 5-max-only vision no longer has the seats.
         order = ["TL", "T2", "T3", "TR", "BR", "B4", "ME", "B2", "BL"]
         h = history.HandHistory("s:1", self.hole)
         h.observe(snapshot(dict.fromkeys(order, 100), table_size=9, dealer=order[0]))
@@ -492,7 +491,6 @@ class TestRangeAdvice(unittest.TestCase):
         return analysis.range_advice(result, ["Ah", "Jc"], result["board"], call, pot)
 
     def test_call_when_equity_beats_the_price(self):
-        # 10:27 AhJc: 22500 into 67450 is a 25% price.
         self.assertEqual(
             self.advice(self.result()),
             {"action": "call", "equity": 0.439, "price": 0.2501},
@@ -505,7 +503,6 @@ class TestRangeAdvice(unittest.TestCase):
         )
 
     def test_no_advice_without_the_bet_in_the_model(self):
-        # 10:27 the real model had no villain action at all: random hands, no advice.
         self.assertIsNone(self.advice(self.result(actions=())))
         self.assertIsNone(self.advice(self.result(actions=(("turn", "bet"),))))
         self.assertIsNone(self.advice(self.result(skipped=("river:board_unknown",))))

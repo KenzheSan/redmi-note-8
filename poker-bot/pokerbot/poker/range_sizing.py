@@ -51,7 +51,6 @@ def _effect(basis, numerator, denominator, limits, bands, factor=1.0):
         return _neutral("invalid_size")
     index = len(limits)
     for candidate, (upper, divisor) in enumerate(limits):
-        # Compare exact chips before producing the display-only float ratio.
         if numerator * divisor <= denominator * upper:
             index = candidate
             break

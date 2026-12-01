@@ -56,7 +56,6 @@ class TestForcedBetsLedger(unittest.TestCase):
             Path(__file__).parent / "fixtures" / "posted-blinds.json.gz", "rt"
         ) as source:
             raw = json.load(source)["snapshot"]
-        # Runtime supplies the observed five-seat layout; old journal snapshots lack it.
         raw["seat_order"] = ["TL", "TR", "BR", "ME", "BL"]
         ledger = pots.PotLedger()
         normalized = ledger.observe(raw)
@@ -372,7 +371,6 @@ class TestForcedBets(unittest.TestCase):
 
     def test_rejects_ambiguous_big_blind_interval_containing_legal_raises(self):
         snapshot = blind_frame()
-        # 20K/step20K covers the blind, 20K and 20,001-chip raises.
         rounded(snapshot["seats"]["ME"], "bet", 20000, 20000)
         self.assert_unchanged(snapshot)
 

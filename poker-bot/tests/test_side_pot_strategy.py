@@ -27,7 +27,6 @@ def exact_context():
 
 class TestSidePotStrategy(unittest.TestCase):
     def test_inaccessible_deep_side_pot_does_not_make_gutshot_call_profitable(self):
-        # 98 gutshot without overcards: 4 outs.
         args = (["9d", "8c"], ["Qh", "Jh", "2c", "7s"], 100, 1200, 10)
         self.assertEqual(strategy.decide(*args)[0], "call")
         self.assertEqual(
@@ -35,7 +34,6 @@ class TestSidePotStrategy(unittest.TestCase):
         )
 
     def test_unknown_required_context_falls_back_to_displayed_amounts(self):
-        # Rounded K/M stacks rarely prove side pots: a set must not fold to an all-in.
         unknown = {"required": True, "known": False, "reasons": ["late_start"]}
         args = (["As", "Ad"], ["Ac", "7d", "2s"], 100, 1000, 10)
         self.assertEqual(
@@ -43,7 +41,6 @@ class TestSidePotStrategy(unittest.TestCase):
         )
 
     def test_live_aces_call_an_all_in_with_unknown_side_pots(self):
-        # 14:56:36 AA CO at 1K/2K: raised to 9K, faced an 80.5K all-in and folded as side_pot_unknown.
         unknown = {
             "required": True,
             "known": False,
@@ -167,9 +164,7 @@ class TestSidePotHistory(unittest.TestCase):
 
     def test_new_hand_gets_new_ledger_even_after_file_write_failure(self):
         with tempfile.TemporaryDirectory() as folder:
-            j = journal_adapter.Journal(
-                folder
-            )  # directory cannot be opened as the journal file
+            j = journal_adapter.Journal(folder)
             j.observe(1, ["Qd", "Td"], snapshot({"ME": 0, "A": 100}, {"A": 0}))
             first = j.hand.pot_ledger
             self.assertTrue(j.disabled)
@@ -211,9 +206,7 @@ class TestSidePotHistory(unittest.TestCase):
         s["seats"]["A"]["name"] = "Alice…"
         h.observe(s)
         self.assertTrue(h.pot_ledger.context(0)["known"])
-        s["seats"]["A"].update(
-            name="Robert", stack=555
-        )  # a new player brings his own chips
+        s["seats"]["A"].update(name="Robert", stack=555)
         h.observe(s)
         self.assertFalse(h.pot_ledger.context(0)["known"])
 

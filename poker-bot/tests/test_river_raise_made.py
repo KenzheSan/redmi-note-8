@@ -3,9 +3,8 @@
 import random
 import unittest
 
-from pokerbot.poker import strategy
+from pokerbot.poker import hand_eval, strategy
 
-# Our river bet as the journal sees it once the chips are on the table (any certainty).
 HERO_BET = dict(
     type="action",
     street="river",
@@ -14,7 +13,6 @@ HERO_BET = dict(
     to=4280,
     certainty="inferred",
 )
-# At runtime our delivered bet always sets both flags (loop: raised_board before delivery).
 RAISED = {
     "bet_delivered_this_street": True,
     "raised_this_street": True,
@@ -46,11 +44,10 @@ def veto(hole, board, call, pot, **ctx):
 
 class RiverRaiseMadeFoldTest(unittest.TestCase):
     def test_real_lost_calls_now_fold(self):
-        # 13-22.11 calls after our river bet was raised, all lost.
         for hole, board, call, pot, villain, reason in (
-            ("Jh Jd", "Qc 3d 5c Jc 2h", 27795, 55650, None, "flush_board"),  # -81.6
-            ("6s 2h", "4h 6d Qc 2d 7d", 4295, 18750, "station", "flush_board"),  # -21.1
-            ("8s 2c", "4h 5c 3c 8c 8d", 3765, 19950, None, "paired_board"),  # -16.5
+            ("Jh Jd", "Qc 3d 5c Jc 2h", 27795, 55650, None, "flush_board"),
+            ("6s 2h", "4h 6d Qc 2d 7d", 4295, 18750, "station", "flush_board"),
+            ("8s 2c", "4h 5c 3c 8c 8d", 3765, 19950, None, "paired_board"),
         ):
             with self.subTest(hole=hole, board=board):
                 action, why, _ = decide(hole, board, call, pot, villain=villain)
@@ -59,7 +56,6 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
                 self.assertIn(reason, why)
 
     def test_our_unseen_chips_keep_call(self):
-        # 15.11 21:48 JJ: our chips were journaled as an unknown contribution - still a proof.
         contribution = dict(
             HERO_BET, action="contribution", certainty="unknown", to=3750
         )
@@ -69,7 +65,6 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
             )[0],
             "fold",
         )
-        # Review 2026-11-22: --dry-run and "raise input unconfirmed" set bet_delivered without chips.
         for events in ([], [dict(type="input_sent", street="river", action="raise")]):
             with self.subTest(events=events):
                 self.assertIsNone(
@@ -81,14 +76,12 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
                     )[0],
                     "call",
                 )
-        # Chips of another street or another seat prove nothing.
         for event in (dict(HERO_BET, street="turn"), dict(HERO_BET, seat="TR")):
             self.assertIsNone(
                 veto("Jh Jd", "Qc 3d 5c Jc 2h", 27795, 55650, history_events=[event])
             )
 
     def test_reraise_of_our_value_raise_keeps_call(self):
-        # Review 2026-11-22: a full house raises a river bet for value; its re-raise is not folded.
         hole, board = "7h 4s", "7s Ac As Ad Jc"
         action, why, _ = strategy.decide(
             hole.split(),
@@ -109,22 +102,17 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
         self.assertEqual(
             decide(hole, board, 17500, 52500, history_events=[ours])[0], "call"
         )
-        # A set on a board that is not scary also raises for value and is never folded.
         self.assertIsNone(veto("7s 7c", "Ac 3d 9h 6s 7d", 32505, 64950))
 
     def test_more_worse_value_hands_keep_call(self):
-        # Lost too, kept to avoid folding value: 20.11 20:01 4s-full vs Q6 (full houses are out).
         self.assertIsNone(veto("4s 4h", "6s 6h Jd 4c Qh", 4805, 23250))
         self.assertEqual(decide("4s 4h", "6s 6h Jd 4c Qh", 4805, 23250)[0], "call")
-        # A set on a flush board with more worse strong hands than better ones: (16 better / 78 worse).
-        better, worse = strategy.river_raise_combos(
+        better, worse = hand_eval.river_raise_combos(
             "Ah Ac".split(), "As Kd 7c 2h 3s".split()
         )
         self.assertLess(better, worse)
 
     def test_strong_sets_and_full_houses_keep_call(self):
-        # Review 2026-11-22: top set, top full house on a trips board (beaten by quads only) and a
-        # full house where a weaker flush would call at 15%.
         for hole, board, call, pot in (
             ("Ah Ac", "As Kd 7c 2h 3s", 30000, 100000),
             ("Kh Kd", "Ks Qd Jc 2h 3s", 30000, 100000),
@@ -138,7 +126,6 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
                 self.assertEqual(decide(hole, board, call, pot)[0], "call")
 
     def test_only_a_raise_of_our_delivered_bet(self):
-        # A bet and a raise by others (history proof) or no bet of ours: the old rules decide.
         self.assertIsNone(
             veto(
                 "Jh Jd", "Qc 3d 5c Jc 2h", 27795, 55650, bet_delivered_this_street=False
@@ -183,7 +170,6 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
         self.assertNotIn("river raise made fold", why)
 
     def test_price_boundary(self):
-        # 10% is still paid, above it folds; the log shows one decimal.
         self.assertEqual(decide("Jh Jd", "Qc 3d 5c Jc 2h", 1000, 9000)[0], "call")
         action, why, _ = decide("Jh Jd", "Qc 3d 5c Jc 2h", 1001, 9000)
         self.assertEqual(action, "fold")
@@ -191,7 +177,6 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
 
     def test_dry_board_and_other_hands_unchanged(self):
         self.assertIsNone(veto("Ks Jd", "Kh Jc 8d 3s 2c", 30000, 60000))
-        # Straights and flushes stay with the 11.11 rule (18.11 18:50 QdJs won its call).
         self.assertIsNone(veto("Qd Js", "Ah Kd 5s Ks Td", 1505, 6495))
         self.assertIsNone(veto("Jh Jd", "Qc 3d 5c Jc", 27795, 55650))
         self.assertIsNone(veto("Jh Jd", "Qc 3d 5c Jc 2h", 0, 55650))
@@ -214,18 +199,19 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
 
     def test_combos_skip_quads_and_match_classify(self):
         self.assertEqual(
-            strategy.river_raise_combos("Ah Ad".split(), "Jc Js Jd 2h 3c".split())[0], 0
+            hand_eval.river_raise_combos("Ah Ad".split(), "Jc Js Jd 2h 3c".split())[0],
+            0,
         )
         rng = random.Random(7)
         for _ in range(500):
-            cards = rng.sample(strategy.DECK, 7)
+            cards = rng.sample(hand_eval.DECK, 7)
             hole, board = cards[:2], cards[2:]
-            board_best = strategy.best(board)
+            board_best = hand_eval.best(board)
             self.assertEqual(
-                strategy.made_strong(
-                    hole, board, strategy.best(hole + board), board_best[0], board_best
+                hand_eval.made_strong(
+                    hole, board, hand_eval.best(hole + board), board_best[0], board_best
                 ),
-                strategy.classify(hole, board) == "strong",
+                hand_eval.classify(hole, board) == "strong",
             )
 
 

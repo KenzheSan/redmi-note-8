@@ -16,12 +16,9 @@ class TestUnknownDepthPotControl(unittest.TestCase):
             bb=200,
             eff=None,
             eff_low=None,
-            # 12.11 10:49 AsAh: our own stack read 53.5K (step 100) on that frame.
             hero_stack_low=53450,
             opponents=["BL", "TL", "TR"],
             history_complete=False,
-            # Since 2026-11-17 the old half-pot, third-of-depth sizing is kept for a nit or
-            # regular; other opponents are covered in test_pot_control_sizing.
             villain="nit",
         )
         value.update(changes)
@@ -49,7 +46,7 @@ class TestUnknownDepthPotControl(unittest.TestCase):
             board=["5c", "3s", "7d"],
             bb=5000,
             pot_low=44950,
-            hero_stack_low=352500,  # 6d90334d94ec:58 seq33 read our stack as 353K
+            hero_stack_low=352500,
             original=baseline("raise", 33712),
         )
         self.assertEqual(result["action"], "raise")
@@ -82,8 +79,6 @@ class TestUnknownDepthPotControl(unittest.TestCase):
                 self.assertEqual(result["reasons"], ["one_pair_bounded"])
 
     def test_a_short_lower_bound_does_not_shrink_the_absolute_cap(self):
-        # 2026-11-18: eff_low only says "at least"; 13 of 17 such top-pair bets on 13-18.11 went
-        # below 30% of the pot (1385 into 112500). 1500 here gave 475 into 4025.
         result = self.evaluate(eff_low=1500)
         self.assertEqual(
             (result["action"], result["amount"], result["max_amount"]),
@@ -99,8 +94,6 @@ class TestUnknownDepthPotControl(unittest.TestCase):
         self.assertEqual(result["reasons"], ["one_pair_bounded", "depth_lower_bound"])
 
     def test_limit_depth(self):
-        # A read eff wins; a bound at or below min(40 BB, our stack) counts as unknown; with that
-        # limit unread the bound alone still counts.
         self.assertEqual(strategy.limit_depth(5000, 90000, 200, 53450), 5000)
         self.assertIsNone(strategy.limit_depth(None, 1500, 200, 53450))
         self.assertIsNone(strategy.limit_depth(None, 8000, 200, 53450))

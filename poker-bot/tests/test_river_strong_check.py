@@ -11,7 +11,6 @@ from pokerbot.poker import strategy, varied_lines
 
 
 def scene(**changes):
-    # 27.11 18:13 (24e1b2be908a:101): As4h, two pair on 7-K-A-4-3, bet 5425 into 10850 heads-up.
     value = dict(
         hole=["As", "4h"],
         board=["7c", "Kc", "Ad", "4d", "3s"],
@@ -64,7 +63,6 @@ class TestRiverStrongCheck(unittest.TestCase):
         share = checks() / 400
         self.assertGreater(share, 0.17)
         self.assertLess(share, 0.33)
-        # Other real strong rivers: trips (27.11 17:02 QdTd on 9-4-T-T-3) and a set (27.11 18:40 8d8c).
         for hole, board in (
             (["Qd", "Td"], ["9h", "4s", "Th", "Tc", "3s"]),
             (["8d", "8c"], ["Jc", "7h", "Qd", "2s", "8h"]),
@@ -100,7 +98,6 @@ class TestRiverStrongCheck(unittest.TestCase):
             self.assertEqual(checks(n=200, baseline=bet(action="allin")), 0)
 
     def test_after_the_check_a_bet_is_not_folded(self):
-        # The strong hand answers a river bet as before: never a fold.
         action, why, _ = strategy.postflop(
             ["As", "4h"],
             ["7c", "Kc", "Ad", "4d", "3s"],

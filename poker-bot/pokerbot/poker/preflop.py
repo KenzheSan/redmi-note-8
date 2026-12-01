@@ -1,0 +1,1122 @@
+"""Preflop decisions: opens, calls and raises by the hand charts, all-in prices and the agreed preflop rules."""
+
+from pokerbot.poker import (
+    amounts,
+    four_bet,
+    hand_codes,
+    limits,
+    opponent_samples,
+    ranges,
+)
+
+OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
+
+EXCLUDED_SMALL_PAIRS = hand_codes.expand("66-22")
+
+VS_BIG_RAISE = hand_codes.expand("QQ+, AKs, AKo")
+
+SHOVE_VS_RERAISE = hand_codes.expand("AA, KK")
+
+PREMIUM_CALL_ABOVE_BB = 15
+
+PREFLOP_CHEAP_CALL_PRICE = 0.08
+
+CALL_LABEL_MAX_ERROR = 0.01
+
+CHEAP_CALL_COVER_MULTIPLE = 2
+
+FACING_ROUND_BB = 0.01
+
+OPEN_SLIDER_ERROR = 0.05
+
+
+def table_raise_size(iso_to, bb, pos, pot, limpers, ctx):
+    """(raise_to, note): our open/isolation sized to the table read (agreed with the user 2026-11-16).
+
+    ctx["table_read"] = {"vpip": average VPIP, "known": profiles counted, "nit": any nit among them}
+    of the opponents still in the hand. A loose table (>= TABLE_LOOSE_VPIP, at least
+    TABLE_READ_MIN_PLAYERS profiles, no nit) gets a pot-sized 3.5bb open from MP/CO/BTN, exactly the
+    panel's Pot preset (review 2026-11-16: 4bb and 2.5bb have no preset and are too short for the
+    slider, so a tighter-table size was dropped), and one big blind more over limpers, which the
+    slider sends. An unread pot proves no limper count and keeps the size. Before that, an unopened
+    pot with read["loose"] >= OPEN_LOOSE_BEHIND_MIN players left to act and no nit/reg among the
+    profiled ones gets a 5bb open from MP/CO/BTN (agreed 2026-11-18), sent by the slider like the 5bb
+    isolation."""
+    read = ctx.get("table_read") or {}
+    vpip, known = read.get("vpip"), read.get("known", 0)
+    loose = read.get("loose", 0)
+    if (
+        pot
+        and not limpers
+        and pos in ("MP", "CO", "BTN")
+        and isinstance(loose, int)
+        and loose >= ranges.OPEN_LOOSE_BEHIND_MIN
+        and not read.get("nit")
+        and not read.get("reg")
+    ):
+        return ranges.OPEN_LOOSE_BEHIND_BB * bb, LOOSE_CALLERS
+    if (
+        not pot
+        or not isinstance(vpip, (int, float))
+        or not isinstance(known, int)
+        or known < ranges.TABLE_READ_MIN_PLAYERS
+        or vpip < ranges.TABLE_LOOSE_VPIP
+        or read.get("nit")
+    ):
+        return iso_to, ""
+    if limpers:
+        return iso_to + bb, LOOSE_TABLE
+    if pos in ("MP", "CO", "BTN"):
+        return iso_to + bb // 2, LOOSE_TABLE
+    return iso_to, ""
+
+
+def open_scale(facing, call, bb, open_to=None):
+    """How much bigger our loose-table open was than 3bb, to keep the 3-bet answer unchanged.
+
+    The 3-bet call limits were set against a 3bb open. Our 3.5bb loose-table open scales them; since
+    2026-11-18 the delivered open target open_to (HandState.open_to: 3.5bb or the 5bb loose-callers
+    open) does too, with room for the slider's overshoot. An isolation is never an open_to, so its
+    answer stays as before. After our own 3-bet (a 4-bet to answer) or when an all-in caps our call
+    cost (facing - call is then not our bet), the limits stay as before (reviews 2026-11-16)."""
+    ours = facing - call
+    base, loose = 3 * bb, 3 * bb + bb // 2
+    top = loose + FACING_ROUND_BB * bb
+    if limits.valid_amount(open_to, positive=True):
+        top = max(top, open_to * (1 + OPEN_SLIDER_ERROR) + FACING_ROUND_BB * bb)
+    if base < ours <= top:
+        return ours / base
+    return 1.0
+
+
+def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
+    """Returns (action, why, raise_to). raise_to is the total bet size in chips for 'raise'.
+
+    ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | "maniac" | None,
+    "pusher": the raiser shoves preflop often, "table_read": see table_raise_size}.
+    """
+    ctx = ctx or {}
+    limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
+    iso_to, note = table_raise_size(
+        ranges.iso_size(bb, limpers), bb, pos, pot, limpers, ctx
+    )
+    action, why, amount = _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to)
+    if action == "fold":
+        reason = preflop_fold_rescue(
+            hand_codes.hand_code(*hole), call, bb, pos, pot, ctx
+        )
+        if reason is not None:
+            return "call", why + reason, 0
+    if (
+        note
+        and action == "raise"
+        and amount == iso_to
+        and not any(token in why for token in ("bet", "push", "reshove"))
+    ):
+        why += note
+    return action, why, amount
+
+
+def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
+    """Why a preflop fold becomes a call (agreed 2026-11-21), or None.
+
+    Facing a raise, any hand calls at most PREFLOP_CHEAP_CALL_PRICE of the final pot: 19.11 15:19
+    KsQc folded 485 into 10450 to a short re-shove the bot did not read as all-in. A short all-in
+    (the badge on the proven biggest bet, owed amount from the frame's bets, tracking
+    allin_call_values) of at most ranges.SHORT_ALLIN_CALL_MAX_BB is called with
+    ranges.CALL_VS_SHORT_ALLIN whoever is behind, except against a nit and only with a known depth
+    above the short-stack push/fold. Only folds change: raises and pushes keep priority; 22-66 stay
+    out of paid pots and an unraised pot (an SB complete) keeps its chart (review 2026-11-21)."""
+    if code in EXCLUDED_SMALL_PAIRS or not (
+        limits.valid_amount(call, positive=True)
+        and limits.valid_amount(pot, positive=True)
+    ):
+        return None
+    money = ctx.get("pots") or {}
+    ledger_owed = money.get("street_call") if money.get("known") else None
+    facing = max(
+        [call]
+        + [
+            value
+            for value in (ctx.get("shown_call"), ctx.get("street_call"), ledger_owed)
+            if limits.valid_amount(value, positive=True)
+        ]
+    )
+    if facing <= bb and pos != "BB":
+        return None
+    price = call / (pot + call)
+    if ctx.get("villain") in ("nit", "reg") and (
+        ctx.get("villain_allin") or ctx.get("allin_badge_max")
+    ):
+        return None
+    cheap = cheap_call_price(call, pot, ctx)
+    if cheap is not None and cheap <= PREFLOP_CHEAP_CALL_PRICE:
+        return f" cheap price{cheap:.0%}"
+    depth = known_depth(ctx)
+    owed = ctx.get("owed_high")
+    if (
+        depth is not None
+        and depth > ranges.SHORT_BB * bb
+        and ctx.get("villain") != "nit"
+        and not ctx.get("amount_conflict")
+        and ctx.get("allin_badge_max") is True
+        and limits.valid_amount(owed, positive=True)
+        and call <= owed
+        and owed <= (ranges.SHORT_ALLIN_CALL_MAX_BB + FACING_ROUND_BB) * bb
+        and code in ranges.CALL_VS_SHORT_ALLIN
+    ):
+        return f" vs short allin price{price:.0%}"
+    return None
+
+
+def cheap_call_price(call, pot, ctx):
+    """The price of a call by the pot we can win, or None when it cannot be proven.
+
+    A call that may use our whole stack wins only the eligible pot (review 2026-11-21: 72o in the
+    BB with 2bb left against a 20bb raise and two callers is 16%, not 3% of the whole pot). The
+    ledger's eligible pot prices it when known. Otherwise our chips behind (our stack, or the
+    effective depth less our chips already in front) must be at least CHEAP_CALL_COVER_MULTIPLE
+    times the Call total's upper bound (label +1%, or owed_high when larger): the margin absorbs
+    every K/M rounding of the total and of the chips in front (reviews 2026-11-21; the logged
+    cheap calls had 17-60 times cover). A conflicting read of our stack proves no cover."""
+    money = ctx.get("pots") or {}
+    cost, eligible = money.get("call_cost"), money.get("eligible_pot_before_call")
+    if (
+        money.get("known")
+        and limits.valid_amount(cost, positive=True)
+        and limits.valid_amount(eligible, positive=True)
+    ):
+        return cost / (eligible + cost)
+    if ctx.get("hero_stack_conflict") or ctx.get("amount_conflict"):
+        return None
+    if "call_mismatch" in (money.get("reasons") or ()):
+        low, high = ctx.get("owed_low"), ctx.get("owed_high")
+        if ctx.get("owed_from_label") or not (
+            limits.valid_amount(low)
+            and limits.valid_amount(high)
+            and low <= call <= high
+        ):
+            return None
+    depth, shown = known_depth(ctx), ctx.get("shown_call")
+    total = (
+        shown if limits.valid_amount(shown, positive=True) and shown > call else call
+    )
+    in_front = total - call
+    behind = depth - in_front if depth is not None else None
+    payment = total * (1 + CALL_LABEL_MAX_ERROR)
+    if limits.valid_amount(ctx.get("owed_high"), positive=True):
+        payment = max(payment, ctx["owed_high"])
+    covers = (ctx.get("hero_stack_low"), behind)
+    if not any(
+        limits.valid_amount(v, positive=True)
+        and v >= CHEAP_CALL_COVER_MULTIPLE * payment
+        for v in covers
+    ):
+        return None
+    return call / (pot + call)
+
+
+def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
+    """The preflop rules with the open/isolation size already chosen."""
+    code = hand_codes.hand_code(*hole)
+    tag = f"{code} {pos or '?'}"
+    eff = ctx.get("eff")
+    facing = ctx.get("street_call", call)
+    if ctx.get("aggressor") or ctx.get("limped_preflop"):
+        if limits.valid_amount(ctx.get("shown_call"), positive=True):
+            facing = max(facing, ctx["shown_call"])
+    if ctx.get("limped_preflop") and call > 0:
+        facing = max(facing, bb + call)
+    if code in EXCLUDED_SMALL_PAIRS:
+        reason = limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx)
+        if reason is None:
+            reason = bb_set_mine_reason(code, call, facing, bb, pos, size, pot, ctx)
+        if reason is not None:
+            return "call", tag + reason, 0
+        return ("check" if call == 0 else "fold"), tag + " excluded small pair", 0
+    behind = ctx.get("live_behind", 1)
+    if (
+        ctx.get("villain_allin")
+        and ctx.get("hero_covers")
+        and ctx.get("villain") not in ("nit", "reg")
+        and not (code in VS_BIG_RAISE and behind > 0)
+        and limits.valid_amount(call, positive=True)
+        and limits.valid_amount(pot, positive=True)
+    ):
+        chart = allin_call_chart(call / (pot + call), behind, call, bb, ctx)
+        if code in chart:
+            return "call", f"{tag} vs allin price{call / (pot + call):.0%}", 0
+    unraised = facing == 0 or (facing <= bb and pos != "BB")
+
+    if eff and eff <= ranges.SHORT_BB * bb:
+        tag += f" short{eff // bb}bb"
+        push = ranges.SHORT_PUSH_LATE if pos in ("BTN", "SB") else ranges.SHORT_PUSH
+        if unraised:
+            if code in push:
+                return "allin", tag + " push", eff
+            return ("check", tag, 0) if facing == 0 else ("fold", tag, 0)
+        if ctx.get("pusher"):
+            tag += " vs pusher"
+        call_range = (
+            ranges.SHORT_CALL_VS_PUSHER if ctx.get("pusher") else ranges.SHORT_CALL
+        )
+        return (
+            ("allin", tag + " reshove", eff) if code in call_range else ("fold", tag, 0)
+        )
+
+    if size == 5 and pos in ("MP", "CO", "BTN", "SB", "BB"):
+        return _preflop_5max(
+            code, tag, facing, bb, pos, limpers, iso_to, ctx, pot, call=call
+        )
+    if facing == 0:
+        return ("raise", tag, iso_to) if code in OPEN_RAISE else ("check", tag, 0)
+    if unraised:
+        if code in OPEN_RAISE:
+            return "raise", tag, iso_to
+        return "fold", tag, 0
+    if code in VS_BIG_RAISE:
+        if facing > PREMIUM_CALL_ABOVE_BB * bb:
+            return "call", tag + " vs big raise", 0
+        return "raise", tag + " 3bet", 3 * (facing + bb)
+    if ctx.get("villain") == "nit":
+        return "fold", tag + " vs nit", 0
+    if facing > (4 + FACING_ROUND_BB) * bb:
+        return "fold", tag, 0
+    if pos == "BB" and code in ranges.BB_DEFEND:
+        return "call", tag, 0
+    return ("call", tag, 0) if code in OPEN_RAISE else ("fold", tag, 0)
+
+
+ALLIN_PRICE_STEPS = (0.25, 0.33, 0.40, 0.50)
+
+
+def allin_call_chart(price, behind, call, bb, ctx):
+    """Hands that call a proven preflop all-in at this price, one row per number of players behind.
+
+    The 10 Nov charts (25/33/40%, one step stricter with anyone behind) hold everywhere. Heads-up
+    against the shover only, not short-stacked with someone behind, they gain the 2026-11-14
+    extension: 77+/AJ+ (99+/AQ+ above 40 BB) up to the 50% price a heads-up shove always has, and
+    TT-JJ at 40-50% with exactly one player behind. Two or more behind keep the old charts here;
+    preflop_fold_rescue still calls a short all-in of at most 10 BB with 77+/AJ+/KQs (2026-11-21)."""
+    old = (ranges.CALL_VS_ALLIN_25, ranges.CALL_VS_ALLIN_33, ranges.CALL_VS_ALLIN_40)
+    step = next((i for i, bound in enumerate(ALLIN_PRICE_STEPS) if price <= bound), 4)
+    shifted = step + int(behind > 0)
+    chart = set(old[shifted]) if shifted < len(old) else set()
+    opponents, eff = ctx.get("opponents"), ctx.get("eff")
+    heads_up = isinstance(opponents, int) and opponents - behind == 1
+    short = limits.valid_amount(eff, positive=True) and eff <= ranges.SHORT_BB * bb
+    if not heads_up or behind > 1 or (behind == 1 and short) or step >= 4:
+        return chart
+    extra = (
+        ranges.CALL_VS_ALLIN_EXTRA
+        if call <= ranges.ALLIN_EXTENSION_MAX_BB * bb
+        else ranges.CALL_VS_ALLIN_EXTRA_DEEP
+    )
+    if behind == 0 and step >= 2:
+        chart |= extra
+    if behind == 1:
+        chart |= extra if step <= 2 else ranges.CALL_VS_ALLIN_ONE_BEHIND
+    return chart
+
+
+BB_WIDE_SUITED = " bb wide suited"
+
+BB_WIDE_OFFSUIT_HU = " bb wide offsuit hu"
+
+BB_WIDE_HU_RAISE = " bb vs raise hu"
+
+BB_SET_MINE = " bb set mine"
+
+
+def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
+    """A lower bound permits only the new cheap call, never a short-stack All-in."""
+    if (
+        size != 5
+        or pos not in ("SB", "CO", "BTN")
+        or limpers < 1
+        or not limits.valid_amount(call, positive=True)
+        or not limits.valid_amount(bb, positive=True)
+        or call > bb
+        or facing > bb
+        or facing <= 0
+        or ctx.get("villain") == "maniac"
+        or ctx.get("aggressor")
+        or ctx.get("limped_preflop")
+    ):
+        return None
+    depth = ctx.get("eff")
+    if depth is None:
+        depth = ctx.get("eff_low")
+    if not limits.valid_amount(depth, positive=True) or depth <= ranges.SHORT_BB * bb:
+        return None
+    small_pair = code in EXCLUDED_SMALL_PAIRS
+    suited = pos in ("CO", "BTN") and code in ranges.OVERLIMP_SUITED
+    if (small_pair or suited) and depth < ranges.LIMP_SET_MINE_DEPTH_MULTIPLE * call:
+        return None
+    if pos == "SB" and code in ranges.LIMP_COMPLETE_SB:
+        return " limp complete"
+    if pos in ("CO", "BTN") and small_pair:
+        return " overlimp small pair"
+    if suited:
+        return " overlimp suited"
+    return None
+
+
+def bb_wide_blocked(bb, ctx):
+    """Shared guards of the wider BB calls (review xhigh 2026-12-02), True when any fails.
+
+    The frame proves one raise level (ctx single_raise, tracking.single_raise_level): after our own
+    call a re-raise shows two. Not after our raise or limp, no all-in sign (the all-in price tables
+    decide), no money conflict, no nit or regular anywhere in the hand (table_read sees every seat,
+    the villain only the bet leader) and a known depth above push/fold."""
+    read = ctx.get("table_read") or {}
+    depth = known_depth(ctx)
+    return bool(
+        ctx.get("single_raise") is not True
+        or ctx.get("aggressor")
+        or ctx.get("limped_preflop")
+        or ctx.get("villain") in ("nit", "reg")
+        or read.get("nit")
+        or read.get("reg")
+        or ctx.get("villain_allin")
+        or ctx.get("all_in_signal")
+        or ctx.get("allin_badge_max")
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or depth is None
+        or depth <= ranges.SHORT_BB * bb
+    )
+
+
+def bb_set_mine_reason(code, call, facing, bb, pos, size, pot, ctx):
+    """22-66 in the BB call one raise up to BB_SET_MINE_MAX_RAISE_BB to hit a set (2026-12-02).
+
+    The guides set-mine small pairs deep against loose-passive players: 20 calls behind (eff, else
+    eff_low) besides the shared guards (bb_wide_blocked). An unread pot never widens.
+    Postflop the no-set guard checks or folds."""
+    owed = (
+        max(call, facing)
+        if limits.valid_amount(call) and limits.valid_amount(facing)
+        else 0
+    )
+    if (
+        size != 5
+        or pos != "BB"
+        or code not in EXCLUDED_SMALL_PAIRS
+        or not limits.valid_amount(bb, positive=True)
+        or not limits.valid_amount(owed, positive=True)
+        or not limits.valid_amount(pot, positive=True)
+        or owed + bb > (ranges.BB_SET_MINE_MAX_RAISE_BB + FACING_ROUND_BB) * bb
+        or bb_wide_blocked(bb, ctx)
+        or known_depth(ctx) < ranges.BB_SET_MINE_DEPTH_MULTIPLE * owed
+    ):
+        return None
+    return BB_SET_MINE
+
+
+def bb_wide_defend_reason(code, facing, raise_size, pot, bb, ctx):
+    """Why the BB calls one raise with a hand outside its old charts (agreed 2026-12-02), or None.
+
+    Suited hands play well multiway: they join BB_DEFEND wherever it applies (a small raise or a
+    multiway price). Dominated offsuit hands call only heads-up: the pot itself shows no caller
+    (not clamped by the seat count, which misses an unread card strip) and one opponent is in the
+    hand. Heads-up against a 2.5-4bb raise BB_VS_RAISE_HU joins the narrow chart. An unread pot
+    never widens; the shared guards are bb_wide_blocked."""
+    if (
+        not limits.valid_amount(pot, positive=True)
+        or not limits.valid_amount(facing, positive=True)
+        or not limits.valid_amount(raise_size, positive=True)
+        or bb_wide_blocked(bb, ctx)
+    ):
+        return None
+    price = facing / (pot + facing)
+    small = (
+        raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb
+        or price <= ranges.BB_DEFEND_MAX_PRICE
+    )
+    callers = int((pot - raise_size - bb) / raise_size + 0.05)
+    heads_up = callers <= 0 and ctx.get("opponents") == 1
+    if small and code in ranges.BB_DEFEND_SUITED_WIDE:
+        return BB_WIDE_SUITED
+    if small and heads_up and code in ranges.BB_DEFEND_OFFSUIT_HU:
+        return BB_WIDE_OFFSUIT_HU
+    if (
+        not small
+        and heads_up
+        and raise_size <= (ranges.BB_VS_RAISE_HU_MAX_RAISE_BB + FACING_ROUND_BB) * bb
+        and code in ranges.BB_VS_RAISE_HU
+    ):
+        return BB_WIDE_HU_RAISE
+    return None
+
+
+def _preflop_5max(
+    code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0, *, call=None
+):
+    """The agreed 5-max chart (2026-10-26); short stacks are handled before this."""
+    if facing == 0:
+        return (
+            ("raise", tag, iso_to)
+            if code in ranges.ISO_5MAX["BB"]
+            else ("check", tag, 0)
+        )
+    if facing <= bb and pos != "BB":
+        chart = ranges.OPEN_5MAX[pos] if limpers == 0 else ranges.ISO_5MAX[pos]
+        if code in chart and code not in EXCLUDED_SMALL_PAIRS:
+            return "raise", tag, iso_to
+        reason = limp_call_reason(
+            code, facing if call is None else call, facing, bb, pos, 5, limpers, ctx
+        )
+        return ("call", tag + reason, 0) if reason is not None else ("fold", tag, 0)
+    aggressor = ctx.get("aggressor")
+    posted = (
+        0
+        if aggressor or ctx.get("limped_preflop")
+        else {"BB": bb, "SB": bb // 2}.get(pos, 0)
+    )
+    raise_size = facing + posted
+    in_position = pos in ("CO", "BTN")
+    base = (3 if in_position else 4) * raise_size
+    callers = 0
+    if pot and not aggressor:
+        callers = int((pot - raise_size - posted) / raise_size + 0.05)
+        callers = max(0, min(callers, ctx.get("opponents", 1) - 1))
+    three_bet = base + callers * raise_size
+    eff = ctx.get("eff")
+    if eff and three_bet > eff / 2:
+        three_bet = max(base, int(eff // 2))
+    if code in VS_BIG_RAISE:
+        if aggressor and code in SHOVE_VS_RERAISE:
+            shove = _reraise_shove(tag, ctx)
+            if shove is not None:
+                return shove
+        if facing > PREMIUM_CALL_ABOVE_BB * bb:
+            return "call", tag + " vs big raise", 0
+        if aggressor:
+            return _four_bet_size(tag, 3 * (facing + bb), ctx)
+        evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
+        if (
+            evidence
+            and evidence["level"] == 2
+            and not evidence["hero_raised"]
+            and not evidence["closed"]
+            and ctx.get("four_bet_current", True)
+            and not four_bet.PREFLOP_CONFLICTS
+            & set((ctx.get("pots") or {}).get("reasons", ()))
+            and evidence["last"]["bounds"][0]
+            <= facing + evidence["hero_bet"]
+            <= evidence["last"]["bounds"][1]
+        ):
+            target = evidence["last"]["to"] * (22 if in_position else 25) // 10
+            return _four_bet_size(tag, target, ctx)
+        return "raise", tag + " 3bet", three_bet
+    if ctx.get("villain") == "nit":
+        return "fold", tag + " vs nit", 0
+    limps = sb_late_three_bet_limpers(code, pos, call, bb, aggressor, ctx)
+    if limps is not None:
+        size = base + limps * raise_size
+        depth = known_depth(ctx)
+        own = ctx.get("hero_stack_low")
+        if (
+            depth is not None
+            and size <= depth / 2
+            and (not limits.valid_amount(own, positive=True) or size <= own / 2)
+        ):
+            line = SB_LATE_ISO_3BET if limps else SB_LATE_OPEN_3BET
+            return "raise", tag + line, size
+    if aggressor:
+        reason = cheap_reraise_call(code, call, pot, bb, ctx)
+        if reason is None:
+            reason = unproven_cheap_reraise_call(call, pot, bb, ctx, code)
+        if reason is not None:
+            return "call", tag + reason, 0
+    if facing > (4 + FACING_ROUND_BB) * bb:
+        scale = (
+            open_scale(facing, call, bb, ctx.get("hero_open_to")) if aggressor else 1.0
+        )
+        if (
+            aggressor
+            and in_position
+            and code in ranges.VS_3BET_CALL
+            and facing <= ranges.VS_3BET_CALL_MAX_BB * bb * scale
+        ):
+            return "call", tag + " vs 3bet", 0
+        if (
+            aggressor
+            and ctx.get("villain") == "maniac"
+            and code in ranges.VS_3BET_CALL_MANIAC
+            and facing <= ranges.VS_3BET_CALL_MANIAC_MAX_BB * bb * scale
+            and not (eff and facing > eff / 3)
+        ):
+            return "call", tag + " vs maniac 3bet", 0
+        if not aggressor and big_raise_pair_call(
+            code, raise_size, posted, bb, pot, ctx
+        ):
+            return "call", tag + " vs big raise pair", 0
+        return "fold", tag, 0
+    if not aggressor and pos in ("BTN", "SB", "BB") and code in ranges.THREE_BET_LATE:
+        return "raise", tag + " 3bet", three_bet
+    villain = ctx.get("villain")
+    value_3bets = (
+        ranges.THREE_BET_VS_UNKNOWN if villain is None else ranges.THREE_BET_VS_STATION
+    )
+    if (
+        not aggressor
+        and villain in ("station", "maniac", None)
+        and (
+            code in value_3bets
+            or (villain == "maniac" and code in ranges.THREE_BET_VS_MANIAC_PAIRS)
+        )
+    ):
+        return "raise", f"{tag} 3bet vs {villain or 'unknown'}", three_bet
+    if pos == "BB":
+        price = facing / (pot + facing) if pot else 1.0
+        calls = (
+            ranges.BB_DEFEND
+            if raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb
+            or price <= ranges.BB_DEFEND_MAX_PRICE
+            else ranges.BB_VS_RAISE
+        )
+        if price <= ranges.BB_DEFEND_CHEAP_PRICE:
+            calls = calls | ranges.BB_DEFEND_CHEAP
+    else:
+        calls = ranges.CALL_IP_5MAX if in_position else ranges.CALL_OOP_5MAX
+    if code in calls:
+        return "call", tag, 0
+    reason = (
+        bb_wide_defend_reason(code, facing, raise_size, pot, bb, ctx)
+        if pos == "BB"
+        else None
+    )
+    return ("call", tag + reason, 0) if reason is not None else ("fold", tag, 0)
+
+
+SB_LATE_OPEN_3BET = " 3bet vs late open"
+
+SB_LATE_ISO_3BET = " 3bet vs late iso"
+
+
+def sb_late_three_bet_limpers(code, pos, call, bb, aggressor, ctx):
+    """The limpers still to act when the SB 3-bets AQo against a late open, or None.
+
+    Agreed with the user 2026-11-29 (backlog item 12): regulars play the SB 3-bet-or-fold and
+    3-bet AQo for value against a CO/BTN open; over limpers the isolation is as wide. The opener
+    must be proven by the journal (ctx opener_position, decision_context.opener_position) in the
+    mapping that also puts us in the SB (journal_position). The frame, every bet read, shows one
+    raise level (single_raise) with exactly one bet on it, every other bet holds the big blind by
+    its interval (the BB and the limps, bets_at_blind) and none lies between: a caller of the raise
+    keeps the fold. The frame's top bet stays within SB_LATE_3BET_MAX_RAISE_BB and the Call label
+    within the debt the bets prove (review 2026-11-29). A station or maniac keeps its own 26.10
+    3-bet branch."""
+    top, low, high = ctx.get("top_bet_high"), ctx.get("owed_low"), ctx.get("owed_high")
+    at_blind = ctx.get("bets_at_blind")
+    if (
+        aggressor
+        or pos != "SB"
+        or code not in ranges.SB_LATE_3BET
+        or ctx.get("villain") in ("station", "maniac")
+        or ctx.get("opener_position") not in ("CO", "BTN")
+        or ctx.get("journal_position") != "SB"
+        or ctx.get("single_raise") is not True
+        or ctx.get("bets_above_blind") != 1
+        or ctx.get("bets_below_blind") != 0
+        or not limits.valid_amount(bb, positive=True)
+        or not limits.valid_amount(at_blind, positive=True)
+        or not all(limits.valid_amount(v) for v in (top, low, high, call))
+        or not low <= call <= high
+        or top > ranges.SB_LATE_3BET_MAX_RAISE_BB * bb
+    ):
+        return None
+    return at_blind - 1
+
+
+def big_raise_pair_call(code, raise_size, posted, bb, pot, ctx):
+    """TT/JJ call one raise of at most ranges.BIG_RAISE_PAIR_MAX_BB (agreed 2026-11-21).
+
+    The raise is the shown total when it is bigger than our price plus blind (after our own call
+    the price is only the increment). One raise means everybody else put in at most a big blind:
+    the pot less the raise and our blind stays within ranges.BIG_RAISE_OTHERS_MAX_BB, so a cold
+    3-bet over an open never counts. The frame must also show one bet level above the big blind
+    (ctx["single_raise"], tracking.single_raise_level): a 2bb open under a 6bb 3-bet fits the pot
+    bound. A call above a third of the known depth is an All-in decision."""
+    if (
+        code not in ranges.BIG_RAISE_CALL_PAIRS
+        or not limits.valid_amount(pot, positive=True)
+        or ctx.get("single_raise") is not True
+        or ctx.get("amount_conflict")
+    ):
+        return False
+    total, shown = ctx.get("top_bet_high"), ctx.get("shown_call")
+    if not limits.valid_amount(total, positive=True) or raise_size > total:
+        return False
+    if limits.valid_amount(shown, positive=True) and shown > total:
+        return False
+    if total > (ranges.BIG_RAISE_PAIR_MAX_BB + FACING_ROUND_BB) * bb:
+        return False
+    limit = (ranges.BIG_RAISE_OTHERS_MAX_BB + FACING_ROUND_BB) * bb
+    others = ctx.get("other_bets_low")
+    if (
+        pot - total - posted > limit
+        or not limits.valid_amount(others)
+        or others > limit
+    ):
+        return False
+    depth = known_depth(ctx)
+    return not (depth is not None and total > depth / 3)
+
+
+def known_depth(ctx):
+    """The read effective stack, else (only when unread) the remembered lower bound.
+
+    A read eff, even an invalid one, is never replaced by eff_low (as _four_bet_size did)."""
+    depth = ctx.get("eff") if ctx.get("eff") is not None else ctx.get("eff_low")
+    return depth if limits.valid_amount(depth, positive=True) else None
+
+
+def _postflop_order(snapshot):
+    """Seats in postflop acting order (left of the dealer first), or None if unknown."""
+    order, dealer = snapshot.get("seat_order"), snapshot.get("dealer")
+    if not order or dealer not in order:
+        return None
+    start = order.index(dealer) + 1
+    return order[start:] + order[:start]
+
+
+def _chips_behind(snapshots, seat):
+    """Lowest chips the seat can hold behind now, from its last readable stack.
+
+    A fresh raiser's stack is often hidden by its bet chips (13.11 23:33 BL raised to 2500 with
+    no stack read): the last read stack minus everything bet since then bounds it from below."""
+    if not snapshots:
+        return None
+    last = snapshots[-1].get("seats", {}).get(seat, {})
+    current = amounts.bounds(last.get("bet"), last.get("bet_step", 1))
+    if current is None:
+        return None
+    for snapshot in reversed(snapshots):
+        record = snapshot.get("seats", {}).get(seat, {})
+        stack = record.get("stack")
+        if not limits.valid_amount(stack, positive=True) or record.get(
+            "stack_conflict"
+        ):
+            continue
+        stack_bounds = amounts.bounds(stack, record.get("stack_step", 1))
+        bet_then = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+        if stack_bounds is None or bet_then is None:
+            continue
+        behind = stack_bounds[0] - (current[1] - bet_then[0])
+        return behind if behind > 0 else None
+    return None
+
+
+def _single_reraise_evidence(ctx, call, bb):
+    """The journal's proof that the price we face is exactly one opponent's re-raise of our
+    first raise (no gap, conflict or stale frame), else None. Stack and seat order unchecked."""
+    evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
+    if (
+        not evidence
+        or evidence["level"] != 2
+        or evidence["raises"][0]["seat"] != "ME"
+        or evidence["closed"]
+        or not ctx.get("four_bet_current", True)
+        or four_bet.PREFLOP_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ()))
+        or not (
+            evidence["last"]["bounds"][0]
+            <= call + evidence["hero_bet"]
+            <= evidence["last"]["bounds"][1]
+        )
+    ):
+        return None
+    return evidence
+
+
+def reraise_of_our_open(ctx, call, bb):
+    """Proof that exactly one opponent re-raised our open, with his chips behind and our position.
+
+    Review 2026-11-14: `aggressor` alone also covers our 3-bet facing a 4-bet and a cold 4-bet
+    after someone else's 3-bet. Any doubt (gap, conflict, stale frame, unread stack) is None."""
+    evidence = _single_reraise_evidence(ctx, call, bb)
+    if evidence is None:
+        return None
+    snapshots = [
+        e for e in ctx.get("history_events", ()) if e.get("type") == "snapshot"
+    ]
+    snapshot = snapshots[-1] if snapshots else {}
+    raiser = evidence["last"]["seat"]
+    behind = _chips_behind(snapshots, raiser)
+    order = _postflop_order(snapshot)
+    if (
+        behind is None
+        or snapshot.get("seats", {}).get(raiser, {}).get("badge") == "allin"
+        or order is None
+        or "ME" not in order
+        or raiser not in order
+    ):
+        return None
+    return dict(behind=behind, in_position=order.index("ME") > order.index(raiser))
+
+
+def cheap_reraise_call(code, call, pot, bb, ctx):
+    """' vs cheap reraise price..' when a proven re-raise of our open is cheap enough, else None.
+
+    Price = call / (pot + call). Any hand we opened up to 20%, the strong part up to 30% (suited
+    broadways too when we act after the re-raiser), TT/JJ up to 40% (agreed 2026-11-14: 74 re-raises
+    7-13 Nov, 57 folds, JJ folded 2bb at 11%). Players still to act behind us move every hand one
+    tier stricter, as for all-in calls. Since 2026-11-16 light_reraise() widens heads-up re-raises of
+    an unlimped open. Both we and the re-raiser keep 15 calls behind, except the strong hands
+    (agreed 2026-11-22: 20.11 23:20 KcQc folded 2bb at 14% with 13.5 calls behind); a nit was
+    folded before, an all-in keeps its own rules."""
+    return _cheap_reraise(code, call, pot, bb, ctx)[0]
+
+
+def _cheap_reraise(code, call, pot, bb, ctx):
+    """(reason or None, the first refusing gate or None) of cheap_reraise_call."""
+    if ctx.get("villain_allin"):
+        return None, "villain_allin"
+    if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
+        pot, positive=True
+    ):
+        return None, "amounts"
+    reraise = reraise_of_our_open(ctx, call, bb)
+    if reraise is None:
+        return None, "no_proven_reraise"
+    depth = known_depth(ctx)
+    if depth is None:
+        return None, "depth_unknown"
+    strong = ranges.VS_CHEAP_RERAISE_STRONG | (
+        ranges.VS_CHEAP_RERAISE_STRONG_IP if reraise["in_position"] else set()
+    )
+    need = ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
+    if code not in strong:
+        if depth < need:
+            return None, "depth_calls"
+        if reraise["behind"] < need:
+            return None, "raiser_behind_calls"
+    price = call / (pot + call)
+    tiers = (None, strong, ranges.VS_CHEAP_RERAISE_PAIRS)
+    shift = int(ctx.get("live_behind", 1) > 0)
+    for tier, bound in enumerate(ranges.VS_CHEAP_RERAISE_PRICES):
+        if price > bound:
+            continue
+        index = tier + shift
+        if index < len(tiers) and (tiers[index] is None or code in tiers[index]):
+            return f" vs cheap reraise price{price:.0%}", None
+    if light_reraise(code, price, reraise["in_position"], bb, ctx):
+        return f" vs light reraise price{price:.0%}", None
+    return None, "price_tier_behind" if shift else "price_tier"
+
+
+UNPROVEN_RERAISE_MAX_PRICE = 0.21
+
+UNPROVEN_RERAISE_MAX_BB = 10
+
+UNPROVEN_RERAISE_MAX_MULTIPLE = 3.5
+
+
+def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
+    """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
+    UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
+    all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0, and only when
+    four_bet.preflop_context proves nothing. Review 2026-11-18: the shown total is at most
+    UNPROVEN_RERAISE_MAX_MULTIPLE times our own bet on this frame (one re-raise, not a 4-bet), the
+    journal shows our single raise with no raise before it and no later input of ours
+    (_unproven_reraise_pot; with another caller in the pot only VS_CHEAP_RERAISE_STRONG hands,
+    agreed 2026-11-18), a money conflict or a stale frame refuses as in the proven branch, and a
+    read depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind, except the strong
+    hands (2026-11-22); a nit was folded before."""
+    return _unproven_cheap_reraise(call, pot, bb, ctx, code)[0]
+
+
+def _unproven_cheap_reraise(call, pot, bb, ctx, code):
+    """(reason or None, the first refusing gate or None) of unproven_cheap_reraise_call."""
+    events = ctx.get("history_events", ())
+    shown = ctx.get("shown_call")
+    hero_bet = shown - call if limits.valid_amount(shown, positive=True) else None
+    pot_kind = (
+        _unproven_reraise_pot(events, bb, hero_bet)
+        if limits.valid_amount(hero_bet, positive=True)
+        else None
+    )
+    if pot_kind == "heads-up" and _opponents_matching(events, hero_bet) != 1:
+        pot_kind = "multiway"
+    gates = (
+        ("villain_allin", lambda: ctx.get("villain_allin")),
+        ("all_in_signal", lambda: ctx.get("all_in_signal")),
+        (
+            "amounts",
+            lambda: (
+                not (
+                    limits.valid_amount(call, positive=True)
+                    and limits.valid_amount(pot, positive=True)
+                    and limits.valid_amount(bb, positive=True)
+                )
+            ),
+        ),
+        ("call_above_cap", lambda: call > UNPROVEN_RERAISE_MAX_BB * bb),
+        ("hero_bet_unread", lambda: hero_bet is None or hero_bet <= bb),
+        (
+            "not_single_reraise",
+            lambda: shown > UNPROVEN_RERAISE_MAX_MULTIPLE * hero_bet,
+        ),
+        ("journal_proves", lambda: _journal_decides(ctx, call, bb, code)),
+        ("live_behind", lambda: ctx.get("live_behind") != 0),
+        ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
+        (
+            "money_conflict",
+            lambda: (
+                four_bet.PREFLOP_CONFLICTS
+                & set((ctx.get("pots") or {}).get("reasons", ()))
+            ),
+        ),
+        ("pot_shape", lambda: pot_kind is None),
+        (
+            "multiway_not_strong",
+            lambda: (
+                pot_kind == "multiway" and code not in ranges.VS_CHEAP_RERAISE_STRONG
+            ),
+        ),
+        (
+            "invalid_eff",
+            lambda: (
+                ctx.get("eff") is not None
+                and not limits.valid_amount(ctx.get("eff"), positive=True)
+            ),
+        ),
+    )
+    for name, refuses in gates:
+        if refuses():
+            return None, name
+    depth = known_depth(ctx)
+    if (
+        code not in ranges.VS_CHEAP_RERAISE_STRONG
+        and depth is not None
+        and depth < ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
+    ):
+        return None, "depth_calls"
+    price = call / (pot + call)
+    if price > UNPROVEN_RERAISE_MAX_PRICE:
+        return None, "price"
+    return f" vs cheap unproven reraise price{price:.0%}", None
+
+
+def _journal_decides(ctx, call, bb, code=None):
+    """True when the proven branch owns the answer: the journal proves a 4-bet or any other
+    raise sequence, or a single re-raise of ours with the re-raiser's stack and seat order read.
+    A proven single re-raise whose re-raiser stack or order is unread falls back to the unproven
+    call (hole 2, 2026-11-22), unless his badge shows all-in."""
+    events = ctx.get("history_events", ())
+    if four_bet.preflop_context(events, bb) is None:
+        return False
+    evidence = _single_reraise_evidence(ctx, call, bb)
+    if evidence is None or reraise_of_our_open(ctx, call, bb) is not None:
+        return True
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    seats = (snapshots[-1].get("seats") or {}) if snapshots else {}
+    raiser = evidence["last"]["seat"]
+    if seats.get(raiser, {}).get("badge") == "allin":
+        return True
+    record = seats.get(raiser, {})
+    read = (
+        amounts.bounds(record.get("stack"), record.get("stack_step", 1))
+        if limits.valid_amount(record.get("stack")) and not record.get("stack_conflict")
+        else None
+    )
+    behind = read[0] if read is not None else _chips_behind(snapshots, raiser)
+    return (
+        behind is not None
+        and code not in ranges.VS_CHEAP_RERAISE_STRONG
+        and behind < ranges.VS_CHEAP_RERAISE_DEPTH_CALLS * call
+    )
+
+
+def _opponents_matching(events, hero_bet):
+    """Opponents on the last snapshot still holding cards (or unread) whose bet reaches our own
+    bet or is unread; None without a snapshot."""
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    if not snapshots:
+        return None
+    count = 0
+    for seat, rec in (snapshots[-1].get("seats") or {}).items():
+        if seat == "ME" or rec.get("cards") is False or rec.get("badge") == "fold":
+            continue
+        bet = rec.get("bet")
+        if not limits.valid_amount(bet) or bet >= hero_bet * 0.99:
+            count += 1
+    return count
+
+
+def _unproven_reraise_pot(events, bb, hero_bet):
+    """'heads-up' or 'multiway' when the preflop journal shows our raise (its sent input and/or its
+    action, once each), before it nobody raising or reaching more than the big blind (a call above
+    it proves an earlier raise too), no later input or call of ours (the next raise would be at
+    least a 4-bet; a contribution of ours above the blind before it, above our raise after it, or
+    our current bet above our raise is such a call) and after it at most one raising seat (a recorded second raise is a 4-bet);
+    else None. A contribution above the highest known total counts as that seat's raise.
+    Multiway: another opponent called after our raise, by a call or by a contribution reaching our
+    bet but not above the known total (or unread). Raises the journal missed are bounded by the shown size; our
+    blind and partial contributions, folds and gaps are allowed (review 2026-11-18)."""
+    ours, inputs, actions, raisers, callers = False, 0, 0, set(), set()
+    level, our_to = hero_bet, None
+    for event in events:
+        if event.get("street") not in (None, "preflop"):
+            break
+        kind, action, to = event.get("type"), event.get("action"), event.get("to")
+        seat = event.get("seat")
+        if kind == "input_sent":
+            if action == "open_raise_panel":
+                continue
+            if action != "raise":
+                return None
+            inputs += 1
+            our_to = our_to or event.get("actual_to") or event.get("requested_to")
+        elif kind != "action" or action == "fold":
+            continue
+        elif seat == "ME":
+            if action == "contribution":
+                limit = our_to if ours else bb
+                if (
+                    limits.valid_amount(to)
+                    and limits.valid_amount(limit)
+                    and to > limit * 1.01
+                ):
+                    return None
+                continue
+            if action not in ("raise", "bet", "allin"):
+                return None
+            actions += 1
+            our_to = to if limits.valid_amount(to, positive=True) else our_to
+        else:
+            raised = action in ("raise", "bet", "allin")
+            if not ours:
+                if raised or not limits.valid_amount(to) or to > bb:
+                    return None
+            elif raised or (limits.valid_amount(to) and to > level):
+                raisers.add(seat)
+                if len(raisers) > 1:
+                    return None
+                if limits.valid_amount(to):
+                    level = max(level, to)
+            elif action == "call" or not limits.valid_amount(to) or to >= hero_bet:
+                callers.add(seat)
+            continue
+        if inputs > 1 or actions > 1:
+            return None
+        ours = True
+    if not ours or (
+        limits.valid_amount(our_to, positive=True) and hero_bet > our_to * 1.01
+    ):
+        return None
+    return "multiway" if callers - raisers else "heads-up"
+
+
+def light_reraise(code, price, in_position, bb, ctx):
+    """The pool's light re-raise of our unlimped open, heads-up, is called wider (agreed 2026-11-16).
+
+    TT/JJ up to VS_LIGHT_RERAISE_PAIRS_PRICE with at most one player behind; AQs/AQo/AJs/KQs after the
+    re-raiser with nobody behind up to VS_LIGHT_RERAISE_IP_PRICE. Review 2026-11-16: nobody may have
+    called the re-raise (a caller keeps every price under a third, whatever the size), and our raise
+    must be a proven open without limpers (a limp-reraise is usually strong, not the pool's light
+    3-bet). The caller already proved a single re-raise of our open with the depth behind."""
+    behind = ctx.get("live_behind")
+    opponents = ctx.get("opponents")
+    if (
+        not isinstance(behind, int)
+        or not isinstance(opponents, int)
+        or opponents != behind + 1
+        or not _opened_unlimped(ctx.get("history_events", ()), bb)
+    ):
+        return False
+    if code in ranges.VS_CHEAP_RERAISE_PAIRS:
+        return (
+            behind <= ranges.VS_LIGHT_RERAISE_MAX_BEHIND
+            and price <= ranges.VS_LIGHT_RERAISE_PAIRS_PRICE
+        )
+    return (
+        in_position
+        and behind == 0
+        and code in ranges.VS_LIGHT_RERAISE_IP
+        and price <= ranges.VS_LIGHT_RERAISE_IP_PRICE
+    )
+
+
+def _opened_unlimped(events, bb):
+    """Proof from the journal that nobody put in more than his blind before our first raise."""
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    if not snapshots or not limits.valid_amount(bb, positive=True):
+        return False
+    first = snapshots[0]
+    posted = opponent_samples.posted_blinds(
+        first.get("seat_order"), first.get("dealer"), bb
+    )
+    if posted is None:
+        return False
+    for event in events:
+        if event.get("street") not in (None, "preflop"):
+            return False
+        kind = event.get("type")
+        if (
+            kind == "action"
+            and event.get("seat") == "ME"
+            and event.get("action") == "raise"
+        ):
+            return True
+        if kind == "action" and event.get("action") in ("call", "raise", "bet"):
+            return False
+        if kind == "snapshot":
+            for seat, record in (event.get("seats") or {}).items():
+                if seat == "ME":
+                    continue
+                bet = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+                if bet is None or bet[1] > posted.get(seat, 0):
+                    return False
+    return False
+
+
+def _reraise_shove(tag, ctx):
+    """AA/KK re-raised after our raise: All-in at the known depth, on the 4-bet branch's proof.
+
+    The read eff, else the remembered eff_low (the agreed premium 4-bet exception); an unread
+    depth, a stale frame or a money conflict keeps the old 4-bet/call, and so does a villain
+    already all-in (his shove is only called)."""
+    depth = known_depth(ctx)
+    if (
+        depth is None
+        or ctx.get("villain_allin")
+        or not ctx.get("four_bet_current", True)
+        or four_bet.PREFLOP_CONFLICTS & set((ctx.get("pots") or {}).get("reasons", ()))
+    ):
+        return None
+    return "allin", tag + " vs reraise shove", depth
+
+
+def _four_bet_size(tag, target, ctx):
+    """The agreed third-stack commitment applies only to premium 4-bets."""
+    eff = known_depth(ctx)
+    if (
+        eff is not None
+        and 3 * target >= eff
+        and ctx.get("four_bet_current", True)
+        and not four_bet.PREFLOP_CONFLICTS
+        & set((ctx.get("pots") or {}).get("reasons", ()))
+    ):
+        return "allin", tag + " 4bet commit", eff
+    return "raise", tag + " 4bet", target
+
+
+LOOSE_TABLE = " loose table"
+
+LOOSE_CALLERS = " loose callers"
+
+
+def cheap_reraise_diagnosis(hole, call, pot, bb, ctx):
+    """Why each cheap re-raise call refused, for the decision journal (no decision of its own).
+    The price is normalized as decide() does before preflop()."""
+    code = hand_codes.hand_code(*hole)
+    money = ctx.get("pots") or {}
+    if money.get("required") and money.get("known"):
+        ctx = dict(ctx, street_call=money.get("street_call", call))
+        call, pot = money["call_cost"], money["eligible_pot_before_call"]
+    return dict(
+        proven=_cheap_reraise(code, call, pot, bb, ctx)[1],
+        unproven=_unproven_cheap_reraise(call, pot, bb, ctx, code)[1],
+    )

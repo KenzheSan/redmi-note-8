@@ -80,7 +80,6 @@ class TestRaiseTapOnTheBar(unittest.TestCase):
             result = actions.do_raise(
                 session, 10612, expected_cards=(tuple(hole), tuple(board))
             )
-        # The opening tap only: nothing is pressed to clear the bar.
         tap.assert_called_once_with(*layout.BUTTONS["right"])
         messages = [call.args[0] for call in log.call_args_list]
         ignored = [e for e in sent if e["type"] == "panel_ignored"]
@@ -89,7 +88,6 @@ class TestRaiseTapOnTheBar(unittest.TestCase):
     def test_selected_call_any_is_reported(self):
         result, messages, ignored = self.run_tap("right")
         self.assertIn("pre-action Call Any selected", result)
-        # turn_execution logs the result as "  <result>": the window shows the warning once.
         self.assertIn("Call Any", notices.russian(f"  {result}"))
         self.assertFalse(any("pre-action" in m for m in messages))
         self.assertEqual(ignored[0]["pre_selected"], "right")
@@ -102,7 +100,6 @@ class TestRaiseTapOnTheBar(unittest.TestCase):
         self.assertFalse(any("pre-action" in m for m in messages))
 
     def test_the_log_no_longer_claims_nothing_happened(self):
-        # 31 of 45 such taps 13-29.11 were delivered calls of an all-in: the tap may have acted.
         result, _, _ = self.run_tap(None)
         self.assertIn("the tap may have acted", result)
 

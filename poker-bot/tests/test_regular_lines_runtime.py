@@ -106,7 +106,6 @@ class TestRegularLinesRuntime(unittest.TestCase):
         self.assertEqual(decision["action"], "raise")
 
     def test_decision_records_the_dealer_the_policies_used(self):
-        # The offline audit proves position from the same source as play (review 2026-11-25).
         rows, _, _, _ = self.play(thin_value(), baseline_decision=None)
         decision = next(r for r in rows if r["type"] == "decision")
         self.assertEqual(decision["dealer"], "ME")

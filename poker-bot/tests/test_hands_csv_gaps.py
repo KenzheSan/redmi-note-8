@@ -81,7 +81,6 @@ class TestHandsCsvGaps(unittest.TestCase):
             ),
             "_balance_verified": verified,
         }
-        # This is a replay precondition, not proof recovered from the saved snapshot.
         tracking.record_hand_start(
             session,
             info,
@@ -195,7 +194,6 @@ class TestHandsCsvGaps(unittest.TestCase):
         self.assertEqual(storage.load_hands(), [])
 
     def test_discarded_gap_never_computes_a_delta_across_blind_levels(self):
-        # Variant of the recorded Qd8c gap: the next confirmed start belongs to another limit.
         session = self._session(108, ("Qc", "4s"), 55500)
         self._new_hand(session, ("Qd", "8c"), [])
         self._read(session, self._event(109, 4), "BTN")
@@ -306,7 +304,6 @@ class TestHandsCsvGaps(unittest.TestCase):
                 ["3h", "3c"], board_cards=["?d", "?s", "?s", "?h"]
             )
         self.assertFalse(session.hand.start_pending)
-        # A later readable preflop must still run the existing balance verification.
         self.assertFalse(session.hand.observed)
         self.assertTrue(any(row.get("why") == "unsure" for row in rows))
         bet.assert_not_called()

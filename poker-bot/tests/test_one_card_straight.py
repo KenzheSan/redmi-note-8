@@ -2,7 +2,7 @@
 
 import unittest
 
-from pokerbot.poker import strategy, turn_value_policy
+from pokerbot.poker import hand_eval, strategy, turn_value_policy
 from tests import test_cbet_runtime
 
 
@@ -25,7 +25,6 @@ class TestOneCardStraight(unittest.TestCase):
 
     def test_top_without_threat_uses_strong(self):
         result = self.decide("Ac 2d", "Td Ks 5h Js Qc")
-        # Heads-up river strong bets 1/2 since 2026-11-18 (was 3/4 on this scary board).
         self.assertEqual((result[0], result[2]), ("raise", 5000))
         self.assertIn("strong", result[1])
         self.assertEqual(self.decide("Ac 2d", "Td Ks 5h Js Qc", 6000)[0], "raise")
@@ -77,7 +76,7 @@ class TestOneCardStraight(unittest.TestCase):
 
     def test_wheel_is_low_and_unseen_flush_does_not_hide_higher_straight(self):
         for hole, board in (("5c 2h", "Ac 2d 3s 4h"), ("9c 2h", "6d 7d 8d Td")):
-            result = strategy.one_card_straight(hole.split(), board.split())
+            result = hand_eval.one_card_straight(hole.split(), board.split())
             self.assertFalse(result["top"])
 
     def test_turn_top_no_threat_uses_existing_strong_raise_guard(self):
@@ -153,7 +152,6 @@ class TestOneCardStraight(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_runtime_policies_keep_new_bets(self):
-        # The harness mocks all screen, ADB and input operations; no device is used.
         harness = test_cbet_runtime.TestCbetRuntime()
         for hole, board, opponents, size in (
             (["Ac", "2d"], ["Td", "Ks", "5d", "Js", "Qd"], ["TR"], 1500),

@@ -28,7 +28,6 @@ class TestLimpEntries(unittest.TestCase):
         )
 
     def test_real_six_sb_folds_become_completes_without_history_proof(self):
-        # d54eacecaa2d hands 17, 50, 73, 140, 78 and 104 (12 November).
         for hole in (
             ["Ah", "Td"],
             ["Kh", "Td"],
@@ -77,8 +76,6 @@ class TestLimpEntries(unittest.TestCase):
         for kwargs in (
             dict(pos="MP", call=200),
             dict(pos="SB", pot=300),
-            # Since 2026-12-02 the BB set-mines a raise up to 4bb (test_bb_defense_wider); a bigger
-            # raise or a shallow stack still folds.
             dict(pos="BB", call=1000),
             dict(pos="BB", call=200, eff=3999),
             dict(pos="BTN", call=400),
@@ -105,7 +102,6 @@ class TestLimpEntries(unittest.TestCase):
         )
 
     def test_playability_includes_new_positions_but_not_mp_small_pairs(self):
-        # The BB joined on 2026-12-02 (set-mine, test_bb_defense_wider).
         for pos in ("SB", "CO", "BTN", "BB"):
             self.assertTrue(st.playable_preflop(["2h", "2d"], pos, 5, 10000, 200))
         for pos in ("MP", None):

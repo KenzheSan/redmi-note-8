@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from pokerbot.engine import loop
 from pokerbot.engine.state import HandState, SessionState
+from pokerbot.poker import strategy
 from tests.test_allin_raise_call import KJ, recorded
 
 
@@ -57,7 +58,6 @@ class TestAllinRaiseCallRuntime(unittest.TestCase):
             ],
         }
         info = dict(raw, pot=26450)
-        # The frame's raw seats prove that our stack covers the shove (tracking.allin_call_context).
         screen = SimpleNamespace(_bot_call_seats=hand.previous["seats"])
         args = SimpleNamespace(
             dry_run=False, bb=None, varied_lines=False, auto_notes=False
@@ -106,7 +106,6 @@ class TestAllinRaiseCallRuntime(unittest.TestCase):
         self.assertEqual(selected["action"], "call")
         self.assertIn("allin raise call price29%", selected["why"])
         self.assertEqual(selected["raise_allin_proof"]["opponents"], ["BL"])
-        # Every input of the new call is journaled for later audits (review 3).
         for field in (
             "raise_allin_kinds",
             "hero_stack_low",
@@ -124,17 +123,15 @@ class TestAllinRaiseCallRuntime(unittest.TestCase):
 
 class TestVillainReasonReachesStrategy(unittest.TestCase):
     def test_the_loop_passes_the_villain_diagnosis(self):
-        # The 27.11 air c-bet needs a confirmed unknown opponent (villain_diagnostics reason).
         seen = []
 
         def capture(*args, **kwargs):
             seen.append(kwargs.get("ctx") or args[-1])
             return "fold", "captured", 0
 
-        with patch.object(loop.strategy, "decide", side_effect=capture):
+        with patch.object(strategy, "decide", side_effect=capture):
             TestAllinRaiseCallRuntime().run_scene()
         self.assertTrue(seen)
-        # The value, not only the key: it is the journaled diagnosis of the same decision.
         selected, _, _ = TestAllinRaiseCallRuntime().run_scene()
         self.assertEqual(seen[0]["villain_reason"], selected["villain_info"]["reason"])
         self.assertIsNotNone(seen[0]["villain_reason"])

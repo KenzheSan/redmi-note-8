@@ -152,7 +152,6 @@ class TestRangeDiagnostics(unittest.TestCase):
                 seat_order=["A", "ME"],
             )
         actual = hand.decision_ranges["model"]
-        # A second selection from raw observations would drop A and invent TR.
         hand.previous["seats"]["A"]["cards"] = False
         hand.previous["seats"]["TR"] = seat(900, 0)
         with (

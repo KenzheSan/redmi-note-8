@@ -2,28 +2,24 @@
 
 import unittest
 
-from pokerbot.poker import strategy
+from pokerbot.poker import hand_eval, strategy
 
 QS4C_RIVER = ["4h", "5h", "4d", "3h", "7h"]
 
 
 class BoardBeatsStrongTest(unittest.TestCase):
     def test_helper(self):
-        self.assertTrue(strategy.board_beats_made(["Qs", "4c"], QS4C_RIVER))
-        # Our own flush or full house is not beaten by one card of the suit.
-        self.assertFalse(strategy.board_beats_made(["Ah", "4c"], QS4C_RIVER))
-        self.assertFalse(strategy.board_beats_made(["5c", "4c"], QS4C_RIVER))
-        # A dry river keeps the set strong.
+        self.assertTrue(hand_eval.board_beats_made(["Qs", "4c"], QS4C_RIVER))
+        self.assertFalse(hand_eval.board_beats_made(["Ah", "4c"], QS4C_RIVER))
+        self.assertFalse(hand_eval.board_beats_made(["5c", "4c"], QS4C_RIVER))
         self.assertFalse(
-            strategy.board_beats_made(["Qs", "Qc"], ["Qd", "8h", "2c", "Ks", "3d"])
+            hand_eval.board_beats_made(["Qs", "Qc"], ["Qd", "8h", "2c", "Ks", "3d"])
         )
-        # Two pair on four to a straight.
         self.assertTrue(
-            strategy.board_beats_made(["Jc", "9d"], ["Js", "9h", "Tc", "8s", "2d"])
+            hand_eval.board_beats_made(["Jc", "9d"], ["Js", "9h", "Tc", "8s", "2d"])
         )
 
     def test_qs4c_river_checks_instead_of_betting(self):
-        # 14:09: bet 28687 into 38250 against two players, was raised and paid (-131.7 BB).
         action, why, _ = strategy.decide(
             ["Qs", "4c"],
             QS4C_RIVER,
@@ -62,16 +58,14 @@ class BoardBeatsStrongTest(unittest.TestCase):
         self.assertEqual(action, "fold")
 
     def test_a_cheap_raise_by_an_unknown_player_folds(self):
-        # Review 2026-11-18: pair_scary alone called a 2000 raise into 30000.
         ctx = {"eff_low": 55250, "bet_delivered_this_street": True}
         action, why, _ = strategy.decide(
             ["Qs", "4c"], QS4C_RIVER, 2000, 30000, 500, "SB", 5, False, 1, ctx
         )
         self.assertEqual(action, "fold")
-        self.assertIn("board beats strong raised", why)  # the decide() veto
+        self.assertIn("board beats strong raised", why)
 
     def test_the_raise_veto_comes_before_the_equity_call(self):
-        # Review 2026-11-18: a known required equity result returned a call before the veto.
         ctx = {
             "eff_low": 55250,
             "bet_delivered_this_street": True,
@@ -117,7 +111,6 @@ class StationMinRaiseTest(unittest.TestCase):
     CTX = {"villain": "station", "bet_delivered_this_street": True, "shown_call": 7450}
 
     def test_kk_pays_a_station_min_raise(self):
-        # 13:15: our 5020 into 9950 was raised to ~7450; we folded 2475 into 22450 (10%).
         action, why, _ = strategy.decide(
             ["Ks", "Kh"],
             ["4h", "3s", "Th"],
@@ -140,7 +133,6 @@ class StationMinRaiseTest(unittest.TestCase):
         self.assertEqual((action, why.endswith("raised by station")), ("fold", True))
 
     def test_weak_kicker_still_folds_a_cheap_raise(self):
-        # Review 2026-11-18: 'weak kicker raised on turn' covers only unknown villains.
         for villain in ("station", "reg"):
             with self.subTest(villain=villain):
                 action, _, _ = strategy.decide(

@@ -12,12 +12,12 @@ from unittest import mock
 from pokerbot.cli import history as history_cli
 from pokerbot.poker import (
     analysis,
+    hand_eval,
     hand_value_audit,
     opponent_ranges,
     range_lines,
     range_predictions,
     range_replay,
-    strategy,
 )
 from tests.test_range_replay import signed
 
@@ -278,9 +278,8 @@ class TestTurnPlan(unittest.TestCase):
         self.assertIsNone(row["raise_response"])
 
     def test_all_in_lists_no_bets_even_on_a_bluff_catcher_turn(self):
-        # fd797616b5e4:3 shape: a raise here lists Qd Qc Qs, an all-in leaves nothing to bet.
         hole, board = ["6c", "5s"], ["6h", "Qh", "6s"]
-        rest = [c for c in strategy.DECK if c not in hole + board]
+        rest = [c for c in hand_eval.DECK if c not in hole + board]
         entries = [(pair, 1.0) for pair in combinations(rest, 2)]
         plan = hand_value_audit.turn_plan(
             hole,
@@ -301,10 +300,9 @@ class TestTurnPlan(unittest.TestCase):
         self.assertNotIn("turn_plan", hand_value_audit.audit(history)[0])
 
     def test_rule_bets_into_a_bluff_catcher_are_listed(self):
-        # fd797616b5e4:3: 65 on 6-Q-6 turns a boat on a queen, but only queens and sixes pay.
         hole, board = ["6c", "5s"], ["6h", "Qh", "6s"]
         known = hole + board
-        rest = [c for c in strategy.DECK if c not in known]
+        rest = [c for c in hand_eval.DECK if c not in known]
         entries = [(pair, 1.0) for pair in combinations(rest, 2)]
         plan = hand_value_audit.turn_plan(
             hole,
@@ -320,10 +318,9 @@ class TestTurnPlan(unittest.TestCase):
 
 class TestPlanMatchesTheGame(unittest.TestCase):
     def test_one_pair_bets_the_game_now_checks_are_not_listed(self):
-        # Three flat QQ ranges on T-2-6: a paired turn is a bluff catcher, and the game checks it.
         hole, board = ["Qh", "Qc"], ["Td", "2s", "6h"]
         known = hole + board
-        rest = [c for c in strategy.DECK if c not in known]
+        rest = [c for c in hand_eval.DECK if c not in known]
         entries = [(pair, 1.0) for pair in combinations(rest, 2)]
         plan = hand_value_audit.turn_plan(
             hole,

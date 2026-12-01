@@ -251,7 +251,6 @@ def _decisions(hands):
             elif kind == "equity_context":
                 analysis = event
             elif kind == "decision":
-                # A model is usable only when saved before this decision on the same board.
                 model = (
                     analysis
                     if analysis
@@ -287,13 +286,11 @@ def _ev_kind(model):
         return "lower"
     money_known = model.get("money_known")
     if "money_known" not in model:
-        # Older known contexts had only the monetary path, before showdown-only estimates existed.
         eligible = _number(model.get("eligible_pot_after_call"))
         money_known = eligible is not None and eligible > 0
     return "known" if money_known and model.get("scope", "pot") == "pot" else "unknown"
 
 
-# The replaced reason stays inside the recorded one, so an applied line is named before any token.
 APPLIED_LINE_REASONS = {
     "overpair_turn": "фолд оверпары на вторую ставку тёрна, закрывшего флеш или стрит",
     "river_bluff": "чек вместо блефа с промахнувшимся флеш-дро на ривере",
@@ -323,7 +320,6 @@ def _decision_reason(event):
             (" vs short allin", "колл короткого олл-ина до 10 ББ"),
             (" cheap price", "префлоп-колл до 8% банка"),
             (" vs big raise pair", "колл TT/JJ против рейза до 10 ББ"),
-            # Wider BB defence (2026-12-02), scored per reason over distance.
             (" bb wide suited", "широкая защита BB одномастной рукой"),
             (" bb wide offsuit hu", "защита BB разномастной один на один"),
             (" bb vs raise hu", "защита BB против рейза 2,5–4 ББ один на один"),

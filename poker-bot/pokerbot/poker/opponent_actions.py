@@ -90,7 +90,6 @@ def _count_frame(profiles, before, after, actions, shared, blocked, hero, detail
         row[action if trusted else "unknown"] += 1
         if trusted:
             evidence[event["seq"]] = identity
-        # Sequenced actions can omit event.rounded; their source bet precision still applies.
         imprecise = action in ("bet", "raise", "call") and any(
             snapshot.get("seats", {}).get(seat, {}).get("bet_exact") is False
             or snapshot.get("seats", {}).get(seat, {}).get("bet_step", 1) != 1
@@ -148,7 +147,6 @@ def _collect(events, hero="ME", details=None):
             seat = event.get("seat")
             if identity_event == "player_changed":
                 blocked.add(seat)
-            # A deferred frame can prove a shared label without emitting a snapshot.
             label = players.label_key(event.get("label"))
             if label:
                 if any(
@@ -290,15 +288,12 @@ def collect_after_check(events, hero="ME"):
                 street, wagered, pending = event.get("street"), False, set()
             if pending:
                 actor = event.get("actor")
-                # Seeing our still-active turn again is not a completed orbit.
                 if (
                     actor != hero
                     or (snapshot and snapshot.get("actor") != hero)
                     or wagered
                 ):
                     _expire_passed(pending, response_order, actor, hero)
-                # A newly observed tick proves a response happened, even when its
-                # Check/Call type could not be classified by HandHistory.
                 before = snapshot.get("seats", {}) if snapshot else {}
                 for seat, rec in event.get("seats", {}).items():
                     if (
@@ -332,8 +327,6 @@ def collect_after_check(events, hero="ME"):
                 "street_started_before_capture",
             }
         ):
-            # HandHistory emits this gap before attempting to recover the order.
-            # Every changed seat must have a proven sequence in this same frame.
             if (
                 event.get("reason") == "ambiguous_actions"
                 and event.get("seats")
@@ -345,7 +338,6 @@ def collect_after_check(events, hero="ME"):
                 pending.discard(event["seat"])
             else:
                 pending.clear()
-            # Without the intervening actions a later check may follow an unseen bet.
             wagered = True
         elif kind == "input_sent" and event.get("action") == "check":
             if (
@@ -363,10 +355,7 @@ def collect_after_check(events, hero="ME"):
                 response_order = _response_order(snapshot, pending, hero)
         elif kind == "action" and event.get("street") == street:
             seat, action = event.get("seat"), event.get("action")
-            # HandHistory can confirm our delivered check only on the next frame.
             if seat != hero or action != "check":
-                # Actions in one capture are emitted in seat order. A later fold
-                # must not erase a check already proven in that same capture.
                 _expire_passed(
                     pending,
                     response_order,

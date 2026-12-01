@@ -66,7 +66,6 @@ def profile_items(name="zyre03", label="+ добавить метку"):
 def profile_screen(note_color=None, close=True):
     def px(x, y):
         if close and 160 <= x < 208 and 710 <= y < 760:
-            # A red X on white, rather than an unverified fixed close coordinate.
             if abs(abs(x - 184) - abs(y - 735)) <= 4:
                 return RED
         if note_color and 275 <= x < 535 and 1180 <= y < 1210:

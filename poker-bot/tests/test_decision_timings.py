@@ -238,7 +238,6 @@ class TestTimingRuntime(unittest.TestCase):
         self.assertEqual(report.call_args.args[1].counts["input"], 1)
 
     def test_real_k6_raise_keeps_same_target_inputs_and_capture_count(self):
-        # K6 on 6-A-6-T is the real panel-guard regression from 9--10 November.
         scene = raise_runtime.TestRaiseButtonGuard()
         scene.setUp()
         self.addCleanup(scene.doCleanups)

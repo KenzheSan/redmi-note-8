@@ -2,13 +2,11 @@
 
 import unittest
 
-from pokerbot.poker import session_report
+from pokerbot.poker import hand_eval, session_report
 from pokerbot.poker import strategy as st
 from tests import test_cbet_runtime as scenes
 
-# time, hole, board, pot, bb, eff, eff_low, hero_stack_low, outs
 HANDS = (
-    # 10.11 00:00, 63c6c0a437f7:241, decision seq=37.
     (
         "10.11 00:00",
         ["Ks", "9h"],
@@ -20,7 +18,6 @@ HANDS = (
         690500,
         12,
     ),
-    # 10.11 01:34, 63c6c0a437f7:381, decision seq=43.
     (
         "10.11 01:34",
         ["6d", "2h"],
@@ -32,7 +29,6 @@ HANDS = (
         897500,
         9,
     ),
-    # 11.11 18:19, 24f7b0fe7c40:6, decision seq=46.
     (
         "11.11 18:19",
         ["Qc", "Js"],
@@ -44,7 +40,6 @@ HANDS = (
         22950,
         8,
     ),
-    # 14.11 13:00, 08dd9001d589:46, decision seq=51: classify() calls bottom pair + FD a draw.
     (
         "14.11 13:00",
         ["Jc", "5c"],
@@ -56,7 +51,6 @@ HANDS = (
         170500,
         9,
     ),
-    # 15.11 02:36, 0b4e47e1c047:18, decision seq=52.
     (
         "15.11 02:36",
         ["5d", "2s"],
@@ -68,7 +62,6 @@ HANDS = (
         93250,
         12,
     ),
-    # 15.11 14:34, 6fa45838859a:211, decision seq=50.
     (
         "15.11 14:34",
         ["As", "Th"],
@@ -104,7 +97,7 @@ class TestTurnProbe(unittest.TestCase):
     def test_six_real_checked_draws_now_bet_three_quarters(self):
         for hand in HANDS:
             with self.subTest(time=hand[0]):
-                self.assertEqual(st.outs(hand[1], hand[2]), hand[-1])
+                self.assertEqual(hand_eval.outs(hand[1], hand[2]), hand[-1])
                 action, why, size = probe(hand)
                 self.assertEqual((action, size), ("raise", int(hand[3] * 0.75)))
                 self.assertIn(MARKER, why)
@@ -135,7 +128,6 @@ class TestTurnProbe(unittest.TestCase):
                 self.assertEqual(probe(**changes)[0], "check")
 
     def test_real_station_draw_stays_check(self):
-        # 15.11 05:15, 0b4e47e1c047:261: 6s4d on 2d-Qd-8d-Ah, nine outs.
         hand = (
             "15.11 05:15",
             ["6s", "4d"],
@@ -151,8 +143,8 @@ class TestTurnProbe(unittest.TestCase):
 
     def test_air_and_gutshot_keep_check(self):
         for hole, board in (
-            (["Ac", "7s"], ["Td", "2h", "Kh", "9c"]),  # 09.11 15:57, no draw.
-            (["3h", "2s"], ["Qc", "As", "5c", "8s"]),  # 07.11 22:40, four outs.
+            (["Ac", "7s"], ["Td", "2h", "Kh", "9c"]),
+            (["3h", "2s"], ["Qc", "As", "5c", "8s"]),
         ):
             with self.subTest(hole=hole):
                 hand = ("saved", hole, board, 12450, 5000, 227500, None, 470500, 0)
@@ -160,9 +152,9 @@ class TestTurnProbe(unittest.TestCase):
 
     def test_pairs_and_made_hands_keep_their_rules(self):
         for hole, board, expected in (
-            (["7s", "4d"], ["3d", "Ad", "7c", "Ah"], "check"),  # 09.11 21:40.
-            (["Kc", "5d"], ["4c", "8d", "7s", "Kd"], "raise"),  # 12.11 13:13.
-            (["Ah", "2d"], ["4s", "As", "8c", "2s"], "raise"),  # 07.11 22:12.
+            (["7s", "4d"], ["3d", "Ad", "7c", "Ah"], "check"),
+            (["Kc", "5d"], ["4c", "8d", "7s", "Kd"], "raise"),
+            (["Ah", "2d"], ["4s", "As", "8c", "2s"], "raise"),
         ):
             with self.subTest(hole=hole):
                 hand = ("saved", hole, board, 12450, 5000, 227500, None, 470500, 0)
@@ -175,8 +167,6 @@ class TestTurnProbe(unittest.TestCase):
         for board in (HANDS[0][2][:3], HANDS[0][2] + ["8d"]):
             hand = list(HANDS[0])
             hand[2] = board
-            # The turn probe never fires off the turn. On the river the same checked previous street
-            # now allows the 2026-11-29 river bluff (tests/test_river_delayed_bluff.py).
             self.assertNotIn(MARKER, probe(hand)[1])
         flop = list(HANDS[0])
         flop[2] = HANDS[0][2][:3]
@@ -186,21 +176,17 @@ class TestTurnProbe(unittest.TestCase):
         action, why, size = probe(eff=16000, eff_low=None)
         self.assertEqual((action, size), ("raise", 8000))
         self.assertIn(MARKER, why)
-        # 2026-11-18: half of eff_low 16000 is below the unknown-depth cap, which applies instead:
-        # the same bet as with the depth unread.
         self.assertEqual(
             probe(eff=None, eff_low=16000)[::2], probe(eff=None, eff_low=None)[::2]
         )
         self.assertEqual(probe(eff=None, eff_low=16000)[0], "raise")
 
     def test_unknown_depth_checks_instead_of_shrinking(self):
-        # Same real draw, with depth unread and a larger pot: 6750 cannot fit 95% of 6666.
         unknown = dict(eff=None, eff_low=None, bb=500, hero_stack_low=100000)
         self.assertEqual(probe(pot=6000, **unknown)[::2], ("raise", 4500))
         action, why, size = probe(pot=9000, **unknown)
         self.assertEqual((action, size), ("check", 0))
         self.assertIn("over unknown-depth cap", why)
-        # Even below the full 6666 cap, 6600 is above its existing 95% execution margin.
         self.assertEqual(probe(pot=8800, **unknown)[0], "check")
         for changes in (dict(hero_stack_low=None), dict(bb=None)):
             self.assertEqual(probe(pot=6000, **dict(unknown, **changes))[0], "check")
@@ -221,7 +207,6 @@ class TestTurnProbeRuntime(unittest.TestCase):
     run_turn = scenes.TestCbetRuntime.run_turn
 
     def test_known_depth_limit_reaches_executor(self):
-        # 11.11 18:19 QcJs on 9h-Td-7s-4h: use the real size and stack, all I/O mocked.
         rows, bet, tap, _ = self.run_turn(
             ["Qc", "Js"],
             board_cards=["9h", "Td", "7s", "4h"],
@@ -241,7 +226,6 @@ class TestTurnProbeRuntime(unittest.TestCase):
         tap.assert_not_called()
 
     def test_unknown_depth_limit_and_refusal_reach_executor(self):
-        # 14.11 13:00 Jc5c on Th-5d-Ac-7c: the real 1245 pot fits; an enlarged one does not.
         for pot, expected in ((1245, "raise"), (9000, "check")):
             with self.subTest(pot=pot):
                 rows, bet, tap, _ = self.run_turn(
@@ -258,7 +242,6 @@ class TestTurnProbeRuntime(unittest.TestCase):
                 decision = next(e for e in rows if e["type"] == "decision")
                 self.assertEqual(decision["action"], expected)
                 if expected == "raise":
-                    # The shared scene reads our stack as 10000: a third of min(20000, 10000).
                     self.assertEqual(bet.call_args.args[1], 933)
                     self.assertEqual(bet.call_args.kwargs["max_amount"], 3333)
                     tap.assert_not_called()

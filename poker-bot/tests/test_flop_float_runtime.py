@@ -137,7 +137,6 @@ class TestFlopFloatRuntime(unittest.TestCase):
             self.assertEqual(grab.call_count, len(results))
             self.assertEqual(cards.call_count, len(results))
             self.assertEqual(analysis.call_count, len(results))
-            # The float may reuse the cached table, but must not read another frame.
             self.assertLessEqual(read.call_count, 3 * len(results))
         return session, rows, tap, bet, results, fresh
 

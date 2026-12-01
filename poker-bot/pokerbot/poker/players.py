@@ -8,26 +8,16 @@ from collections import Counter
 
 LABEL_PREFIX = "label:"
 
-MIN_HANDS = 10  # agreed minimum of proven VPIP observations before a station/nit label
-PUSHER_MIN_HANDS = 20  # journal-hand requirement is independent of VPIP availability
-STATION_VPIP = 0.50  # plays more than half of hands
-NIT_VPIP = 0.15  # plays fewer than 15% of hands
-# Folds are read reliably from their badge, so unknown VPIP chances are mostly unclassified entries:
-# a station is also one entering more than 60% of at least 15 known chances (agreed 2026-10-26).
+MIN_HANDS = 10
+PUSHER_MIN_HANDS = 20
+STATION_VPIP = 0.50
+NIT_VPIP = 0.15
 STATION_KNOWN_MIN_HANDS = 15
 STATION_KNOWN_VPIP = 0.60
-# A maniac raises preflop too often to be a station: vasya ran VPIP 62% / PFR 52% and was labelled a station,
-# so the bot bet thin into him and folded TT to his 3-bet (session 2026-10-26 17:36, agreed with the user).
-# Proven raises are counted over known VPIP chances: a cold call of a raise stays an unknown PFR chance, so
-# the known PFR share is inflated (t1mkyz: 5 of 5 known, 5 raises in 19 known chances). vasya is 16/40.
 MANIAC_MIN_HANDS = 15
 MANIAC_PFR = 0.30
-PUSHER_RATE = (
-    0.10  # preflop All-in in at least 10% of journal hands (agreed with the user)
-)
+PUSHER_RATE = 0.10
 POSTFLOP = ("flop", "turn", "river")
-# The user's own reads by the in-app note, ahead of statistics that need 15+ hands (2026-10-26): jit bluffs
-# without a hand, vasya raises half his hands and calls shoves, ufl, tochka and fiolet are strong regulars.
 NOTE_KINDS = {
     "vasya": "maniac",
     "jit": "maniac",
@@ -37,10 +27,8 @@ NOTE_KINDS = {
 }
 
 
-# OCR mixes Latin look-alikes into Cyrillic names ("Ton oд" for "Топ од"); compare both scripts as one.
-# The dotless 'ı' flickered with 'i' in one note ('nıran' / 'niran', ~20 false resets 2026-10-26).
 LOOKALIKES = str.maketrans("abcehkmnoprtxyfil1|ı", "авсенкмпоргтхудііііі")
-MATCH_MIN_LEN = 4  # shorter skeletons must match exactly
+MATCH_MIN_LEN = 4
 
 
 def key(name):
@@ -68,8 +56,6 @@ def label_key(label):
         or not any(ch.isalpha() for ch in label)
     ):
         return ""
-    # Labels are identity evidence: preserve spelling and punctuation instead of
-    # merging OCR look-alikes or applying nickname similarity.
     return " ".join(label.casefold().split())
 
 
@@ -163,7 +149,6 @@ def resolve(db, name):
     k, s = key(name), skeleton(name)
     if len(s) < 2 or s[0].isdigit():
         return ""
-    # An exact key does not win by itself: older players.json files already hold split OCR variants.
     matches = [
         other
         for other in db

@@ -88,7 +88,6 @@ def pot_context(street, **fields):
 
 
 def overpair(turn="2c"):
-    # A variation on the QQ second-barrel example, with a third club on the turn.
     flop = ["Td", "8c", "4c"]
     board = [*flop, turn]
     return [
@@ -122,7 +121,6 @@ def bluff(river="Td"):
 
 
 def thin_value():
-    # QhQd checked after two checked streets on Nov 25, with complete check evidence.
     board = ["7h", "3d", "Kd", "9s", "2h"]
     rows = [start(["Qh", "Qd"])]
     for street, count in (("flop", 3), ("turn", 4), ("river", 5)):
@@ -138,7 +136,6 @@ def thin_value():
     return rows
 
 
-# The action each line replaced in play, the action it chose and a reason the strategy recorded.
 PLAYED = {
     "overpair_turn": (overpair, "call", "fold", "pair_top call"),
     "river_bluff": (bluff, "raise", "check", "weak river bluff"),
@@ -323,7 +320,6 @@ class TestRegularLinesAudit(unittest.TestCase):
         self.assertEqual(rows, original)
         self.assertIn("Чек → ставка 1165", output.getvalue())
 
-    # Review 2026-11-25: the audit must see the decisions the lines already changed in play.
     def test_lines_already_applied_in_play_are_counted_as_changes(self):
         for line, (_, before, applied, _) in PLAYED.items():
             with self.subTest(line=line):
@@ -392,7 +388,6 @@ class TestRegularLinesAudit(unittest.TestCase):
         self.assertIsNone(row["candidate"])
         self.assertEqual(row["refusal"], "позиция или чеки не доказаны")
 
-    # Checklist of money rules (CLAUDE.md): ledger, side pots, all-in, rounding, short stacks.
     def test_unrecorded_pot_ledger_keeps_every_original_decision(self):
         for line, (fixture, _, _, _) in PLAYED.items():
             with self.subTest(line=line):
@@ -452,11 +447,9 @@ class TestRegularLinesAudit(unittest.TestCase):
         rows = thin_value()
         rows[-2].update(pot=3500, pot_step=100)
         rows[-1]["pot"] = 3500
-        # 3.5K is any pot from 3450: a third of it is 1150 at most.
         self.assertEqual(self.candidate(rows)["amount"], 1150)
         for stack, candidate in ((2400, "raise"), (2300, None)):
             with self.subTest(stack=stack):
-                # 2.3K can be 2250, and half of it no longer covers 1150.
                 rows[-2]["seats"]["BR"].update(stack=stack, stack_step=100)
                 self.assertEqual(self.candidate(rows)["candidate"], candidate)
 

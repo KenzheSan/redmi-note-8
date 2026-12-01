@@ -23,8 +23,6 @@ def snap(frame, pot, pot_step, stack, stack_step, cards, bet=0):
     )
 
 
-# fee3b8808e58:41, 02:18:40: 6c2h folded in MP, then the stack read 100000 on the next frame while the
-# pot held 2500 (journal snapshots, ME only; the gap before the fold badge kept the old proof off).
 TOPUP_AFTER_FOLD = [
     snap(1, None, 1, 53300, 100, True),
     snap(2, 750, 1, 53300, 100, True),
@@ -45,8 +43,6 @@ TOPUP_AFTER_FOLD = [
     snap(7, 4250, 1, 100000, 1000, False),
 ]
 
-# fee3b8808e58:10, 01:55:46: 9s7h checked to the turn of a 2000 pot, our cards left, and three frames
-# later the stack read 100000 while the hand went on to the river.
 TOPUP_ON_TURN = [
     snap(13, 2000, 1, 29500, 100, True),
     snap(14, 2000, 1, 29500, 0, True),
@@ -65,7 +61,6 @@ class TestStackRoseWhileOut(unittest.TestCase):
         self.assertTrue(tracking._stack_rose_while_out(TOPUP_ON_TURN, 500))
 
     def test_a_win_up_to_the_pot_is_a_result(self):
-        # 15.11 04:29 QsQh: 141000 -> 197500 out of a pot of at least 56500 stays a CSV row.
         events = [
             snap(1, 60000, 1, 141000, 1000, True),
             snap(2, 60000, 1, 197500, 100, False),
@@ -86,7 +81,6 @@ class TestStackRoseWhileOut(unittest.TestCase):
         self.assertFalse(tracking._stack_rose_while_out(skipped, 500))
 
     def test_a_pot_cleared_before_the_payout_is_still_a_win(self):
-        # Review 2026-11-16: the pot read 0 while chips flew to the winner, then the stack grew.
         events = [
             snap(1, 60000, 1, 141000, 1000, True),
             snap(2, 0, 1, 141000, 1000, False),
@@ -95,7 +89,6 @@ class TestStackRoseWhileOut(unittest.TestCase):
         self.assertFalse(tracking._stack_rose_while_out(events, 500))
 
     def test_a_stack_cut_by_a_badge_is_no_rise(self):
-        # Review 2026-11-16: one frame read 14100 instead of 141000 before an ordinary 60000 pot.
         events = [
             snap(1, 60000, 1, 141000, 1, True),
             snap(2, 60000, 1, 14100, 1, False),

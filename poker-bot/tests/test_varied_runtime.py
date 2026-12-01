@@ -29,7 +29,6 @@ class TestVariedRuntime(unittest.TestCase):
     def test_ak_limit_reaches_executor_and_bounded_baseline_is_logged(self):
         rows, bet, tap, session = self.ak(varied_lines=True)
         self.assertIsNotNone(bet.call_args)
-        # Two opponents at SPR <= 1: no SPR commit, the third of the depth stays (2026-11-17).
         self.assertEqual(bet.call_args.kwargs["max_amount"], 53166)
         self.assertFalse(bet.call_args.kwargs["allin"])
         self.assertLess(bet.call_args.args[1], 53166)
@@ -38,7 +37,6 @@ class TestVariedRuntime(unittest.TestCase):
         self.assertEqual(policy["baseline"]["action"], "raise")
         self.assertEqual(policy["baseline"]["amount"], 79750)
         self.assertEqual(policy["line"], "pot_control")
-        # The villain read sizes the bet (2026-11-17); cbet_context.build carries it.
         self.assertIn("villain", policy["evidence"])
 
     def test_disabling_optional_lines_still_keeps_the_strategy_pair_cap(self):
@@ -62,7 +60,6 @@ class TestVariedRuntime(unittest.TestCase):
         self.assertEqual(tap.call_args.kwargs["action"], "check")
 
     def test_unknown_depth_cap_reaches_executor_and_dry_run_does_not_tap(self):
-        # Opponent depth unread while our own stack still reads (442 of 445 postflop turns).
         with mock.patch.object(
             scenes.loop.tracking, "hero_stack_low", return_value=159500
         ):
@@ -70,7 +67,6 @@ class TestVariedRuntime(unittest.TestCase):
                 varied_lines=True, effective_stack=None, depth_low=None
             )
         policy = next(r for r in rows if r["type"] == "varied_policy")
-        # Half of the absolute one-pair limit since 2026-11-17 (was a third).
         cap = ranges.ONE_PAIR_MAX_BB * policy["evidence"]["bb"] // 2
         self.assertEqual(bet.call_args.args[1], cap * 95 // 100)
         self.assertEqual(bet.call_args.kwargs["max_amount"], cap)
@@ -93,7 +89,6 @@ class TestVariedRuntime(unittest.TestCase):
         )
         policy = next(r for r in rows if r["type"] == "varied_policy")
         self.assertFalse(policy["handled"])
-        # The refusal still falls back to value, bounded by the final one-pair cap.
         self.assertEqual(bet.call_args.args[1], 950)
         self.assertEqual(bet.call_args.kwargs["max_amount"], 1000)
         tap.assert_not_called()
@@ -126,7 +121,6 @@ class TestVariedRuntime(unittest.TestCase):
                 bet.assert_not_called()
 
     def test_refused_delayed_value_keeps_the_strategy_value_bet(self):
-        # 15:57 AhAc turn: the flop check was unproven and the strategy's value bet was checked.
         hand = turn_hand()
         records = [e for e in hand.events if e["type"] != "input_sent"]
         rows, bet, tap, _ = self.run_turn(

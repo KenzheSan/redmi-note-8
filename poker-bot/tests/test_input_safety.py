@@ -240,10 +240,10 @@ class TestRuntimeInputSafety(unittest.TestCase):
         }
         river = ["7d", "Ks", "8h", "2c", "3d"]
         frames = [
-            (["7c", "7s"], river),  # we raise the river
-            (["7c", "7s"], river),  # re-raised: the street is marked
-            (["7c", "7s"], river[:4] + ["Qd"]),  # another board: not marked
-            (["Ac", "Ad"], river),  # new hand: reset
+            (["7c", "7s"], river),
+            (["7c", "7s"], river),
+            (["7c", "7s"], river[:4] + ["Qd"]),
+            (["Ac", "Ad"], river),
         ]
         with (
             mock.patch.object(self.session, "history", None),
@@ -353,7 +353,6 @@ class TestRuntimeInputSafety(unittest.TestCase):
                 self.assertEqual(self.delivery_flags("raise", result)[1], (True, False))
 
     def test_real_refusal_before_any_input_is_not_delivered(self):
-        # The fresh frame shows other cards: do_raise refuses before touching the screen.
         with (
             mock.patch.object(android, "grab", return_value=SimpleNamespace()),
             mock.patch.object(

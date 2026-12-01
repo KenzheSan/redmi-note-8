@@ -19,11 +19,9 @@ from pokerbot.adapters.vision import image as screen_image
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop, observations, tracking
-from pokerbot.engine.state import HandState, SessionState  # noqa: E402
+from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import players, strategy
 
-# Full-screen OCR recorded from a 5-seat 5/10 table: Bars 1.22K, Davro 1.82K (SB, 5 in), Эльна 590 (BB, 10 in),
-# us 590, Malka 1.19K. Small numbers under stacks are player levels and must be ignored.
 TABLE = [
     {"t": "1.22K", "x": 61, "y": 234, "w": 98, "h": 34},
     {"t": "1.82K", "x": 957, "y": 238, "w": 95, "h": 30},
@@ -57,7 +55,6 @@ class TestSeats(unittest.TestCase):
         self.assertEqual(table_vision.read_table_bb(TABLE), 10)
 
     def test_buyin_title_with_ocr_slash_does_not_mask_blinds(self):
-        # Actual OCR from the 08:54:15 live frame: the title precedes the correct blind line.
         items = [
             {"t": "40K - 400K /", "x": 417, "y": 82, "w": 299, "h": 61},
             {"t": "1K / 2K", "x": 475, "y": 128, "w": 119, "h": 36},
@@ -121,9 +118,6 @@ class TestTableThemes(unittest.TestCase):
         )
 
     def test_spots_of_a_nine_seat_table_never_switch_the_layout(self):
-        # 28.11: the user plays 5-max only. 946 of 3603 hands 24-28.11 had frames read as 9-max
-        # (about 5% of their frames, never a real 9-max table); phantom T2/T3 seats with cards
-        # broke the hand history (equity known 62% vs 78%). The layout is always five seats.
         nine = [
             ("TL", 78, 290),
             ("T2", 270, 240),
@@ -155,8 +149,6 @@ class TestPlayers(unittest.TestCase):
         self.assertEqual(players.kind(db, "station…"), "station")
 
     def test_station_from_known_hands_when_unknowns_dominate(self):
-        # players.json 2026-10-26: geist entered 61 of 61 known pots with 67 unknown, диас 21 of 23 with
-        # 113 unknown; counting every unknown as a fold kept both unlabelled (agreed with the user).
         db = {
             "geist": {"vpip_hands": 61, "vpip": 61, "vpip_unknown": 67},
             "диас": {"vpip_hands": 23, "vpip": 21, "vpip_unknown": 113},
@@ -165,8 +157,8 @@ class TestPlayers(unittest.TestCase):
         }
         self.assertEqual(players.kind(db, "geist"), "station")
         self.assertEqual(players.kind(db, "диас"), "station")
-        self.assertIsNone(players.kind(db, "few"))  # under 15 known hands
-        self.assertIsNone(players.kind(db, "loose"))  # 60% is not above 60%
+        self.assertIsNone(players.kind(db, "few"))
+        self.assertIsNone(players.kind(db, "loose"))
 
     def test_nit_and_regular(self):
         db = {}
@@ -179,7 +171,6 @@ class TestPlayers(unittest.TestCase):
 
 class TestHandsCsv(unittest.TestCase):
     def setUp(self):
-        # The first deal of a session waits for its start like any new deal.
         self.session = SessionState(
             hand=HandState(hole=("Ah", "Kd"), start_pending=True)
         )
@@ -193,7 +184,7 @@ class TestHandsCsv(unittest.TestCase):
         self.patch.stop()
 
     def test_delta_includes_posted_blind(self):
-        for _ in range(2):  # a start needs two agreeing frames
+        for _ in range(2):
             tracking.record_hand_start(
                 self.session, {"ME": {"stack": 590, "bet": 0}}, 10, "BTN"
             )
@@ -202,7 +193,7 @@ class TestHandsCsv(unittest.TestCase):
         for _ in range(2):
             tracking.record_hand_start(
                 self.session, {"ME": {"stack": 640, "bet": 10}}, 10, "BB"
-            )  # 650 incl. the posted BB
+            )
         rows = storage.load_hands()
         self.assertEqual(len(rows), 1)
         self.assertEqual(
@@ -211,8 +202,6 @@ class TestHandsCsv(unittest.TestCase):
         )
 
     def test_animated_first_frame_is_not_a_start(self):
-        # 18:07:53 QhJs -> 8h4s: the deal's first frame read '208K' + 625 instead of 628K + 2.5K, and
-        # hands.csv got -426K then +419K. The start now needs a second agreeing frame.
         for _ in range(2):
             tracking.record_hand_start(
                 self.session, {"ME": {"stack": 635000, "bet": 0}}, 5000, "CO"
@@ -228,8 +217,6 @@ class TestHandsCsv(unittest.TestCase):
         self.assertEqual(self.session.hand.start, 630500)
 
     def test_single_read_is_not_used_when_the_deal_ends(self):
-        # We fold first and never see a second preflop frame: one unconfirmed frame never becomes a
-        # start, and the next deal does not merge its result across the gap.
         self.session.hand.hole = ("9h", "4d")
         tracking.record_hand_start(
             self.session, {"ME": {"stack": 75000, "bet": 0}}, 2000, "MP"
@@ -241,7 +228,6 @@ class TestHandsCsv(unittest.TestCase):
         self.assertEqual(storage.load_hands(), [])
 
     def test_single_preflop_read_does_not_survive_the_flop(self):
-        # Our first preflop frame was our turn; we called and the next frame we saw was the flop.
         for _ in range(2):
             tracking.record_hand_start(
                 self.session, {"ME": {"stack": 75000, "bet": 0}}, 2000, "BTN"
@@ -264,7 +250,6 @@ class TestHandsCsv(unittest.TestCase):
         self.assertEqual(storage.load_hands(), [])
 
     def test_unreadable_stack_retries_without_losing_previous_result(self):
-        # Real 1K/2K table: our 75K stack is briefly hidden during the next deal.
         self.session.hand.hole = ("9h", "4d")
         self.session.hand.start_pending = True
         for _ in range(2):
@@ -374,8 +359,6 @@ class TestDryRunTracking(unittest.TestCase):
         tap.assert_not_called()
 
     def test_pre_action_retries_unread_start_in_same_street(self):
-        # Pre-action signature is unchanged while OCR retries the hidden 75K stack.
-        # Each pre_step gets its own frame: one Screen never confirms its own read.
         frames = [
             TableScreen(layout.SEATS_5, {s[0] for s in layout.SEATS_5})
             for _ in range(3)
@@ -408,7 +391,6 @@ class TestDryRunTracking(unittest.TestCase):
                 "table_context",
                 side_effect=[
                     (layout.SEATS_5, {"ME": {"stack": None}}, [], None),
-                    # An unread bet must not become zero in a starting total.
                     (layout.SEATS_5, {"ME": {"stack": 75000, "bet": 0}}, [], None),
                     (layout.SEATS_5, {"ME": {"stack": 75000, "bet": 0}}, [], None),
                 ],
@@ -421,7 +403,7 @@ class TestDryRunTracking(unittest.TestCase):
             args = mock.Mock(dry_run=True, bb=2000)
             loop.pre_step(self.session, frames[0], args, [])
             loop.pre_step(self.session, frames[1], args, [])
-            self.assertTrue(self.session.hand.start_pending)  # one read is not enough
+            self.assertTrue(self.session.hand.start_pending)
             loop.pre_step(self.session, frames[2], args, [])
             self.assertFalse(self.session.hand.start_pending)
             self.assertEqual(self.session.hand.start, 75000)
@@ -468,7 +450,6 @@ class TestHandBoundaries(unittest.TestCase):
         self.assertEqual(self.session.pre_sig, sig)
 
     def test_identical_cards_with_new_dealer_are_a_new_hand(self):
-        # A dealer-only boundary needs a second agreeing frame, after the old button had time to settle.
         self.session.hand.seen_at = (
             time.monotonic() - 2 * tracking.DEALER_INITIAL_SECONDS
         )
@@ -497,9 +478,7 @@ class TestHandBoundaries(unittest.TestCase):
         self.assertTrue(self.session.hand.aggressor)
 
     def test_skipped_hand_start_does_not_merge_results(self):
-        self.session.hand.start_pending = (
-            True  # never read the stack for the previous deal
-        )
+        self.session.hand.start_pending = True
         tracking.track_hand(self.session, ["7h", "4s"], board=[], dealer="BL")
         with mock.patch.object(storage, "append_hand") as append:
             tracking.record_hand_start(
@@ -508,7 +487,6 @@ class TestHandBoundaries(unittest.TestCase):
         append.assert_not_called()
 
     def test_first_observation_on_flop_invalidates_previous_baseline(self):
-        # No turn/pre-action OCR runs for this flop; the next deal repeats these hole cards.
         tracking.track_hand(self.session, ["7h", "4s"], board=["Kh", "8s", "2d"])
         tracking.track_hand(self.session, ["7h", "4s"], board=[], dealer="BL")
         with mock.patch.object(storage, "append_hand") as append:
@@ -523,7 +501,6 @@ class TestHandBoundaries(unittest.TestCase):
         self.assertIsNone(self.session.hand.start)
 
     def test_waiting_frames_are_also_observed(self):
-        # Cardless frames have no pre-action bar; they still separate identical deals.
         with (
             mock.patch.object(android, "grab"),
             mock.patch.object(table_vision, "panel_open", return_value=False),
@@ -570,7 +547,6 @@ class TestHeroMillionStack(unittest.TestCase):
                 self.assertEqual(table_vision.parse_amount(items[0]["t"]), 1170000)
 
     def test_crop_without_million_units_is_refused(self):
-        # '117' for 1.17M must not become an exact stack accepted by the balance check.
         for crop in ("117", "117K", "1.17", ".17M"):
             with self.subTest(crop=crop):
                 items = [self._token("17M")]
@@ -597,7 +573,6 @@ class TestHeroMillionStack(unittest.TestCase):
                 ),
             ):
                 observations.read_frame_table(shot)
-                # The seat comes from the frame's own tokens, as table.read_seats reads it.
                 step = table_vision.amount_step(items[0]["t"])
                 seat = {
                     "ME": {
@@ -679,7 +654,6 @@ class TestDealerLeftMidHand(unittest.TestCase):
         ]
 
     def test_chip_moved_by_a_leaving_dealer_is_the_same_hand(self):
-        # 23:46:00 c44e2847f1f9:8: BR left, the chip moved to us and 3s3h became a second hand.
         self.assertEqual(self._two_frames(["TL", "TR", "ME", "BL"]), [False, False])
         self.assertTrue(self.session.hand.aggressor)
         self.assertEqual(self.session.hand.dealer, "ME")
@@ -699,7 +673,6 @@ class TestDealerLeftMidHand(unittest.TestCase):
         self.assertFalse(self.session.hand.aggressor)
 
     def test_identical_cards_after_fold_are_new_even_when_the_old_dealer_left(self):
-        # No cardless gap was captured after our preflop fold; the next deal repeats 3s3h.
         for elapsed in (1, 2 * tracking.DEALER_INITIAL_SECONDS):
             with self.subTest(elapsed=elapsed):
                 hand = HandState(
@@ -783,7 +756,6 @@ class TestBalanceBreak(unittest.TestCase):
         }
 
     def test_reentry_after_folding_is_not_a_hand_result(self):
-        # 10:50 5e530006e298:1: the user re-entered the table with 709000 after folding 9s6h.
         self._finish(
             self._frame(0),
             self._frame(5000, frame=2),
@@ -796,7 +768,6 @@ class TestBalanceBreak(unittest.TestCase):
         self.assertEqual(self.session.hand.start, 709000)
 
     def test_note_inputs_after_observed_fold_do_not_create_a_false_csv_loss(self):
-        # Re-entry 1.17M -> 709K stays outside the hand after any known note UI input.
         for action in (
             "note_open",
             "note_add",
@@ -883,7 +854,6 @@ class TestBalanceBreak(unittest.TestCase):
                 "reason": "deferred_action_order_unknown",
                 "seats": ["TL"],
             },
-            # The fold's own frame: our bet leaves the table just before the fold is recorded.
             {"type": "gap", "frame": 5, "reason": "bet_decreased", "seat": "ME"},
         )
         after = (
@@ -903,7 +873,6 @@ class TestBalanceBreak(unittest.TestCase):
         self.assertEqual(storage.load_hands(), [])
 
     def test_gap_on_the_folds_own_frame_still_blocks_the_proof(self):
-        # A deferred fold keeps the frame number of a capture error that really came first.
         for gap in (
             {"type": "gap", "frame": 5, "reason": "capture_error"},
             {"type": "gap", "frame": 5, "reason": "unread_bet", "seat": "ME"},
@@ -926,7 +895,6 @@ class TestBalanceBreak(unittest.TestCase):
                 self.assertEqual(len(storage.load_hands()), 1)
 
     def test_rounded_blind_change_is_a_normal_result(self):
-        # 1.18M + 5000 to 1.17M + 2500 reads as -12500 but can be the 5000 we lost.
         self.session.hand.start = 1185000
         self.session.hand.start_bounds = (1180000, 1194999)
         self._finish(self._frame(5000), self._fold())
@@ -934,7 +902,6 @@ class TestBalanceBreak(unittest.TestCase):
         self.assertEqual(len(storage.load_hands()), 1)
 
     def test_chips_in_front_when_we_joined_are_a_real_loss(self):
-        # Joined mid-preflop with 20000 in front, no action event, then folded.
         self.session.hand.start_bounds = (1170000, 1170000)
         self._finish(
             {
@@ -1004,7 +971,6 @@ class TestBalanceBreak(unittest.TestCase):
                 self.assertEqual(len(storage.load_hands()), 1)
 
     def test_board_before_the_fold_is_no_proof_even_without_our_cards(self):
-        # The flop's first frame already lost our cards and the fold badge came one frame later.
         flop = ["2c", "3d", "4h"]
         for street in ("flop", "preflop"):
             with self.subTest(street=street):
@@ -1042,7 +1008,6 @@ class TestBalanceBreak(unittest.TestCase):
 
 class TestBalanceUnreadFrames(unittest.TestCase):
     def test_unread_frames_do_not_keep_the_balance_unconfirmed(self):
-        # 10:48:51-10:48:59: 1.17M alternated with unread frames and input stayed blocked.
         session = SessionState(
             balance_bb=5000,
             balance_pending=True,

@@ -8,7 +8,7 @@ from unittest import mock
 from pokerbot.adapters.vision import layout, table
 from pokerbot.engine import tracking
 from pokerbot.engine.state import SessionState
-from pokerbot.poker import strategy
+from pokerbot.poker import preflop, strategy
 
 
 class AllinCallTests(unittest.TestCase):
@@ -18,14 +18,13 @@ class AllinCallTests(unittest.TestCase):
     def pre(self, hole=("9s", "9h"), call=55150, pot=133500, pos="BTN", **changes):
         ctx = dict(villain_allin=True, hero_covers=True, live_behind=1, aggressor=True)
         ctx.update(changes)
-        return strategy.preflop(list(hole), call, 5000, pos, 5, pot, ctx)
+        return preflop.preflop(list(hole), call, 5000, pos, 5, pot, ctx)
 
     def test_real_99(self):
         self.assertEqual(self.pre()[0], "call")
         self.assertIn("vs allin price29%", self.pre()[1])
 
     def test_real_88_live_behind(self):
-        # BL still has cards and 194K: 28.45% uses the 40% range, excluding 88.
         self.assertEqual(self.pre(("8h", "8c"), 60250, 151500, pos="BB")[0], "fold")
         self.assertEqual(
             self.pre(("8h", "8c"), 60250, 151500, pos="BB", live_behind=0)[0], "call"
@@ -59,7 +58,6 @@ class AllinCallTests(unittest.TestCase):
                         not_allin = self.pre(
                             hole, 20000, 80000, villain_allin=False, **ctx
                         )
-                        # Agreed 2026-11-18: re-raised AA/KK shove unless the villain is all-in.
                         if aggressor and hole[0][0] == hole[1][0] in "AK":
                             self.assertEqual(not_allin[0], "allin")
                             self.assertIn("vs reraise shove", not_allin[1])
@@ -101,7 +99,6 @@ class AllinCallTests(unittest.TestCase):
         )
 
     def test_real_aj(self):
-        # 0b30ebf1a47d:47 / seq45: no delivered flop bet before TL's shove.
         self.assertEqual(self.post()[0], "call")
         self.assertIn("vs allin price31%", self.post()[1])
 
@@ -118,7 +115,6 @@ class AllinCallTests(unittest.TestCase):
     def test_post_donk_and_shove_after_check_keep_allin_call(self):
         for raised in (False, True):
             with self.subTest(raised_this_street=raised):
-                # A cancelled panel marks an attempt, not a delivered bet.
                 result = self.post(
                     bet_delivered_this_street=False, raised_this_street=raised
                 )
@@ -156,7 +152,6 @@ class AllinCallTests(unittest.TestCase):
                 owed_low=46900,
                 top_bet_high=46900,
                 other_bets_low=0,
-                # Bets by level for the SB AQo 3-bet (2026-11-29): TL's shove only.
                 bets_at_blind=0,
                 bets_above_blind=1,
                 bets_below_blind=0,
@@ -217,11 +212,9 @@ class AllinCallTests(unittest.TestCase):
         result = self.pre(("As", "Ah"), 5000, 12450, villain_allin=False)
         self.assertEqual(result[0], "raise")
         for pot in (None, 0):
-            # Unknown pots use the normal preflop sizing contract (zero proven limpers).
             self.assertNotIn("vs allin", self.pre(pot=pot or 0)[1])
 
     def test_real_trash_decisions(self):
-        # d799b990b6ae:50 and :41, respectively.
         self.assertEqual(self.pre(("9c", "5s"), 95005, 111500, pos="BB")[0], "fold")
         self.assertEqual(self.pre(("Kd", "2s"), 79905, 94850, pos="SB")[0], "fold")
 
@@ -237,8 +230,6 @@ class AllinCallTests(unittest.TestCase):
         self.assertFalse(tracking.allin_call_values(raw, 55150, 5000)["villain_allin"])
 
     def test_rounded_shover_keeps_confirmed_nit_exclusion(self):
-        # 99 BTN at 29.23% must keep the old Fold against a known nit even
-        # though the rounded 80K bet stays inexact; its disjoint interval now selects the nit.
         raw = {
             "ME": dict(stack=235000, stack_step=1000, bet=24900),
             "TR": dict(
@@ -274,8 +265,6 @@ class AllinCallTests(unittest.TestCase):
         self.assertEqual(self.pre(villain=villain, **ctx)[0], "fold")
 
     def test_mixed_precision_shovers_keep_possible_maximum_nit_excluded(self):
-        # The nit's actual 80050 prints as 80K while another shove reads 80040.
-        # Its 79950..80099 interval can still set the price for the 99 BTN hand.
         self.session.players["label:tight-player"] = dict(vpip=1, vpip_hands=20)
         self.session.history = SimpleNamespace(
             key=0,
@@ -330,7 +319,6 @@ class AllinCallTests(unittest.TestCase):
                 self.assertEqual(self.pre(villain=villain, **ctx)[0], expected)
 
     def test_equal_rounded_bets_leave_live_response(self):
-        # A short shove to 90040 and a live player's 90000 both print 90K.
         raw = {
             "ME": dict(stack=235000, stack_step=1000, bet=24900),
             "TR": dict(

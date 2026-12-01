@@ -2,7 +2,7 @@
 
 import unittest
 
-from pokerbot.poker import players
+from pokerbot.poker import players, preflop
 from pokerbot.poker import strategy as st
 
 BB = 20000
@@ -22,7 +22,6 @@ class TestManiacLabel(unittest.TestCase):
         self.assertEqual(players.kind({"vasya": dict(VASYA)}, "vasya"), "maniac")
 
     def test_known_pfr_share_alone_does_not_make_a_maniac(self):
-        # players.json t1mkyz: 5 raises in 5 known PFR chances, but 19 known VPIP chances (26%).
         db = {
             "t1mkyz": {
                 "hands": 19,
@@ -35,7 +34,6 @@ class TestManiacLabel(unittest.TestCase):
         self.assertEqual(players.kind(db, "t1mkyz"), "station")
 
     def test_too_few_chances_give_no_maniac_label(self):
-        # players.json instead: VPIP 3/4, PFR 2/3 after this session.
         db = {
             "instead": {
                 "hands": 4,
@@ -47,31 +45,28 @@ class TestManiacLabel(unittest.TestCase):
         }
         self.assertIsNone(players.kind(db, "instead"))
         db = {"vasya": dict(VASYA, vpip_hands=14, vpip=9, pfr=8)}
-        self.assertIsNone(players.kind(db, "vasya"))  # 14 known chances
+        self.assertIsNone(players.kind(db, "vasya"))
 
 
 class TestVsManiac(unittest.TestCase):
     def test_tens_call_a_maniac_3bet_out_of_position(self):
-        # 17:47:06 TdTc SB opened to 60000 and folded 192050 more (shown call 252000, 12.6bb).
         ctx = {"aggressor": True, "shown_call": 252000}
         hand = (["Td", "Tc"], 192050, BB, "SB", 5, 311500)
         self.assertEqual(
-            st.preflop(*hand, dict(ctx, villain="maniac")),
+            preflop.preflop(*hand, dict(ctx, villain="maniac")),
             ("call", "TT SB vs maniac 3bet", 0),
         )
-        self.assertEqual(st.preflop(*hand, ctx)[0], "fold")
+        self.assertEqual(preflop.preflop(*hand, ctx)[0], "fold")
 
     def test_value_3bets_against_a_maniac_open(self):
-        # A 3bb open from a 52% raiser: TT/AQo/AJs/KQs 3-bet like against a station (agreed 2026-10-26).
         for hole in (["Td", "Tc"], ["Ah", "Qd"], ["Ah", "Jh"], ["Kh", "Qh"]):
             with self.subTest(hole=hole):
-                action, why, size = st.preflop(
+                action, why, size = preflop.preflop(
                     hole, 60000, BB, "BTN", 5, 90000, {"villain": "maniac"}
                 )
                 self.assertEqual((action, size), ("raise", 180000))
                 self.assertIn("3bet vs maniac", why)
-        # Above 4bb the 3-bet does not apply: TT calls up to 10bb (agreed 2026-11-21), folds above.
-        action, why, _ = st.preflop(
+        action, why, _ = preflop.preflop(
             ["Td", "Tc"],
             100000,
             BB,
@@ -88,14 +83,13 @@ class TestVsManiac(unittest.TestCase):
         self.assertEqual(action, "call")
         self.assertIn("vs big raise pair", why)
         self.assertEqual(
-            st.preflop(
+            preflop.preflop(
                 ["Td", "Tc"], 220000, BB, "BTN", 5, 250000, {"villain": "maniac"}
             )[0],
             "fold",
         )
 
     def test_maniac_3bet_that_commits_the_stack_is_not_called(self):
-        # 99 SB with 13bb behind facing 14.5bb: the call is an All-in decision, not a flat call.
         ctx = {
             "aggressor": True,
             "shown_call": 290000,
@@ -103,17 +97,16 @@ class TestVsManiac(unittest.TestCase):
             "eff": 260000,
         }
         self.assertEqual(
-            st.preflop(["9h", "9d"], 230050, BB, "SB", 5, 350000, ctx)[0], "fold"
+            preflop.preflop(["9h", "9d"], 230050, BB, "SB", 5, 350000, ctx)[0], "fold"
         )
 
     def test_maniac_3bet_above_15bb_still_folds_tens(self):
         ctx = {"aggressor": True, "shown_call": 320000, "villain": "maniac"}
         self.assertEqual(
-            st.preflop(["Td", "Tc"], 260050, BB, "SB", 5, 380000, ctx)[0], "fold"
+            preflop.preflop(["Td", "Tc"], 260050, BB, "SB", 5, 380000, ctx)[0], "fold"
         )
 
     def test_no_thin_middle_pair_river_bet_into_a_maniac(self):
-        # 17:46:22 KcJs bet 150166 into 450500 as "station" thin value, was raised and folded.
         board = ["Jc", "9d", "2s", "Qd", "6c"]
         self.assertEqual(
             st.postflop(
@@ -125,7 +118,6 @@ class TestVsManiac(unittest.TestCase):
 
 class TestBigBlindCheapDefence(unittest.TestCase):
     def test_offsuit_connector_calls_a_cheap_price(self):
-        # 17:40:15 8h7d BB folded 20050 into 109500 (15%).
         self.assertEqual(
             st.decide(["8h", "7d"], [], 20050, 109500, BB, "BB", 5),
             ("call", "87o BB", 0),
@@ -133,8 +125,6 @@ class TestBigBlindCheapDefence(unittest.TestCase):
         self.assertFalse(st.pre_check_fold(["8h", "7d"], [], "BB", 5))
 
     def test_offsuit_connector_folds_a_normal_price(self):
-        # 18:03:40 T9o BB: 27050 into 76950 (26%) stays a fold with a second opponent. Heads-up the
-        # 2.35bb raise is small: since 2026-12-02 T9o defends (BB_DEFEND_OFFSUIT_HU).
         self.assertEqual(
             st.decide(["Th", "9s"], [], 27050, 76950, BB, "BB", 5, False, 2)[0], "fold"
         )
@@ -162,7 +152,6 @@ class TestNoteReads(unittest.TestCase):
         self.assertIsNone(players.note_kind(None))
 
     def test_note_wins_over_missing_name(self):
-        # tochka's name was hidden by the fold badge in 161 frames; only the note was read.
         from pokerbot.engine import tracking
         from pokerbot.engine.state import SessionState
 
@@ -174,7 +163,6 @@ class TestNoteReads(unittest.TestCase):
 
 class TestPostflopVsManiac(unittest.TestCase):
     def test_ace_high_floats_a_half_pot_flop_bet(self):
-        # 19:11:12 AsJh folded 45000 into 134500 (89500 before the bet) on 6c-3h-5s to vasya.
         action, why, _ = st.postflop(
             ["As", "Jh"],
             ["6c", "3h", "5s"],
@@ -220,7 +208,6 @@ class TestPostflopVsManiac(unittest.TestCase):
         )
 
     def test_value_bets_like_a_station(self):
-        # Set of sixes on a dry river: 1.25 pot instead of a pot.
         board = ["6c", "Kd", "2s", "8h", "3c"]
         ctx = {"villain": "maniac", "bb": BB, "eff": 4000000}
         self.assertEqual(

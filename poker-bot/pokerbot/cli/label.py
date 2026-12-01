@@ -50,15 +50,11 @@ def set_labels(labels: str) -> None:
     ranks = [label.strip().upper().replace("10", "T") for label in labels.split(",")]
     if len(ranks) != len(items):
         sys.exit(f"got {len(ranks)} labels for {len(items)} glyphs")
-    templates = list(
-        cards.load_templates()
-    )  # Keep edits separate until the atomic save succeeds.
+    templates = list(cards.load_templates())
     for it, lab in zip(items, ranks):
         if lab == "-":
             continue
-        if (
-            len(lab) != 1 or lab not in layout.RANKS
-        ):  # exactly one rank character, not a substring like "KA"
+        if len(lab) != 1 or lab not in layout.RANKS:
             sys.exit(f"bad label {lab!r}: use one of {' '.join(layout.RANKS)} or '-'")
         templates.append({"rank": lab, "grid": it["grid"], "aspect": it["aspect"]})
     storage.atomic_json_dump(cards.TEMPLATES, templates)

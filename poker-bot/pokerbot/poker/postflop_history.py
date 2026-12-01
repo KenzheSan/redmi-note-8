@@ -47,7 +47,6 @@ def _heads_up(snapshot, villain, label):
 
 
 def _identity_known(events, villain, label):
-    # Like HandHistory, retain ambiguity or a replacement through the rest of the hand.
     for event in events:
         kind = event.get("type")
         if kind == "gap" and event.get("reason") == "player_changed":
@@ -133,7 +132,6 @@ def facing_bettor(events, board, call, pot, *, profile_ids=None):
     seats = snapshot.get("seats", {})
     frames = _frames(events, board)
     for seat, label in players.unique_labels(seats).items():
-        # HandHistory can revoke a profile on an animation frame with no snapshot.
         if profile_ids is not None and profile_ids.get(seat) != players.profile_id(
             label
         ):
@@ -258,8 +256,6 @@ def matched_wager(events, board, next_board, villain, label, owner, kind):
                 continue
             seats = offer["seats"]
             wager, paid, pot = _bet(seats[owner]), _bet(seats[caller]), _pot(offer)
-            # Earlier blind/third-party chips may be in the pot, but no other seat can be
-            # contributing an unread new wager while this match is observed.
             if (
                 not wager
                 or not paid

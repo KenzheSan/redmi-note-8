@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from pokerbot.cli import history as history_cli
-from pokerbot.poker import hand_story
+from pokerbot.poker import hand_story, preflop
 
 FIXTURE = Path(__file__).parent / "fixtures" / "hand-story-20261128.json.gz"
 
@@ -65,7 +65,6 @@ class TestReasons(unittest.TestCase):
         )
 
     def test_fallback_keeps_the_hand_class(self):
-        # Real why, value-fallback after the c-bet window refused.
         self.assertEqual(
             hand_story.reason(
                 "value-fallback-v1 pair_top flop dry vs1 value was[selective-cbet-v1"
@@ -82,7 +81,6 @@ class TestReasons(unittest.TestCase):
         )
 
 
-# Real reasons from history.jsonl 13-29.11 that left English words in the bot window (29.11).
 REAL_REASONS = {
     "weak river wet vs1 river bluff after checked turn": (
         "слабая рука, мокрая доска, один на один, блеф на ривере после прочеканного тёрна"
@@ -151,19 +149,18 @@ class TestFullRussian(unittest.TestCase):
                 self.assertEqual(hand_story.reason(why), text)
 
     def test_every_strategy_marker_is_translated(self):
-        # Each reason marker the strategy can append, after a typical hand prefix.
         from pokerbot.poker import strategy
 
         markers = (
             strategy.RIVER_BLUFF,
-            strategy.SB_LATE_OPEN_3BET,
-            strategy.SB_LATE_ISO_3BET,
+            preflop.SB_LATE_OPEN_3BET,
+            preflop.SB_LATE_ISO_3BET,
             strategy.RIVER_DELAYED_BLUFF,
             strategy.MULTIWAY_DRAW,
             strategy.TURN_BARREL + strategy.SEMI_BLUFF,
             strategy.TURN_PROBE,
-            strategy.LOOSE_TABLE,
-            strategy.LOOSE_CALLERS,
+            preflop.LOOSE_TABLE,
+            preflop.LOOSE_CALLERS,
             strategy.CHECK_TO_RAISER,
             " bluff after attempt",
             " no second bluff after air c-bet",
@@ -205,7 +202,6 @@ class TestStory(unittest.TestCase):
                 " лимит ставки одной парой",
                 "  тёрн 9♦: ставка 6 816 (13,6 ББ) в банк 14 350 — топ-пара,"
                 " мокрая доска, 2 соперника, на вэлью, контроль банка",
-                # The panel sent 13 900, not the requested 13 925.
                 "  ривер 4♣: ставка 13 900 (27,8 ББ) в банк 27 850 — топ-пара,"
                 " мокрая доска, один на один, тонкое вэлью",
                 "  итог: +32,0 ББ",
@@ -351,11 +347,9 @@ class TestCommand(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "history.jsonl"
-            # K♠Q♦ is being played when the command starts.
             path.write_text("".join(map(line, before + playing)))
             steps = iter(
                 [
-                    # The bot is still writing the hand_end line: no newline yet.
                     lambda: append(line(end[0])[:-5]),
                     lambda: append(line(end[0])[-5:]),
                     lambda: None,
@@ -384,7 +378,6 @@ class TestCommand(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("22:41  T♠T♣ · CO · ББ 500", text)
         self.assertEqual(text.count("22:43  K♠Q♦ · BB · ББ 500"), 1)
-        # Printed only after the end, at the bottom, with its result.
         self.assertTrue(text.rstrip().endswith("  итог: +14,4 ББ"), text)
 
     def test_follow_needs_short(self):

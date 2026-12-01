@@ -4,10 +4,10 @@ from collections import defaultdict
 
 from pokerbot.poker import (
     hand_codes,
+    hand_eval,
     history_events,
     opponent_responses,
     players,
-    strategy,
 )
 
 MIN_OPPORTUNITIES = 20
@@ -27,7 +27,6 @@ def _safe_board(board):
         1 if len(board) == 3 else 2
     ):
         return False
-    # Any three ranks in five consecutive ranks can already connect strongly.
     values = set(ranks) | ({1} if 14 in ranks else set())
     return all(
         sum(low <= value <= low + 4 for value in values) < 3 for low in range(1, 11)
@@ -68,8 +67,8 @@ def suggest(event, prefix, profiles):
         else None
     ) or []
     hole = start.get("hole", [])
-    safe = strategy.valid_cards(hole, board) and _safe_board(board)
-    strong = safe and strategy.classify(hole, board) == "strong"
+    safe = hand_eval.valid_cards(hole, board) and _safe_board(board)
+    strong = safe and hand_eval.classify(hole, board) == "strong"
     uncertain = (
         not history_events.start_complete(prefix)
         or snapshot.get("board") != board
@@ -121,7 +120,6 @@ def suggest(event, prefix, profiles):
             and event.get("call") == 0
             and seat in acts_after
         ):
-            # A check can induce a bet only from an opponent still to act after us.
             chosen = max(aggression, key=lambda item: item[1]["opportunities"])
             advice["reason"] = (
                 "Часто ставит после нашего чека: рассмотреть чек сильной руки один на один на безопасном борде."

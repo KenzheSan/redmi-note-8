@@ -1,6 +1,6 @@
 """Prove call-related chip bounds without inventing exact stacks or pots."""
 
-from pokerbot.poker import history_events, players, strategy
+from pokerbot.poker import hand_eval, history_events, limits, players
 from pokerbot.poker.amounts import bounds
 
 
@@ -24,7 +24,7 @@ def _adjacent_frames(hand, hole, board, observed_at):
     current = getattr(hand, "previous", None)
     if (
         not isinstance(current, dict)
-        or not strategy.valid_cards(hole, board)
+        or not hand_eval.valid_cards(hole, board)
         or len(board) not in (3, 4, 5)
         or getattr(hand, "hole", None) != list(hole)
         or observed_at is None
@@ -182,13 +182,8 @@ def effective_stack_upper(hand, hole, board, opponents, observed_at):
     }
 
 
-# Earlier frames of this street that must agree on a hidden total (13-26.11: proofs from two or more
-# reads were never followed by a bet of that seat; two of 69 single reads were OCR noise).
 ALLIN_PROOF_MIN_READS = 2
-# Events after which the seat may hold another player or a lost observation: older reads are not
-# used, newer ones still count (review 2026-11-26).
 ALLIN_PROOF_BREAKS = ("identity_unavailable", "observation_restored", "hand_end")
-# Journal gaps that put another player on a seat (a gap without a seat concerns every seat).
 ALLIN_PROOF_SEAT_GAPS = ("player_changed", "seat_left", "seat_joined")
 
 
@@ -235,9 +230,7 @@ def _chips_behind(hand, current, seat, excluded, bb):
     if bet is None:
         return None
     stack = interval(record, "stack", recoveries, seat)
-    # A positive stack read without a usable step (table._seat_precision keeps it under a badge as
-    # counter-evidence) means chips may be behind: it is no hidden stack (review 2026-11-26).
-    if stack is None and strategy.valid_amount(record.get("stack"), positive=True):
+    if stack is None and limits.valid_amount(record.get("stack"), positive=True):
         return None
     if stack is not None and (stack[1] >= bb or record.get("badge") == "allin"):
         return stack[1]
@@ -247,7 +240,6 @@ def _chips_behind(hand, current, seat, excluded, bb):
         return None
     low = max(total[0] for total in totals)
     high = min(total[1] for total in totals)
-    # A bet above the player's whole street total is a misread, not an all-in (review 2026-11-26).
     if low > high or bet[0] > high:
         return None
     return high - bet[0]
@@ -286,11 +278,11 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
 
     A visible stack proves it directly; a hidden one (the raiser's last chips leave no stack label)
     needs agreeing earlier reads of this street. This is only evidence that nobody can bet again
-    (strategy.allin_raise_pair_call, _closes_betting), never an observed All-in status."""
+    (facing_bet.allin_raise_pair_call, _closes_betting), never an observed All-in status."""
     current = _decision_snapshot(hand, observed_at)
     if (
         current is None
-        or not strategy.valid_cards(hole, board)
+        or not hand_eval.valid_cards(hole, board)
         or len(board) not in (3, 4, 5)
         or getattr(hand, "hole", None) != list(hole)
         or observed_at is None
@@ -298,22 +290,18 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
         or current.get("board") != list(board)
         or current.get("actor") != "ME"
         or current.get("amount_recovery", {}).get("conflicts")
-        # The pot disagrees with exact contributions (PotLedger), outside amount_recovery.
         or current.get("pot_conflict")
-        or not strategy.valid_amount(bb, positive=True)
+        or not limits.valid_amount(bb, positive=True)
         or not opponents
         or "ME" in opponents
         or len(set(opponents)) != len(opponents)
     ):
         return None
-    # The frame's players are exactly us and these opponents (as effective_stack_upper): a live
-    # seat missing from `opponents` could still bet (review 2026-11-26).
     seats = current.get("seats", {})
     expected = {"ME", *opponents}
     if (
         any(type(record.get("cards")) is not bool for record in seats.values())
         or {n for n, r in seats.items() if r.get("cards") is True} != expected
-        # A confirmed all-in player whose card backs are no longer read is still in the hand.
         or not set(current.get("all_in", [])) <= expected
         or any(seats[n].get("badge") == "fold" for n in expected)
     ):
@@ -322,7 +310,6 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
     identities = players.identities(seats, excluded)
     behind = {}
     for seat in opponents:
-        # Every proven seat, the badge path included, is a confirmed player (review 2026-11-26).
         identity = identities.get(seat)
         if not identity or getattr(hand, "profile_ids", {}).get(seat) != identity:
             return None
@@ -339,7 +326,6 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
         "board": list(board),
         "opponents": sorted(opponents),
         "behind": behind,
-        # Our bet and the highest shove on this frame (strategy._raised_our_bet).
         "hero_bet": list(ours) if ours else None,
         "top_bet": list(max(bets, key=lambda b: b[1])) if all(bets) else None,
         "through_seq": current["seq"],

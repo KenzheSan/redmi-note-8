@@ -21,7 +21,7 @@ from unittest import mock
 
 from pokerbot.engine import decision_context, tracking
 from pokerbot.engine.state import SessionState
-from pokerbot.poker import strategy
+from pokerbot.poker import preflop
 
 with gzip.open(
     Path(__file__).parent / "fixtures" / "aqo-sb-openers-20261125.json.gz", "rt"
@@ -32,8 +32,6 @@ BB = 500
 
 
 def decide(hole, call, pot, **ctx):
-    # The frame shows our SB and one raise; bets_at_blind counts the BB and every limp, the
-    # journal maps us to the SB, every bet is read and the Call label fits the debt.
     top = call + BB // 2
     base = dict(
         aggressor=False,
@@ -49,12 +47,10 @@ def decide(hole, call, pot, **ctx):
         hero_stack_low=200 * BB,
     )
     base.update(ctx)
-    return strategy.preflop(hole, call, BB, "SB", 5, pot, base)
+    return preflop.preflop(hole, call, BB, "SB", 5, pot, base)
 
 
-# hole, call, pot, ctx, 3-bet size.
 NOW_THREE_BET = {
-    # 27.11 16:38 CO opens to 1500, everybody else folded: 4 x 1500.
     "CO open 27.11": (
         ["As", "Qd"],
         1250,
@@ -62,7 +58,6 @@ NOW_THREE_BET = {
         dict(opener_position="CO", bets_at_blind=1, eff_low=47950),
         6000,
     ),
-    # 28.11 00:06 four-handed, TL opens first to 1750 (analysis._positions: CO): 4 x 1750.
     "CO open four-handed 28.11": (
         ["Ad", "Qc"],
         1500,
@@ -70,7 +65,6 @@ NOW_THREE_BET = {
         dict(opener_position="CO", bets_at_blind=1, eff_low=63001),
         7000,
     ),
-    # 27.11 19:34 two limps, BTN isolates to 2750: 6 x 2750.
     "BTN iso 2 limpers 27.11 19:34": (
         ["As", "Qc"],
         2500,
@@ -78,7 +72,6 @@ NOW_THREE_BET = {
         dict(opener_position="BTN", bets_at_blind=3, eff_low=36850),
         16500,
     ),
-    # 27.11 22:35 two limps, BTN isolates to 2050: 6 x 2050.
     "BTN iso 2 limpers 27.11 22:35": (
         ["As", "Qd"],
         1800,
@@ -100,15 +93,12 @@ class TestAqoSmallBlindThreeBet(unittest.TestCase):
         hole, call, pot, ctx, _ = NOW_THREE_BET["CO open 27.11"]
         cases = {
             "MP open": (["Ad", "Qc"], 1500, 2495, dict(ctx, opener_position="MP")),
-            # 28.11 22:25 CO opens to 1750 and BTN calls: two bets at the raise level.
             "open and a caller 28.11": (
                 ["Ah", "Qd"],
                 1500,
                 4245,
                 dict(ctx, opener_position="CO", bets_above_blind=2),
             ),
-            # Review 2026-11-29: a caller whose sum looks like whole-blind limps (BB 100: CO 300,
-            # BTN calls 300, BB 100 sums to 400) is still a second bet at the raise level.
             "caller summing to limps": (
                 hole,
                 call,
@@ -124,7 +114,6 @@ class TestAqoSmallBlindThreeBet(unittest.TestCase):
             "opener unproven": (hole, call, pot, dict(ctx, opener_position=None)),
             "two raise levels": (hole, call, pot, dict(ctx, single_raise=False)),
             "bets unread": (hole, call, pot, dict(ctx, bets_at_blind=None)),
-            # Above 6 BB the open is a big raise, as before; the frame's top bet decides.
             "open to 7 BB": (hole, 3250, 4000, dict(ctx, top_bet_high=3500)),
             "label above the debt": (hole, call, pot, dict(ctx, owed_high=call - 100)),
             "label below the debt": (hole, call, pot, dict(ctx, owed_low=call + 100)),
@@ -135,16 +124,12 @@ class TestAqoSmallBlindThreeBet(unittest.TestCase):
                 dict(ctx, journal_position="BB"),
             ),
             "nit": (hole, call, pot, dict(ctx, villain="nit")),
-            # 25.11 09:21 BTN isolates TL's limp to 2250 with 2020 behind, eff unread, bound
-            # 10650: 4 x 2250 + one raise is 11250, above half the bound - the old fold, not a
-            # new all-in path (review 2026-11-29).
             "25.11 iso above half the bound": (
                 ["As", "Qh"],
                 2000,
                 3495,
                 dict(ctx, opener_position="BTN", bets_at_blind=2, eff_low=10650),
             ),
-            # A read eff of 20 BB: 4 x 6 BB does not fit half of it (review 2026-11-29).
             "read eff 20 BB": (
                 hole,
                 2750,
@@ -165,9 +150,7 @@ class TestAqoSmallBlindThreeBet(unittest.TestCase):
         self.assertEqual((action, amount), ("raise", size), why)
 
     def test_big_blind_of_1000_reads_as_k(self):
-        # Review 2026-11-29: at BB 1000 the bets read "1K"/"3K" with a 10 step; counting bets by
-        # interval keeps the rule working there.
-        action, why, amount = strategy.preflop(
+        action, why, amount = preflop.preflop(
             ["As", "Qd"],
             2500,
             1000,
@@ -193,7 +176,6 @@ class TestAqoSmallBlindThreeBet(unittest.TestCase):
         self.assertEqual((action, amount), ("raise", 12000), why)
 
     def test_station_and_maniac_keep_their_old_three_bet(self):
-        # Review 2026-11-29: the 26.10 3-bet against a station or maniac keeps its own sizing.
         hole, call, pot, ctx, _ = NOW_THREE_BET["CO open 27.11"]
         for villain in ("station", "maniac"):
             with self.subTest(villain):
@@ -208,7 +190,6 @@ class TestAqoSmallBlindThreeBet(unittest.TestCase):
 
 class TestAnswersAfterOurThreeBet(unittest.TestCase):
     def shove(self, villain, hole=("Ah", "Qd")):
-        # Our 3-bet to 18 BB, a 100 BB shove heads-up: price 41%.
         call, pot = 82 * BB, 119 * BB
         ctx = dict(
             aggressor=True,
@@ -221,7 +202,7 @@ class TestAnswersAfterOurThreeBet(unittest.TestCase):
             hero_stack_low=200 * BB,
             villain=villain,
         )
-        return strategy.preflop(list(hole), call, BB, "SB", 5, pot, ctx)
+        return preflop.preflop(list(hole), call, BB, "SB", 5, pot, ctx)
 
     def test_loose_shove_is_still_called(self):
         self.assertEqual(self.shove(None)[0], "call")
@@ -236,8 +217,6 @@ class TestAnswersAfterOurThreeBet(unittest.TestCase):
         self.assertNotEqual(self.shove("reg", ("Ah", "Ad"))[0], "fold")
 
     def test_short_and_cheap_all_ins_of_a_regular_are_folded(self):
-        # Review 2026-11-29: the 21.11 rescue calls (short all-in, cheap price) skip a nit or a
-        # regular's all-in too, as the user asked: their preflop all-ins are folded.
         short = dict(
             aggressor=False,
             allin_badge_max=True,
@@ -250,12 +229,12 @@ class TestAnswersAfterOurThreeBet(unittest.TestCase):
         )
         for villain in ("nit", "reg"):
             with self.subTest(villain):
-                action, why, _ = strategy.preflop(
+                action, why, _ = preflop.preflop(
                     ["Kc", "Qc"], 3500, BB, "BB", 5, 8000, dict(short, villain=villain)
                 )
                 self.assertEqual(action, "fold", why)
         cheap = dict(short, owed_high=600)
-        action, why, _ = strategy.preflop(
+        action, why, _ = preflop.preflop(
             ["7c", "2d"], 600, BB, "CO", 5, 9000, dict(cheap, villain="reg")
         )
         self.assertEqual(action, "fold", why)
@@ -263,8 +242,6 @@ class TestAnswersAfterOurThreeBet(unittest.TestCase):
 
 class TestRegularAllInPerSeat(unittest.TestCase):
     def test_a_regular_tied_at_the_top_vetoes_the_price_call(self):
-        # Review 2026-11-29: a regular's all-in tied with another bet leaves no single villain;
-        # the per-seat check removes villain_allin as for a nit.
         raw = {
             "ME": dict(stack=100000, stack_step=1, bet=500, bet_step=1),
             "TR": dict(cards=True, badge="allin", stack=0, bet=15000, bet_step=1),
@@ -284,7 +261,6 @@ class TestRegularAllInPerSeat(unittest.TestCase):
 
 class TestFrameBetCounts(unittest.TestCase):
     def test_counts_by_interval(self):
-        # BB 1000, BTN isolates to 3000 over a limp: "1K" bets hold the blind by interval.
         raw = {
             "ME": dict(stack=100000, stack_step=1000, bet=500, bet_step=1),
             "TL": dict(cards=True, stack=40000, stack_step=1000, bet=1000, bet_step=10),
@@ -328,9 +304,8 @@ class TestOpenerPosition(unittest.TestCase):
 
     def test_real_openers(self):
         cases = {
-            "a5fa7d940f03:41": "CO",  # 27.11 16:38 TR
-            "418dd840f198:72": "BTN",  # 25.11 09:21 BR isolates TL's limp
-            # 28.11 00:06 TL opens first four-handed: TR sits out, so TL is the CO.
+            "a5fa7d940f03:41": "CO",
+            "418dd840f198:72": "BTN",
             "cd2cea4114f7:127": "CO",
         }
         for key, position in cases.items():

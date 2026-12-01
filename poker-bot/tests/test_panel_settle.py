@@ -20,7 +20,6 @@ def presets(**items):
     return {name: PanelPreset(*values) for name, values in items.items()}
 
 
-# OCR of the recorded frame at 41.861 s, one step before the panel stopped.
 MOVING = presets(
     max=(38800, 820, 1191, 38899),
     pot=(1750, 822, 1371, 1759),
@@ -30,7 +29,6 @@ MOVING = presets(
     cancel=(None, 820, 2122, None),
     slider=(50, 1047, 1184, 50),
 )
-# Settled panels logged live the same day: six presets, five (no Pot), short stack Max/Min.
 SIX = presets(
     max=(38800, 711, 1190, 38899),
     pot=(1750, 715, 1370, 1759),
@@ -54,7 +52,6 @@ SHORT = presets(
     cancel=(None, 703, 2032, None),
     slider=(500, 952, 1184, 500),
 )
-# The 12:52 short-stack panel as OCR read it, with the border glued to Cancel.
 SHORT_ITEMS = [
     {"t": "500", "x": 906, "y": 1161, "w": 92, "h": 46},
     {"t": "Max", "x": 661, "y": 1259, "w": 99, "h": 42},
@@ -70,7 +67,6 @@ class TestPanelSettled(unittest.TestCase):
         for name, panel in (("six", SIX), ("five", FIVE), ("short", SHORT)):
             with self.subTest(layout=name):
                 self.assertEqual(table.panel_ready(panel), "ready")
-        # The old check alone would have tapped this frame 110 px off.
         self.assertTrue(table.confirmed_panel(MOVING))
         self.assertEqual(table.panel_ready(MOVING), "moving")
 
@@ -79,7 +75,6 @@ class TestPanelSettled(unittest.TestCase):
         self.assertEqual(table.panel_ready({}), "unread")
 
     def test_border_read_as_any_glyph_before_cancel_keeps_the_panel(self):
-        # Review 2026-11-14: the border may also read as a letter or a digit.
         for border in ("| Отмена", "¡Отмена", "IОтмена", "l Отмена", "1 Отмена"):
             items = SHORT_ITEMS[:-1] + [dict(SHORT_ITEMS[-1], t=border)]
             with self.subTest(border=border):
@@ -87,7 +82,7 @@ class TestPanelSettled(unittest.TestCase):
                 self.assertEqual(panel["cancel"][1:3], (703, 2032))
                 self.assertEqual(table.panel_ready(panel), "ready")
         items = SHORT_ITEMS[:-1] + [dict(SHORT_ITEMS[-1], t="Ботмена")]
-        self.assertNotIn("cancel", table.panel_from_items(items))  # a word, not a glyph
+        self.assertNotIn("cancel", table.panel_from_items(items))
 
 
 class TestRaiseWaitsForTheSettledPanel(unittest.TestCase):
@@ -96,7 +91,7 @@ class TestRaiseWaitsForTheSettledPanel(unittest.TestCase):
         self.addCleanup(self.scene.doCleanups)
         self.scene.setUp()
         self.moving_frame, self.settled_frame = object(), object()
-        self.sleep = actions.time.sleep  # patched by the scene
+        self.sleep = actions.time.sleep
 
     def run_raise(self, panels, frames):
         self.scene.grab.side_effect = [self.scene.before, *frames]
@@ -121,7 +116,6 @@ class TestRaiseWaitsForTheSettledPanel(unittest.TestCase):
         self.sleep.assert_called_once_with(actions.PANEL_SLIDE_WAIT)
 
     def test_a_late_panel_on_the_second_frame_is_used_after_the_card_check(self):
-        # Nothing on the first frame, the settled panel on the next: the opening tap made it.
         result, logged = self.run_raise([{}, SIX], [object(), self.settled_frame])
         self.assertEqual(result, "raised via half=875")
         self.assertTrue(any("panel unread after attempt 1" in m for m in logged))
@@ -138,14 +132,13 @@ class TestRaiseWaitsForTheSettledPanel(unittest.TestCase):
         )
         self.assertIn("panel still moving", result)
         self.assertIn("waiting without input", result)
-        self.assertEqual(self.scene.tap.call_count, 1)  # only the opening tap
+        self.assertEqual(self.scene.tap.call_count, 1)
         self.scene.swipe.assert_not_called()
         self.assertTrue(any("cancel=(820,2122)" in m for m in logged))
 
 
 class TestCancelWaitsForTheSettledPanel(unittest.TestCase):
     def test_cancel_is_never_tapped_on_a_moving_panel(self):
-        # Review 2026-11-14: Cancel read mid-slide lands near the confirm arrow once it stops.
         session = SessionState()
         with mock.patch.object(
             actions, "tap_at", return_value=SimpleNamespace(returncode=0)

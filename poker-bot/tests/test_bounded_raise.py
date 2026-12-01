@@ -40,7 +40,6 @@ class TestBoundedRaise(unittest.TestCase):
         patch(actions.time, "sleep")
         patch(actions.storage, "keep_debug", return_value="debug/bounded.png")
         patch(cards, "hole_unchanged", return_value=False)
-        # Stub frames prove no stack of ours: the panel All-in stays unproven (28.11 rule).
         patch(actions, "_hero_total", return_value=None)
         self.stack.enter_context(raise_frame_patch())
 
@@ -159,11 +158,9 @@ class TestBoundedRaise(unittest.TestCase):
     def test_cap_never_uses_our_all_in_and_max_only_inside_the_cap(self):
         presets = {"half": (80, 712, 1551), "allin": (100, 712, 1190)}
         self.assertEqual(self.raise_with(presets, 100, 110), "raised via half=80")
-        # 80 is under 3/4 of 110: cancel rather than shrink (REGULAR_RAISE_MIN_PERCENT, 28.11).
         self.assertEqual(
             self.raise_with(presets, 110, 110), "panel no safe preset; cancelled"
         )
-        # The shorter villain's Max inside the cap is pressed (KK 27.11 11:47 sent +2BB).
         for target in (100, 110):
             with self.subTest(target=target):
                 presets = {"half": (80, 712, 1551), "max": (100, 712, 1190)}
@@ -201,8 +198,6 @@ class TestBoundedRaise(unittest.TestCase):
         )
         self.assertEqual(self.swipe.call_args.kwargs["max_actual_to"], upper)
         self.swipe.reset_mock()
-        # One chip under: the slider aims lower so that its upper bound fits (28.11; it used to
-        # send Min 10000 for 20000).
         self.assertEqual(
             self.raise_with(presets, 20000, upper - 1), "raised via slider=19541"
         )
@@ -220,7 +215,6 @@ class TestBoundedRaise(unittest.TestCase):
         self.assertEqual(self.swipe.call_args.kwargs["max_actual_to"], 5288)
 
     def test_slider_at_target_cap_slides_under_the_cap(self):
-        # 25.11 12:46 and 20:57: a cap equal to the target sent +2BB; now it slides just under it.
         self.assertEqual(
             self.raise_with(self.slider_presets(), 20000, 20000),
             "raised via slider=19047",
@@ -271,7 +265,7 @@ class TestBoundedRaise(unittest.TestCase):
                 eff_low=159500,
                 opponents=["TR", "BR"],
                 attempted=False,
-                villain="nit",  # the third-of-depth limit stays for a nit/reg (2026-11-17)
+                villain="nit",
             ),
             dict(action="allin", amount=159500, max_amount=None),
         )

@@ -11,7 +11,7 @@ import unittest
 
 from pokerbot.poker import strategy as st
 
-STDERR = 0.007  # the range model's own error at n=4096 samples
+STDERR = 0.007
 SEATS = ("TL", "TR", "BR", "BL")
 
 
@@ -62,18 +62,16 @@ def decide(hole, board, pot, call, opponents, value, aggressor=False, **ctx):
 KJ, KJ_BOARD = (
     ["Kh", "Jd"],
     ["4h", "Jh", "Qd"],
-)  # 14.11 13:52, 2000 into 12450 (13.8%), model 26.8%
+)
 
-TT, TT_BOARD = ["Th", "Td"], ["Ac", "6d", "Ah", "9h", "Js"]  # 15.11 06:32
+TT, TT_BOARD = ["Th", "Td"], ["Ac", "6d", "Ah", "9h", "Js"]
 
-# Multiway folds of 13-14 Nov the rule turns into calls: (hole, board, opponents, pot, call, equity,
-# aggressor, eff_low), straight from bot.log.
 NOW_CALLS = (
-    (["As", "Kc"], ["3c", "7c", "Js"], 2, 8245, 1000, 0.248, True, None),  # 13.11 18:18
-    (["Qc", "Tc"], ["Ac", "4s", "9s"], 3, 17950, 1000, 0.108, True, 94951),  # 19:22
+    (["As", "Kc"], ["3c", "7c", "Js"], 2, 8245, 1000, 0.248, True, None),
+    (["Qc", "Tc"], ["Ac", "4s", "9s"], 3, 17950, 1000, 0.108, True, 94951),
     (["7h", "7c"], ["8c", "3s", "2d", "9h"], 3, 12150, 1700, 0.228, True, 88850),
-    (["9s", "9d"], ["5s", "Jd", "2c"], 4, 9705, 1100, 0.179, True, 40750),  # 23:06
-    (KJ, KJ_BOARD, 3, 12450, 2000, 0.268, False, None),  # 14.11 13:52
+    (["9s", "9d"], ["5s", "Jd", "2c"], 4, 9705, 1100, 0.179, True, 40750),
+    (KJ, KJ_BOARD, 3, 12450, 2000, 0.268, False, None),
 )
 
 
@@ -88,7 +86,6 @@ class TestCheapPriceCall(unittest.TestCase):
                 self.assertIn("cheap equity", why)
 
     def test_known_money_converts_the_chip_error(self):
-        # Review: scope "pot" carries stderr_return in chips, not stderr_equity.
         known = model(KJ, KJ_BOARD, 0.268, scope="pot")
         self.assertNotIn("stderr_equity", known)
         self.assertEqual(
@@ -96,7 +93,6 @@ class TestCheapPriceCall(unittest.TestCase):
         )
 
     def test_equity_below_one_and_a_half_prices_still_folds(self):
-        # 14.11 13:23 Jh7h 20.0% vs 21.3% and 13.11 23:08 AhKs 13.3% vs 18.1% stay folds.
         cases = (
             (["Jh", "7h"], ["Jd", "Kd", "Tc"], 3, 7995, 2000, 0.213, False, 57901),
             (["Ah", "Ks"], ["3c", "6d", "8d"], 3, 14750, 2270, 0.181, True, 36550),
@@ -111,7 +107,6 @@ class TestCheapPriceCall(unittest.TestCase):
                 )
 
     def test_the_model_error_is_taken_off_before_comparing(self):
-        # 99 at 10.2%: 17.9% - 2 x 0.7% = 16.5% >= 15.3% calls; a wide or negative error does not.
         hole, board = ["9s", "9d"], ["5s", "Jd", "2c"]
         for error in (0.02, -0.05):
             with self.subTest(error=error):
@@ -122,11 +117,9 @@ class TestCheapPriceCall(unittest.TestCase):
                 )
 
     def test_price_above_fifteen_percent_still_folds(self):
-        # 2400 into 12450 is 16.2%: even 40% equity keeps the multiway fold.
         self.assertEqual(decide(KJ, KJ_BOARD, 12450, 2400, 3, 0.40)[0], "fold")
 
     def test_model_must_have_seen_every_opponent_act(self):
-        # Review: 99 on 5s-Jd-2c had BR with no applied action, a near-random range.
         silent = model(KJ, KJ_BOARD, 0.268)
         silent["assumptions"]["BR"]["actions"] = []
         skipped = model(KJ, KJ_BOARD, 0.268)
@@ -135,7 +128,7 @@ class TestCheapPriceCall(unittest.TestCase):
         nobody_bet["assumptions"]["TL"]["actions"] = nobody_bet["assumptions"]["TL"][
             "actions"
         ][:1]
-        fewer = model(KJ, KJ_BOARD, 0.268, opponents=2)  # the table shows three
+        fewer = model(KJ, KJ_BOARD, 0.268, opponents=2)
         for name, result in (
             ("opponent without actions", silent),
             ("skipped street", skipped),
@@ -149,7 +142,6 @@ class TestCheapPriceCall(unittest.TestCase):
                 )
 
     def test_a_nit_anywhere_in_the_pot_keeps_the_fold(self):
-        # Review: postflop multiway leaves ctx["villain"] None; the model keeps each profile.
         with_nit = model(KJ, KJ_BOARD, 0.268)
         with_nit["assumptions"]["BR"]["profile"] = "nit"
         self.assertEqual(
@@ -160,7 +152,6 @@ class TestCheapPriceCall(unittest.TestCase):
         )
 
     def test_players_still_to_act_behind_us_keep_the_fold(self):
-        # Review: the model's showdown equity ignores a raise from behind.
         for behind in (1, None):
             with self.subTest(live_behind=behind):
                 self.assertEqual(
@@ -169,14 +160,12 @@ class TestCheapPriceCall(unittest.TestCase):
                 )
 
     def test_heads_up_keeps_its_own_rules(self):
-        # Review: heads-up the flop float line decides; a cheap equity call would skip its memory.
         hole, board = ["Ac", "Qc"], ["3h", "6h", "Kc"]
         result = model(hole, board, 0.39, opponents=1)
         action, why, _ = decide(hole, board, 8000, 1000, 1, 0.39, True, equity=result)
         self.assertNotIn("cheap equity", why)
 
     def test_second_middle_pair_barrel_protection_stays(self):
-        # Review: QsQh after a flop call, 1000 into 9000 on the turn, stays a fold (agreed 2026-11-09).
         hole, board = ["Qs", "Qh"], ["Ad", "8c", "7c", "Ts"]
         result = model(hole, board, 0.35, opponents=2)
         action, why, _ = decide(
@@ -210,7 +199,6 @@ class TestCheapPriceCall(unittest.TestCase):
                 equity=model(KJ, river[:4], 0.268),
             ),
             "no equity": decide(KJ, KJ_BOARD, 12450, 2000, 3, 0.268, equity=None),
-            # Over the 40 BB one-pair limit (bb 20): the limit, not the price, decides.
             "unaffordable": decide(KJ, KJ_BOARD, 12450, 2000, 3, 0.268, bb=20),
         }
         for name, (action, _, _) in cases.items():
@@ -218,11 +206,8 @@ class TestCheapPriceCall(unittest.TestCase):
                 self.assertEqual(action, "fold")
 
     def test_real_cheap_river_folds_now_call(self):
-        # Agreed 2026-11-15: the river joins, heads-up too. Both TT folds of 13-15 Nov from bot.log.
         cases = (
-            # 15.11 06:32 vs a bet and an overcall; they showed Qd4s and 8s8h.
             (TT, TT_BOARD, 2, 14750, 1000, 0.422, 138001, None),
-            # 14.11 01:34 heads-up against a maniac, n=990 river samples.
             (
                 TT,
                 ["Ad", "8d", "8c", "Ac", "4s"],
@@ -253,10 +238,7 @@ class TestCheapPriceCall(unittest.TestCase):
 
     def test_river_calls_without_a_pair_and_heads_up_against_an_unknown(self):
         cases = (
-            # AK high against two, 1000 into 8245 (10.8%) at 24.8%: no pair is needed on the river.
             (["As", "Kc"], ["3c", "7c", "Js", "2d", "8h"], 2, 8245, 1000, 0.248, False),
-            # 13.11 23:18 8h8d on Ah-7d-7h-9s-Jc heads-up as the aggressor, 1480 into 9265 (13.8%)
-            # at 25.6%.
             (["8h", "8d"], ["Ah", "7d", "7h", "9s", "Jc"], 1, 9265, 1480, 0.256, True),
         )
         for hole, board, opponents, pot, call, value, aggressor in cases:
@@ -269,11 +251,9 @@ class TestCheapPriceCall(unittest.TestCase):
 
     def test_river_keeps_the_price_and_model_limits(self):
         cases = {
-            # 6% price needs 9%: 8% equity keeps the fold.
             "below one and a half prices": decide(
                 TT, TT_BOARD, 14750, 1000, 2, 0.08, True
             ),
-            # 3000 into 14750 is 16.9%.
             "price above fifteen percent": decide(
                 TT, TT_BOARD, 14750, 3000, 2, 0.42, True
             ),
@@ -286,15 +266,12 @@ class TestCheapPriceCall(unittest.TestCase):
             ),
         }
         silent = model(TT, TT_BOARD, 0.42, opponents=2)
-        # The river bet never reached the model: a near-random range.
         silent["assumptions"]["TL"]["actions"] = silent["assumptions"]["TL"]["actions"][
             :1
         ]
         cases["model without the river bet"] = decide(
             TT, TT_BOARD, 14750, 1000, 2, 0.42, True, equity=silent
         )
-        # Since 2026-11-18 a pair of ours calls up to 10% whatever the model says
-        # (CHEAP_PAIR_CALL_PRICE): these cases keep the model's limits but no longer fold.
         paired = (
             "below one and a half prices",
             "player behind",

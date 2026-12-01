@@ -9,11 +9,12 @@ from pokerbot.engine import events, game_log, raise_watch, timings
 from pokerbot.poker import (
     amounts,
     bet_responses,
+    hand_eval,
+    limits,
     opponent_actions,
     opponent_responses,
     opponent_samples,
     players,
-    strategy,
 )
 from pokerbot.settings import HISTORY_INTERVAL
 
@@ -30,7 +31,7 @@ def read_frame_table(s):
         recorder, "stack_check", table.repair_hero_stack, info["items"], png, s
     )
     try:
-        if crop is not None:  # the balance check reuses this crop, a refusal included
+        if crop is not None:
             s._bot_balance_stack = table.balance_reading(crop)
         s._bot_table = info
     except (AttributeError, TypeError):
@@ -93,14 +94,14 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
     current = session.history.key == session.hand.history_id
     if not force and current and now - session.history_last_at < HISTORY_INTERVAL:
         if current and session.history.hand is not None and felt_covered(s):
-            # A throttled covered frame still breaks proofs that span it (review 2026-11-22).
             session.history.hand.skip_covered()
-            # The first clean frame after the cover passes the throttle (review 2026-11-22).
             session.history_last_at = 0.0
         return
     info = info if info is not None else read_frame_table(s)
     seats = table.table_layout(s)
-    hero_cards = False if not hole else True if strategy.valid_cards(hole, []) else None
+    hero_cards = (
+        False if not hole else True if hand_eval.valid_cards(hole, []) else None
+    )
     raw = table.read_history_seats(
         info["items"], seats, s, hero_cards, cache=session.vision
     )
@@ -140,12 +141,10 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             "actor": table.acting_seat(s, seats),
             "seats": raw,
             "at_start": bool(at_start),
-            # Seat and card-back probes may be covered too: history skips the frame.
             "felt_covered": covered,
         },
     )
     if not covered:
-        # Covered seats misread our bet chips: no false raise_not_seen (review 2026-11-22).
         raise_watch.check(session, s, board, raw)
     if finished is not None:
         session.finished_history = finished
@@ -188,8 +187,6 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         storage.save_players(session.players)
     hand = session.history.hand
     s._bot_call_conflicts = (
-        # History skipped this frame: its ledger amounts are the last clean frame's. A conflict
-        # keeps the amount-sensitive rules off (review 2026-11-22).
         ["felt_covered"]
         if covered
         else hand.pot_ledger.amount_recovery.get("conflicts", [])
@@ -216,7 +213,7 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
                 session.opponent_visits[after] = {"seat": seat, "hands": 0}
         session.opponent_seats = dict(current)
         try:
-            if not covered:  # a skipped frame has no amounts of its own
+            if not covered:
                 s._bot_amounts = {
                     "hand": hand,
                     "history_id": session.hand.history_id,
@@ -224,7 +221,6 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
                 }
         except (AttributeError, TypeError):
             pass
-    # The first clean frame after an overlay must not wait for the throttle.
     session.history_last_at = 0.0 if covered else time.monotonic()
 
 
@@ -273,8 +269,6 @@ def _fits_display(value, step, exact):
     return interval is not None and interval[0] <= exact <= interval[1]
 
 
-# A three-significant-digit K/M price ("Call 2K" = 1995..2009) misses by under 1%: too little to change
-# a decision, so it is paid as displayed (agreed with the user). Coarser or unread prices stay unknown.
 CALL_MAX_ERROR = 0.01
 
 
@@ -299,8 +293,8 @@ def _exact_displayed_call(ledger, money, info):
     ours = money.get("street_bets", {}).get("ME")
     if (
         not costs
-        or not all(strategy.valid_amount(v) for v in costs)
-        or not strategy.valid_amount(ours)
+        or not all(limits.valid_amount(v) for v in costs)
+        or not limits.valid_amount(ours)
     ):
         return None
     cost = max(costs)
@@ -326,11 +320,7 @@ def decision_table(session, s, info):
 
     def owed(total):
         """The ledger prices the increment; the button shows our street bet plus it."""
-        if (
-            strategy.valid_amount(ours)
-            and strategy.valid_amount(total)
-            and total >= ours
-        ):
+        if limits.valid_amount(ours) and limits.valid_amount(total) and total >= ours:
             return total - ours
         return total
 
@@ -374,8 +364,6 @@ def decision_table(session, s, info):
             )
             view.update(pot=exact_pot, pot_step=1, pot_upper=exact_pot)
         else:
-            # A rounded pot ("1.62K") still bounds the true pot; its lowest value keeps
-            # pot odds strict and bet sizes small, and pot_step stays > 1 as the mark.
             interval = amounts.bounds(info.get("pot"), pot_step)
             view["pot"], view["pot_upper"] = interval or (None, None)
     if recoveries:
@@ -394,8 +382,6 @@ def observe_deferred(session, finished):
         return
     session.pending_samples = None
     completed = {}
-    # A withdrawn sit-out changes the blind of every seat: no deferred threshold holds (review
-    # 2026-11-22).
     withdrawn = any(
         e.get("type") == "gap" and e.get("reason") == "sitting_out_contradicted"
         for e in finished.events

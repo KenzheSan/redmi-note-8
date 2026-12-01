@@ -143,8 +143,6 @@ class TestAmountAccounting(unittest.TestCase):
         self.assertEqual(report[0]["value"], 12345)
 
     def test_unresolved_rounded_action_keeps_its_size_unproven(self):
-        # '12K' (11500..12999) over a 2000 price can only be a raise: its type is range evidence
-        # (agreed with the user 2026-10-26), but the rounded chips never become a proven size.
         hand = history.HandHistory("s:qtd", ["Qd", "Td"])
         hand.observe(opening())
         after = rounded(raised(), "ME", "bet", 12000, 1000)

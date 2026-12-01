@@ -190,7 +190,6 @@ def same_avatar(a, b):
 
 def _profile_note(items):
     """Empty/add or the existing label read under the avatar; {} when neither is proven."""
-    # Digits alone are the trophy count under the avatar, never a note or the add control.
     labels = [
         it
         for it in _area_items(items, layout.NOTE_PROFILE_LABEL_BOX)
@@ -217,8 +216,6 @@ def _profile(items, screen):
         return None
     name = _field_text(items, layout.NOTE_PROFILE_NAME_BOX)
     if name is None or not any(character.isalnum() for character in name):
-        # Still loading, or a nickname of symbols ('.', '...') that no text can identify:
-        # the note state is kept apart and only an avatar match may use it.
         return {
             "kind": "profile_loading",
             "close": layout.NOTE_PROFILE_CLOSE,
@@ -301,8 +298,6 @@ def _editor(items, screen):
 
 
 def _occluded(screen):
-    # Missing OCR never proves closure. Separate felt areas detect an unread modal
-    # or keyboard without mistaking white/dark avatar art for an open editor.
     return any(
         max(pixel) - min(pixel) < layout.NOTE_CLEAR_PIXEL_MIN_CHROMA
         or max(pixel) < layout.NOTE_CLEAR_PIXEL_MIN_BRIGHTNESS

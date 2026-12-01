@@ -68,7 +68,6 @@ def measure(recorder, stage, function, *args, **kwargs):
             if stage == "input":
                 recorder.last_input = finished
         except Exception:
-            # A diagnostic failure after send must not bypass _send's delivery barrier.
             recorder.failed = True
 
 
@@ -110,5 +109,4 @@ def report(session, recorder, status):
             "timings " + json.dumps(payload, sort_keys=True, separators=(",", ":"))
         )
     except Exception:
-        # Never turn a delivered input or InputUncertain into a retryable capture error.
         return

@@ -17,7 +17,7 @@ from pokerbot.engine.state import HandState, SessionState
 from tests.raise_fixtures import raise_frame_patch
 from tests.test_raise_safety import labelled
 
-REGULAR_FLOOR = 0.75  # agreed 28.11: a regular bet sends at least 3/4 of its target
+REGULAR_FLOOR = 0.75
 
 
 def span(amount, upper, x=712, y=1910):
@@ -35,7 +35,6 @@ def panel(*, low, top, top_key, bb, pot):
     )
 
 
-# name: (panel kwargs, target, cap, minimum the executor received live)
 LIVE = {
     "25.11 12:46 A4s turn barrel, cap = target": (
         dict(low=(500, 500), top=(7470, 7479), top_key="max", bb=500, pot=19850),
@@ -99,7 +98,6 @@ class TestRaiseShrink(unittest.TestCase):
         patch(actions.storage, "keep_debug", return_value="debug/shrink.png")
         patch(actions.events, "emit_history")
         patch(cards, "hole_unchanged", return_value=False)
-        # Stub frames have no pixels: seats read as unknown unless a test sets our stack.
         patch(table, "table_layout", return_value=[])
         patch(table, "read_seats", return_value={})
         self.stack.enter_context(raise_frame_patch())
@@ -167,7 +165,6 @@ class TestRaiseShrink(unittest.TestCase):
         self.assertEqual(result, "raised via max=5640")
 
     def test_target_above_our_stack_cancels_without_a_read_stack(self):
-        # Without our own stack read on the frame, the panel's All-in is not proven to be ours.
         with mock.patch.object(actions, "_hero_total", return_value=None):
             result, _, _ = self.raise_live(
                 "28.11 00:52 AA river, above our whole stack"
@@ -177,9 +174,6 @@ class TestRaiseShrink(unittest.TestCase):
         self.swipe.assert_not_called()
 
     def test_target_above_our_proven_stack_presses_all_in(self):
-        # Agreed 28.11, the 10.11 direct All-in rule in the panel. AA 00:52, decision frame 22 of
-        # cd2cea4114f7:206: ME stack 46700 (step 100), bet 0, so 46650..46799, exactly the
-        # panel's All-in 46.7K upper bound; target 53250.
         seats = {"ME": {"stack": 46700, "stack_step": 100, "bet": 0, "bet_step": 1}}
         with (
             mock.patch.object(table, "read_seats", return_value=seats),
@@ -192,13 +186,10 @@ class TestRaiseShrink(unittest.TestCase):
         tap = self.tap.call_args
         self.assertEqual(tap.args[3], "allin")
         self.assertEqual(tap.kwargs["requested_to"], 53250)
-        # The intent and both frames are kept before the tap, for the first live All-ins.
         kinds = [call.args[1] for call in emit.call_args_list]
         self.assertIn("panel_allin", kinds)
 
     def test_a_protected_strong_raise_above_our_stack_still_goes_all_in(self):
-        # Review 28.11: the 90% floor of a "pot floor" raise (61212 -> 55090) must not refuse
-        # the All-in, the most we can send.
         name = "28.11 00:52 AA river, above our whole stack"
         kwargs, _, _, _ = LIVE[name]
         self.read_panel.return_value = panel(**kwargs)
@@ -284,7 +275,6 @@ class TestRaiseShrink(unittest.TestCase):
         )
 
     def test_misread_max_under_a_cap_is_not_pressed(self):
-        # Review 28.11: '40.0K' read as '40' must not pass a 1600 cap and send the real 40000.
         presets = {
             "min": span(500, 500),
             "half": (2000, 712, 1551),
@@ -298,15 +288,13 @@ class TestRaiseShrink(unittest.TestCase):
         )
 
     def test_two_thirds_pot_without_a_slider_still_takes_pot_50(self):
-        # Review 28.11: 2/3 pot sits exactly on the 75% floor of Pot 50%; truncation or a K label
-        # must not cancel the default heads-up bet (DRY_BOARD_BET_SHARE).
         for pot, half, target in (
             ((29999, 29999), (14999, 14999), 19999),
             ((30100, 30199), (15000, 15099), 20100),
         ):
             with self.subTest(pot=pot):
                 presets = {
-                    "min": span(500, 599),  # a rounded Min: no slider
+                    "min": span(500, 599),
                     "half": span(*half, y=1551),
                     "pot": span(*pot, y=1371),
                     "allin": span(90000, 90999, y=1190),
@@ -315,8 +303,6 @@ class TestRaiseShrink(unittest.TestCase):
                 self.assertEqual(result, f"raised via half={half[0]}")
 
     def test_a_lowered_slide_competes_with_presets_by_ratio(self):
-        # 26.11 13:10 panel: the lowered slide (18360 for 19000) beats a farther Pot 50%, but a
-        # preset nearer the target than the lowered slide wins (review 28.11).
         presets = {
             "min": span(1000, 1009),
             "slider": span(1000, 1009, x=949, y=1187),
@@ -325,16 +311,14 @@ class TestRaiseShrink(unittest.TestCase):
         }
         result = self.raise_with(presets, 19000, cap=20000, minimum=1000)
         self.assertEqual(result, "raised via slider=18360")
-        presets["half"] = (19500, 712, 1551)  # 2.6% above: near, no slide at all
+        presets["half"] = (19500, 712, 1551)
         result = self.raise_with(presets, 19000, cap=20000, minimum=1000)
         self.assertEqual(result, "raised via half=19500")
-        presets["half"] = (18600, 712, 1551)  # 2.1% below, nearer than 18360
+        presets["half"] = (18600, 712, 1551)
         result = self.raise_with(presets, 19000, cap=20000, minimum=1000)
         self.assertEqual(result, "raised via half=18600")
 
     def test_near_our_all_in_the_lowered_slide_keeps_its_90_percent_floor(self):
-        # Target 59500 next to our exact All-in 60000: a slide to 54000 (89%) is refused, as is
-        # any slide toward our whole stack; Pot 50% 45000 (76%) is the size sent.
         presets = {
             "min": span(10000, 10000),
             "slider": span(10000, 10000, x=949, y=1187),

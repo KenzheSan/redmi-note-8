@@ -2,7 +2,7 @@
 
 from pokerbot.engine import events, timings, tracking
 from pokerbot.poker import analysis as hand_analysis
-from pokerbot.poker import call_bounds, history_events, players, strategy
+from pokerbot.poker import call_bounds, history_events, limits, players
 
 
 def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff, bb):
@@ -43,26 +43,20 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         and hand.bet_delivered_board == tuple(board[:3]),
         "flop_air_cbet": len(board) == 4
         and hand.flop_air_cbet_board == tuple(board[:3]),
-        # Our last delivered bet is the three-way flop draw bet (strategy.MULTIWAY_DRAW).
         "flop_multiway_draw": len(board) in (4, 5)
         and hand.multiway_draw_board == tuple(board[:3])
         and hand.bet_delivered_board == tuple(board[:3]),
-        # Our turn bet left the panel and the turn ended on it (strategy.spr_commit_allin river).
         "turn_bet_delivered": len(board) == 5
         and earlier_bet_delivered
         and hand.bet_delivered_board == tuple(board[:4]),
-        # One of our bets on an earlier postflop street was delivered (strategy.river_bluff).
         "earlier_bet_delivered": earlier_bet_delivered,
         "hero_stack_low": tracking.hero_stack_low(seat_info),
-        # Preflop with an open/isolation possible: the table read sizes it (table_raise_size).
         "table_read": _table_read(session, board, info, seat_info, in_hand),
     }
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]
     )
-    # Why the villain is unknown: only a confirmed unclassified player gets the 27.11 air c-bet.
     ctx["villain_reason"] = villain_info.get("reason")
-    # A station that raises preflop like a maniac gets no 27.11 air c-bet.
     ctx["villain_aggressive_preflop"] = players.aggressive_preflop(
         session.players, villain_info.get("profile_id")
     )
@@ -74,11 +68,10 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     )
     if len(board) == 3 and label is not None:
         interval = call_bounds.interval(info, "call")
-        # Carry the label's rounding error into the increment, which already deducts our bet.
         ctx["call_upper"] = call + interval[1] - label[0] if interval else None
     pot_label = (
         (info["pot"], info.get("pot_step", 1))
-        if strategy.valid_amount(info.get("pot"), positive=True)
+        if limits.valid_amount(info.get("pot"), positive=True)
         else None
     )
     ctx.update(
@@ -86,8 +79,6 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
             session, frame, call, bb, shown=label, pot=pot_label, preflop=not board
         )
     )
-    # villain_allin needs every bet read; a badge or ledger hint alone still blocks the unproven
-    # cheap re-raise call (review 2026-11-18: an unread all-in bet is not counted in live_behind).
     ctx["all_in_signal"] = all_in_signal(history_hand, seat_info, in_hand)
     ctx["shown_call"] = info["call"]
     ctx["hero_open_to"] = hand.open_to
@@ -145,7 +136,7 @@ def record_equity(session, frame, hole, board, call, seats, displayed, ctx):
 
 def opener_position(history_hand, board):
     """Preflop: the position of the proven last raiser (history_events.last_preflop_raiser),
-    else None (strategy.sb_late_three_bet_limpers, agreed 2026-11-29)."""
+    else None (preflop.sb_late_three_bet_limpers, agreed 2026-11-29)."""
     if board or history_hand is None:
         return None
     raiser = history_events.last_preflop_raiser(history_hand.events)
@@ -196,9 +187,9 @@ def _earlier_bet_delivered(delivered_board, board, street_actions):
 def _table_read(session, board, info, seat_info, in_hand):
     """The table read only where our open or isolation may follow: preflop, at most a big blind due."""
     call, bb = info.get("call"), info.get("bb")
-    if board or not strategy.valid_amount(bb, positive=True):
+    if board or not limits.valid_amount(bb, positive=True):
         return None
-    if not strategy.valid_amount(call) or call > bb:
+    if not limits.valid_amount(call) or call > bb:
         return None
     return tracking.table_read(session, seat_info, in_hand)
 

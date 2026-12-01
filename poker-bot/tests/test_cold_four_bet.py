@@ -35,7 +35,6 @@ def wager(frame, seat, to):
 
 
 def cold_history(flop=False):
-    # 24ac4f7d590f:18: blind posting and a transient CO read do not hide a raise.
     bets = dict(TL=0, TR=0, BR=2500, ME=5000, BL=0)
     events = [snapshot(2, bets), wager(3, "BL", 17500)]
     bets = dict(bets, BL=17500)
@@ -117,7 +116,6 @@ class TestColdFourBet(unittest.TestCase):
         self.assertEqual(self.flop()[::2], ("allin", 432500))
 
     def test_real_aggressor_ak_uses_same_three_x_then_commits(self):
-        # 63c6c0a437f7:20, seq28: displayed Call=67500, increment=52550.
         result = strategy.decide(
             ["Ad", "Kh"],
             [],
@@ -133,7 +131,6 @@ class TestColdFourBet(unittest.TestCase):
         self.assertEqual(result, ("allin", "AKo MP 4bet commit", 320450))
 
     def test_real_kk_unknown_depth_keeps_four_bet(self):
-        # 5c1c9ce2c569:8, seq28: own open=15000, SB 3-bet=25000.
         result = strategy.decide(
             ["Kh", "Kc"],
             [],

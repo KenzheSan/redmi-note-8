@@ -54,7 +54,6 @@ class TestThinkPause(unittest.TestCase):
         sleep.assert_called_once()
         seconds = sleep.call_args.args[0]
         self.assertEqual(seconds, turn_execution.think_pause_seconds(random.Random(1)))
-        # The pause's fresh frame replaces the post-equity check: one extra capture, not two.
         current.assert_called_once()
         tap.assert_called_once()
         self.assertEqual(tap.call_args.kwargs["action"], "check")
@@ -84,7 +83,6 @@ class TestThinkPause(unittest.TestCase):
         self.assertTrue(
             any(r.get("reason") == "decision_stale_after_pause" for r in rows)
         )
-        # The stale pause precedes every policy event: nothing is journaled twice.
         for kind in ("decision", "bet_policy", "varied_policy", "range_shadow"):
             self.assertFalse(any(r["type"] == kind for r in rows), kind)
 
@@ -116,7 +114,6 @@ class TestThinkPause(unittest.TestCase):
                 sleep.assert_not_called()
 
     def test_a_stale_pause_is_an_observation_gap(self):
-        # Review 2026-11-18: no frame was observed while the pause slept.
         from pokerbot.poker import history_events
 
         self.assertTrue(
@@ -126,7 +123,6 @@ class TestThinkPause(unittest.TestCase):
         )
 
     def test_a_changed_button_after_the_pause_sends_no_input(self):
-        # A turn that timed out and came back after a bet keeps the cards but shows Call.
         old = {"buttons": [("Fold", 140, 2150), ("Check", 500, 2140)]}
         new = {"buttons": [("Fold", 140, 2150), ("Call 3000", 500, 2140)]}
         session = SimpleNamespace(pause_rng=random.Random(5), timings=None)
@@ -143,8 +139,6 @@ class TestThinkPause(unittest.TestCase):
             self.assertTrue(turn_execution.think_pause(session, [], [], [], old))
 
     def test_unsure_safe_check_is_not_paused(self):
-        # Review 2026-11-18: unread cards can never pass the pause's card check, so the safe check
-        # of the real unsure branch taps at once (here the unread pot of 18.11 10:17's UNSURE).
         with (
             mock.patch.object(loop.time, "sleep") as sleep,
             mock.patch.object(loop.table, "our_turn", return_value=True),
@@ -156,7 +150,7 @@ class TestThinkPause(unittest.TestCase):
                 pot=None,
                 aggressor=False,
                 pause_rng=random.Random(6),
-                expected_captures=2,  # the old post-equity check, no pause
+                expected_captures=2,
                 analysis_result=dict(known=False, required=False, reasons=["unknown"]),
             )
         sleep.assert_not_called()

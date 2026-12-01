@@ -4,11 +4,12 @@ from pokerbot.poker import (
     amounts,
     analysis,
     bluff_candidates,
+    hand_eval,
     history,
     history_events,
+    limits,
     opponent_responses,
     players,
-    strategy,
 )
 
 
@@ -34,9 +35,9 @@ def _exact(record, field, recoveries=(), seat=None):
 def _valid_money(record, fields):
     for field in fields:
         value = record.get(field)
-        if value is not None and not strategy.valid_amount(value):
+        if value is not None and not limits.valid_amount(value):
             return False
-        if not strategy.valid_amount(record.get(field + "_step", 1)):
+        if not limits.valid_amount(record.get(field + "_step", 1)):
             return False
         if type(record.get(field + "_exact", True)) is not bool:
             return False
@@ -63,7 +64,7 @@ def _valid_boards(prefix, hole, board):
         observed = event.get("board")
         if (
             not isinstance(observed, list)
-            or not strategy.valid_cards(hole, observed)
+            or not hand_eval.valid_cards(hole, observed)
             or observed[: len(previous)] != previous
             or board[: len(observed)] != observed
         ):
@@ -166,7 +167,7 @@ def _context(prefix, decision):
     if (
         not isinstance(hole, list)
         or not isinstance(board, list)
-        or not strategy.valid_cards(hole, board)
+        or not hand_eval.valid_cards(hole, board)
     ):
         return {}, ["cards_invalid"]
     if decision.get("street") != {3: "flop", 4: "turn", 5: "river"}.get(len(board)):
@@ -297,7 +298,6 @@ def _context(prefix, decision):
             continue
         if current is not None and not isinstance(current, str):
             return {}, ["invalid_prefix"]
-        # Missing/unknown evidence cannot clear a previously confirmed profile.
         if current in {"station", "maniac", "nit", "reg"}:
             villain = current
     if opponent:

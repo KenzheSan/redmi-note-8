@@ -26,15 +26,13 @@ def evaluate(hole, board, pot, **kwargs):
 
 class TestValueFallback(unittest.TestCase):
     def test_real_checked_value_hands_bet_half_the_pot(self):
-        # history.jsonl 2026-11-09/10: each refusal checked a hand the strategy wanted to bet for
-        # value, and each won only the small pot at showdown.
         for hole, board, pot in (
-            (["Ah", "Ac"], ["3c", "8c", "Qd"], 32450),  # 15:57, +17000
+            (["Ah", "Ac"], ["3c", "8c", "Qd"], 32450),
             (["Ah", "Ac"], ["3c", "8c", "Qd", "Td"], 32450),
-            (["Kh", "Th"], ["Kc", "5s", "Jd"], 32450),  # 00:08, +32000
-            (["Ah", "7d"], ["Qc", "Ad", "3h"], 34950),  # 23:45, +19000
-            (["Qs", "Tc"], ["9d", "7c", "3h", "Ts"], 57650),  # 13:33, +32000
-            (["Ad", "Qh"], ["6h", "4s", "Qc", "4d"], 55450),  # 17:50, +28500
+            (["Kh", "Th"], ["Kc", "5s", "Jd"], 32450),
+            (["Ah", "7d"], ["Qc", "Ad", "3h"], 34950),
+            (["Qs", "Tc"], ["9d", "7c", "3h", "Ts"], 57650),
+            (["Ad", "Qh"], ["6h", "4s", "Qc", "4d"], 55450),
         ):
             with self.subTest(hole=hole, board=board):
                 result = evaluate(hole, board, pot)
@@ -48,10 +46,10 @@ class TestValueFallback(unittest.TestCase):
 
     def test_air_draws_and_middle_pairs_keep_checking(self):
         for hole, board, pot in (
-            (["Ks", "Qc"], ["6s", "Tc", "Ac"], 60250),  # 11-07 18:24, -26000
-            (["Qd", "Td"], ["Th", "6h", "Kc"], 72650),  # pair_mid c-bet
-            (["5c", "2c"], ["Ah", "5h", "Qc", "Tc"], 9950),  # draw turn
-            (["7d", "7c"], ["Kh", "Tc", "2h"], 57950),  # 11-09 19:40, -26000
+            (["Ks", "Qc"], ["6s", "Tc", "Ac"], 60250),
+            (["Qd", "Td"], ["Th", "6h", "Kc"], 72650),
+            (["5c", "2c"], ["Ah", "5h", "Qc", "Tc"], 9950),
+            (["7d", "7c"], ["Kh", "Tc", "2h"], 57950),
         ):
             with self.subTest(hole=hole, board=board):
                 result = evaluate(hole, board, pot)
@@ -74,7 +72,6 @@ class TestValueFallback(unittest.TestCase):
                 self.assertEqual(result["action"], "check")
                 self.assertIn(reason, result["reasons"])
                 self.assertIsNone(result["max_amount"])
-        # The river keeps the strategy's own thin value lines; only flop and turn refusals change.
         river = ["3c", "8c", "Qd", "Td", "2s"]
         rule = ("raise", "pair_top flop dry vs1 value", 24337)
         result = value_fallback.evaluate(
@@ -92,7 +89,6 @@ class TestValueFallback(unittest.TestCase):
         self.assertIn("street_outside", result["reasons"])
 
     def test_existing_answers_to_a_raise_are_unchanged(self):
-        # After the new flop bet, a raise is answered by the existing one-pair rules.
         ctx = {"bb": BB, "bet_delivered_this_street": True}
         hole, board = ["Ah", "Ac"], ["3c", "8c", "Qd"]
         self.assertEqual(

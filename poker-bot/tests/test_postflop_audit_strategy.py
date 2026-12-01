@@ -74,7 +74,6 @@ AA_PREFIX = [
 
 class TestPostflopAuditStrategy(unittest.TestCase):
     def test_lower_two_pair_calls_its_real_multiway_flop(self):
-        # 25.11 00:42:26, four opponents, 5 BB to call, equity 49.2%.
         hole, board = ["4d", "2d"], ["2s", "4c", "Ah"]
         equity = dict(known=True, hole=hole, board=board, equity=0.492)
         ctx = dict(eff_low=43950, equity=equity)

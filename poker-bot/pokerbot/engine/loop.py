@@ -22,7 +22,8 @@ from pokerbot.engine import (
 from pokerbot.poker import analysis as hand_analysis
 from pokerbot.poker import (
     call_bounds,
-    strategy,
+    hand_eval,
+    limits,
 )
 from pokerbot.settings import SCREEN_LOST_AFTER, SCREEN_LOST_REPEAT
 
@@ -38,7 +39,6 @@ def report_screen_loss(session, screen):
         and now - session.screen_lost_report_at < SCREEN_LOST_REPEAT
     ):
         return
-    # Throttle failed writes too: a full disk must not cause a log on every frame.
     session.screen_lost_report_at = now
     shot = storage.keep_debug("screen-lost")
     logger.safe_log(
@@ -64,8 +64,8 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
     """Observe a pending hand start while waiting; all inputs wait for our actual turn."""
     if hole is None or board is None:
         hole, board, _ = cards.read_cards(s, templates)
-    if not strategy.valid_cards(hole, board):
-        return  # wait for a complete card state before measuring the deal
+    if not hand_eval.valid_cards(hole, board):
+        return
     pos, _, _ = table.position(s, dealt=tracking.dealt_seats(session))
     if (
         tracking.track_hand(session, hole, board, observation=s)
@@ -78,8 +78,7 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
         session.hand.eff, session.hand.eff_bb = (
             eff,
             bb,
-        )  # depth observed at the start of the hand
-        # A covered frame measures no start: history skipped it (review 2026-11-22).
+        )
         if session.hand.start_pending and not observations.felt_covered(s):
             tracking.record_hand_start(
                 session,
@@ -90,8 +89,6 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
                 persist=not args.dry_run,
                 observation=s,
             )
-    # The left Check/Fold becomes Fold when our turn arrives. A frame check cannot make that tap
-    # atomic with the game's transition (TT, 2026-10-23 11:03:45). The ordinary turn path checks for free.
 
 
 def turn_step(session, args, templates):
@@ -138,11 +135,6 @@ def _turn_step(session, args, templates):
     displayed = observations.read_frame_table(s)
     info = displayed
     screen = table.screen_kind(info)
-    # A covered felt sample on a verified table (bet panel, emoji menu, profile card, showdown
-    # chips): seats and card backs misread. The hand's journal marks the skip before any early
-    # return (stray-window and panel cleanup included); only those cleanups, hand boundaries,
-    # history (which skips the frame) and face-up cards (no felt in them) read this frame; no
-    # depth cache, hand-start measure, note or game input (reviews 2026-11-22).
     covered = screen == "table" and observations.felt_covered(s)
     if covered:
         turn_execution.mark_covered(session)
@@ -152,7 +144,6 @@ def _turn_step(session, args, templates):
     ):
         return True
     if screen != "table":
-        # read_frame_table encoded this exact frame to SHOT_PNG before any other capture.
         report_screen_loss(session, screen)
         if session.screen_kind != screen:
             events.emit_history(
@@ -162,7 +153,6 @@ def _turn_step(session, args, templates):
                 f"screen={screen}: no verified poker table; waiting without input"
             )
         if screen == "other" and session.screen_kind != "other":
-            # Entering a lobby ends the table context, including an unmeasured buy-in.
             tracking.finish_results(session, "table_left")
             session.hand.between_hands = True
             session.hand.aggressor = False
@@ -227,10 +217,8 @@ def _turn_step(session, args, templates):
     if table.button_state(info) != "active":
         return False
     if not hole:
-        return False  # no cards of ours on screen: folding animation or between hands, not a decision
+        return False
     if covered:
-        # History skipped the frame, its money is the last clean frame's. No input until a clean
-        # frame (agreed with the user 2026-11-22).
         turn_execution.felt_wait(session)
         return False
     history_hand = (
@@ -242,7 +230,7 @@ def _turn_step(session, args, templates):
     accepted = history_hand.previous if history_hand is not None else None
     if (
         accepted is not None
-        and strategy.valid_cards(hole, board)
+        and hand_eval.valid_cards(hole, board)
         and (
             history_hand.hole != hole
             or board[: len(accepted["board"])] != accepted["board"]
@@ -263,7 +251,7 @@ def _turn_step(session, args, templates):
         return False
     fixed = tracking.hand_position(session, s, board, observation=s)
     if fixed is None:
-        return False  # the button chip is still moving to this hand's dealer
+        return False
     pos, _, size = fixed
     info = observations.decision_table(session, s, info)
     bb = info["bb"] or args.bb
@@ -301,11 +289,9 @@ def _turn_step(session, args, templates):
     if not board and not session.hand.observed:
         if not args.dry_run:
             tracking.observe_opponents(session, s, seats, seat_info, in_hand, bb)
-        # A single initial read cannot be accepted after our input.
         tracking.commit_start(session)
         session.hand.observed = True
-    elif session.hand.start_pending and not strategy.valid_cards(hole, board):
-        # An unsure check/fold also closes the window for measuring the initial stack.
+    elif session.hand.start_pending and not hand_eval.valid_cards(hole, board):
         tracking.commit_start(session)
     ctx, villain_info, call = decision_context.build(
         session,
@@ -325,11 +311,11 @@ def _turn_step(session, args, templates):
         storage.save_unknown(unknown)
     call_unread = (
         not info.get("call_known", True)
-        or not strategy.valid_amount(call)
+        or not limits.valid_amount(call)
         or (call == 0 and not actions.can_check(info))
     )
     preflop_pot_unknown = not board and info["pot"] is None
-    pot_unread = not strategy.valid_amount(info["pot"]) and not preflop_pot_unknown
+    pot_unread = not limits.valid_amount(info["pot"]) and not preflop_pot_unknown
     ctx["stack_bound"] = None
     if board and eff is None and not call_unread and call > 0 and not pot_unread:
         ctx["stack_bound"] = call_bounds.effective_stack_upper(
@@ -341,7 +327,6 @@ def _turn_step(session, args, templates):
         )
         if ctx["stack_bound"] is not None:
             money_note += f" eff_upper={ctx['stack_bound']['upper']}"
-    # Every opponent shoved his last chips (strategy.allin_raise_pair_call, _closes_betting).
     ctx["raise_allin_proof"] = None
     if board and not call_unread and call > 0 and not pot_unread:
         ctx["raise_allin_proof"] = call_bounds.raise_allin_proof(
@@ -354,7 +339,6 @@ def _turn_step(session, args, templates):
         )
         if ctx["raise_allin_proof"] is not None:
             money_note += " allin_proven"
-    # Every in-hand opponent's own kind: multiway the villain is only the bet leader (review 2026-11-26).
     ctx["raise_allin_kinds"] = (
         tracking.seat_kinds(session, seat_info, in_hand) if board and call > 0 else None
     )
@@ -383,7 +367,6 @@ def _turn_step(session, args, templates):
     )
     if not fresh:
         return False
-    # Shadow mode: what the range model would do against this bet, logged only (agreed 2026-10-26).
     shadow = (
         hand_analysis.range_advice(equity_result, hole, board, call, info["pot"])
         if board and equity_result is not None

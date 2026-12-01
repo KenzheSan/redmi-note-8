@@ -7,7 +7,6 @@ from copy import deepcopy
 from itertools import combinations
 from math import fsum, isfinite, log
 
-# This ordering is part of the on-disk prediction schema, independent of future charts.
 DECK = tuple(r + s for r in "23456789TJQKA" for s in "hdcs")
 ORDER = "23456789TJQKA/hdcs-v1"
 FIELDS = (

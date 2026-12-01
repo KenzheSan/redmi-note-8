@@ -21,7 +21,6 @@ TROPHY_ITEMS = "notes-profile-trophy-items-20261113.json.gz"
 
 class TestLongProfileName(unittest.TestCase):
     def test_recorded_long_name_is_read_instead_of_loading(self):
-        # 'Loc Pham' starts at x=200; the old box began at 235 and left it 'profile_loading'.
         frame = recorded_note_frame(FIXTURE)
         view = note_vision.read(frame.items, frame)
         self.assertEqual(view["kind"], "profile")
@@ -30,8 +29,6 @@ class TestLongProfileName(unittest.TestCase):
         self.assertEqual(view["close"], (184, 735))
 
     def test_trophy_number_above_the_add_control_is_ignored(self):
-        # 20:22 Валерий and 20:02 бродяга: '5000' under the avatar joined the label area
-        # and the empty profile was refused as profile_note_unconfirmed.
         path = Path(__file__).parent / "fixtures" / TROPHY_ITEMS
         with gzip.open(path, "rt") as source:
             items = json.load(source)["items"]
@@ -50,10 +47,8 @@ class TestLongProfileName(unittest.TestCase):
         self.assertTrue(same("Inde", players.skeleton("Inde")))
         self.assertFalse(same("Loc Pham", players.skeleton("Hrach ...")))
         self.assertFalse(same("Loc Pham", players.skeleton("Loc")))
-        # A longer table name never matches a shorter profile (neighbour 'Alex').
         self.assertFalse(same("Alex", players.skeleton("Alexandr...")))
         self.assertFalse(same(None, players.skeleton("Loc P...")))
-        # 13.11 20:20: the dealer chip covered the first letter of 'Комму...'.
         self.assertTrue(same("коммунярик", players.skeleton("DOMMY.*")))
         self.assertFalse(same("коммунярик", players.skeleton("DOMKY.*")))
         self.assertFalse(same("Loca", players.skeleton("Lic")))
@@ -97,7 +92,7 @@ class TestStrayWindow(unittest.TestCase):
 
     def test_profile_seen_on_two_frames_is_closed_even_with_notes_off(self):
         self.assertTrue(self.close())
-        self.tap.assert_not_called()  # one frame may be the closing animation
+        self.tap.assert_not_called()
         self.assertTrue(self.close())
         self.tap.assert_called_once()
         self.assertEqual(self.tap.call_args.args[:2], (184, 735))
@@ -112,7 +107,6 @@ class TestStrayWindow(unittest.TestCase):
         self.keep.assert_called_once()
 
     def test_unrecognised_frames_do_not_reset_the_limit(self):
-        # Review 13.11: flickering recognition used to reset the counter and tap forever.
         for _ in range(player_notes.STRAY_CLOSE_LIMIT * 4):
             self.close()
             self.close()
@@ -193,8 +187,6 @@ class TestLoopWiring(unittest.TestCase):
             screen = stack.enter_context(mock.patch.object(loop.table, "screen_kind"))
             self.assertTrue(loop.turn_step(session, settings.Settings(), []))
         stray.assert_called_once()
-        # screen_kind is read before the cleanup (a covered frame is marked first, review
-        # 2026-11-22); it sends nothing. Every input stays blocked.
         screen.assert_called_once()
         for later in (panel, start, game_tap):
             later.assert_not_called()

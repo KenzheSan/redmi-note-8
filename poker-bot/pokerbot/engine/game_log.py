@@ -7,7 +7,6 @@ import datetime
 from pokerbot.adapters import logging as logger
 from pokerbot.poker import hand_story
 
-# A story bug must not stop the game; these are what bad journal data can raise.
 STORY_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
 DRY_RUN_RESULT = "  итог: пробный запуск, без нажатий и результата"
 
@@ -48,7 +47,7 @@ def hand_finished(session, row):
         session.game_bb += float(row.get("delta_bb") or 0)
         session.game_hands += 1
     except (TypeError, ValueError):
-        pass  # the total skips an unreadable row; hands.csv keeps it
+        pass
     lines = _story(session, row)
     if lines:
         _say(session, lines)

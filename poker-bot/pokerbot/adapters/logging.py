@@ -28,8 +28,6 @@ def say(lines, to_file=True):
     try:
         print(text, end="", flush=True)
     except Exception:
-        # A broken window must not stop the game or its cleanup (as in safe_log); the file
-        # below still gets the lines.
         pass
     if not to_file:
         return True
@@ -49,5 +47,4 @@ def safe_log(message: str) -> None:
         try:
             print(f"{message} (logging failed: {exc})", file=sys.stderr, flush=True)
         except Exception:
-            # Both output destinations failed; cleanup still has to continue.
             return

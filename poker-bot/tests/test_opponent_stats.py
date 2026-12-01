@@ -11,7 +11,7 @@ from pokerbot.adapters import journal, storage
 from pokerbot.adapters.vision import layout, table
 from pokerbot.engine import observations, tracking
 from pokerbot.engine.state import SessionState
-from pokerbot.poker import players
+from pokerbot.poker import players, preflop
 from pokerbot.poker import strategy as st
 
 
@@ -28,7 +28,6 @@ def action(seq, street, seat, act, allin=False):
 
 class TestObserveHand(unittest.TestCase):
     def test_real_hand_fold_to_our_cbet(self):
-        # ecbf3f69eeaf:14: we c-bet the flop on the BTN, BL (Даша) folds; TR had already left the hand.
         events = [
             action(14, "preflop", "BL", "contribution"),
             action(16, "preflop", "BL", "call"),
@@ -49,11 +48,11 @@ class TestObserveHand(unittest.TestCase):
             (dasha["seen"], dasha["cbet_faced"], dasha["cbet_folded"]), (1, 1, 1)
         )
         self.assertEqual((top["seen"], top["cbet_faced"]), (1, 0))
-        self.assertNotIn("", db)  # our seat and unread names are not counted
+        self.assertNotIn("", db)
 
     def test_call_after_cbet_and_actions_before_it(self):
         events = [
-            action(3, "flop", "TL", "check"),  # before our c-bet: not a response to it
+            action(3, "flop", "TL", "check"),
             {
                 "seq": 4,
                 "street": "flop",
@@ -78,9 +77,9 @@ class TestObserveHand(unittest.TestCase):
             players.observe_hand(
                 db, [action(1, "preflop", "TL", "raise", allin=i < 2)], names
             )
-        self.assertFalse(players.pusher(db, "Shover"))  # 19 hands: too few
+        self.assertFalse(players.pusher(db, "Shover"))
         players.observe_hand(db, [], names)
-        self.assertTrue(players.pusher(db, "Shover"))  # 2 of 20 = 10%
+        self.assertTrue(players.pusher(db, "Shover"))
         self.assertFalse(players.pusher(db, "Nobody"))
 
     def test_old_players_json_keeps_working(self):
@@ -90,9 +89,7 @@ class TestObserveHand(unittest.TestCase):
         players.observe(db, "Bob", vpip=True, pfr=False)
         self.assertEqual(db["bob"]["hands"], 26)
         players.observe_hand(db, [], {"TL": "New"})
-        self.assertIn(
-            "VPIP=    -", players.summary(db)
-        )  # seen-only entry, no division by zero
+        self.assertIn("VPIP=    -", players.summary(db))
 
 
 class TestRuntimeCounting(unittest.TestCase):
@@ -190,7 +187,6 @@ class TestRuntimeCounting(unittest.TestCase):
 
 
 class TestNameMatching(unittest.TestCase):
-    # OCR variants of one player as they appear in history.jsonl.
     TOP = [
         "Топ од",
         "Ton од",
@@ -245,11 +241,11 @@ class TestStatsInStrategy(unittest.TestCase):
         hole, board = ["Ah", "7h"], ["2s", "9c", "Ad"]
         cases = (
             ({"villain": "station", "bet_delivered_this_street": True}, "fold"),
-            ({"villain": "station"}, "call"),  # a plain bet into us: unchanged
+            ({"villain": "station"}, "call"),
             (
                 {"bet_delivered_this_street": True},
                 "call",
-            ),  # unknown opponent: unchanged
+            ),
         )
         for ctx, expected in cases:
             with self.subTest(ctx=ctx):
@@ -270,7 +266,6 @@ class TestStatsInStrategy(unittest.TestCase):
                 )
 
     def test_short_stack_reshove_wider_vs_pusher(self):
-        # 10bb facing a raise: 88 and AJo re-shove only against a frequent pusher; 77 never.
         for hole, pusher, expected in (
             (["8c", "8d"], True, "allin"),
             (["Ah", "Jd"], True, "allin"),
@@ -281,7 +276,7 @@ class TestStatsInStrategy(unittest.TestCase):
         ):
             with self.subTest(hole=hole, pusher=pusher):
                 self.assertEqual(
-                    st.preflop(
+                    preflop.preflop(
                         hole, 60, 10, "CO", 5, 85, {"eff": 100, "pusher": pusher}
                     )[0],
                     expected,

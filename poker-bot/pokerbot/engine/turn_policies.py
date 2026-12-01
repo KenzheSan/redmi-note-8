@@ -10,8 +10,11 @@ from pokerbot.engine import actions, cbet_runtime, decision_context, timings, tr
 from pokerbot.poker import (
     bluff_fallback,
     cbet_context,
+    facing_bet,
     flop_float,
+    hand_eval,
     history_events,
+    limits,
     opponent_responses,
     regular_lines,
     river_block_bet,
@@ -22,7 +25,6 @@ from pokerbot.poker import (
     varied_lines,
 )
 
-# Bluffs whose stack limit binds the executor too: a preset may round the bet up by half.
 BLUFF_LIMIT_MARKERS = (
     strategy.BLUFF_CBET,
     strategy.TURN_BARREL,
@@ -30,7 +32,7 @@ BLUFF_LIMIT_MARKERS = (
     strategy.TURN_SCARE_BLUFF,
     strategy.RIVER_BLUFF,
     strategy.MULTIWAY_DRAW,
-    strategy.SEMI_BLUFF_CHECK_RAISE,
+    facing_bet.SEMI_BLUFF_CHECK_RAISE,
 )
 
 
@@ -79,7 +81,6 @@ def _raiser_to_act(session, history_hand, board, order, dealer, in_hand):
     raiser = history_events.last_preflop_raiser(history_hand.events)
     if raiser is None or raiser not in in_hand:
         return False
-    # An All-in confirmed after the raise frame cannot bet either (review 2026-11-17).
     if raiser in history_hand.pot_ledger.all_in:
         return False
     after = opponent_responses.after_hero(order, dealer, {"ME", *in_hand}, "ME")
@@ -131,9 +132,8 @@ def _regular_line_choice(session, history_hand, hole, board, current, ctx):
     if not adjusted:
         return None
     why = regular_lines.applied_why(line, current["why"])
-    # Room under the cap for the preset or slider to round up.
     size = (
-        max(current["bb"], int(cap * strategy.UNKNOWN_DEPTH_HEADROOM))
+        max(current["bb"], int(cap * limits.UNKNOWN_DEPTH_HEADROOM))
         if cap is not None
         else 0
     )
@@ -160,7 +160,7 @@ def _limit_bet(session, hole, board, call, bb, info, table_context, ctx, selecti
         and call == 0
         and action == "raise"
         and strategy.SEMI_BLUFF not in why
-        and strategy.own_one_pair(hole, board)
+        and hand_eval.own_one_pair(hole, board)
     ):
         cap = strategy.own_pair_bet_cap(
             eff, session.hand.depth_low, bb, ctx["hero_stack_low"]
@@ -169,7 +169,6 @@ def _limit_bet(session, hole, board, call, bb, info, table_context, ctx, selecti
             policy_max_amount = (
                 cap if policy_max_amount is None else min(policy_max_amount, cap)
             )
-            # Policies can also choose a size; the final target and preset uncertainty must fit.
             raise_to = min(raise_to, policy_max_amount)
         stack_behind = (
             tracking.heads_up_stack_behind(seat_info, in_hand[0])
@@ -194,7 +193,6 @@ def _limit_bet(session, hole, board, call, bb, info, table_context, ctx, selecti
             else:
                 capped_pair_bet = True
                 policy_max_amount = size_cap
-                # Leave room for the panel scale's uncertainty under the hard cap.
                 raise_to = min(raise_to, size_cap * 95 // 100)
                 why += " one-pair pot-size cap"
     return action, why, raise_to, policy_max_amount, capped_pair_bet
@@ -253,8 +251,8 @@ def decide(
     opp = len(in_hand)
     current_history = ctx["four_bet_current"]
     if (
-        not strategy.valid_cards(hole, board)
-        or not strategy.valid_amount(bb, positive=True)
+        not hand_eval.valid_cards(hole, board)
+        or not limits.valid_amount(bb, positive=True)
         or call_unread
         or pot_unread
     ):
@@ -336,7 +334,6 @@ def decide(
         bool(float_policy and float_policy["action"] == "check")
         or limp_veto is not None
         or why.startswith(("sub_bb_opponent check", "4bet flop commit"))
-        # The agreed one-pair SPR <= 1 shove is not replaced by the c-bet window (18.11 review).
         or strategy.SPR_COMMIT in why
     )
     if board and call == 0 and not float_guard:
@@ -356,15 +353,14 @@ def decide(
         )
         if bet_override is not None:
             action, why, raise_to, policy_max_amount = bet_override
-    depth_unknown = strategy.depth_unknown(
+    depth_unknown = limits.depth_unknown(
         ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
     )
     if action == "raise" and (
         any(marker in why for marker in BLUFF_LIMIT_MARKERS)
         or (depth_unknown and strategy.SEMI_BLUFF in why)
     ):
-        # A preset may round up by half: the bluff's stack limit must bind the executor as well.
-        policy_max_amount = strategy.bluff_limit(
+        policy_max_amount = limits.bluff_limit(
             ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
         )
     if (
@@ -400,7 +396,6 @@ def decide(
             rule_action=rule[0],
             opponent_kinds=tracking.trap_opponents(session, seat_info, in_hand),
             after_check=villain_info.get("after_check", {}),
-            # Known postflop actions of the profile (varied_lines.aggressive_postflop).
             villain_postflop=villain_info.get("postflop_observed"),
             stab_identity_confirmed=bool(villain_info.get("profile_id")),
             free_action_known=not call_unread,
@@ -437,7 +432,6 @@ def decide(
                 f"{varied_policy['version']} {varied_policy['line']} "
                 f"{','.join(varied_policy['reasons'])} was[{why}]"
             )
-    # A money-proof refusal sizes a value bet instead of cancelling it (agreed 2026-11-10).
     refused = bool(
         bet_policy and bet_policy["handled"] and bet_policy["action"] == "check"
     ) or bool(
@@ -458,7 +452,7 @@ def decide(
             depths=(
                 eff,
                 session.hand.depth_low
-                if strategy.valid_amount(eff, positive=True)
+                if limits.valid_amount(eff, positive=True)
                 else strategy.limit_depth(
                     None, session.hand.depth_low, bb, ctx["hero_stack_low"]
                 ),
@@ -472,7 +466,6 @@ def decide(
             action, raise_to = "raise", value_policy["amount"]
             policy_max_amount = value_policy["max_amount"]
             why = f"{value_policy['version']} {rule[1]} was[{why}]"
-    # A refused c-bet window restores the strategy's bounded bluff c-bet (agreed 2026-11-15).
     if (
         bet_policy
         and bet_policy["handled"]
@@ -495,11 +488,11 @@ def decide(
             attempted=ctx["raised_this_street"],
             checked=session.hand.street_actions.get(len(board)) == "check",
             all_in=decision_context.all_in_signal(history_hand, seat_info, in_hand),
-            limit=strategy.bluff_limit(
+            limit=limits.bluff_limit(
                 ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
             ),
             bb=bb,
-            conflict_cap=strategy.unknown_depth_cap(bb, ctx["hero_stack_low"]),
+            conflict_cap=limits.unknown_depth_cap(bb, ctx["hero_stack_low"]),
         )
         if bluff_policy["action"] == "raise":
             action, raise_to = "raise", bluff_policy["amount"]

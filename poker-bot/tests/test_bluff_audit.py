@@ -515,7 +515,7 @@ class TestBluffAudit(unittest.TestCase):
             dict(rows[4], seq=9, frame=3),
             dict(rows[-1], seq=10, frame=3),
         ]
-        del rows[7]  # A damaged JSONL input record was skipped during loading.
+        del rows[7]
         reports = bluff_audit.audit(rows)
         self.assertTrue(reports[0]["candidate"])
         self.assertFalse(reports[1]["candidate"])

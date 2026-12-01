@@ -12,15 +12,9 @@ from pokerbot.adapters.vision.cache import VisionCache
 from pokerbot.settings import BADGE_TEMPLATES
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
-# An M label as OCR leaves it over the turn ring: leading digits lost or read as a letter.
 MILLION = 1000000
-# A letter O stands for a zero only beside another kept character ('I.OM'), never on its own ('OM').
 DAMAGED_MILLIONS = re.compile(r"(?=[Il|\dO.,]*[Il|\d.,])[Il|\dO.,]+[Mm]")
-# RST Poker prints K/M amounts with three significant digits and strips trailing zeros: "2K" is 2.00K,
-# "5.5K" is 5.50K, next to "1.62K", "12.8K" and "118K" (screens of 2026-10-21/22, agreed with the user).
 DISPLAY_SIG_DIGITS = 3
-# Showdown text can occupy the yellow note area (2026-11-05 session).
-# Keep the observed OCR variant; do not fuzzy-match genuine player notes.
 SHOWDOWN_CAPTIONS = frozenset(
     {
         "high card",
@@ -93,7 +87,7 @@ def amount_step(text: str) -> int:
         return 0
     value, step = parsed
     if value != value.to_integral_value():
-        return 0  # fractional chips cannot be represented by this integer ledger
+        return 0
     return step
 
 
@@ -125,7 +119,6 @@ def read_table(png):
     ):
         info["pot"] = pots_seen[0][0]
         info["pot_step"] = max(step for _, step in pots_seen)
-    # Amount on the middle button: printed under "Call", or read together with it as "Call 20".
     amounts = []
     call_steps = []
     check_seen = False
@@ -177,7 +170,7 @@ def right_button_label(info):
         token = text.strip().lower()
         if numeric_token(token):
             amounts.add((parse_amount(token), amount_step(token)))
-            continue  # a separately printed amount is not a button label
+            continue
         match = re.fullmatch(r"(raise|bet|call|all[- ]?in)\s*([\d.,]+[km]?)?", token)
         if match is None:
             return None
@@ -286,7 +279,7 @@ def felt_covered(s):
 
 def is_table(p, bounds=None):
     if bounds is None:
-        bounds = [(41, 101), (77, 137), (111, 171)]  # original blue theme
+        bounds = [(41, 101), (77, 137), (111, 171)]
     return all(lo <= value <= hi for value, (lo, hi) in zip(p, bounds))
 
 
@@ -364,7 +357,7 @@ def position(s, dealt=None, dealer=None):
     n = len(occ)
     if btn not in occ or n < 2:
         return None, n, size
-    k = (occ.index("ME") - occ.index(btn)) % n  # 0 = button, 1 = SB, 2 = BB, ...
+    k = (occ.index("ME") - occ.index(btn)) % n
     if n == 2:
         return ("BTN" if k == 0 else "BB"), n, size
     if k == 0:
@@ -373,7 +366,7 @@ def position(s, dealt=None, dealer=None):
         return "SB", n, size
     if k == 2:
         return "BB", n, size
-    from_end = n - 1 - k  # 0 = cutoff
+    from_end = n - 1 - k
     if from_end == 0:
         return "CO", n, size
     if size == 9 and n >= 7:
@@ -425,14 +418,10 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
     ]
 
     def label(text):
-        # Only letters, digits, % and + matter. The panel's left border is read as a glyph glued
-        # to the label beside it: '| Отмена' and '¡Отмена' at 12:52 2026-11-14 (short-stack
-        # panel Max/Min/Cancel) lost Cancel and with it the whole panel.
         return re.sub(r"[^\w%+]+", "", text.casefold())
 
     labels = {
         "allin": "allin",
-        # A shorter opponent caps the panel: its top preset reads "Max" instead of "All-in".
         "max": "max",
         "pot100%": "pot",
         "pot50%": "half",
@@ -446,12 +435,8 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
         text = label(text)
         if text in labels:
             return labels[text]
-        # OCR may glue one stray non-Latin glyph to a Latin label: 'Maxр' at 10:13 2026-10-26 lost
-        # the top preset and with it the slider. Cyrillic labels ('отмена') must still match exactly.
         if text[-1:] and not text[-1].isascii() and text[:-1].isascii():
             return labels.get(text[:-1])
-        # The panel border glued in front of Cancel may also read as a letter or digit ('IОтмена',
-        # '1 Отмена'); the short-stack panel puts Cancel right at that border (2026-11-14).
         prefix = text[: -len("отмена")]
         if (
             text.endswith("отмена")
@@ -473,7 +458,7 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
             continue
         below = [
             o
-            for o in items  # value printed right under the label (closest one, not a label)
+            for o in items
             if layout.PANEL_AMOUNT_Y_GAP[0]
             < o["y"] - it["y"]
             < layout.PANEL_AMOUNT_Y_GAP[1]
@@ -488,8 +473,6 @@ def panel_from_items(items) -> Dict[str, PanelPreset]:
         found[key] = PanelPreset(amount, cx, cy, upper)
     if not confirmed_panel(found):
         return found
-    # The thumb's current amount is printed above the slider; one clear reading or nothing. Only
-    # a labelled panel has it: text there on a plain table frame must not look like a panel.
     sx, sy, sw, sh = layout.SLIDER_LABEL
     marks = [
         it
@@ -874,7 +857,7 @@ def _seat_bet(items, cx, cy, box, s):
             return (
                 None,
                 0,
-            )  # a bet label is never 0: a lone zero is chip art over an unread label
+            )
         return bet, _matching_amount_step(bet, printed_numbers)
     printed = s is None or any(
         cards.is_white(s.px(x, y))
@@ -889,8 +872,6 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
     cx, cy = dx * layout.K, dy * layout.K
     box = layout.BET_BOX_TOP if dy < layout.TOP_SEAT_Y_MAX else layout.BET_BOX_BOTTOM
     bet, bet_step = _seat_bet(items, cx, cy, box, s)
-    # Printed bet tokens that disagree (two amounts, or an unparsable one) are an OCR conflict,
-    # not a missing read: nothing may fill that bet in (review 2026-11-22). A lone "0" is chip art.
     printed = [parse_amount(it["t"]) for it in _bet_tokens(items, cx, cy, box)]
     bet_conflict = (
         bet is None and bool(printed) and (None in printed or len(set(printed)) > 1)
@@ -915,7 +896,6 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
         stack = 0
     stack_step = _matching_amount_step(stack, stack_items)
     if stack_items and stack_step == 0 and (stack == 0 or stack is None):
-        # A positive token vetoes badge-only all-in proof even if the badge hides its leading digits.
         numbers = [parse_amount(it["t"]) for it in stack_items]
         stack = next(
             (number for number in numbers if number is not None and number > 0), None
@@ -972,7 +952,7 @@ def _seat_label(items, dx, dy, s):
         > min(it["h"], first["h"]) * layout.PLAYER_LABEL_LINE_TOLERANCE
         for it in candidates
     ):
-        return None  # two different lines cannot establish one identity
+        return None
     text = " ".join(
         it["t"].strip() for it in sorted(candidates, key=lambda it: it["x"])
     )
@@ -1041,9 +1021,7 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
             and re.fullmatch(r"[\d., KkMm]+", rec["name"])
             and any(c.isdigit() for c in rec["name"])
         ):
-            rec["name"] = (
-                None  # an avatar decoration such as '25K.' is not the player's name
-            )
+            rec["name"] = None
         rec["cards"] = hero_cards if name == "ME" else name in in_hand
         rec["badge"] = action_badge(s, dx, dy, include_allin=True, cache=cache)
         rec.update(

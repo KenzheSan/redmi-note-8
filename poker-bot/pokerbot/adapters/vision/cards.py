@@ -17,7 +17,7 @@ def is_white(p):
     return min(p) > 200
 
 
-def is_yellow(p):  # highlight border around winning cards
+def is_yellow(p):
     r, g, b = p
     return r > 180 and g > 150 and b < 90
 
@@ -202,9 +202,7 @@ def read_cards(s, templates):
             continue
         g = glyph(s, left, y0, y1, w)
         if not g:
-            out.append(
-                "??"
-            )  # a card is there but its corner didn't read: never drop it silently
+            out.append("??")
             continue
         feat, suit = g
         rank, _ = match(feat, templates)

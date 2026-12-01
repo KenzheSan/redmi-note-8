@@ -45,11 +45,9 @@ def preflop_raiser_in_hand(events, seats):
     )
 
 
-# Gaps that can hide a preflop re-raise: after one, the last raiser is unproven (review 2026-11-17).
 RAISE_HIDING_GAPS = frozenset({"unknown_action", "ambiguous_actions", "unread_bet"})
 
 
-# A displayed bet above the proven raise beyond K/M rounding shows a raise we did not see.
 RAISE_PRICE_TOLERANCE = 0.01
 
 
@@ -94,9 +92,7 @@ def last_preflop_raiser(events):
                     and event.get("frame") == frame
                     and amount * (1 + RAISE_PRICE_TOLERANCE) >= raised_to
                 ):
-                    raiser = (
-                        None  # two seats reached the raise in one frame: who raised?
-                    )
+                    raiser = None
                 continue
             opened = seat not in (None, "ME") and _amount(bb) and amount > _upper(bb)
             raiser = seat if opened and not event.get("allin") else None
@@ -107,8 +103,6 @@ def last_preflop_raiser(events):
         return None
     if _preflop_price(preflop) > _upper(raised_to):
         return None
-    # Our call matching less than the raise shows a misread amount (15.11 20:18: TR opened 2250,
-    # BR's call read once as a raise to 25000); a contribution-only raise needs the match.
     matched = _matched_price(preflop)
     if matched is not None and matched * (1 + RAISE_PRICE_TOLERANCE) < raised_to:
         return None
@@ -239,7 +233,6 @@ def paid_call_before_increase(events, street, shown_call):
                 continue
             paid = amounts.bounds(record.get("bet"), step)
         elif not event.get("rounded") and not event.get("sequence"):
-            # Sequenced actions can be rounded without carrying the rounded flag.
             paid = amounts.bounds(event.get("to"), 1)
     return paid is not None and paid[0] > 0 and shown_call > paid[1]
 
@@ -463,7 +456,6 @@ def sitting_out_seats(events):
             event.get("type") == "gap"
             and event.get("reason") == "sitting_out_contradicted"
         ):
-            # Cards, a badge or chips appeared there later: the exclusion is withdrawn.
             out -= set(event.get("seats") or ())
     return out
 

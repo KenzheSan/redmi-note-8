@@ -25,13 +25,10 @@ class TestPositionSkipsUndealtSeats(unittest.TestCase):
             return table.position(SimpleNamespace(), dealt=dealt)
 
     def test_sitting_out_player_is_skipped(self):
-        # Dealer TL; TR sits out, so BR posts the SB and we post the BB.
         self.assertEqual(self.position({"TL", "BR", "ME", "BL"}), ("BB", 4, 5))
-        self.assertEqual(self.position(None), ("MP", 5, 5))  # unknown deal: as before
+        self.assertEqual(self.position(None), ("MP", 5, 5))
 
     def test_proven_dealt_seat_survives_a_missing_avatar(self):
-        # 2026-11-05, hand :4: BL is BTN, TL posted SB 500, TR posted BB 1000.
-        # TL disappears in a later frame; ME still has the cutoff, not the BB.
         with (
             mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
             mock.patch.object(table, "occupied", return_value=["TR", "ME", "BL"]),
@@ -74,7 +71,7 @@ class TestDealtSeats(unittest.TestCase):
                     "cards": False,
                     "badge": None,
                     "bet": 0,
-                },  # folding, badge not shown yet
+                },
                 TR={"cards": False, "badge": None, "bet": 0},
                 BR={"cards": False, "badge": "fold", "bet": 0},
                 BL={"cards": False, "badge": None, "bet": 5000},

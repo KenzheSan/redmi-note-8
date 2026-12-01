@@ -56,17 +56,9 @@ def setting(
     return None
 
 
-# The frame streams from `screencap | nc` on the phone to a one-shot listener on the Mac through
-# `adb reverse`: the exec-out shell channel tops out at ~10 MB/s on this phone even for
-# /dev/zero. Measured 2026-11-14 from Python, phone straight into the Mac: 1.47 s per frame with
-# exec-out, 0.65 s streamed. Nothing is written to the phone's flash or the Mac's disk (a file
-# and `adb pull` took 0.78 s and wrote 10 MB per frame to the phone's flash).
 FRAME_MAX_BYTES = 16 + layout.SCREEN_SIZE[0] * layout.SCREEN_SIZE[1] * 4
 FRAME_READ_CHUNK = 1 << 20
-# A silent wait for the phone's connection checks this often whether its command already ended.
 ACCEPT_POLL = 0.05
-# Cleanup after the deadline: at most 0.2 s for a killed adb client plus 0.3 s for the ~15 ms
-# tunnel removal, so a capture ends no later than 0.5 s past its timeout.
 SENDER_KILL_WAIT = 0.2
 REVERSE_REMOVE_TIMEOUT = 0.3
 
@@ -88,9 +80,7 @@ def _accept(listener, sender, deadline):
         except socket.timeout:
             if ended:
                 return None
-            ended = (
-                sender.poll() is not None
-            )  # one more accept for a connection just queued
+            ended = sender.poll() is not None
 
 
 def _read(connection, token, deadline) -> bytes:
@@ -120,7 +110,7 @@ def _stream_frame(listener, port, deadline) -> bytes:
             "shell",
             f"set -o pipefail; {{ echo {token} && screencap; }} | nc 127.0.0.1 {port}",
         ],
-        stdin=subprocess.DEVNULL,  # the adb shell client would otherwise read the bot's terminal
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
     )
@@ -165,7 +155,7 @@ def _capture(*, timeout=IO_TIMEOUT) -> bytes:
     with listener:
         port = listener.getsockname()[1]
         tunnel = f"tcp:{port}"
-        owned = True  # a timed-out `adb reverse` may still have built our tunnel
+        owned = True
         try:
             result = subprocess.run(
                 ["adb", "reverse", "--no-rebind", tunnel, tunnel],
@@ -173,7 +163,7 @@ def _capture(*, timeout=IO_TIMEOUT) -> bytes:
                 timeout=_left(deadline),
             )
             if result.returncode != 0:
-                owned = False  # refused: the phone port may be someone else's tunnel
+                owned = False
                 return b""
             return _stream_frame(listener, port, deadline)
         except (OSError, subprocess.TimeoutExpired):
@@ -244,7 +234,6 @@ def grab_png(path: str = SHOT_PNG) -> str:
     return path
 
 
-# Bounded cleanup of a killed OCR process and the pipe read size of one answer.
 OCR_CLOSE_WAIT = 1.0
 OCR_READ_CHUNK = 1 << 16
 
@@ -288,7 +277,7 @@ class OcrServer:
             raise
         except IOError:
             self.close()
-            raise  # exited without a word: a transient failure, the next request retries
+            raise
         if ready != b"READY\n":
             self.close()
             self.unsupported = True
@@ -322,7 +311,7 @@ class OcrServer:
         try:
             process.wait(timeout=OCR_CLOSE_WAIT)
         except subprocess.TimeoutExpired:
-            pass  # unkillable for now; the OS reaps it later, the bot goes on
+            pass
 
     def request(self, png, region, timeout):
         self.next_id += 1
@@ -330,7 +319,7 @@ class OcrServer:
         line = "\t".join([str(self.next_id), png] + [str(v) for v in region or ()])
         try:
             if self.process is None or self.process.poll() is not None:
-                self.start(timeout)  # a restart stays inside the caller's time
+                self.start(timeout)
             self.process.stdin.write(line.encode() + b"\n")
             self.process.stdin.flush()
             reply = self._read_line(timeout)
@@ -343,7 +332,6 @@ class OcrServer:
                 raise OcrUnreadable("OCR failed (unreadable image)")
             return json.loads(body)
         except BaseException as exc:
-            # Only a complete ERR answer keeps the process in sync; everything else kills it.
             if not isinstance(exc, OcrUnreadable):
                 self.close()
             if isinstance(exc, ValueError):
@@ -351,8 +339,6 @@ class OcrServer:
             raise
 
 
-# The bot's OCR process, open only inside main's persistent_ocr() block; elsewhere (tests,
-# utilities) every call starts the one-shot binary as before.
 _server: Optional[OcrServer] = None
 
 
@@ -395,7 +381,6 @@ def ocr(
             if not _server.unsupported:
                 raise
             _log_ocr_mode(_server, exc)
-            # An old binary: the one-shot path below for the rest of the run.
     cmd = [OCR_BIN, png] + ([str(v) for v in region] if region else [])
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)

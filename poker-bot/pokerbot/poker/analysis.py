@@ -8,17 +8,18 @@ from copy import deepcopy
 from pokerbot.poker import (
     call_bounds,
     equity,
+    facing_bet,
+    hand_eval,
     history_events,
+    limits,
     opponent_ranges,
     pots,
     range_lines,
     range_policy,
-    strategy,
 )
 
 SEED_VERSION = "semantic-state-v1"
 
-# These defects affect money, not a complete, independently observed showdown roster.
 SHOWDOWN_MONEY_REASONS = {
     "amount_conflict",
     "bet_regressed",
@@ -44,9 +45,6 @@ def showdown_opponents(hand):
     if hand.previous is None:
         return None
     seats = hand.previous.get("seats", {})
-    # Only seats that held cards this hand are participants. A seat change elsewhere (someone sitting
-    # down or a folded player leaving) or a card holder back with cards (a missed frame) keeps the
-    # roster; 2026-10-26 these blocked ~60 of 203 postflop decisions.
     held = {
         n
         for e in hand.events
@@ -60,14 +58,12 @@ def showdown_opponents(hand):
         if reason not in {"player_changed", "seat_joined", "seat_left"}:
             continue
         seat = e.get("seat")
-        # A folded seat is out of the pot whoever sits there now (16:17 As3h: a note flickered on TL).
         if seat is not None and (seat not in held or seat in folded):
             continue
         back = seats.get(seat, {}).get("cards") is True
         if seat is not None and reason != "player_changed" and back:
             continue
         return None
-    # Sat down during this hand without ever holding cards: not dealt in.
     late = {
         e.get("seat")
         for e in hand.events
@@ -138,9 +134,6 @@ def closed_call(board, money, stacks, hero="ME"):
 def _positions(hand, seat_order):
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
     dealer = start.get("dealer")
-    # A seated player proven to sit out takes no position (journal 18-22.11: 448 hands had one;
-    # counting it shifted every opponent's position). A seat without cards that may have folded
-    # unseen keeps its position, as before (review 2026-11-22).
     out = history_events.sitting_out_seats(hand.events)
     occupied = [n for n in seat_order if n in start.get("players", {}) and n not in out]
     if dealer not in occupied or len(occupied) < 2:
@@ -195,7 +188,7 @@ def context(
         len(hole) != 2
         or len(board) not in (3, 4, 5)
         or len(set(hole + board)) != len(hole + board)
-        or any(c not in strategy.DECK for c in hole + board)
+        or any(c not in hand_eval.DECK for c in hole + board)
         or hole != hand.hole
         or board != hand.pot_ledger.board
     ):
@@ -293,7 +286,6 @@ def context(
         ):
             result[field] = None
         call_bounds.apply(result, bounded_money, call)
-    # The model is read-only after construction; diagnostics can retain this same object.
     hand.decision_ranges = {
         "version": version,
         "hole": list(hole),
@@ -319,11 +311,11 @@ def range_advice(result, hole, board, call, pot):
         return None
     if result.get("hole") != list(hole) or result.get("board") != list(board):
         return None
-    if not strategy.valid_amount(call, positive=True) or not strategy.valid_amount(
+    if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
         pot, positive=True
     ):
         return None
-    low = strategy.range_equity(result, hole, board)
+    low = facing_bet.range_equity(result, hole, board)
     if low is None:
         return None
     price = round(call / (pot + call), 4)

@@ -37,13 +37,9 @@ def _blinds(order, dealer, bb, heads_up_cap=False):
         return None
     button, n = order.index(dealer), len(order)
     if n == 2 and heads_up_cap:
-        # Heads-up the app posts the BB from the button (journal 18-22.11: 6 of 6), against the
-        # rule below: for VPIP each seat may have posted up to the BB (review 2026-11-22).
         return dict.fromkeys(order, bb)
     small = dealer if n == 2 else order[(button + 1) % n]
     big = order[(button + 1 if n == 2 else button + 2) % n]
-    # Only the maximum compulsory payment is needed. On an odd-chip blind,
-    # rounding SB upward prevents mistaking the extra forced chip for VPIP.
     return {small: (bb + 1) // 2, big: bb}
 
 
@@ -100,7 +96,6 @@ def _history(events, order, posted):
             if event.get("reason") == "bet_decreased":
                 returns = True
             if event.get("reason") in IDENTITY_GAPS:
-                # Current occupied order may no longer describe the dealt blinds.
                 blocked.update(order)
                 if event.get("seat") in evidence:
                     evidence[event["seat"]]["identity"] = True
@@ -145,7 +140,6 @@ def _action(state, event):
     action = event.get("action")
     confirmed = event.get("certainty") in ("observed", "inferred")
     if not confirmed or action not in ("call", "raise", "bet", "fold", "check"):
-        # A contribution may be voluntary while its action and earlier line remain unknown.
         _incomplete(state)
         return
     state["acted"] = True
@@ -154,7 +148,6 @@ def _action(state, event):
     if action == "raise":
         state["pfr"] = True
     elif action == "bet":
-        # A preflop bet may be a blind. Snapshot intervals establish voluntary chips.
         _incomplete(state)
     if state["complete"]:
         if state["vpip"] is None:
@@ -171,8 +164,6 @@ def _unique_raiser(order, intervals, in_hand, evidence, bb, returns):
             continue
         state = evidence[seat]
         if not (state["complete"] and state["acted"] and state["vpip"] is False):
-            # Folded chips may have disappeared. A visible caller can otherwise
-            # look like the unique raiser after the real raiser folded.
             return None
     for seat in order:
         if seat == "ME" or seat not in in_hand or intervals[seat][0] <= bb:
@@ -196,8 +187,6 @@ def collect(info, order, dealer, in_hand, bb, events=()):
     The caller records every returned opponent once per hand, including unknown
     samples, so selecting readable voluntary bets cannot manufacture a style.
     """
-    # Heads-up who posted which blind is unproven, but chips above the BB are voluntary for
-    # either seat (review 2026-11-22). The caller defers nothing heads-up.
     posted = _blinds(order, dealer, bb, heads_up_cap=True)
     if posted is None:
         return {
@@ -228,7 +217,6 @@ def collect(info, order, dealer, in_hand, bb, events=()):
             and interval is not None
             and interval[1] <= bb
         ):
-            # A visible limp/short call did act, but never raised above the BB.
             pfr = False
         if _folded_first(state) and not (
             interval and interval[0] > posted.get(seat, 0)
@@ -258,8 +246,6 @@ def seat_changed(events):
     )
 
 
-# Gaps that cannot hide a voluntary preflop payment of the seat they name: cards leaving a seat is how
-# a fold shows before its badge, and ambiguous action names still read every bet.
 FOLD_SAFE_GAPS = ("cards_disappeared", "ambiguous_actions")
 
 
@@ -326,7 +312,6 @@ def _names(event, seat):
     return True
 
 
-# Gaps the journal writes after the next street's start when the preflop's end was not seen.
 CLOSE_GAPS = ("street_end_unobserved", "skipped_street")
 
 
@@ -372,7 +357,7 @@ def after_decision(events, seat, posted, clean, after_seq):
                 entered = True
             elif record.get("badge") == "fold" and record.get("cards") is not True:
                 if entered:
-                    closed = True  # its own fold ends the seat's preflop
+                    closed = True
                     break
                 return (False, False) if clean and not doubtful else None
         elif kind == "action" and event.get("seat") == seat:
@@ -380,7 +365,7 @@ def after_decision(events, seat, posted, clean, after_seq):
             if event.get("certainty") not in ("observed", "inferred"):
                 to = event.get("to")
                 if not _amount(to):
-                    doubtful = True  # chips of unknown size may be voluntary
+                    doubtful = True
                 elif to > posted:
                     entered = pfr_unknown = True
                 continue
@@ -398,5 +383,4 @@ def after_decision(events, seat, posted, clean, after_seq):
                 return (True, None) if entered else None
     if not entered:
         return None
-    # A hand that ends before a flop is seen (hand_end) proves no close: a raise may be unseen.
     return True, (False if called and closed and not pfr_unknown else None)

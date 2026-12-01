@@ -8,7 +8,7 @@ Scenes are the recorded varied_policy evidence of the hands below."""
 
 import unittest
 
-from pokerbot.poker import strategy, varied_lines
+from pokerbot.poker import hand_eval, strategy, varied_lines
 from tests.test_varied_lines import baseline, context
 
 
@@ -29,7 +29,6 @@ def bet(hole, board, pot, original, **changes):
 
 class TestRealHands(unittest.TestCase):
     def test_qq_against_the_nut_flush_draw_bets_three_quarters(self):
-        # 16.11 10:50 QhQd on 2h-Th-9c two-way: 4975 (1/2) let AhKh call; lost 55.6 BB.
         flop = bet(
             ["Qh", "Qd"],
             ["2h", "Th", "9c"],
@@ -40,7 +39,6 @@ class TestRealHands(unittest.TestCase):
             opponents=["TL", "BL"],
         )
         self.assertEqual(flop[:2], ("raise", 7462))
-        # The turn (3s), heads-up with the station, depth unread: 6332 (32%) -> 9500 (47%).
         turn = bet(
             ["Qh", "Qd"],
             ["2h", "Th", "9c", "3s"],
@@ -53,7 +51,6 @@ class TestRealHands(unittest.TestCase):
         self.assertEqual(turn, ("raise", 9500, 10000))
 
     def test_tt_on_a_two_diamond_flop(self):
-        # 16.11 12:30 TsTd on 3c-9d-2d two-way, depth unread: 4022 (1/2) -> 6033 (3/4); Ad8d called.
         self.assertEqual(
             bet(
                 ["Ts", "Td"],
@@ -67,7 +64,6 @@ class TestRealHands(unittest.TestCase):
         )
 
     def test_aa_against_the_station_at_1000(self):
-        # 17.11 00:05 AhAc vs the station on 5h-9s-Kd, then 8h: 9475 -> 12666 and 12666 -> 18073.
         flop = bet(
             ["Ah", "Ac"],
             ["5h", "9s", "Kd"],
@@ -103,11 +99,11 @@ class TestShares(unittest.TestCase):
             self.assertEqual(strategy.pot_control_share(wet, villain), 0.5)
 
     def test_draw_boards(self):
-        self.assertTrue(strategy.draw_board(["9h", "8d", "2c"]))  # straight-ish
-        self.assertTrue(strategy.draw_board(["Kh", "7h", "2c"]))  # two of a suit
-        self.assertTrue(strategy.draw_board(["Kh", "7h", "2h"]))  # monotone
-        self.assertFalse(strategy.draw_board(["Kd", "7c", "2s"]))
-        self.assertFalse(strategy.draw_board(["Kd", "Kc", "2s"]))
+        self.assertTrue(hand_eval.draw_board(["9h", "8d", "2c"]))
+        self.assertTrue(hand_eval.draw_board(["Kh", "7h", "2c"]))
+        self.assertTrue(hand_eval.draw_board(["Kh", "7h", "2h"]))
+        self.assertFalse(hand_eval.draw_board(["Kd", "7c", "2s"]))
+        self.assertFalse(hand_eval.draw_board(["Kd", "Kc", "2s"]))
 
     def test_a_dry_board_against_an_unknown_bets_two_thirds(self):
         action, amount, _ = bet(
@@ -138,8 +134,6 @@ class TestShares(unittest.TestCase):
                 )
 
     def test_half_the_depth_only_above_the_pot(self):
-        # Deeper than the 40000 pot: up to half the pot; SPR <= 1 without the shove keeps a third
-        # (review 2026-11-17: half the stack would commit without shoving).
         for depth, expected in ((60000, 20000), (40000, 13333), (9000, 3000)):
             with self.subTest(depth=depth):
                 action, amount, cap = bet(
@@ -155,9 +149,6 @@ class TestShares(unittest.TestCase):
                 self.assertLessEqual(amount, depth // 2)
 
     def test_default_path_keeps_the_minimum_and_lower_bound_guards(self):
-        # Review 2026-11-17: the unknown-opponent path still checks below the BB and caps a
-        # lower bound without shoving. With our stack unread there is no absolute limit, so eff_low
-        # alone bounds the bet; since 2026-11-18 an unread eff gets half of it like an unknown depth.
         action, _, _ = bet(
             ["Kc", "Td"], ["Kd", "7c", "2s"], 1400, 1050, bb=1000, eff_low=164487
         )
@@ -169,8 +160,6 @@ class TestShares(unittest.TestCase):
         self.assertLessEqual(amount, 4500)
 
     def test_a_regular_among_several_opponents_keeps_the_half_pot(self):
-        # Review 2026-11-17: AA on K-7-2, pot 12000, two opponents and no single villain; a
-        # confirmed regular among them keeps the old half pot (6000, not 8000).
         kinds = {"TR": dict(kind="reg"), "BL": dict(kind=None)}
         action, amount, _ = bet(
             ["Ah", "Ad"],
@@ -199,11 +188,10 @@ class TestShares(unittest.TestCase):
         )
 
     def test_ace_low_boards_are_draw_boards(self):
-        self.assertTrue(strategy.draw_board(["Ah", "3c", "9d"]))
-        self.assertTrue(strategy.draw_board(["As", "2c", "8d"]))
+        self.assertTrue(hand_eval.draw_board(["Ah", "3c", "9d"]))
+        self.assertTrue(hand_eval.draw_board(["As", "2c", "8d"]))
 
     def test_the_bet_never_exceeds_the_strategy_size(self):
-        # Three opponents keep the strategy's half pot; the share only caps.
         action, amount, _ = bet(
             ["Ac", "Kd"],
             ["Kh", "7d", "2s"],
@@ -221,9 +209,8 @@ class TestSprCommit(unittest.TestCase):
     (agreed with the user 2026-11-17); before, pot control cut it to a third of the depth."""
 
     HANDS = (
-        # time, hole, board, pot, eff, bb; the real result with the cut bet in the comment
-        ("14.11 11:53", ["Jd", "Jc"], ["4s", "4h", "6c"], 24450, 22250, 1000),  # +12.5
-        ("15.11 04:29", ["Qs", "Qh"], ["Jd", "8c", "9s"], 39550, 38950, 500),  # +113
+        ("14.11 11:53", ["Jd", "Jc"], ["4s", "4h", "6c"], 24450, 22250, 1000),
+        ("15.11 04:29", ["Qs", "Qh"], ["Jd", "8c", "9s"], 39550, 38950, 500),
         (
             "15.11 05:35",
             ["Js", "Jd"],
@@ -231,7 +218,7 @@ class TestSprCommit(unittest.TestCase):
             41950,
             36150,
             500,
-        ),  # +43.5
+        ),
         (
             "15.11 06:40",
             ["As", "Kd"],
@@ -239,7 +226,7 @@ class TestSprCommit(unittest.TestCase):
             18650,
             8885,
             500,
-        ),  # +40
+        ),
         (
             "15.11 14:11",
             ["As", "Qs"],
@@ -247,7 +234,7 @@ class TestSprCommit(unittest.TestCase):
             11150,
             3455,
             500,
-        ),  # +18.2
+        ),
         (
             "15.11 14:59",
             ["As", "8s"],
@@ -255,7 +242,7 @@ class TestSprCommit(unittest.TestCase):
             12950,
             12950,
             500,
-        ),  # -25.4
+        ),
         (
             "15.11 19:04",
             ["Jd", "Jc"],
@@ -263,7 +250,7 @@ class TestSprCommit(unittest.TestCase):
             14350,
             6395,
             500,
-        ),  # +25.9
+        ),
     )
 
     def commit(self, hole, board, pot, eff, bb, changes=None):
@@ -295,11 +282,11 @@ class TestSprCommit(unittest.TestCase):
     def test_deeper_multiway_careful_or_unproven_keep_the_bounded_bet(self):
         hole, board = ["Qs", "Qh"], ["Jd", "8c", "9s"]
         for eff, changes in (
-            (40000, {}),  # deeper than the 39550 pot
+            (40000, {}),
             (38950, dict(opponents=["TR", "BL"])),
             (38950, dict(villain="nit")),
             (38950, dict(villain="reg")),
-            (38950, dict(eff=None)),  # only a lower bound
+            (38950, dict(eff=None)),
         ):
             with self.subTest(eff=eff, changes=changes):
                 result = self.commit(hole, board, 39550, eff, 500, changes)

@@ -95,8 +95,6 @@ def call_context(
     return result
 
 
-# A seat or player change, or a street closed without someone's observed call: chips read before it
-# no longer bound that seat's depth. Each occurrence counts, so a repeated reason still resets.
 PARTICIPANT_RESET_REASONS = frozenset(
     {"seat_changed", "player_changed", "missing_street_action"}
 )
@@ -115,8 +113,6 @@ class PotLedger:
         self.last_good_raw = None
         self.permanent, self.errors, self.returns = set(), set(), []
         self.participant_resets = 0
-        # Seats each reset concerns, in order (None: the whole table). A missed call or fold of
-        # one seat says nothing about the stacks of seats that matched the closing bet.
         self.reset_seats: list = []
         self.initialized, self.required = False, False
         self.awaiting_close = False
@@ -169,8 +165,6 @@ class PotLedger:
             return False
         unit = (1000 if step <= 1000 else 1000000) if step > 1 else 0
         minimum = unit if pot >= unit else 0
-        # Cover nearest rounding and truncation, but not a full step below the shown amount.
-        # In particular 200 chips cannot be displayed as 1K.
         return total >= minimum and 2 * total >= 2 * pot - step and total < pot + step
 
     def _refund(self, s, candidate):
@@ -254,7 +248,6 @@ class PotLedger:
         """Read raw status counterevidence without accepting monetary values."""
         status = snapshot
         if not observe_folds:
-            # A deferred frame gates explicit folds by participant identity separately.
             status = dict(
                 snapshot,
                 seats={
@@ -264,7 +257,6 @@ class PotLedger:
             )
         self.all_in_status.begin(status)
         if self.all_in_closures - self.all_in:
-            # A later fold cannot establish that the earlier short payment was complete.
             self._mark("all_in_closure_invalidated")
         self.folded.update(
             n for n, state in self.all_in_status.states.items() if state == "folded"
@@ -355,7 +347,6 @@ class PotLedger:
 
     def _track_seat_changes(self, seats):
         for n in seats.keys() - self.bets.keys():
-            # Someone sitting down without cards or chips in front takes no part in this hand.
             if seats[n].get("cards") is not False or (seats[n].get("bet") or 0) > 0:
                 self._mark("seat_changed", {n})
             self.prior[n], self.bets[n], self.precise[n] = 0, 0, True
@@ -455,8 +446,6 @@ class PotLedger:
             return True
         if amount(resolved.get("pot")):
             self.errors.add("pot_mismatch")
-            # A partial ledger can miss earlier chips. Only a tracked, exact contribution
-            # total can disprove the displayed pot for local betting-line evidence.
             if (
                 self.initialized
                 and not self.permanent
@@ -481,7 +470,6 @@ class PotLedger:
         self.all_in_status.accept(
             raw, self._totals(), {self.returns[-1]["seat"]} if refunded else ()
         )
-        # A later unread card display cannot erase accepted participation on this street.
         self.street_all_in_participants.update(self.all_in)
         if not pending_return:
             self.last_good = resolved
