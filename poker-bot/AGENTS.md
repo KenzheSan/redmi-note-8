@@ -147,7 +147,7 @@ python3 stats.py             # результаты (bb/100) и статисти
 python3 history.py --last 3  # последние три раздачи
 tail -f game.log             # то же, что в окне бота: по-русски раздачи, предупреждения, итог
 python3 history.py --short   # то же по журналу, последние 20 раздач
-python3 history.py --rules --archive  # итог по правилам из rule_report.RULES: раздач, ББ, ББ на раздачу ± 95% от 20 раздач (с архивами; --since ГГГГ-ММ-ДД)
+python3 history.py --rules --archive  # итог по правилам из rule_report.RULES: раздач, ББ, ББ на раздачу ± 95% от 20 раздач (с архивами; --since ГГГГ-ММ-ДД); ББ — итог всей раздачи, не вклад правила: коллы оценивать разбором раздач
 python3 label.py sheet       # лист нераспознанных символов → debug/sheet.png
 python3 label.py set A,4,T   # подписать их по порядку ("-" пропустить)
 pkill -INT -f bot.py         # остановить (возвращает настройки телефона)
