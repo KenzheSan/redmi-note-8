@@ -1,0 +1,14 @@
+# Gradle and Android build output
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+
+# Stage 0 throwaway prototype
+/spike/
