@@ -133,9 +133,15 @@ class TestBigBlindCheapDefence(unittest.TestCase):
         self.assertFalse(st.pre_check_fold(["8h", "7d"], [], "BB", 5))
 
     def test_offsuit_connector_folds_a_normal_price(self):
-        # 18:03:40 T9o BB: 27050 into 76950 (26%) stays a fold.
+        # 18:03:40 T9o BB: 27050 into 76950 (26%) stays a fold with a second opponent. Heads-up the
+        # 2.35bb raise is small: since 2026-12-02 T9o defends (BB_DEFEND_OFFSUIT_HU).
         self.assertEqual(
-            st.decide(["Th", "9s"], [], 27050, 76950, BB, "BB", 5)[0], "fold"
+            st.decide(["Th", "9s"], [], 27050, 76950, BB, "BB", 5, False, 2)[0], "fold"
+        )
+        proven = {"single_raise": True, "eff_low": 50 * BB}
+        self.assertEqual(
+            st.decide(["Th", "9s"], [], 27050, 76950, BB, "BB", 5, False, 1, proven)[0],
+            "call",
         )
 
 

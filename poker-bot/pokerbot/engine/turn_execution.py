@@ -357,17 +357,20 @@ def execute(
             input_recovery.recover_input_timeout(session, exc, board)
             # Undelivered, the turn timer ends our turn; delivered, the state must already hold.
             result = SimpleNamespace(returncode=0)
-        if (
+        preflop_call = (
             getattr(result, "returncode", None) == 0
             and not board
             and final == "call"
             and action == "call"
-            and why.endswith(strategy.LIMP_CALL_REASONS)
-        ):
+        )
+        if preflop_call and why.endswith(strategy.LIMP_CALL_REASONS):
             session.hand.preflop_limp = True
             session.hand.small_pair_limp = (
                 hand_codes.hand_code(*hole) in strategy.EXCLUDED_SMALL_PAIRS
             )
+        elif preflop_call and why.endswith(strategy.BB_SET_MINE):
+            # A paid BB set-mine is no limp, but it takes the same no-set guard postflop (2026-12-02).
+            session.hand.small_pair_limp = True
     if delivered and board:
         session.hand.bet_delivered_board = tuple(board)
         if len(board) == 3:

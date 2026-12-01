@@ -323,6 +323,11 @@ def _decision_reason(event):
             (" vs short allin", "колл короткого олл-ина до 10 ББ"),
             (" cheap price", "префлоп-колл до 8% банка"),
             (" vs big raise pair", "колл TT/JJ против рейза до 10 ББ"),
+            # Wider BB defence (2026-12-02), scored per reason over distance.
+            (" bb wide suited", "широкая защита BB одномастной рукой"),
+            (" bb wide offsuit hu", "защита BB разномастной один на один"),
+            (" bb vs raise hu", "защита BB против рейза 2,5–4 ББ один на один"),
+            (" bb set mine", "колл BB малой парой ради сета"),
         ):
             if token in why:
                 return label

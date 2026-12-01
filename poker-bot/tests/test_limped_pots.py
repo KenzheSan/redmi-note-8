@@ -77,7 +77,10 @@ class TestLimpEntries(unittest.TestCase):
         for kwargs in (
             dict(pos="MP", call=200),
             dict(pos="SB", pot=300),
-            dict(pos="BB", call=200),
+            # Since 2026-12-02 the BB set-mines a raise up to 4bb (test_bb_defense_wider); a bigger
+            # raise or a shallow stack still folds.
+            dict(pos="BB", call=1000),
+            dict(pos="BB", call=200, eff=3999),
             dict(pos="BTN", call=400),
             dict(villain="maniac"),
             dict(aggressor=True),
@@ -101,10 +104,11 @@ class TestLimpEntries(unittest.TestCase):
             self.act(["Ah", "Td"], limped_preflop=True, shown_call=200)[0], "fold"
         )
 
-    def test_playability_includes_new_positions_but_not_mp_or_bb_small_pairs(self):
-        for pos in ("SB", "CO", "BTN"):
+    def test_playability_includes_new_positions_but_not_mp_small_pairs(self):
+        # The BB joined on 2026-12-02 (set-mine, test_bb_defense_wider).
+        for pos in ("SB", "CO", "BTN", "BB"):
             self.assertTrue(st.playable_preflop(["2h", "2d"], pos, 5, 10000, 200))
-        for pos in ("MP", "BB", None):
+        for pos in ("MP", None):
             self.assertFalse(st.playable_preflop(["2h", "2d"], pos, 5, 10000, 200))
 
 

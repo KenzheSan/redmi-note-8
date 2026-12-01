@@ -395,6 +395,8 @@ def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
         facing = max(facing, bb + call)
     if code in EXCLUDED_SMALL_PAIRS:
         reason = limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx)
+        if reason is None:
+            reason = bb_set_mine_reason(code, call, facing, bb, pos, size, pot, ctx)
         if reason is not None:
             return "call", tag + reason, 0
         return ("check" if call == 0 else "fold"), tag + " excluded small pair", 0
@@ -493,6 +495,12 @@ def allin_call_chart(price, behind, call, bb, ctx):
 
 # Reasons of limp_call_reason: a delivered Call with one of them marks the hand as limped (loop).
 LIMP_CALL_REASONS = (" limp complete", " overlimp small pair", " overlimp suited")
+# Wider BB defence (agreed 2026-12-02), one reason per branch so the journal can score each over
+# distance. A delivered BB_SET_MINE Call arms the small-pair no-set guard (turn_execution).
+BB_WIDE_SUITED = " bb wide suited"
+BB_WIDE_OFFSUIT_HU = " bb wide offsuit hu"
+BB_WIDE_HU_RAISE = " bb vs raise hu"
+BB_SET_MINE = " bb set mine"
 
 
 def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
@@ -528,6 +536,91 @@ def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
         return " overlimp small pair"
     if suited:
         return " overlimp suited"
+    return None
+
+
+def bb_wide_blocked(bb, ctx):
+    """Shared guards of the wider BB calls (review xhigh 2026-12-02), True when any fails.
+
+    The frame proves one raise level (ctx single_raise, tracking.single_raise_level): after our own
+    call a re-raise shows two. Not after our raise or limp, no all-in sign (the all-in price tables
+    decide), no money conflict, no nit or regular anywhere in the hand (table_read sees every seat,
+    the villain only the bet leader) and a known depth above push/fold."""
+    read = ctx.get("table_read") or {}
+    depth = known_depth(ctx)
+    return bool(
+        ctx.get("single_raise") is not True
+        or ctx.get("aggressor")
+        or ctx.get("limped_preflop")
+        or ctx.get("villain") in ("nit", "reg")
+        or read.get("nit")
+        or read.get("reg")
+        or ctx.get("villain_allin")
+        or ctx.get("all_in_signal")
+        or ctx.get("allin_badge_max")
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or depth is None
+        or depth <= ranges.SHORT_BB * bb
+    )
+
+
+def bb_set_mine_reason(code, call, facing, bb, pos, size, pot, ctx):
+    """22-66 in the BB call one raise up to BB_SET_MINE_MAX_RAISE_BB to hit a set (2026-12-02).
+
+    The guides set-mine small pairs deep against loose-passive players: 20 calls behind (eff, else
+    eff_low) besides the shared guards (bb_wide_blocked). An unread pot never widens.
+    Postflop the no-set guard checks or folds."""
+    owed = max(call, facing) if valid_amount(call) and valid_amount(facing) else 0
+    if (
+        size != 5
+        or pos != "BB"
+        or code not in EXCLUDED_SMALL_PAIRS
+        or not valid_amount(bb, positive=True)
+        or not valid_amount(owed, positive=True)
+        or not valid_amount(pot, positive=True)
+        or owed + bb > (ranges.BB_SET_MINE_MAX_RAISE_BB + FACING_ROUND_BB) * bb
+        or bb_wide_blocked(bb, ctx)
+        or known_depth(ctx) < ranges.BB_SET_MINE_DEPTH_MULTIPLE * owed
+    ):
+        return None
+    return BB_SET_MINE
+
+
+def bb_wide_defend_reason(code, facing, raise_size, pot, bb, ctx):
+    """Why the BB calls one raise with a hand outside its old charts (agreed 2026-12-02), or None.
+
+    Suited hands play well multiway: they join BB_DEFEND wherever it applies (a small raise or a
+    multiway price). Dominated offsuit hands call only heads-up: the pot itself shows no caller
+    (not clamped by the seat count, which misses an unread card strip) and one opponent is in the
+    hand. Heads-up against a 2.5-4bb raise BB_VS_RAISE_HU joins the narrow chart. An unread pot
+    never widens; the shared guards are bb_wide_blocked."""
+    if (
+        not valid_amount(pot, positive=True)
+        or not valid_amount(facing, positive=True)
+        or not valid_amount(raise_size, positive=True)
+        or bb_wide_blocked(bb, ctx)
+    ):
+        return None
+    price = facing / (pot + facing)
+    small = (
+        raise_size <= ranges.BB_DEFEND_MAX_RAISE_BB * bb
+        or price <= ranges.BB_DEFEND_MAX_PRICE
+    )
+    # Callers in raise sizes, as the squeeze counts them; dead blinds stay under one raise.
+    callers = int((pot - raise_size - bb) / raise_size + 0.05)
+    heads_up = callers <= 0 and ctx.get("opponents") == 1
+    if small and code in ranges.BB_DEFEND_SUITED_WIDE:
+        return BB_WIDE_SUITED
+    if small and heads_up and code in ranges.BB_DEFEND_OFFSUIT_HU:
+        return BB_WIDE_OFFSUIT_HU
+    if (
+        not small
+        and heads_up
+        and raise_size <= (ranges.BB_VS_RAISE_HU_MAX_RAISE_BB + FACING_ROUND_BB) * bb
+        and code in ranges.BB_VS_RAISE_HU
+    ):
+        return BB_WIDE_HU_RAISE
     return None
 
 
@@ -677,9 +770,14 @@ def _preflop_5max(
             calls = calls | ranges.BB_DEFEND_CHEAP
     else:
         calls = ranges.CALL_IP_5MAX if in_position else ranges.CALL_OOP_5MAX
-    if code not in calls:
-        return "fold", tag, 0
-    return "call", tag, 0
+    if code in calls:
+        return "call", tag, 0
+    reason = (
+        bb_wide_defend_reason(code, facing, raise_size, pot, bb, ctx)
+        if pos == "BB"
+        else None
+    )
+    return ("call", tag + reason, 0) if reason is not None else ("fold", tag, 0)
 
 
 SB_LATE_OPEN_3BET = " 3bet vs late open"
@@ -3551,7 +3649,7 @@ def playable_preflop(hole, pos, size, eff=None, bb=None):
     """Could this hand continue in any spot? This helper never authorizes an input."""
     code = hand_codes.hand_code(*hole)
     if code in EXCLUDED_SMALL_PAIRS:
-        return size == 5 and pos in ("SB", "CO", "BTN")
+        return size == 5 and pos in ("SB", "CO", "BTN", "BB")
     keep = VS_BIG_RAISE | OPEN_RAISE
     if size == 5:
         keep |= ranges.OPEN_5MAX.get(pos, frozenset()) | ranges.ISO_5MAX.get(pos, set())
@@ -3565,6 +3663,11 @@ def playable_preflop(hole, pos, size, eff=None, bb=None):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
     if pos == "BB":
         keep |= ranges.BB_DEFEND | ranges.BB_DEFEND_CHEAP
+        keep |= (
+            ranges.BB_DEFEND_SUITED_WIDE
+            | ranges.BB_DEFEND_OFFSUIT_HU
+            | ranges.BB_VS_RAISE_HU
+        )
     return code in keep
 
 

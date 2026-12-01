@@ -131,6 +131,29 @@ BB_DEFEND = expand(
 BB_DEFEND_CHEAP = expand("T9o, 98o, 87o")
 BB_DEFEND_CHEAP_PRICE = 0.20
 
+# Wider BB defence by the guides (agreed with the user 2026-12-02): defend wide against small opens,
+# multiway only with hands that play well multiway, dominated offsuit hands heads-up only. The journal
+# 13.11-02.12 showed +4 BB per BB call (134 calls, +-6.5) and these folds by real flops looked
+# profitable; the sample proves no profit, the distance decides.
+# Suited hands below BB_DEFEND, whenever BB_DEFEND applies (small raise or a multiway price).
+BB_DEFEND_SUITED_WIDE = expand(
+    "K8s, K7s, K6s, K5s, K4s, K3s, K2s, Q8s, Q7s, Q6s, J8s, J7s, T7s, T6s, 96s, 85s, 74s, 64s,"
+    " 53s, 43s"
+)
+# Offsuit hands that are dominated multiway: only heads-up, where BB_DEFEND applies.
+BB_DEFEND_OFFSUIT_HU = expand(
+    "A9o, A8o, A7o, A6o, A5o, A4o, A3o, A2o, K9o, Q9o, J9o, T9o, 98o, 87o"
+)
+# Heads-up against a 2.5-4bb raise, on top of BB_VS_RAISE.
+BB_VS_RAISE_HU = expand(
+    "A8s, A7s, A6s, A5s, A4s, A3s, A2s, K9s, Q9s, J9s, T8s, 97s, 87s, 76s, 65s, 54s, A9o, KTo,"
+    " QTo, JTo, QJo"
+)
+BB_VS_RAISE_HU_MAX_RAISE_BB = 4
+# 22-66 set-mine from the BB: a raise up to 4bb with 20 calls behind (the guides' 15-20x).
+BB_SET_MINE_MAX_RAISE_BB = 4
+BB_SET_MINE_DEPTH_MULTIPLE = 20
+
 
 def iso_size(bb, limpers):
     """Open at 3bb; over limpers one more big blind, plus one per limper: limpers here call anything,

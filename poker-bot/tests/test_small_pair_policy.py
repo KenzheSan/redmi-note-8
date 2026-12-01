@@ -40,6 +40,15 @@ class TestSmallPairPolicy(unittest.TestCase):
                             and eff in (600, 10000)
                         ):
                             continue
+                        # The deep BB set-mine of a raise up to 4bb (2026-12-02) is covered in
+                        # test_bb_defense_wider; a 5bb raise (call 40) still folds here.
+                        if (
+                            size == 5
+                            and pos == "BB"
+                            and call <= 30
+                            and eff in (600, 10000)
+                        ):
+                            continue
                         ctx = {"eff": eff, "villain": None, "pusher": True}
                         self.assertEqual(
                             st.decide(hole, [], call, pot, 10, pos, size, ctx=ctx)[0],
@@ -94,7 +103,8 @@ class TestSmallPairPolicy(unittest.TestCase):
                 for pos in ("SB", "CO", "BTN", "MP", "BB", None):
                     self.assertEqual(
                         st.playable_preflop([rank + "c", rank + "d"], pos, 5, 100, 10),
-                        pos in ("SB", "CO", "BTN"),
+                        # The BB joined on 2026-12-02 (set-mine).
+                        pos in ("SB", "CO", "BTN", "BB"),
                     )
 
     def test_a_set_after_a_free_flop_uses_the_existing_postflop_rules(self):

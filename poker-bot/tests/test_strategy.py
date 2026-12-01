@@ -790,17 +790,36 @@ class TestLiveHands20261026(unittest.TestCase):
 
     def test_big_blind_defends_wide_at_a_multiway_price(self):
         # 10:01 JdTc called 11700 into 45050 (21%) and folded: the 3bb+ raise picked the narrow chart
-        # (agreed with the user 2026-10-26). 10:27 Qh8h at 18% stays a fold: BB_DEFEND starts at Q9s.
+        # (agreed with the user 2026-10-26). 10:27 Qh8h at 18% folded then (BB_DEFEND starts at Q9s);
+        # since 2026-12-02 suited hands below the chart join it (BB_DEFEND_SUITED_WIDE) when the frame
+        # proves one raise and the depth is known (test_bb_defense_wider).
         self.assertEqual(
             st.decide(["Jd", "Tc"], [], 11700, 45050, 5000, "BB", 5),
             ("call", "JTo BB", 0),
         )
+        proven = {"single_raise": True, "eff_low": 500000}
+        self.assertEqual(
+            st.decide(["Qh", "8h"], [], 10000, 44950, 5000, "BB", 5, ctx=proven),
+            ("call", "Q8s BB" + st.BB_WIDE_SUITED, 0),
+        )
         self.assertEqual(
             st.decide(["Qh", "8h"], [], 10000, 44950, 5000, "BB", 5)[0], "fold"
         )
-        # Heads-up against a 3bb raise (31%) the narrow chart still decides.
+        # Offsuit Q8o stays out of the chart.
         self.assertEqual(
-            st.decide(["Jd", "Tc"], [], 10000, 22500, 5000, "BB", 5)[0], "fold"
+            st.decide(["Qh", "8d"], [], 10000, 44950, 5000, "BB", 5)[0], "fold"
+        )
+        # Heads-up against a 3bb raise (31%) the narrow chart decides; since 2026-12-02 JTo joins it
+        # heads-up (BB_VS_RAISE_HU). With a second opponent it stays a fold.
+        self.assertEqual(
+            st.decide(["Jd", "Tc"], [], 10000, 22500, 5000, "BB", 5, ctx=proven),
+            ("call", "JTo BB" + st.BB_WIDE_HU_RAISE, 0),
+        )
+        self.assertEqual(
+            st.decide(
+                ["Jd", "Tc"], [], 10000, 22500, 5000, "BB", 5, False, 2, ctx=proven
+            )[0],
+            "fold",
         )
         # An unread pot never widens the defence.
         self.assertEqual(
