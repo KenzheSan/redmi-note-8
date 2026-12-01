@@ -36,7 +36,8 @@ POLICIES = {
 THREATS = {"none": "без угрозы", "paired": "спаренная доска", "flush": "угроза флеша"}
 POLICY_NAMES = {
     "pot_control": "контроль банка",
-    "check_raise_trap": "ловушка под чек-рейз",
+    "check_raise_trap": "сет или две пары: чек или ставка через раз",
+    "turn_check_raise_trap": "сет или две пары на тёрне: чек или ставка через раз",
     "check_trap": "ловушка чеком",
     "check_trap_stab": "ловушка чеком",
     "induce_check": "чек против агрессивного",

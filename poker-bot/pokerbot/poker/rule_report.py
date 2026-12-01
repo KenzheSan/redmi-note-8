@@ -84,6 +84,34 @@ RULES = (
     ("limp_complete", "Доплата SB в лимп-банке", " limp complete", ("call",), PREFLOP),
     ("overlimp", "Овер-лимп CO/BTN", " overlimp", ("call",), PREFLOP),
     (
+        "turn_check_raise_trap",
+        "Чек сильной рукой на тёрне под чек-рейз",
+        "turn_check_raise_trap mixed_check",
+        ("check",),
+        POSTFLOP,
+    ),
+    (
+        "turn_check_raise_trap_bet",
+        "Ставка сильной рукой на тёрне вместо чека (контроль)",
+        "turn_check_raise_trap mixed_keep_bet",
+        ("raise", "allin"),
+        POSTFLOP,
+    ),
+    (
+        "check_raise_trap",
+        "Чек сильной рукой на флопе под чек-рейз",
+        "check_raise_trap mixed_check",
+        ("check",),
+        POSTFLOP,
+    ),
+    (
+        "check_raise_trap_bet",
+        "Ставка сильной рукой на флопе вместо чека (контроль)",
+        "check_raise_trap mixed_keep_bet",
+        ("raise", "allin"),
+        POSTFLOP,
+    ),
+    (
         "turn_scare_bluff",
         "Блеф на страшном тёрне",
         strategy.TURN_SCARE_BLUFF,
@@ -191,6 +219,7 @@ SENT = {
     "allin": ("allin", "raise"),
     "call": ("call",),
     "fold": ("fold",),
+    "check": ("check",),
 }
 TYPES = ("decision", "input_sent", "hand_result", "unattributed_balance_change")
 RESULT_TYPES = ("hand_result", "unattributed_balance_change")

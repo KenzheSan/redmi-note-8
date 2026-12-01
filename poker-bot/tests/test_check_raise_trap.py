@@ -3,7 +3,7 @@
 13-18.11 we folded 88% of flop bets after our check and never check-raised: every set and two pair
 was bet. Now a set or two own pairs, acting first on an unpaired flop without three of a suit (two-tone
 and connected flops added the same day), checks one time in
-three (deterministic per hand); the bet that follows meets the existing value raise. Multiway flop
+two (deterministic per hand); the bet that follows meets the existing value raise. Multiway flop
 and turn value bets are 3/4 pot instead of the pot (strategy.STRONG_MULTIWAY_BET_SHARE)."""
 
 import unittest
@@ -61,13 +61,13 @@ def choices(**changes):
 
 
 class TestCheckRaiseTrap(unittest.TestCase):
-    def test_real_two_pair_mixes_about_one_in_three(self):
+    def test_real_two_pair_mixes_about_one_in_two(self):
         results = choices()
         checks = sum(r["action"] == "check" for r in results)
-        self.assertTrue(80 <= checks <= 120, checks)
+        self.assertTrue(120 <= checks <= 180, checks)
         for r in results:
             self.assertEqual(r["mix"]["window"], "check_raise_trap")
-            self.assertEqual(r["action"] == "check", r["mix"]["sample"] < 1 / 3)
+            self.assertEqual(r["action"] == "check", r["mix"]["sample"] < 0.5)
             if r["action"] == "raise":
                 self.assertEqual(r["amount"], 3745)
         real = varied_lines.evaluate(scene(), bet())
@@ -90,7 +90,7 @@ class TestCheckRaiseTrap(unittest.TestCase):
             with self.subTest(hole=hole, board=board):
                 results = choices(hole=hole, board=board, opponents=opponents)
                 checks = sum(r["action"] == "check" for r in results)
-                self.assertTrue(80 <= checks <= 120, checks)
+                self.assertTrue(120 <= checks <= 180, checks)
                 self.assertEqual(results[0]["mix"]["window"], "check_raise_trap")
 
     def test_outside_the_window_the_bet_stays(self):
@@ -102,7 +102,7 @@ class TestCheckRaiseTrap(unittest.TestCase):
             dict(opponent_kinds={"BL": {"kind": "nit"}}),
             dict(possible_all_in=True, trap_possible_all_in=True),
             dict(money_conflicts=["pot_mismatch"]),
-            dict(board=["Ks", "Ah", "5c", "9d"]),
+            dict(board=["Ks", "Ah", "5c", "9d", "2h"]),
             dict(hole=["Ac", "Qd"]),
         ):
             with self.subTest(changes=changes):

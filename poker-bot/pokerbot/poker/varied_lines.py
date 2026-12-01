@@ -9,7 +9,8 @@ VERSION = "varied-lines-v1"
 CHECK_FREQUENCY = 0.2
 STAB_CHECK_FREQUENCY = 0.5
 STAB_MIN_OPPORTUNITIES = 5
-CHECK_RAISE_FREQUENCY = 1 / 3
+CHECK_RAISE_FREQUENCY = 0.5
+TURN_TRAP_MIN_SPR = 2
 TRAP_MIN_BB = 40
 INDUCE_CHECK_FREQUENCY = 0.5
 INDUCE_AGGRESSION_MIN = 0.45
@@ -419,7 +420,8 @@ def _stab_trap(context, result, category, kind):
 
 
 def _check_raise_trap(context, result, category, kind):
-    """Check a flop set/two pair one time in three when we act first (agreed 2026-11-18)."""
+    """Check a set/two pair half the time when we act first: on the flop, and heads-up on a deep
+    turn without four to a straight unless the hand was already slow-played on the flop."""
     board = context["board"]
     if (
         result["handled"]
@@ -428,7 +430,7 @@ def _check_raise_trap(context, result, category, kind):
         or context.get("rule_action", result["baseline"]["action"]) != "raise"
         or not isinstance(context.get("hand_id"), str)
         or not context["hand_id"]
-        or len(board) != 3
+        or len(board) not in (3, 4)
         or kind != "strong"
         or category not in (2, 3)
         or category <= hand_eval.board_category(board)
@@ -453,7 +455,43 @@ def _check_raise_trap(context, result, category, kind):
     }
     if kinds & {"station", "nit"}:
         return
-    _mix(context, result, "check_raise_trap", CHECK_RAISE_FREQUENCY)
+    if len(board) == 3:
+        _mix(context, result, "check_raise_trap", CHECK_RAISE_FREQUENCY)
+        return
+    if (
+        len(opponents) != 1
+        or "reg" in kinds
+        or _slow_played_strong(context, ("check", "call", None))
+        or not _deep_turn(context)
+        or hand_eval.straighty(board, 4)
+        or hand_eval.one_card_straight(context["hole"], board) is not None
+    ):
+        return
+    _mix(context, result, "turn_check_raise_trap", CHECK_RAISE_FREQUENCY)
+
+
+def _slow_played_strong(context, actions):
+    """Two pair or a set beating the previous street's board, where our action was one of actions."""
+    if context.get("prev_street_action") not in actions:
+        return False
+    hole, before = context["hole"], context["board"][:-1]
+    category = hand_eval.best(hole + before)[0]
+    return category >= 2 and category > hand_eval.board_category(before)
+
+
+def _deep_turn(context):
+    """A read depth of at least TURN_TRAP_MIN_SPR pots, so a check does not give up the stacks."""
+    depths = [
+        n
+        for n in (context.get("eff"), context.get("eff_low"))
+        if limits.valid_amount(n, positive=True)
+    ]
+    pot = context.get("pot_low")
+    return (
+        bool(depths)
+        and limits.valid_amount(pot, positive=True)
+        and min(depths) >= TURN_TRAP_MIN_SPR * pot
+    )
 
 
 def aggressive_postflop(observed):
@@ -573,7 +611,9 @@ def _river_strong_check(context, result, kind):
         context.get("villain"),
         record.get("kind") if isinstance(record, dict) else record,
     }
-    if kinds & set(RIVER_STRONG_CHECK_EXCLUDED):
+    if kinds & set(RIVER_STRONG_CHECK_EXCLUDED) or _slow_played_strong(
+        context, ("check",)
+    ):
         return
     _mix(context, result, "river_strong_check", RIVER_STRONG_CHECK_FREQUENCY)
 
