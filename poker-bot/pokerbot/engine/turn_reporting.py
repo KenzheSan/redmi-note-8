@@ -77,6 +77,10 @@ def record(
         live_behind=ctx.get("live_behind"),
         villain_allin=ctx.get("villain_allin"),
         all_in_signal=ctx.get("all_in_signal"),
+        # The rest of the wider BB defence guard (strategy.bb_wide_blocked, 2026-12-02).
+        single_raise=ctx.get("single_raise"),
+        allin_badge_max=ctx.get("allin_badge_max"),
+        hero_stack_conflict=ctx.get("hero_stack_conflict"),
         reraise_gate=(
             strategy.cheap_reraise_diagnosis(
                 hole, call, info["pot"], bb, dict(ctx, aggressor=True, opponents=opp)
