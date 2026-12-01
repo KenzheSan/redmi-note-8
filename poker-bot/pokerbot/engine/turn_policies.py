@@ -22,6 +22,17 @@ from pokerbot.poker import (
     varied_lines,
 )
 
+# Bluffs whose stack limit binds the executor too: a preset may round the bet up by half.
+BLUFF_LIMIT_MARKERS = (
+    strategy.BLUFF_CBET,
+    strategy.TURN_BARREL,
+    strategy.TURN_PROBE,
+    strategy.TURN_SCARE_BLUFF,
+    strategy.RIVER_BLUFF,
+    strategy.MULTIWAY_DRAW,
+    strategy.SEMI_BLUFF_CHECK_RAISE,
+)
+
 
 @dataclass(frozen=True)
 class TurnDecision:
@@ -349,12 +360,7 @@ def decide(
         ctx["eff"], ctx["eff_low"], bb, ctx["hero_stack_low"]
     )
     if action == "raise" and (
-        strategy.BLUFF_CBET in why
-        or strategy.TURN_BARREL in why
-        or strategy.TURN_PROBE in why
-        or strategy.RIVER_BLUFF in why
-        or strategy.MULTIWAY_DRAW in why
-        or strategy.SEMI_BLUFF_CHECK_RAISE in why
+        any(marker in why for marker in BLUFF_LIMIT_MARKERS)
         or (depth_unknown and strategy.SEMI_BLUFF in why)
     ):
         # A preset may round up by half: the bluff's stack limit must bind the executor as well.

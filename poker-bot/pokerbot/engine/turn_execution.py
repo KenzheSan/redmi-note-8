@@ -117,13 +117,15 @@ SIZE_CANCELS = ("panel no safe preset; cancelled", "panel below minimum; cancell
 
 def raise_minimum(action, raise_to, bb, why, capped_pair_bet):
     """The smallest amount the executor may send: 90% of the target for protected raises (a capped
-    one-pair bet, a strong value raise to the pot floor, the 27.11 air c-bet), else one big blind."""
+    one-pair bet, a strong value raise to the pot floor, the 27.11 air c-bet, the 02.12 scare-turn
+    bluff), else one big blind."""
     protected = capped_pair_bet or any(
         marker in why
         for marker in (
             strategy.STRONG_VALUE_RAISE_FLOOR,
             strategy.AIR_CBET_FLOOR,
             strategy.MULTIWAY_DRAW,
+            strategy.TURN_SCARE_BLUFF,
         )
     )
     if action == "raise" and protected:

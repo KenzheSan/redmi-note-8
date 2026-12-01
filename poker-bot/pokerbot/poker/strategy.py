@@ -1567,6 +1567,16 @@ RIVER_BLUFF = " river bluff"
 # 13-28.11 the pool folded 72% to heads-up river bets of 30-70% pot after a checked turn (159 bets,
 # a showdown counts as a call). It carries RIVER_BLUFF, so the executor caps it by bluff_limit too.
 RIVER_DELAYED_BLUFF = RIVER_BLUFF + " after checked turn"
+# A half-pot bluff on a scare turn heads-up (agreed with the user 2026-12-02, backlog item 4): the
+# turn brings the third card of a suit or a new possible straight and we hold air against a confirmed
+# unknown player. 13.11-02.12 the pool folded 65% to heads-up turn bets on such flush turns (150 bets)
+# and 47% on straight turns (315), to our own such bets 76% (41); half pot needs 33%. The guides: no
+# scare-card bluffs into calling stations. The executor caps it by bluff_limit (turn_policies).
+TURN_SCARE_BLUFF = " turn scare bluff"
+TURN_SCARE_POT_SHARE = 0.5
+# The check when a scare bluff does not fit the depth: never the bet's reason, so a count of
+# "turn scare bluff" in the journal sees only real bets (review xhigh 2026-12-02).
+TURN_SCARE_REFUSED = " turn scare refused"
 RIVER_BLUFF_POT_SHARE = 0.5
 # A three-way flop draw (8+ outs) as the preflop raiser bets 2/3 pot (agreed with the user 2026-11-29):
 # 25-29.11 the bot checked all seven; the pool folded both opponents 39% to a three-way flop bet of
@@ -2723,6 +2733,51 @@ def good_barrel_card(board):
     )
 
 
+def scare_turn(board):
+    """'flush' when the turn brings the third card of a suit, 'straight' when it first puts three
+    board ranks inside one five-rank window; None otherwise, and off the turn."""
+    if len(board) != 4:
+        return None
+    flop, card = board[:3], board[3]
+    # A monotone flop already showed the flush: a straight card adds no scare to air (review xhigh).
+    if suits_on(flop) >= 3:
+        return None
+    if sum(c[1] == card[1] for c in board) == 3:
+        return "flush"
+    if straighty(board, 3) and not straighty(flop, 3):
+        return "straight"
+    return None
+
+
+def turn_scare_bluff(hole, board, kind, n_outs, opponents, ctx):
+    """TURN_SCARE_BLUFF on a free scare turn heads-up, or None (agreed with the user 2026-12-02).
+
+    Air only: weak under SECOND_BARREL_DRAW_OUTS (draws keep the barrel and probe), no pair of ours,
+    no ace (it keeps its showdown check, the user's choice). Only a confirmed unknown player, as the
+    air c-bet (AIR_CBET_UNKNOWN_REASONS): stations, maniacs, nits, regulars and unread or unconfirmed
+    identities keep the check. Not after our air c-bet or three-way draw bet on the flop, nor after
+    any bet of ours called on a draw flop (the caller holds something, maybe the draw that just came
+    in; review xhigh 2026-12-02), not into an all-in, one attempt per street."""
+    if (
+        len(board) != 4
+        or opponents != 1
+        or kind != "weak"
+        or n_outs >= SECOND_BARREL_DRAW_OUTS
+        or ctx.get("villain") is not None
+        or ctx.get("villain_reason") not in AIR_CBET_UNKNOWN_REASONS
+        or ctx.get("raised_this_street")
+        or ctx.get("flop_air_cbet")
+        or ctx.get("flop_multiway_draw")
+        or (ctx.get("flop_bet_delivered") and draw_board(board[:3]))
+        or (ctx.get("pots") or {}).get("all_in")
+        or paired_hole(hole, board)
+        or "A" in (hole[0][0], hole[1][0])
+        or scare_turn(board) is None
+    ):
+        return None
+    return TURN_SCARE_BLUFF
+
+
 def turn_barrel(board, kind, n_outs, prev, loose, ctx):
     """The turn second barrel after our called flop c-bet heads-up, or None (agreed 2026-11-16).
 
@@ -3149,6 +3204,15 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
                 return "check", why + " no second bluff after air c-bet", 0
             size = int(pot * hu_bet_share(board))
             return bounded_bluff(why, size, barrel, barrel, eff, bb, ctx)
+    scare = turn_scare_bluff(hole, board, kind, n_outs, opponents, ctx)
+    if scare is not None:
+        size = int(pot * TURN_SCARE_POT_SHARE)
+        # As the air c-bet: a bluff the depth cannot hold whole checks, never shrinks into a cheap
+        # call against a nearly committed player (review xhigh 2026-12-02).
+        limit = bluff_limit(eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low"))
+        if limit and not fits_unknown_depth(size, limit):
+            return "check", why + TURN_SCARE_REFUSED + " cut by depth", 0
+        return bounded_bluff(why, size, scare, TURN_SCARE_REFUSED, eff, bb, ctx)
     return "check", why, 0
 
 
