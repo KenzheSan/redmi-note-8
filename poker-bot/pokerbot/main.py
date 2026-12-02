@@ -51,11 +51,7 @@ def _run(args) -> int:
                 if not args.collect
                 else ""
             )
-            + (
-                " auto-notes=on"
-                if args.auto_notes and not args.collect and args.seats == 5
-                else ""
-            )
+            + (" auto-notes=on" if args.auto_notes and not args.collect else "")
             + (" timings=on" if args.timings and not args.collect else "")
             + (f" seats={args.seats}" if args.seats != 5 else "")
         )

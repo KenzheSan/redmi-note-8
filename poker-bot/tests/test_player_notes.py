@@ -423,6 +423,56 @@ class TestPlayerNotes(unittest.TestCase):
         self.assertFalse(self.start(notes))
         tap.assert_not_called()
 
+    def nine_seats(self):
+        self.session.table_size = 9
+        seats = self.hand.previous["seats"]
+        self.hand.previous["table_size"] = 9
+        seats["ME"].update(name="Luna", label=None)
+        seats["TL"]["label"] = None
+        seats["BR"]["label"] = "known"
+        for seat in ("T2", "T3", "TR", "B4", "B2", "BL"):
+            seats[seat] = {
+                "cards": True,
+                "name": seat + "name",
+                "label": None,
+                "stack": 2000,
+                "stack_step": 1,
+                "stack_exact": True,
+            }
+        return seats
+
+    def test_nine_seat_table_queues_every_unmarked_opponent(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        self.nine_seats()
+        self.assertTrue(self.start(notes))
+        self.assertEqual(
+            set(self.session.player_notes["pending"]),
+            {"TL", "T2", "T3", "TR", "B4", "B2", "BL"},
+        )
+        self.assertEqual(self.session.player_notes["attempt"]["seat"], "TL")
+        self.assertEqual(tap.call_args.args[:2], (91, 339))
+
+    def test_nine_seat_note_taps_the_new_seat_avatar(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        seats = self.nine_seats()
+        seats["TL"]["label"] = "known"
+        self.assertTrue(self.start(notes))
+        self.assertEqual(self.session.player_notes["attempt"]["seat"], "T2")
+        self.assertEqual(tap.call_args.args[:2], (316, 281))
+
+    def test_no_note_when_the_snapshot_is_of_another_table_size(self):
+        notes = note_module(self)
+        tap, _, _, _ = self.io(notes)
+        self.nine_seats()
+        self.hand.previous["table_size"] = 5
+        self.assertFalse(self.start(notes))
+        self.session.table_size = 5
+        self.hand.previous["table_size"] = 9
+        self.assertFalse(self.start(notes))
+        tap.assert_not_called()
+
     def test_queue_contains_only_the_four_opponents_when_every_player_has_a_name(self):
         notes = note_module(self)
         self.io(notes)

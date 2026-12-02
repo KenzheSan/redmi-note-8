@@ -132,7 +132,7 @@ class TestNoteVision(unittest.TestCase):
             importlib.util.find_spec(module),
             "player note recognition is not implemented",
         )
-        return importlib.import_module(module).read(items, screen)
+        return importlib.import_module(module).read(items, screen, 5)
 
     def assert_no_commands(self, result):
         for command in ("add", "close", "cancel", "confirm", "yellow"):

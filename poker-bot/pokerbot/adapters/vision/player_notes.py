@@ -149,12 +149,14 @@ def _avatar(screen, left, top, size):
     return tuple(samples)
 
 
-def seat_avatar(screen, seat):
-    """Avatar samples of a five-seat place, or None when the picture cannot prove identity."""
-    _, dx, dy = next(row for row in layout.SEATS_5 if row[0] == seat)
+def seat_avatar(screen, seat, seats):
+    """Avatar samples of a place of the current layout, or None when the picture cannot prove
+    identity. The 9-max-only places draw the picture a few pixels off the seat point (measured
+    2026-12-02: T2/T3 picture rows 204-351, B2 1640-1786), so they have their own offsets."""
+    _, dx, dy = next(row for row in seats if row[0] == seat)
     cx, cy = round(dx * layout.K), round(dy * layout.K)
-    if dy >= layout.TOP_SEAT_Y_MAX:
-        cy += layout.SEAT_AVATAR_BOTTOM_DY
+    bottom = layout.SEAT_AVATAR_BOTTOM_DY if dy >= layout.TOP_SEAT_Y_MAX else 0
+    cy += layout.SEAT_AVATAR_DY.get(seat, bottom)
     half = layout.SEAT_AVATAR_HALF
     return _avatar(screen, cx - half, cy - half, 2 * half + 1)
 
@@ -297,16 +299,20 @@ def _editor(items, screen):
     return result
 
 
-def _occluded(screen):
+def _occluded(screen, size):
+    """Any probe of the table size not on clear felt. The 5-max probes (720,340) and (240,1540)
+    lie on the T3 avatar and next to B2's bet at 9 seats (review 2026-12-03: a grey T3 avatar read
+    as an overlay), so 9-max has its own felt probes, checked on 9 real 9-max frames and 12
+    profile-card frames."""
     return any(
         max(pixel) - min(pixel) < layout.NOTE_CLEAR_PIXEL_MIN_CHROMA
         or max(pixel) < layout.NOTE_CLEAR_PIXEL_MIN_BRIGHTNESS
-        for area in layout.NOTE_OCCLUSION_AREAS
+        for area in layout.NOTE_OCCLUSION[size]
         for pixel in _sample(screen, area)
     )
 
 
-def read(items, screen):
+def read(items, screen, size):
     """Return only current-frame evidence; missing optional fields mean unknown.
 
     ``empty`` is permission to open a new note only with a loaded name and explicit
@@ -326,7 +332,7 @@ def read(items, screen):
         or not callable(getattr(screen, "px", None))
     ):
         return result
-    result["occluded"] = _occluded(screen)
+    result["occluded"] = _occluded(screen, size)
     observation = _editor(items, screen) or _profile(items, screen)
     if observation is not None:
         result.update(observation)

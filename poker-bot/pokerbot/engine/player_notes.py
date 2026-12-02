@@ -37,7 +37,7 @@ def _pending(session, snapshot):
     visits = state.setdefault("visits", {})
     pending = state.setdefault("pending", {})
     current = {}
-    for seat, _, _ in layout.SEATS_5:
+    for seat, _, _ in table.table_layout(session.table_size):
         rec = snapshot.get("seats", {}).get(seat)
         if seat == "ME" or not rec:
             continue
@@ -84,7 +84,7 @@ def _candidate(session, s, board, info):
         not getattr(s, "_history_time", None)
         or snapshot.get("time") != s._history_time
         or snapshot.get("board") != board
-        or snapshot.get("table_size") != len(layout.SEATS_5)
+        or snapshot.get("table_size") != session.table_size
         or hero.get("cards") is not False
         or hero.get("badge") != "fold"
         or not any(
@@ -105,16 +105,17 @@ def _candidate(session, s, board, info):
     )
     if len(board) not in (0, 3) or can_act < 2 or not pending:
         return None
+    seats = table.table_layout(session.table_size)
     for seat, name in pending.items():
         picture = seat_picture = None
         if name:
-            seat_picture = note_vision.seat_avatar(s, seat)
+            seat_picture = note_vision.seat_avatar(s, seat, seats)
         else:
-            picture = note_vision.seat_avatar(s, seat)
+            picture = note_vision.seat_avatar(s, seat, seats)
             visited = session.player_notes.get("visited_pictures", {}).get(seat)
             if picture is None or note_vision.same_avatar(picture, visited):
                 continue
-        _, x, y = next(row for row in layout.SEATS_5 if row[0] == seat)
+        _, x, y = next(row for row in seats if row[0] == seat)
         return {
             "seat": seat,
             "name": name,
@@ -465,7 +466,7 @@ def _step(session, attempt, templates):
         if attempt["capture_failures"] > CAPTURE_RETRIES:
             _abort(session, attempt, "note_capture_failed")
         return True
-    view = _measure(attempt, "vision", note_vision.read, items, s)
+    view = _measure(attempt, "vision", note_vision.read, items, s, session.table_size)
     if time.monotonic() >= attempt["deadline"]:
         _abort(session, attempt, "deadline")
     if _on_table(session, attempt, s, items, view):
@@ -511,7 +512,7 @@ def close_stray(session, args, s, items):
     window. A close needs the window on STRAY_SEEN_FRAMES consecutive frames; after an
     unverified window, an occluded but unrecognised frame also blocks input until a clear one."""
     state = session.player_notes
-    view = note_vision.read(items, s)
+    view = note_vision.read(items, s, session.table_size)
     control = _close_control(view)
     if control is None:
         state.pop("stray_seen", None)

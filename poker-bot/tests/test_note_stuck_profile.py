@@ -22,7 +22,7 @@ TROPHY_ITEMS = "notes-profile-trophy-items-20261113.json.gz"
 class TestLongProfileName(unittest.TestCase):
     def test_recorded_long_name_is_read_instead_of_loading(self):
         frame = recorded_note_frame(FIXTURE)
-        view = note_vision.read(frame.items, frame)
+        view = note_vision.read(frame.items, frame, 5)
         self.assertEqual(view["kind"], "profile")
         self.assertEqual(view["name"], "Loc Pham")
         self.assertTrue(view["empty"])
@@ -34,7 +34,7 @@ class TestLongProfileName(unittest.TestCase):
             items = json.load(source)["items"]
         self.assertIn("500", [it["t"] for it in items])
         frame = recorded_note_frame(FIXTURE)
-        view = note_vision.read(items, frame)
+        view = note_vision.read(items, frame, 5)
         self.assertEqual(view["kind"], "profile")
         self.assertTrue(view["empty"])
         self.assertEqual(view["add"], (331, 1200))

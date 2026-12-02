@@ -318,7 +318,7 @@ class TestIOSafety(unittest.TestCase):
         self.assertEqual(
             os.path.basename(self.journal_factory.call_args.args[0]), "history-9.jsonl"
         )
-        self.log.assert_any_call("start PLAY varied-lines=on seats=9")
+        self.log.assert_any_call("start PLAY varied-lines=on auto-notes=on seats=9")
         self.assertIn("hands-9.csv", notice.call_args_list[0].args[1])
         self.hands_load.assert_called_with(seats=9)
         self.assert_bounded()

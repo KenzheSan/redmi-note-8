@@ -3,6 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
+from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import player_notes as note_vision
 from pokerbot.engine import player_notes
 from pokerbot.engine.state import SessionState
@@ -33,13 +34,15 @@ class TestAvatarVision(unittest.TestCase):
         screen = recorded_note_frame(MUHAMMAD)
         profile = note_vision.profile_avatar(screen)
         self.assertTrue(
-            note_vision.same_avatar(note_vision.seat_avatar(screen, "TL"), profile)
+            note_vision.same_avatar(
+                note_vision.seat_avatar(screen, "TL", layout.SEATS_5), profile
+            )
         )
         for seat in ("TR", "BR", "BL"):
             with self.subTest(seat=seat):
                 self.assertFalse(
                     note_vision.same_avatar(
-                        note_vision.seat_avatar(screen, seat), profile
+                        note_vision.seat_avatar(screen, seat, layout.SEATS_5), profile
                     )
                 )
 
@@ -47,7 +50,7 @@ class TestAvatarVision(unittest.TestCase):
         screen = recorded_note_frame(VALERY)
         self.assertTrue(
             note_vision.same_avatar(
-                note_vision.seat_avatar(screen, "BL"),
+                note_vision.seat_avatar(screen, "BL", layout.SEATS_5),
                 note_vision.profile_avatar(screen),
             )
         )
@@ -56,18 +59,18 @@ class TestAvatarVision(unittest.TestCase):
         screen = recorded_note_frame(MUHAMMAD)
         self.assertTrue(
             note_vision.same_avatar(
-                note_vision.seat_avatar(dimmed(screen), "TL"),
+                note_vision.seat_avatar(dimmed(screen), "TL", layout.SEATS_5),
                 note_vision.profile_avatar(screen),
             )
         )
 
     def test_default_silhouette_proves_nothing(self):
         screen = recorded_note_frame(VALERY)
-        self.assertIsNone(note_vision.seat_avatar(screen, "BR"))
+        self.assertIsNone(note_vision.seat_avatar(screen, "BR", layout.SEATS_5))
         self.assertFalse(note_vision.same_avatar(None, None))
 
     def test_symbol_name_profile_keeps_note_state_apart(self):
-        view = note_vision.read(profile_items(name="..."), profile_screen())
+        view = note_vision.read(profile_items(name="..."), profile_screen(), 5)
         self.assertEqual(view["kind"], "profile_loading")
         self.assertNotIn("add", view)
         self.assertTrue(view["unnamed"]["empty"])
@@ -112,7 +115,7 @@ class TestIdentifiedNote(unittest.TestCase):
         self.screen = recorded_note_frame(MUHAMMAD)
         self.attempt = {
             "name": "",
-            "picture": note_vision.seat_avatar(self.screen, "TL"),
+            "picture": note_vision.seat_avatar(self.screen, "TL", layout.SEATS_5),
         }
         self.loading = {
             "kind": "profile_loading",
@@ -125,7 +128,9 @@ class TestIdentifiedNote(unittest.TestCase):
         self.assertEqual(note, {"empty": True, "add": (330, 1200), "close": (184, 735)})
 
     def test_another_seat_picture_is_a_changed_identity(self):
-        self.attempt["picture"] = note_vision.seat_avatar(self.screen, "TR")
+        self.attempt["picture"] = note_vision.seat_avatar(
+            self.screen, "TR", layout.SEATS_5
+        )
         self.assertIs(
             player_notes._identified_note(self.attempt, self.loading, self.screen),
             False,
@@ -133,11 +138,15 @@ class TestIdentifiedNote(unittest.TestCase):
 
     def test_unloaded_profile_waits(self):
         self.loading["unnamed"] = {}
-        self.attempt["picture"] = note_vision.seat_avatar(self.screen, "TR")
+        self.attempt["picture"] = note_vision.seat_avatar(
+            self.screen, "TR", layout.SEATS_5
+        )
         self.assertIsNone(
             player_notes._identified_note(self.attempt, self.loading, self.screen)
         )
-        self.attempt["picture"] = note_vision.seat_avatar(self.screen, "TL")
+        self.attempt["picture"] = note_vision.seat_avatar(
+            self.screen, "TL", layout.SEATS_5
+        )
         self.assertIsNone(
             player_notes._identified_note(self.attempt, self.loading, self.screen)
         )

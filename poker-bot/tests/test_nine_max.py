@@ -17,6 +17,7 @@ from unittest import mock
 from pokerbot import settings
 from pokerbot.adapters import journal, storage
 from pokerbot.adapters.vision import cards, layout, table
+from pokerbot.adapters.vision import player_notes as note_vision
 from pokerbot.adapters.vision.image import Screen
 from pokerbot.cli import history as history_cli
 from pokerbot.cli import stats as stats_cli
@@ -30,6 +31,22 @@ with gzip.open(
     FIXTURE = json.load(source)["frames"]
 
 NINE = ["TL", "T2", "T3", "TR", "BR", "B4", "ME", "B2", "BL"]
+
+with gzip.open(
+    Path(__file__).parent / "fixtures" / "nine-max-note-probes-20261203.json.gz", "rt"
+) as source:
+    PROBES = json.load(source)["frames"]
+
+
+class ProbeScreen:
+    """Only the stored note probe pixels of a real frame; any other read fails."""
+
+    def __init__(self, name):
+        self.w, self.h = layout.SCREEN_SIZE
+        self.pixels = {(x, y): (r, g, b) for x, y, r, g, b in PROBES[name]}
+
+    def px(self, x, y):
+        return self.pixels[(x, y)]
 
 
 class FixtureScreen:
@@ -379,21 +396,27 @@ class TestNineSeatHands(unittest.TestCase):
 
 
 class TestNineSeatPlay(unittest.TestCase):
-    def test_no_auto_note_attempt_at_nine_seats(self):
-        session = SessionState(table_size=9)
-        session.hand.history_id = 1
-        w, h = layout.SCREEN_SIZE
-        s = mock.Mock(w=w, h=h, _history_time="t")
-        seats = {
-            n: {"name": n, "stack": 50000, "cards": True, "badge": None} for n in NINE
-        }
-        seats["ME"] = {"stack": 50000, "cards": False, "badge": "fold"}
-        hand = mock.Mock(
-            previous={"time": "t", "board": [], "table_size": 9, "seats": seats},
-            events=[{"type": "input_sent", "action": "fold"}],
-        )
-        session.history = mock.Mock(hand=hand, disabled=False, key=1)
-        self.assertIsNone(player_notes._candidate(session, s, [], {"buttons": []}))
+    def test_seat_avatar_square_sits_on_the_measured_picture(self):
+        square = {}
+
+        def capture(screen, left, top, size):
+            square["center"] = (left + size // 2, top + size // 2)
+            return ()
+
+        with mock.patch.object(note_vision, "_avatar", side_effect=capture):
+            for seat, center in (
+                ("TL", (91, 339)),
+                ("BL", (91, 1673)),
+                ("T2", (316, 277)),
+                ("T3", (764, 277)),
+                ("B2", (316, 1713)),
+                ("B4", (764, 1713)),
+            ):
+                with self.subTest(seat):
+                    note_vision.seat_avatar(object(), seat, layout.SEATS_9)
+                    self.assertEqual(square["center"], center)
+            note_vision.seat_avatar(object(), "TL", layout.SEATS_5)
+            self.assertEqual(square["center"], (91, 339))
 
     def test_nine_seats_have_no_five_seat_fold_rescue(self):
         ctx = {"hero_stack_low": 100000, "eff": 100000}
@@ -429,6 +452,29 @@ class TestNineSeatPlay(unittest.TestCase):
                     strategy.decide(["Ah", "Kd"], [], 1000, 1500, 1000, pos, 9)[0],
                     "raise",
                 )
+
+
+class TestNineSeatNoteProbes(unittest.TestCase):
+    def test_a_grey_avatar_on_t3_is_not_an_overlay(self):
+        for name in ("nine_grey_t3", "nine_grey_t3_flop"):
+            with self.subTest(name):
+                screen = ProbeScreen(name)
+                self.assertTrue(note_vision._occluded(screen, 5))
+                self.assertFalse(note_vision._occluded(screen, 9))
+
+    def test_the_profile_card_still_covers_the_nine_seat_probes(self):
+        screen = ProbeScreen("five_profile_card")
+        self.assertTrue(note_vision._occluded(screen, 5))
+        self.assertTrue(note_vision._occluded(screen, 9))
+
+    def test_the_note_loop_reads_overlays_for_its_table_size(self):
+        session = SessionState(table_size=9)
+        args = settings.Settings(auto_notes=True)
+        with mock.patch.object(
+            note_vision, "read", return_value={"kind": "unknown", "occluded": False}
+        ) as read:
+            self.assertFalse(player_notes.close_stray(session, args, "frame", []))
+        self.assertEqual(read.call_args.args, ([], "frame", 9))
 
 
 class TestNineSeatTools(unittest.TestCase):

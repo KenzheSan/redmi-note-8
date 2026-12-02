@@ -15,6 +15,7 @@ The leading letter is dropped only at the dealer seat; the avatar proof is the a
 import unittest
 from types import SimpleNamespace
 
+from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import player_notes as note_vision
 from pokerbot.engine import player_notes
 from pokerbot.engine.state import HandState, SessionState
@@ -98,21 +99,27 @@ class TestNamedSeatAvatar(unittest.TestCase):
                 screen = recorded_note_frame(fixture)
                 view = profile(card)
                 note = attempt(
-                    table_name, seat_picture=note_vision.seat_avatar(screen, "BR")
+                    table_name,
+                    seat_picture=note_vision.seat_avatar(screen, "BR", layout.SEATS_5),
                 )
                 self.assertIs(player_notes._identified_note(note, view, screen), view)
 
     def test_another_seat_or_no_picture_is_still_another_player(self):
         screen = recorded_note_frame(ALEKSEY)
         view = profile("Алексей Бог...")
-        for seat_picture in (note_vision.seat_avatar(screen, "TL"), None):
+        for seat_picture in (
+            note_vision.seat_avatar(screen, "TL", layout.SEATS_5),
+            None,
+        ):
             with self.subTest(picture=seat_picture is not None):
                 note = attempt("Апека!", seat_picture=seat_picture)
                 self.assertIs(player_notes._identified_note(note, view, screen), False)
 
     def test_loading_profile_waits(self):
         screen = recorded_note_frame(ALEKSEY)
-        note = attempt("Апека!", seat_picture=note_vision.seat_avatar(screen, "BR"))
+        note = attempt(
+            "Апека!", seat_picture=note_vision.seat_avatar(screen, "BR", layout.SEATS_5)
+        )
         loading = {"kind": "profile_loading", "close": CLOSE, "unnamed": {}}
         self.assertIsNone(player_notes._identified_note(note, loading, screen))
 
