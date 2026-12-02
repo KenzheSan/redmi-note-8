@@ -179,6 +179,13 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "committed_raise_allin",
+        "Олл-ин топ-парой на рейз нашей ставки флопа",
+        facing_bet.COMMITTED_RAISE_ALLIN,
+        ("allin", "raise"),
+        POSTFLOP,
+    ),
+    (
         "weak_strong_raise",
         "Слабая «сильная» рука коллирует",
         " weak strong raise",

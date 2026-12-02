@@ -257,7 +257,8 @@ def execute(
                 templates=templates,
                 lower_bound_push=action == "allin"
                 and not limits.valid_amount(eff, positive=True)
-                and raise_to == session.hand.depth_low,
+                and raise_to == session.hand.depth_low
+                and facing_bet.COMMITTED_RAISE_ALLIN not in why,
                 **(
                     {"max_amount": decision.max_amount}
                     if decision.max_amount is not None

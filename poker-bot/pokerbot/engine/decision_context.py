@@ -26,6 +26,8 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and hand.raised_board == tuple(board),
         "checked_this_street": hand.street_actions.get(len(board)) == "check",
+        "allin_attempted_this_street": bool(board)
+        and hand.street_actions.get(len(board)) == "allin",
         "bet_delivered_this_street": bool(board)
         and hand.bet_delivered_board == tuple(board),
         "history_events": history_hand.events if history_hand is not None else (),

@@ -245,6 +245,153 @@ def _chips_behind(hand, current, seat, excluded, bb):
     return high - bet[0]
 
 
+def street_depth_upper(hand, hole, board, opponents, observed_at):
+    """Bounds of the effective total (stack plus this street's bet) and of the pot on our decision frame.
+
+    Within a street stack plus posted bet cannot increase, so agreeing reads of a seat on this street
+    bound its current total even when the raiser's stack hides behind his bet (K♠J♥ 02.12: 33.9K read
+    twice before the raise, step 0 on the decision frame). Every seat's bound, ours included, needs
+    ALLIN_PROOF_MIN_READS agreeing reads, one of them on our turn of this street before anyone bet: a
+    stack-first animation frame of the raise then disagrees instead of setting the bound (review
+    2026-12-02); an opponent must be a confirmed player. A bet or an unread stack above a seat's reads
+    is a misread and voids the whole proof. `lower` needs every seat's bound; `pot_low` is the pot of
+    that unbet frame plus the bets now, a check on the pot label. Evidence for
+    facing_bet.committed_raise_allin only, never an observed stack or All-in."""
+    current = _decision_snapshot(hand, observed_at)
+    if not _depth_frame_ready(hand, current, hole, board, opponents, observed_at):
+        return None
+    excluded = getattr(hand, "ambiguous_labels", set())
+    seats = ("ME", *opponents)
+    reference = _unbet_turn_frame(hand, current, seats)
+    pot = interval(reference, "pot") if reference is not None else None
+    if pot is None:
+        return None
+    bounds_by_seat = {}
+    for seat in seats:
+        bound = _seat_depth_bound(hand, current, seat, excluded, reference)
+        if bound is None:
+            return None
+        bounds_by_seat[seat] = bound
+    totals = {seat: bounds_by_seat[seat][1] for seat in seats}
+    villain = [totals[seat] for seat in opponents]
+    villain_upper = max(t[1] for t in villain) if None not in villain else None
+    hero_upper = totals["ME"][1] if totals["ME"] is not None else None
+    known = [upper for upper in (villain_upper, hero_upper) if upper is not None]
+    if not known:
+        return None
+    lower = None
+    if None not in totals.values():
+        lower = min(totals["ME"][0], max(t[0] for t in villain))
+    top = max((bounds_by_seat[seat][0] for seat in opponents), key=lambda b: b[1])
+    return {
+        "known": True,
+        "upper": min(known),
+        "lower": lower,
+        "pot_low": pot[0] + sum(bounds_by_seat[seat][0][0] for seat in seats),
+        "villain_upper": villain_upper,
+        "hero_upper": hero_upper,
+        "hole": list(hole),
+        "board": list(board),
+        "opponents": sorted(opponents),
+        "hero_bet": list(bounds_by_seat["ME"][0]),
+        "top_bet": list(top),
+        "through_seq": current["seq"],
+    }
+
+
+def _depth_frame_ready(hand, current, hole, board, opponents, observed_at):
+    """The decision frame shows exactly us and these opponents live, no all-in and no money conflict."""
+    if (
+        current is None
+        or not hand_eval.valid_cards(hole, board)
+        or len(board) not in (3, 4, 5)
+        or getattr(hand, "hole", None) != list(hole)
+        or current.get("time") != observed_at
+        or current.get("board") != list(board)
+        or current.get("actor") != "ME"
+        or current.get("amount_recovery", {}).get("conflicts")
+        or current.get("pot_conflict")
+        or current.get("all_in")
+        or not opponents
+        or "ME" in opponents
+        or len(set(opponents)) != len(opponents)
+    ):
+        return False
+    seats = current.get("seats", {})
+    expected = {"ME", *opponents}
+    return not (
+        any(type(record.get("cards")) is not bool for record in seats.values())
+        or {n for n, r in seats.items() if r.get("cards") is True} != expected
+        or any(seats[n].get("badge") in ("fold", "allin") for n in expected)
+    )
+
+
+def _unbet_turn_frame(hand, current, seats):
+    """The latest earlier frame of this street on our turn where none of these seats has bet yet."""
+    for event in reversed(hand.events):
+        if event.get("seq", 0) >= current["seq"]:
+            continue
+        kind = event.get("type")
+        if kind in ("street", "hand_start") or kind in ALLIN_PROOF_BREAKS:
+            return None
+        if (
+            kind == "gap"
+            and event.get("reason") in ALLIN_PROOF_SEAT_GAPS
+            and event.get("seat") in (*seats, None)
+        ):
+            return None
+        if kind != "snapshot" or event.get("source") == "raw_deferred_frame":
+            continue
+        if event.get("board") != current.get("board"):
+            return None
+        if (
+            event.get("actor") == "ME"
+            and not event.get("amount_recovery", {}).get("conflicts")
+            and all(
+                interval(event.get("seats", {}).get(seat, {}), "bet") == (0, 0)
+                for seat in seats
+            )
+        ):
+            return event
+    return None
+
+
+def _seat_depth_bound(hand, current, seat, excluded, reference):
+    """(bet interval, (total low, total high) or None) of one seat on the decision frame; None on a
+    misread. The bound needs a read on the unbet reference frame of our turn."""
+    record = current["seats"][seat]
+    recoveries = current.get("amount_recovery", {}).get("recoveries", [])
+    bet = interval(record, "bet", recoveries, seat)
+    if bet is None:
+        return None
+    identity = players.identities(current["seats"], excluded).get(seat)
+    if seat != "ME" and (
+        not identity or getattr(hand, "profile_ids", {}).get(seat) != identity
+    ):
+        return bet, None
+    now = _total_interval(current, seat)
+    reads = [now] if now is not None else []
+    reads += _street_totals(hand, current, seat, identity, excluded)
+    if not reads:
+        return bet, None
+    ceiling = max(read[1] for read in reads)
+    stack = record.get("stack")
+    if bet[0] > ceiling or (
+        now is None
+        and limits.valid_amount(stack, positive=True)
+        and stack + bet[0] > ceiling
+    ):
+        return None
+    low, high = max(read[0] for read in reads), min(read[1] for read in reads)
+    anchored = (
+        players.identities(reference["seats"], excluded).get(seat) == identity
+        and _total_interval(reference, seat) is not None
+    )
+    if len(reads) < ALLIN_PROOF_MIN_READS or low > high or not anchored:
+        return bet, None
+    return bet, (low, high)
+
+
 def _decision_snapshot(hand, observed_at):
     """The journal snapshot of the accepted decision frame, which carries its `seq`.
 

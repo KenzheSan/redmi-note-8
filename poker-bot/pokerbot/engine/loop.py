@@ -339,6 +339,17 @@ def _turn_step(session, args, templates):
         )
         if ctx["raise_allin_proof"] is not None:
             money_note += " allin_proven"
+    ctx["depth_upper"] = None
+    if len(board) == 3 and not call_unread and call > 0 and not pot_unread:
+        ctx["depth_upper"] = call_bounds.street_depth_upper(
+            history_hand,
+            hole,
+            board,
+            in_hand,
+            observed_at=getattr(s, "__dict__", {}).get("_history_time"),
+        )
+        if ctx["depth_upper"] is not None:
+            money_note += f" depth_upper={ctx['depth_upper']['upper']}"
     ctx["raise_allin_kinds"] = (
         tracking.seat_kinds(session, seat_info, in_hand) if board and call > 0 else None
     )

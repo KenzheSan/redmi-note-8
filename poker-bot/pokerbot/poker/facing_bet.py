@@ -300,6 +300,91 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     return f" allin raise call price{price:.0%}"
 
 
+COMMITTED_RAISE_ALLIN = " committed raise allin"
+COMMITTED_RAISE_CALL = " committed raise call after attempt"
+
+
+def committed_raise_allin(hole, board, call, pot, kind, villain, opponents, ctx):
+    """(action, reason suffix, amount) when heads-up flop top pair with a good kicker or an overpair
+    shoves over a raise of our bet, else None (agreed with the user 2026-12-02, backlog 28).
+
+    After our call at most the pot after the call may be left behind (SPR <= 1): 13.11-02.12 such
+    raises were folded as "raised by station"/"too big" or called with the rest left for the turn. The
+    depth is the effective total's upper bound from this street's reads (call_bounds.street_depth_upper),
+    also the target; a read eff or eff_low above it is a contradiction. At least a BB must stay behind
+    by the lower bound, and the pot after the call is the smaller of the labels and the bound from the
+    unbet frame and the bets (review 2026-12-02). A range model that saw the raise must give the equity a
+    called shove needs plus RANGE_CALL_MARGIN, as in the 26.11 rule (agreed 2026-12-02); without such a
+    model the pool's raising range decides. Not against a nit, a regular or an unconfirmed seat,
+    with a money conflict, any all-in sign (the 26.11 all-in raise rule decides) or without our bet
+    standing under the raise. One attempt per street: after an All-in the executor could not send, the
+    same spot calls the price instead of reopening the panel until the turn timer acts."""
+    proof = ctx.get("depth_upper")
+    kinds = ctx.get("raise_allin_kinds")
+    if (
+        len(board) != 3
+        or kind != "pair_top"
+        or opponents != 1
+        or not hand_eval.own_one_pair(hole, board)
+        or hand_eval.weak_top_pair(hole, board)
+        or villain in ("nit", "reg")
+        or not isinstance(kinds, dict)
+        or len(kinds) != opponents
+        or any(k in ("nit", "reg", "unconfirmed") for k in kinds.values())
+        or not ctx.get("bet_delivered_this_street")
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or ctx.get("villain_allin")
+        or ctx.get("raise_allin_proof")
+        or ctx.get("all_in_signal")
+        or not limits.valid_amount(call, positive=True)
+        or not limits.valid_amount(pot, positive=True)
+        or not limits.valid_amount(ctx.get("bb"), positive=True)
+        or not _depth_proven(proof, hole, board, opponents)
+        or not _raised_our_bet(proof)
+    ):
+        return None
+    upper = proof["upper"]
+    if any(
+        limits.valid_amount(ctx.get(key), positive=True) and ctx[key] > upper
+        for key in ("eff", "eff_low")
+    ):
+        return None
+    lower, pot_low = proof.get("lower"), proof.get("pot_low")
+    if not limits.valid_amount(lower, positive=True) or not limits.valid_amount(
+        pot_low, positive=True
+    ):
+        return None
+    top, ours = proof["top_bet"], proof["hero_bet"]
+    behind = upper - top[0]
+    paid = min(call, top[0] - ours[1])
+    room = min(pot, pot_low) + paid
+    if lower - top[1] < ctx["bb"] or behind > room:
+        return None
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
+    if (
+        win is not None
+        and win < (paid + behind) / (room + 2 * behind) + RANGE_CALL_MARGIN
+    ):
+        return None
+    if ctx.get("allin_attempted_this_street"):
+        return "call", COMMITTED_RAISE_CALL, 0
+    return "allin", f"{COMMITTED_RAISE_ALLIN} spr{behind / room:.2f}", upper
+
+
+def _depth_proven(proof, hole, board, opponents):
+    """A street_depth_upper proof of these cards, this board and these opponents."""
+    return (
+        isinstance(proof, dict)
+        and proof.get("known") is True
+        and proof.get("hole") == list(hole)
+        and proof.get("board") == list(board)
+        and isinstance(proof.get("opponents"), (list, tuple))
+        and len(set(proof["opponents"])) == len(proof["opponents"]) == opponents
+        and limits.valid_amount(proof.get("upper"), positive=True)
+    )
+
+
 CHEAP_EQUITY_MAX_PRICE = 0.15
 
 CHEAP_EQUITY_PRICE_MULTIPLE = 1.5
@@ -511,6 +596,7 @@ def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
         return _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet)
     for group in (
         _facing_allin,
+        _facing_committed_raise,
         _facing_made_hand_calls,
         _facing_one_pair_folds,
         _facing_one_pair_calls,
@@ -642,6 +728,17 @@ def _facing_allin(hole, board, call, pot, opponents, ctx, terms):
     ):
         return "call", f"{why} vs allin price{terms['price']:.0%}", 0
     return None
+
+
+def _facing_committed_raise(hole, board, call, pot, opponents, ctx, terms):
+    """Top pair shoves over a raise of our flop bet when the chips left fit into the pot."""
+    shove = committed_raise_allin(
+        hole, board, call, pot, terms["kind"], terms["villain"], opponents, ctx
+    )
+    if shove is None:
+        return None
+    action, suffix, amount = shove
+    return action, terms["why"] + suffix, amount
 
 
 def _facing_made_hand_calls(hole, board, call, pot, opponents, ctx, terms):

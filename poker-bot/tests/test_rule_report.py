@@ -154,6 +154,7 @@ class TestRuleReport(unittest.TestCase):
             "river_raise_made_fold",
             "weak_strong_raise",
             "cheap_call_postflop",
+            "committed_raise_allin",
         ):
             self.assertIn(key, keys)
         rows = acted(
@@ -173,6 +174,18 @@ class TestRuleReport(unittest.TestCase):
         )
         self.assertIn("multiway_flop_draw_call", stats)
         self.assertNotIn("flop_draw_call", stats)
+
+    def test_committed_raise_allin_counts_a_sent_shove(self):
+        why = (
+            "pair_top flop wet vs1 station"
+            + facing_bet.COMMITTED_RAISE_ALLIN
+            + " spr0.62"
+        )
+        stats = rule_report.summarize(
+            acted("k:1", why, 66.0, "allin", ("allin",), street="flop")
+        )
+        self.assertEqual(stats["committed_raise_allin"]["hands"], 1)
+        self.assertNotIn("spr_commit", stats)
 
     def test_render_is_russian_and_names_each_rule(self):
         text = rule_report.render(rule_report.summarize(acted("a:1", BARREL, 5.0)))

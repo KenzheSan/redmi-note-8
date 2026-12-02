@@ -1,7 +1,8 @@
 """One-pair low-SPR responses and the separate cheap call, checked on real history hands.
 
 17 Nov: low SPR alone no longer turns a one-pair response into a shove. A later fold does not
-prove that the earlier call was bad. Cheap wide call: any pair, or before the river a card above the
+prove that the earlier call was bad. Since 2 Dec the same T♥T♣ flop shoves only with a street depth
+proof (facing_bet.committed_raise_allin, tests/test_flop_raise_commit.py); these spots carry none. Cheap wide call: any pair, or before the river a card above the
 board, calls up to 8% of the final pot (5% stays unconditional) when the bet is not a raise of our bet,
 no nit bet and no range model judges the hand instead."""
 
@@ -28,7 +29,7 @@ TT = dict(pot=62450, call=12550, eff_low=78000, stack_bound=bound(*TT_HAND, 7829
 
 
 class TestCommittedReraise(unittest.TestCase):
-    def test_tt_keeps_the_call_at_low_spr(self):
+    def test_tt_keeps_the_call_at_low_spr_without_a_street_depth_proof(self):
         action, why, size = postflop(*TT_HAND, opponents=1, **TT, **RAISED)
         self.assertEqual((action, size), ("call", 0))
         self.assertNotIn("committed spr", why)
