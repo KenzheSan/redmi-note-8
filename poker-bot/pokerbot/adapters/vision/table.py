@@ -293,14 +293,51 @@ def non_table_share(s, cx, cy, half=layout.AVATAR_PROBE_HALF):
     return sum(not is_table(s.px(x, y), bounds) for x, y in pts) / len(pts)
 
 
-def table_layout(s):
-    """The seat layout of the frame: always the five 5-max seats.
+def table_layout(size):
+    """The seat layout of a table of `size` seats, chosen at launch (--seats, default 5).
 
-    9-max detection was removed 2026-11-28: the user plays 5-max only, and 946 of 3603 hands
-    24-28.11 had frames read as 9-max (chips or animations on the T2/T3/B2/B4 spots, never a real
-    9-max table). Their phantom seats broke the hand history. A 9-max table needs re-measured
-    seats first (docs/vision.md)."""
-    return layout.SEATS_5
+    The size is never read from the frame: 9-max detection by pixels (removed 2026-11-28) took chips
+    and animations on the T2/T3/B2/B4 spots of a 5-max table for players in 946 of 3603 hands
+    24-28.11. A wrong launch is caught by seats_seen instead."""
+    return layout.SEAT_LAYOUTS[size]
+
+
+def hero_layout():
+    """Our seat alone; it is the same spot in every layout."""
+    return [seat for seat in layout.SEATS_5 if seat[0] == "ME"]
+
+
+def _seat_shown(s, cx, cy):
+    if (
+        non_table_share(s, cx, cy, layout.OCCUPIED_PROBE_HALF)
+        > layout.SEAT_AVATAR_MIN_SHARE
+    ):
+        return True
+    half, step = layout.SEAT_BOX_HALF, layout.SEAT_BOX_STEP
+    pts = [
+        (int(x * layout.K), int(y * layout.K))
+        for x in range(cx - half, cx + half, step)
+        for y in range(cy - half, cy + half, step)
+    ]
+    white = sum(cards.is_white(s.px(x, y)) for x, y in pts) / len(pts)
+    return white >= layout.SEAT_BOX_MIN_WHITE
+
+
+def seats_seen(s):
+    """9 when every 9-max-only spot (T2/T3/B2/B4) shows a player or an empty-seat box, 5 when none
+    does, None otherwise. Measured 2026-12-02: on a real 9-max table each spot always held an avatar
+    (non-felt share 1.00) or a dashed empty box (about 4.5% white); 5-max frames showed at most two
+    such spots (chips, a flying card), never all four. A covered felt sample proves nothing."""
+    if felt_covered(s):
+        return None
+    shown = sum(
+        _seat_shown(s, cx, cy)
+        for name, cx, cy in layout.SEATS_9
+        if name in layout.NINE_ONLY_SEATS
+    )
+    if shown == len(layout.NINE_ONLY_SEATS):
+        return 9
+    return 5 if shown == 0 else None
 
 
 def is_gold(p):
@@ -340,14 +377,13 @@ def occupied(s, seats):
     ]
 
 
-def position(s, dealt=None, dealer=None):
+def position(s, seats, dealt=None, dealer=None):
     """Return (position_name, players, layout_size) or (None, players, size) when the button isn't found.
 
     `dealt`: seats proven to be in this deal. A seated player without cards (sitting out, waiting for
     the BB) takes no position; proven seats survive missed avatars, and the button keeps its seat
     even when it is dead. `dealer`: a button proven otherwise (posted blinds) replaces the chip read.
     """
-    seats = table_layout(s)
     size = len(seats)
     btn = dealer or dealer_seat(s, seats)
     if dealt is not None:
@@ -619,9 +655,9 @@ def pre_button_selected(s):
     return None
 
 
-def opponents_in_hand(s):
+def opponents_in_hand(s, seats):
     """Number of opponents still holding cards."""
-    return len(in_hand_seats(s))
+    return len(in_hand_seats(s, seats))
 
 
 def badge(s, cx, cy):
@@ -731,13 +767,13 @@ def _matching_amount_step(value, items):
     return max(step for _, step in observations)
 
 
-def _hero_center(s):
-    _, dx, dy = next(seat for seat in table_layout(s) if seat[0] == "ME")
+def _hero_center():
+    _, dx, dy = hero_layout()[0]
     return dx * layout.K, dy * layout.K
 
 
 def _hero_crop_line(png, s, region=layout.BALANCE_STACK_CROP):
-    cx, cy = _hero_center(s)
+    cx, cy = _hero_center()
     x, y, width, height = region
     items = android.ocr(png, (int(cx) + x, int(cy) + y, width, height))
     return _stack_line(
@@ -763,7 +799,7 @@ def repair_hero_stack(items, png, s):
     millions = [it for it in items if DAMAGED_MILLIONS.fullmatch(it["t"].strip())]
     if not millions:
         return None
-    cx, cy = _hero_center(s)
+    cx, cy = _hero_center()
     label = [it for it in millions if _in_box(it, cx, cy, layout.STACK_BOX)]
     if not label:
         return None
@@ -1033,7 +1069,7 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
     return out
 
 
-def in_hand_seats(s, seats=None):
+def in_hand_seats(s, seats):
     """Opponent seat names still holding cards under the avatar. Card backs depend on each player's
     deck (red, black-and-white skulls, gold), so anything mostly not table felt counts: card strips
     measured 88-100% non-blue, empty ones (blue with a white name) 0-15%. The felt colour is learned per
@@ -1047,7 +1083,7 @@ def in_hand_seats(s, seats=None):
         return not is_table(p, bounds)
 
     res = []
-    for name, cx, cy in seats or table_layout(s):
+    for name, cx, cy in seats:
         if name == "ME":
             continue
         pts = [

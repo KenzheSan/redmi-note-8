@@ -21,6 +21,7 @@ from pokerbot.settings import (
     PLAYERS_PATH,
     SHOT_PNG,
     UNKNOWN,
+    table_path,
 )
 
 FIELDS = ["time", "hole", "pos", "bb", "stack_start", "stack_end", "delta", "delta_bb"]
@@ -117,18 +118,19 @@ def reserve_player_note(profiles, labels=()):
     return f"bot{number:03d}"
 
 
-def append_hand(row):
-    new = not os.path.exists(HANDS)
-    with open(HANDS, "a", newline="") as f:
+def append_hand(row, seats=5):
+    path = table_path(HANDS, seats)
+    new = not os.path.exists(path)
+    with open(path, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         if new:
             w.writeheader()
         w.writerow(row)
 
 
-def load_hands():
+def load_hands(seats=5):
     try:
-        with open(HANDS, newline="") as f:
+        with open(table_path(HANDS, seats), newline="") as f:
             return list(csv.DictReader(f))
     except OSError:
         return []

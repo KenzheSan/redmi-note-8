@@ -120,7 +120,8 @@ def records(path, types, problems=None):
 
 
 def archive_paths():
-    """The rotated gzip journals next to the live one, oldest first."""
+    """The rotated gzip 5-max journals next to the live one, oldest first; 9-max archives
+    (history-9-*) belong to their own table and never join them."""
     folder = os.path.join(os.path.dirname(os.path.abspath(PATH)), "archive")
     try:
         names = sorted(os.listdir(folder))
@@ -129,7 +130,9 @@ def archive_paths():
     return [
         os.path.join(folder, name)
         for name in names
-        if name.startswith("history-") and name.endswith(".jsonl.gz")
+        if name.startswith("history-")
+        and not name.startswith("history-9-")
+        and name.endswith(".jsonl.gz")
     ]
 
 

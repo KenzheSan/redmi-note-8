@@ -1,9 +1,11 @@
 # Local runtime data
 *.log
 /hands.csv
+/hands-9.csv
 /players.json
 /player-notes.json
 /history.jsonl
+/history-9.jsonl
 /debug/
 
 # Python and macOS files

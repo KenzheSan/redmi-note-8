@@ -94,14 +94,16 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
 
     ctx (optional): {"eff": effective stack in chips, "villain": "station" | "nit" | "maniac" | None,
     "pusher": the raiser shoves preflop often, "table_read": see table_raise_size}.
+    The table-read open size and the fold rescue are 5-max rules; a 9-max table keeps the tight
+    branch (agreed 2026-12-02).
     """
     ctx = ctx or {}
     limpers = max(0, round((pot - 1.5 * bb) / bb)) if pot else 0
-    iso_to, note = table_raise_size(
-        ranges.iso_size(bb, limpers), bb, pos, pot, limpers, ctx
-    )
+    iso_to, note = ranges.iso_size(bb, limpers), ""
+    if size == 5:
+        iso_to, note = table_raise_size(iso_to, bb, pos, pot, limpers, ctx)
     action, why, amount = _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to)
-    if action == "fold":
+    if action == "fold" and size == 5:
         reason = preflop_fold_rescue(
             hand_codes.hand_code(*hole), call, bb, pos, pot, ctx
         )

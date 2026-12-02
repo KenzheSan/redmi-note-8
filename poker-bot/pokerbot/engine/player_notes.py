@@ -348,7 +348,7 @@ def _on_table(session, attempt, s, items, view):
     if attempt["stage"] == "opening" and "cleanup_deadline" not in attempt:
         return False
     if attempt["stage"] == "saving":
-        seats = table.read_seats(items, table.table_layout(s), s)
+        seats = table.read_seats(items, table.table_layout(session.table_size), s)
         saved = any(rec.get("label") == attempt.get("label") for rec in seats.values())
         _finish(session, attempt, "saved" if saved else "save_unconfirmed")
     else:

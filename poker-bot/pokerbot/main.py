@@ -1,5 +1,6 @@
 """Compose a fresh session and restore Android settings on exit."""
 
+import os
 import random
 import sys
 import time
@@ -21,7 +22,7 @@ def main() -> int:
 
 def _run(args) -> int:
     pause_seed = random.SystemRandom().randrange(2**32)
-    session = SessionState()
+    session = SessionState(table_size=args.seats)
     session.pause_rng = random.Random(pause_seed)
     saved_settings = []
     mutations_started = False
@@ -50,14 +51,27 @@ def _run(args) -> int:
                 if not args.collect
                 else ""
             )
-            + (" auto-notes=on" if args.auto_notes and not args.collect else "")
+            + (
+                " auto-notes=on"
+                if args.auto_notes and not args.collect and args.seats == 5
+                else ""
+            )
             + (" timings=on" if args.timings and not args.collect else "")
+            + (f" seats={args.seats}" if args.seats != 5 else "")
         )
+        if args.seats != 5:
+            game_log.notice(
+                session,
+                f"Стол на {args.seats} мест; результаты — "
+                f"{os.path.basename(settings.table_path(settings.HANDS_PATH, args.seats))}",
+            )
         if not args.collect and not args.dry_run:
             logger.safe_log(f"think pause seed={pause_seed}")
         if not args.collect:
             session.history = journal.Journal(
-                journal.DRY_PATH if args.dry_run else journal.PATH,
+                settings.table_path(
+                    journal.DRY_PATH if args.dry_run else journal.PATH, args.seats
+                ),
                 dry_run=args.dry_run,
                 on_error=logger.safe_log,
             )
@@ -105,6 +119,11 @@ def _run(args) -> int:
                     time.sleep(0.1)
     except KeyboardInterrupt:
         pass
+    except loop.WrongTableSize as exc:
+        exit_code = 1
+        command = settings.launch_command(sys.argv[1:], exc.seen)
+        logger.safe_log(f"wrong table size: {exc}; restart: {command}")
+        game_log.notice(session, f"⚠ {exc}. Запустите: {command}")
     except actions.InputUncertain as exc:
         exit_code = 1
         logger.safe_log(str(exc))
@@ -160,7 +179,7 @@ def _run(args) -> int:
                     "\n"
                     + session_report.render(
                         journal.load(report_source.path),
-                        storage.load_hands(),
+                        storage.load_hands(seats=args.seats),
                         session.players,
                         session_id=report_source.session_id,
                     )

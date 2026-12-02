@@ -39,11 +39,14 @@ class TestAfterCheckBackfill(unittest.TestCase):
         output = io.StringIO()
         load = journal.load
         argv = ["stats.py", "--backfill-after-check"] + (["--write"] if write else [])
+
+        def five_seat_journal(path):
+            self.assertEqual(path, journal.PATH)
+            return load(str(self.history))
+
         with (
             mock.patch("sys.argv", argv),
-            mock.patch.object(
-                stats.journal, "load", side_effect=lambda: load(str(self.history))
-            ),
+            mock.patch.object(stats.journal, "load", side_effect=five_seat_journal),
             redirect_stdout(output),
             redirect_stderr(output),
         ):

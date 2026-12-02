@@ -181,14 +181,15 @@ class TestHandPositionTrustsTheBlinds(unittest.TestCase):
 class TestTablePositionDealerOverride(unittest.TestCase):
     def test_given_dealer_replaces_the_chip(self):
         with (
-            mock.patch.object(table, "table_layout", return_value=[None] * 5),
             mock.patch.object(table, "occupied", return_value=["TL", "TR", "BR", "ME"]),
             mock.patch.object(table, "dealer_seat", return_value="BR"),
         ):
             self.assertEqual(
-                table.position(SimpleNamespace(), dealer="TR"), ("BB", 4, 5)
+                table.position(SimpleNamespace(), [None] * 5, dealer="TR"), ("BB", 4, 5)
             )
-            self.assertEqual(table.position(SimpleNamespace()), ("SB", 4, 5))
+            self.assertEqual(
+                table.position(SimpleNamespace(), [None] * 5), ("SB", 4, 5)
+            )
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ from pokerbot.adapters import journal as journal_adapter
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import cards as card_vision
 from pokerbot.adapters.vision import table as table_vision
-from pokerbot.engine import actions, loop
+from pokerbot.engine import actions, game_log, loop
 from pokerbot.engine.state import SessionState
 from tests.capture_fakes import FRAME, FakeSender
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER
@@ -308,6 +308,43 @@ class TestIOSafety(unittest.TestCase):
             self.assertIs(self.turn.call_args.args[1].timings, timings_enabled)
         self.assert_bounded()
 
+    def test_nine_seats_get_their_own_journal_and_results(self):
+        with (
+            mock.patch.object(sys, "argv", ["bot.py", "--seats", "9"]),
+            mock.patch.object(game_log, "notice") as notice,
+        ):
+            self.assertEqual(bot_main.main(), 0)
+        self.session_factory.assert_called_once_with(table_size=9)
+        self.assertEqual(
+            os.path.basename(self.journal_factory.call_args.args[0]), "history-9.jsonl"
+        )
+        self.log.assert_any_call("start PLAY varied-lines=on seats=9")
+        self.assertIn("hands-9.csv", notice.call_args_list[0].args[1])
+        self.hands_load.assert_called_with(seats=9)
+        self.assert_bounded()
+
+    def test_five_seats_keep_the_existing_files(self):
+        with mock.patch.object(game_log, "notice") as notice:
+            self.assertEqual(bot_main.main(), 0)
+        self.assertEqual(
+            os.path.basename(self.journal_factory.call_args.args[0]), "history.jsonl"
+        )
+        self.assertFalse([c for c in notice.call_args_list if "Стол на" in c.args[1]])
+
+    def test_wrong_table_size_stops_and_restores(self):
+        self.turn.side_effect = loop.WrongTableSize(9, 5)
+        with (
+            mock.patch.object(sys, "argv", ["bot.py", "--dry-run"]),
+            mock.patch.object(game_log, "notice") as notice,
+        ):
+            self.assertEqual(bot_main.main(), 1)
+        self.assertIn(
+            "Запустите: python3 bot.py --dry-run --seats 9",
+            notice.call_args_list[0].args[1],
+        )
+        self.journal.close.assert_called_once_with("stop", mock.ANY)
+        self.assert_bounded()
+
     def test_startup_log_failure_after_mutation_restores_originals(self):
         self.log.side_effect = OSError("log full")
         with (
@@ -424,8 +461,9 @@ class TestIOSafety(unittest.TestCase):
         sessions = []
         profiles = [{"first": {"hands": 25}}, {"second": {"hands": 30}}]
 
-        def create_session():
-            session = SessionState()
+        def create_session(**kwargs):
+            self.assertEqual(kwargs, {"table_size": 5})
+            session = SessionState(**kwargs)
             self.assertEqual(session, SessionState())
             sessions.append(session)
             return session

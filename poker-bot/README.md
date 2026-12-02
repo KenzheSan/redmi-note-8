@@ -14,6 +14,7 @@ python3 -m unittest discover -s tests   # тесты (телефон не нуж
 python3 bot.py --dry-run    # только пишет в лог, что бы сделал
 # тот же запуск: python3 -m pokerbot --dry-run
 python3 bot.py --no-auto-notes  # играет без экспериментальных автометок
+python3 bot.py --seats 9    # стол на 9 мест: свои hands-9.csv и history-9.jsonl
 ```
 
 Остановить бота: `Ctrl+C` или `pkill -INT -f bot.py`. При остановке он возвращает настройки поворота экрана и автоблокировки.

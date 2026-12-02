@@ -243,6 +243,7 @@ class TestJournalStreaming(unittest.TestCase):
                 "history-2026-11-13_18.jsonl.gz",
                 "bot-2026-11-13_18.log.gz",
                 "history-notes.txt",
+                "history-9-2026-12-02_10.jsonl.gz",
             ):
                 open(os.path.join(folder, "archive", name), "w").close()
             live = os.path.join(folder, "history.jsonl")

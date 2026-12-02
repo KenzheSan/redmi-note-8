@@ -35,7 +35,10 @@ class TestShownCards(unittest.TestCase):
     def test_two_seats_show_down(self):
         self.assertEqual(
             cards.read_shown(
-                frame("171951"), self.templates, ["9h", "6s", "Th", "7h", "Ad"]
+                frame("171951"),
+                self.templates,
+                ["9h", "6s", "Th", "7h", "Ad"],
+                layout.SEATS_5,
             ),
             {"TL": ["Kc", "7d"], "TR": ["9d", "2d"]},
         )
@@ -43,7 +46,10 @@ class TestShownCards(unittest.TestCase):
     def test_bottom_seat_and_a_river_bluff(self):
         self.assertEqual(
             cards.read_shown(
-                frame("172543"), self.templates, ["3s", "7c", "Qh", "6c", "Th"]
+                frame("172543"),
+                self.templates,
+                ["3s", "7c", "Qh", "6c", "Th"],
+                layout.SEATS_5,
             ),
             {"TL": ["Kh", "Jd"], "BL": ["3h", "2h"]},
         )
@@ -51,7 +57,10 @@ class TestShownCards(unittest.TestCase):
     def test_right_seats_show_down(self):
         self.assertEqual(
             cards.read_shown(
-                frame("172656"), self.templates, ["Js", "2s", "4s", "7d", "4c"]
+                frame("172656"),
+                self.templates,
+                ["Js", "2s", "4s", "7d", "4c"],
+                layout.SEATS_5,
             ),
             {"TR": ["Qd", "Jh"], "BR": ["Th", "9h"]},
         )
@@ -59,7 +68,10 @@ class TestShownCards(unittest.TestCase):
     def test_river_without_showdown_shows_nothing(self):
         self.assertEqual(
             cards.read_shown(
-                frame("172528"), self.templates, ["3s", "7c", "Qh", "6c", "Th"]
+                frame("172528"),
+                self.templates,
+                ["3s", "7c", "Qh", "6c", "Th"],
+                layout.SEATS_5,
             ),
             {},
         )
@@ -67,7 +79,10 @@ class TestShownCards(unittest.TestCase):
     def test_a_board_card_is_not_a_shown_card(self):
         self.assertEqual(
             cards.read_shown(
-                frame("171951"), self.templates, ["Kc", "6s", "Th", "7h", "Ad"]
+                frame("171951"),
+                self.templates,
+                ["Kc", "6s", "Th", "7h", "Ad"],
+                layout.SEATS_5,
             ),
             {"TR": ["9d", "2d"]},
         )

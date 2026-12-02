@@ -27,6 +27,38 @@ from pokerbot.poker import (
 )
 from pokerbot.settings import SCREEN_LOST_AFTER, SCREEN_LOST_REPEAT
 
+TABLE_SIZE_MISMATCH_FRAMES = 5
+
+
+class WrongTableSize(Exception):
+    """The table on the phone has another seat count than the launch option: stop before any input."""
+
+    def __init__(self, seen, launched):
+        super().__init__(
+            f"Стол на {seen} мест, а бот запущен для {launched} — остановлен"
+        )
+        self.seen, self.launched = seen, launched
+
+
+def check_table_size(session, s):
+    """True when the game step may go on. A frame that shows the other table size makes every
+    following frame wait without input or journal until a frame matches the launch again; an
+    unclear or covered frame changes nothing. The TABLE_SIZE_MISMATCH_FRAMES-th such frame without
+    a matching one between them stops the bot."""
+    seen = observations.seats_seen(s)
+    if seen == session.table_size:
+        session.table_size_mismatch = 0
+    elif seen is not None:
+        session.table_size_mismatch += 1
+        if session.table_size_mismatch == 1:
+            logger.safe_log(
+                f"table size: frame shows {seen} seats, launched for "
+                f"{session.table_size}; waiting without input"
+            )
+    if session.table_size_mismatch < TABLE_SIZE_MISMATCH_FRAMES:
+        return session.table_size_mismatch == 0
+    raise WrongTableSize(seen, session.table_size)
+
 
 def report_screen_loss(session, screen):
     """Keep the already encoded current frame, with bounded diagnostics while waiting."""
@@ -66,7 +98,11 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
         hole, board, _ = cards.read_cards(s, templates)
     if not hand_eval.valid_cards(hole, board):
         return
-    pos, _, _ = table.position(s, dealt=tracking.dealt_seats(session))
+    pos, _, _ = table.position(
+        s,
+        table.table_layout(session.table_size),
+        dealt=tracking.dealt_seats(session),
+    )
     if (
         tracking.track_hand(session, hole, board, observation=s)
         or session.hand.start_pending
@@ -172,6 +208,8 @@ def _turn_step(session, args, templates):
     session.screen_lost_at = None
     session.screen_lost_report_at = None
     session.screen_kind = screen
+    if not check_table_size(session, s):
+        return False
     if (
         not cooldown
         and not settling
@@ -182,7 +220,7 @@ def _turn_step(session, args, templates):
         time.sleep(1.0)
         return True
     dealer = (
-        table.dealer_seat(s, table.table_layout(s))
+        table.dealer_seat(s, table.table_layout(session.table_size))
         if len(hole) == 2 and not board
         else None
     )
@@ -192,7 +230,7 @@ def _turn_step(session, args, templates):
         board,
         dealer,
         observation=s,
-        occupied=tracking.occupied_reader(s),
+        occupied=tracking.occupied_reader(session, s),
     )
     observations.observe_history(
         session,

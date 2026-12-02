@@ -42,6 +42,26 @@ SEATS_5 = [
     ("BL", 78, 1440),
 ]
 
+SEATS_9 = [
+    ("TL", 78, 290),
+    ("T2", 270, 240),
+    ("T3", 653, 240),
+    ("TR", 845, 290),
+    ("BR", 845, 1440),
+    ("B4", 653, 1470),
+    ("ME", 461, 1490),
+    ("B2", 270, 1470),
+    ("BL", 78, 1440),
+]
+
+SEAT_LAYOUTS = {5: SEATS_5, 9: SEATS_9}
+
+NINE_ONLY_SEATS = ("T2", "T3", "B2", "B4")
+SEAT_BOX_HALF = 75
+SEAT_BOX_STEP = 3
+SEAT_BOX_MIN_WHITE = 0.02
+SEAT_AVATAR_MIN_SHARE = 0.6
+
 TABLE_SAMPLE = (
     420,
     1210,
@@ -172,8 +192,24 @@ HISTORY_BET_STEP = 6
 
 BOARD_FACE_SCAN = (190, 885, 1150)
 HOLE_FACE_SCAN = (100, 1862, 2008)
-SHOWN_LEFT = {"TL": (6, 69), "TR": (903, 966), "BL": (6, 69), "BR": (902, 966)}
-SHOWN_TOP = {"TL": 538, "TR": 538, "BL": 1365, "BR": 1365}
+SHOWN_LEFT = {
+    "TL": (6, 69),
+    "TR": (903, 966),
+    "BL": (6, 69),
+    "BR": (902, 966),
+    "T2": (230, 293),
+    "T3": (678, 741),
+    "B2": (230, 293),
+}
+SHOWN_TOP = {
+    "TL": 538,
+    "TR": 538,
+    "BL": 1365,
+    "BR": 1365,
+    "T2": 477,
+    "T3": 477,
+    "B2": 1406,
+}
 SHOWN_CORNER = (
     2,
     84,

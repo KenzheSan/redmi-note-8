@@ -115,9 +115,9 @@ DEALER_CONFIRM_SECONDS = 5.0
 BALANCE_BREAK_BB = 2
 
 
-def occupied_reader(s):
+def occupied_reader(session, s):
     """Seats with a player on this frame, read only if a dealer-only boundary needs them."""
-    return lambda: table.occupied(s, table.table_layout(s))
+    return lambda: table.occupied(s, table.table_layout(session.table_size))
 
 
 def _observe_dealer(session, dealer, observation, occupied=None):
@@ -213,18 +213,22 @@ def hand_position(session, s, board, *, observation=None):
             session.hand.position
             if session.hand.position is not None
             else table.position(
-                s, dealt=dealt_seats(session), dealer=blind_button(session)
+                s,
+                table.table_layout(session.table_size),
+                dealt=dealt_seats(session),
+                dealer=blind_button(session),
             )
         )
-    dealer = table.dealer_seat(s, table.table_layout(s))
+    seats = table.table_layout(session.table_size)
+    dealer = table.dealer_seat(s, seats)
     token = s if observation is None else observation
-    if _observe_dealer(session, dealer, token, occupied_reader(s)):
+    if _observe_dealer(session, dealer, token, occupied_reader(session, s)):
         return None
     button = blind_button(session)
     if button is not None:
         if session.hand.position is None:
             session.hand.position = table.position(
-                s, dealt=dealt_seats(session), dealer=button
+                s, seats, dealt=dealt_seats(session), dealer=button
             )
         return session.hand.position
     if (
@@ -238,7 +242,7 @@ def hand_position(session, s, board, *, observation=None):
     settling = time.monotonic() - session.hand.seen_at < DEALER_SETTLE_SECONDS
     if settling and dealer == session.hand.prev_dealer:
         return None
-    session.hand.position = table.position(s, dealt=dealt_seats(session))
+    session.hand.position = table.position(s, seats, dealt=dealt_seats(session))
     return session.hand.position
 
 
@@ -478,7 +482,7 @@ def called_this_street(called_to, board, call, shown_call):
 
 def table_context(session, s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
-    seats = table.table_layout(s)
+    seats = table.table_layout(session.table_size)
     info = _read_table_amounts(session, s, seats, items)
     reject_impossible_own_stack(session, info.get("ME"))
     depth_info = _prepare_depth_reads(session, info)
@@ -1102,7 +1106,7 @@ def _commit_start(session, now, bb, pos, persist, bounds):
             "delta": delta,
             "delta_bb": round(delta / prev_bb, 2),
         }
-        storage.append_hand(row)
+        storage.append_hand(row, seats=session.table_size)
         game_log.hand_finished(session, row)
         session_id = getattr(session.history, "session_id", None)
         if (

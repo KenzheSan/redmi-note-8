@@ -259,6 +259,7 @@ class CoveredTurnTests(unittest.TestCase):
             (loop.observations, "read_frame_table", dict(return_value={"items": []})),
             (loop.player_notes, "close_stray", dict(return_value=stray)),
             (loop.table, "screen_kind", dict(return_value="table")),
+            (loop.table, "seats_seen", dict(return_value=5)),
             (loop.actions, "handle_open_panel", dict(return_value=panel)),
             (loop.time, "sleep", {}),
             (loop.table, "dealer_seat", dict(return_value=None)),

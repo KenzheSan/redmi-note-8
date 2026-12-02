@@ -75,6 +75,11 @@ def felt_covered(s):
     return isinstance(s, image.Screen) and table.felt_covered(s)
 
 
+def seats_seen(s):
+    """table.seats_seen for a real screen; a stand-in frame without pixels proves no table size."""
+    return table.seats_seen(s) if isinstance(s, image.Screen) else None
+
+
 def _log_felt(session, covered):
     """Name only a change: a grey or very dark theme would otherwise silence history unseen."""
     if covered != session.vision.felt_covered:
@@ -98,7 +103,7 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             session.history_last_at = 0.0
         return
     info = info if info is not None else read_frame_table(s)
-    seats = table.table_layout(s)
+    seats = table.table_layout(session.table_size)
     hero_cards = (
         False if not hole else True if hand_eval.valid_cards(hole, []) else None
     )
@@ -233,7 +238,8 @@ def observe_shown(session, s, templates, board):
         or session.history.hand is None
     ):
         return
-    for seat, shown in cards.read_shown(s, templates, board).items():
+    seats = table.table_layout(session.table_size)
+    for seat, shown in cards.read_shown(s, templates, board, seats).items():
         if session.hand.shown.get(seat) == shown:
             continue
         session.hand.shown[seat] = shown

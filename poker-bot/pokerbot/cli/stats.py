@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 
+from pokerbot import settings
 from pokerbot.adapters import journal, storage
 from pokerbot.poker import opponent_actions, players, session_report
 
@@ -86,6 +87,13 @@ def main():
         help="пересчитать после нашего чека по всей истории; по умолчанию только просмотр",
     )
     parser.add_argument(
+        "--seats",
+        type=int,
+        choices=settings.TABLE_SIZES,
+        default=settings.Settings.seats,
+        help="стол на 5 (по умолчанию) или 9 мест",
+    )
+    parser.add_argument(
         "--write",
         action="store_true",
         help="записать заполнение после резервной копии (только с --backfill-after-check)",
@@ -95,7 +103,7 @@ def main():
         parser.error("--write требует --backfill-after-check")
     if args.decisions < 0:
         parser.error("--decisions должен быть неотрицательным")
-    rows = journal.load()
+    rows = journal.load(settings.table_path(journal.PATH, args.seats))
     if args.backfill_after_check:
         if not rows:
             parser.error("журнал пуст или недоступен; заполнение отменено")
@@ -113,7 +121,7 @@ def main():
     print(
         session_report.render(
             rows,
-            storage.load_hands(),
+            storage.load_hands(seats=args.seats),
             storage.load_players(),
             session_id=args.session,
             all_sessions=args.all,

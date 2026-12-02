@@ -18,11 +18,10 @@ def frame(**seats):
 class TestPositionSkipsUndealtSeats(unittest.TestCase):
     def position(self, dealt):
         with (
-            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
             mock.patch.object(table, "occupied", return_value=ORDER),
             mock.patch.object(table, "dealer_seat", return_value="TL"),
         ):
-            return table.position(SimpleNamespace(), dealt=dealt)
+            return table.position(SimpleNamespace(), layout.SEATS_5, dealt=dealt)
 
     def test_sitting_out_player_is_skipped(self):
         self.assertEqual(self.position({"TL", "BR", "ME", "BL"}), ("BB", 4, 5))
@@ -30,24 +29,28 @@ class TestPositionSkipsUndealtSeats(unittest.TestCase):
 
     def test_proven_dealt_seat_survives_a_missing_avatar(self):
         with (
-            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
             mock.patch.object(table, "occupied", return_value=["TR", "ME", "BL"]),
             mock.patch.object(table, "dealer_seat", return_value="BL"),
         ):
             self.assertEqual(
-                table.position(SimpleNamespace(), dealt={"TL", "TR", "ME", "BL"}),
+                table.position(
+                    SimpleNamespace(), layout.SEATS_5, dealt={"TL", "TR", "ME", "BL"}
+                ),
                 ("CO", 4, 5),
             )
-            self.assertEqual(table.position(SimpleNamespace()), ("BB", 3, 5))
+            self.assertEqual(
+                table.position(SimpleNamespace(), layout.SEATS_5), ("BB", 3, 5)
+            )
 
     def test_dealt_roster_uses_only_layout_seats_and_keeps_hero_and_button(self):
         with (
-            mock.patch.object(table, "table_layout", return_value=layout.SEATS_5),
             mock.patch.object(table, "occupied", return_value=["TR", "BR"]),
             mock.patch.object(table, "dealer_seat", return_value="BL"),
         ):
             self.assertEqual(
-                table.position(SimpleNamespace(), dealt={"TL", "TR", "T2"}),
+                table.position(
+                    SimpleNamespace(), layout.SEATS_5, dealt={"TL", "TR", "T2"}
+                ),
                 ("CO", 4, 5),
             )
 

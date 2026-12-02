@@ -544,7 +544,7 @@ def _raise_from_open_panel(
 def _hero_seat(before, info) -> dict:
     """Our seat read with amount precision from the frame authorizing input."""
     seats = table.read_seats(
-        info.get("items", []), table.table_layout(before), before, precision=True
+        info.get("items", []), table.hero_layout(), before, precision=True
     )
     return seats.get("ME", {})
 

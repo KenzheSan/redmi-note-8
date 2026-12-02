@@ -104,12 +104,9 @@ class TestTableThemes(unittest.TestCase):
         pixels = {(x, y): (r, g, b) for x, y, r, g, b in fixture["pixels"]}
         frame = SimpleNamespace(px=lambda x, y: pixels[(x, y)])
         self.assertEqual(
-            table_vision.position(frame), tuple(fixture["expected_position"])
+            table_vision.position(frame, layout.SEATS_5),
+            tuple(fixture["expected_position"]),
         )
-
-    def test_real_green_texture_is_five_seats(self):
-        frame = TableScreen(layout.SEATS_5, {s[0] for s in layout.SEATS_5})
-        self.assertEqual(table_vision.table_layout(frame), layout.SEATS_5)
 
     def test_empty_green_seats_are_not_players(self):
         frame = TableScreen(layout.SEATS_5, {"TL", "ME", "BL"})
@@ -117,25 +114,11 @@ class TestTableThemes(unittest.TestCase):
             table_vision.occupied(frame, layout.SEATS_5), ["TL", "ME", "BL"]
         )
 
-    def test_spots_of_a_nine_seat_table_never_switch_the_layout(self):
-        nine = [
-            ("TL", 78, 290),
-            ("T2", 270, 240),
-            ("T3", 653, 240),
-            ("TR", 845, 290),
-            ("BR", 845, 1440),
-            ("B4", 653, 1470),
-            ("ME", 461, 1490),
-            ("B2", 270, 1470),
-            ("BL", 78, 1440),
-        ]
-        for green in (False, True):
-            frame = TableScreen(nine, {s[0] for s in nine}, green)
-            self.assertEqual(table_vision.table_layout(frame), layout.SEATS_5)
-
-    def test_blue_five_seat_table_is_preserved(self):
-        frame = TableScreen(layout.SEATS_5, {s[0] for s in layout.SEATS_5}, green=False)
-        self.assertEqual(table_vision.table_layout(frame), layout.SEATS_5)
+    def test_layout_comes_from_the_launch_never_from_the_frame(self):
+        self.assertEqual(table_vision.table_layout(5), layout.SEATS_5)
+        self.assertEqual(table_vision.table_layout(9), layout.SEATS_9)
+        with self.assertRaises(KeyError):
+            table_vision.table_layout(TableScreen(layout.SEATS_9, set()))
 
 
 class TestPlayers(unittest.TestCase):
@@ -532,7 +515,7 @@ class TestHeroMillionStack(unittest.TestCase):
 
     def _repair(self, items, crop):
         with (
-            mock.patch.object(table_vision, "table_layout", return_value=self.seats),
+            mock.patch.object(table_vision, "hero_layout", return_value=self.seats),
             mock.patch.object(android, "ocr", return_value=crop) as ocr,
         ):
             return table_vision.repair_hero_stack(items, "frame.png", self.screen), ocr

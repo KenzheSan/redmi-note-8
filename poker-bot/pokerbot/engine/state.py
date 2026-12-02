@@ -63,6 +63,8 @@ class SessionState:
     """Runtime dependencies and mutable data passed explicitly to bot operations."""
 
     hand: HandState = field(default_factory=HandState)
+    table_size: int = 5
+    table_size_mismatch: int = 0
     pre_sig: Optional[tuple] = None
     history: Optional[object] = None
     history_last_at: float = 0.0

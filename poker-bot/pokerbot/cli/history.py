@@ -12,6 +12,7 @@ import argparse
 import datetime
 import time
 
+from pokerbot import settings
 from pokerbot.adapters import journal, storage
 from pokerbot.cli import bluffs, hand_value, ranges, river_block_bets
 from pokerbot.poker import (
@@ -162,12 +163,15 @@ def _finished(events):
     return any(e["type"] == "hand_end" for e in events)
 
 
-def short(path, last, follow):
-    """Print the short story; with `follow`, then each hand once it has ended."""
+def short(path, last, follow, seats):
+    """Print the short story; with `follow`, then each hand once it has ended. Results come from
+    the hands file of the same table size as the journal."""
     rows, offset = journal.read_from(path, 0)
     groups = hand_story.by_hand(rows)
     done = [g for g in groups if _finished(g)] if follow else groups
-    lines = hand_story.story([e for g in done for e in g], storage.load_hands(), last)
+    lines = hand_story.story(
+        [e for g in done for e in g], storage.load_hands(seats=seats), last
+    )
     print("\n".join(lines) if lines else "Раздач с нашими действиями нет.", flush=True)
     if not follow:
         return
@@ -183,7 +187,7 @@ def short(path, last, follow):
                     ended.setdefault(event["hand_id"], time.monotonic())
             if not ended:
                 continue
-            hands = storage.load_hands()
+            hands = storage.load_hands(seats=seats)
             for hand_id in list(ended):
                 events = open_hands[hand_id]
                 waited = time.monotonic() - ended[hand_id]
@@ -210,12 +214,13 @@ def _iso_date(text):
         ) from None
 
 
-def rules_report(path, archive, since):
+def rules_report(path, archive, since, seats):
     """The per-rule table over the archives (oldest first) and `path`, streamed by record type.
 
-    hands.csv corrections replace the journal's result of the same time; a cut archive is named."""
+    Corrections from the hands file of the same table size replace the journal's result of the
+    same time; a cut archive is named."""
     corrections = {}
-    for row in storage.load_hands():
+    for row in storage.load_hands(seats=seats):
         try:
             corrections[row["time"]] = float(row["delta_bb"])
         except (KeyError, TypeError, ValueError):
@@ -238,6 +243,13 @@ def rules_report(path, archive, since):
 def main():
     parser = argparse.ArgumentParser(description="Просмотр локальной истории раздач")
     parser.add_argument("--file", default=None)
+    parser.add_argument(
+        "--seats",
+        type=int,
+        choices=settings.TABLE_SIZES,
+        default=settings.Settings.seats,
+        help="журнал стола на 5 (по умолчанию) или 9 мест",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--last", type=int, default=None)
     parser.add_argument(
@@ -339,6 +351,8 @@ def main():
         parser.error("--follow работает только с --short")
     if (args.archive or args.since) and not args.rules:
         parser.error("--archive и --since работают только с --rules")
+    if args.archive and args.seats != 5:
+        parser.error("--archive: архивы журнала есть только у стола на 5 мест")
     if args.rules and (
         args.dry_run
         or args.short
@@ -356,12 +370,19 @@ def main():
         parser.error(
             "--rules запускается отдельно: без --dry-run, --last, --hand и аудитов"
         )
-    path = args.file or (journal.DRY_PATH if args.dry_run else journal.PATH)
+    path = args.file or settings.table_path(
+        journal.DRY_PATH if args.dry_run else journal.PATH, args.seats
+    )
     if args.rules:
-        print(rules_report(path, args.archive, args.since))
+        print(rules_report(path, args.archive, args.since, args.seats))
         return
     if args.short:
-        short(path, SHORT_LAST if args.last is None else args.last, args.follow)
+        short(
+            path,
+            SHORT_LAST if args.last is None else args.last,
+            args.follow,
+            args.seats,
+        )
         return
     rows = journal.load(path)
     ids = list(dict.fromkeys(e["hand_id"] for e in rows))

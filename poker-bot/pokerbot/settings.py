@@ -38,6 +38,34 @@ class Settings:
     auto_notes: bool = True
     timings: bool = False
     river_block_bet: bool = True
+    seats: int = 5
+
+
+TABLE_SIZES = (5, 9)
+
+
+def table_path(path: str, seats: int) -> str:
+    """Data file of a table size: the 5-max files keep their names, 9-max ones get a "-9" suffix
+    (hands-9.csv, history-9.jsonl), so the two games never mix in results and audits."""
+    if seats == 5:
+        return path
+    root, ext = os.path.splitext(path)
+    return f"{root}-{seats}{ext}"
+
+
+def launch_command(argv, seats: int) -> str:
+    """The bot command for another table size: the same options with only --seats changed."""
+    kept, skip = [], False
+    for arg in argv:
+        if skip:
+            skip = False
+        elif arg == "--seats":
+            skip = True
+        elif not arg.startswith("--seats="):
+            kept.append(arg)
+    if seats != Settings.seats:
+        kept += ["--seats", str(seats)]
+    return " ".join(["python3 bot.py", *kept])
 
 
 def positive_int(value: str) -> int:
@@ -62,6 +90,13 @@ def parse_args():
         "--varied-lines", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--bb", type=positive_int, default=None)
+    parser.add_argument(
+        "--seats",
+        type=int,
+        choices=TABLE_SIZES,
+        default=Settings.seats,
+        help="seats at the table: 5 (default) or 9",
+    )
     parser.add_argument(
         "--river-block-bet",
         action=argparse.BooleanOptionalAction,

@@ -165,12 +165,15 @@ def shown_present(s, left, top):
     return sum(is_white(s.px(x, y)) for x, y in pts) > len(pts) * 0.3
 
 
-def read_shown(s, templates, board=()):
+def read_shown(s, templates, board, seats):
     """Face-up opponent cards per seat at showdown: {seat: ['Kc', '7d']}. A seat is returned only when
-    both cards read as distinct known cards that are not on the board."""
+    both cards read as distinct known cards that are not on the board. Only seats of the current
+    layout with a measured card spot are read."""
     shown = {}
-    for seat, lefts in layout.SHOWN_LEFT.items():
-        top = layout.SHOWN_TOP[seat]
+    for seat, _, _ in seats:
+        if seat not in layout.SHOWN_LEFT:
+            continue
+        lefts, top = layout.SHOWN_LEFT[seat], layout.SHOWN_TOP[seat]
         pair = []
         for left in lefts:
             if not shown_present(s, left, top):
