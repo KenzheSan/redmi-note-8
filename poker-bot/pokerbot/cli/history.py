@@ -10,6 +10,7 @@ python3 history.py --rules         per-rule results of the live journal (--archi
 
 import argparse
 import datetime
+import os
 import time
 
 from pokerbot import settings
@@ -351,6 +352,12 @@ def main():
         parser.error("--follow работает только с --short")
     if (args.archive or args.since) and not args.rules:
         parser.error("--archive и --since работают только с --rules")
+    if args.file and settings.path_table_size(args.file) != args.seats:
+        parser.error(
+            f"--file {os.path.basename(args.file)} — журнал стола на "
+            f"{settings.path_table_size(args.file)} мест: укажите --seats "
+            f"{settings.path_table_size(args.file)}"
+        )
     if args.archive and args.seats != 5:
         parser.error("--archive: архивы журнала есть только у стола на 5 мест")
     if args.rules and (

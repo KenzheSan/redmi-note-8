@@ -41,13 +41,16 @@ class WrongTableSize(Exception):
 
 
 def check_table_size(session, s):
-    """True when the game step may go on. A frame that shows the other table size makes every
-    following frame wait without input or journal until a frame matches the launch again; an
-    unclear or covered frame changes nothing. The TABLE_SIZE_MISMATCH_FRAMES-th such frame without
-    a matching one between them stops the bot."""
-    seen = observations.seats_seen(s)
+    """True when the game step may go on. Nothing is read, journaled or sent until a frame confirms
+    the launched table size after the start or after leaving the table (review 2026-12-02: a first
+    unclear frame of a 5-max table must not run with the 9-max layout). A frame that shows the
+    other size makes every following frame wait until a frame matches the launch again; an unclear
+    or covered frame changes nothing. The TABLE_SIZE_MISMATCH_FRAMES-th such frame without a
+    matching one between them stops the bot."""
+    seen = observations.seats_seen(s, session.table_size)
     if seen == session.table_size:
         session.table_size_mismatch = 0
+        session.table_size_confirmed = True
     elif seen is not None:
         session.table_size_mismatch += 1
         if session.table_size_mismatch == 1:
@@ -56,7 +59,7 @@ def check_table_size(session, s):
                 f"{session.table_size}; waiting without input"
             )
     if session.table_size_mismatch < TABLE_SIZE_MISMATCH_FRAMES:
-        return session.table_size_mismatch == 0
+        return session.table_size_confirmed and session.table_size_mismatch == 0
     raise WrongTableSize(seen, session.table_size)
 
 
@@ -180,6 +183,7 @@ def _turn_step(session, args, templates):
     ):
         return True
     if screen != "table":
+        session.table_size_confirmed = False
         report_screen_loss(session, screen)
         if session.screen_kind != screen:
             events.emit_history(

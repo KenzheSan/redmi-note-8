@@ -218,12 +218,47 @@ class TestTableSizeGuard(unittest.TestCase):
         with self.assertRaises(loop.WrongTableSize):
             self.check(session, 9)
 
-    def test_a_stand_in_frame_without_pixels_proves_nothing(self):
+    def test_a_stand_in_frame_without_pixels_is_taken_as_the_launched_table(self):
         session = SessionState(table_size=5)
         with mock.patch.object(table, "seats_seen", return_value=9) as seen:
             for _ in range(2 * loop.TABLE_SIZE_MISMATCH_FRAMES):
-                loop.check_table_size(session, object())
+                self.assertTrue(loop.check_table_size(session, object()))
         seen.assert_not_called()
+
+    def go(self, session, seen):
+        w, h = layout.SCREEN_SIZE
+        with mock.patch.object(table, "seats_seen", return_value=seen):
+            return loop.check_table_size(session, Screen(b"", w, h, 0))
+
+    def test_no_game_step_before_a_frame_confirms_the_launch(self):
+        session = SessionState(table_size=9)
+        self.assertFalse(self.go(session, None))
+        self.assertFalse(self.go(session, None))
+        self.assertTrue(self.go(session, 9))
+        self.assertTrue(self.go(session, None))
+
+    def test_leaving_the_table_needs_a_new_confirmation(self):
+        session = SessionState(table_size=9)
+        self.assertTrue(self.go(session, 9))
+        w, h = layout.SCREEN_SIZE
+        with (
+            mock.patch.object(loop.player_notes, "active", return_value=False),
+            mock.patch.object(loop.player_notes, "close_stray", return_value=False),
+            mock.patch.object(
+                loop.timings, "capture", return_value=Screen(b"", w, h, 0)
+            ),
+            mock.patch.object(loop.cards, "read_cards", return_value=([], [], [])),
+            mock.patch.object(
+                loop.observations, "read_frame_table", return_value={"items": []}
+            ),
+            mock.patch.object(table, "screen_kind", return_value="other"),
+            mock.patch.object(loop.tracking, "finish_results"),
+            mock.patch.object(loop.events, "emit_history"),
+            mock.patch.object(loop, "report_screen_loss"),
+        ):
+            self.assertFalse(loop.turn_step(session, mock.Mock(dry_run=False), []))
+        self.assertFalse(self.go(session, None))
+        self.assertTrue(self.go(session, 9))
 
     def test_no_game_step_while_a_frame_shows_the_other_table(self):
         session = SessionState(table_size=5)
@@ -287,6 +322,14 @@ class TestSeatsOption(unittest.TestCase):
             settings.launch_command(["--seats=9", "--no-auto-notes"], 5),
             "python3 bot.py --no-auto-notes",
         )
+        for short in (["--sea", "9"], ["--s", "9"], ["--seat=9"]):
+            with self.subTest(short):
+                self.assertEqual(
+                    settings.launch_command(["--dry-run", *short], 5),
+                    "python3 bot.py --dry-run",
+                )
+        with mock.patch("sys.argv", ["bot.py", "--sea", "9"]):
+            self.assertEqual(settings.parse_args().seats, 9)
 
     def test_nine_seat_data_files_are_separate(self):
         self.assertEqual(
@@ -424,6 +467,47 @@ class TestNineSeatTools(unittest.TestCase):
     def test_five_seat_archives_never_join_a_nine_seat_report(self):
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             self.run_history("--seats", "9", "--rules", "--archive")
+
+    def test_a_nine_seat_journal_needs_the_nine_seat_option(self):
+        for argv in (
+            ["--file", "/tmp/x/history-9.jsonl", "--short"],
+            ["--file", "/tmp/x/history-9.jsonl", "--rules", "--archive"],
+            ["--seats", "9", "--file", "/tmp/x/history.jsonl", "--short"],
+        ):
+            with self.subTest(argv):
+                with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                    self.run_history(*argv)
+        with mock.patch.object(history_cli, "short") as short:
+            self.run_history(
+                "--seats", "9", "--file", "/tmp/x/history-9.jsonl", "--short"
+            )
+        self.assertEqual(short.call_args.args[3], 9)
+
+    def test_backfill_fills_shared_profiles_from_both_journals(self):
+        five, nine = [{"hand_id": "a:1"}], [{"hand_id": "b:1"}]
+        paths = {journal.PATH: five, settings.table_path(journal.PATH, 9): nine}
+        with (
+            mock.patch("sys.argv", ["stats.py", "--backfill-after-check"]),
+            mock.patch.object(journal, "load", side_effect=lambda p: paths[p]),
+            mock.patch.object(storage, "load_players_for_backfill", return_value={}),
+            mock.patch.object(stats_cli, "backfill_after_check") as backfill,
+        ):
+            stats_cli.main()
+        self.assertEqual(backfill.call_args.args[0], five + nine)
+
+    def test_backfill_takes_no_table_size(self):
+        with (
+            mock.patch(
+                "sys.argv", ["stats.py", "--backfill-after-check", "--seats", "9"]
+            ),
+            mock.patch.object(journal, "load", return_value=[{"hand_id": "a:1"}]),
+            mock.patch.object(storage, "load_players_for_backfill", return_value={}),
+            mock.patch.object(stats_cli, "backfill_after_check") as backfill,
+            mock.patch("sys.stderr"),
+            self.assertRaises(SystemExit),
+        ):
+            stats_cli.main()
+        backfill.assert_not_called()
 
     def test_stats_reads_the_nine_seat_files(self):
         with (

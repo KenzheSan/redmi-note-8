@@ -103,8 +103,17 @@ def main():
         parser.error("--write требует --backfill-after-check")
     if args.decisions < 0:
         parser.error("--decisions должен быть неотрицательным")
-    rows = journal.load(settings.table_path(journal.PATH, args.seats))
     if args.backfill_after_check:
+        if args.seats != settings.Settings.seats:
+            parser.error(
+                "--backfill-after-check заполняет общий players.json по журналам обоих "
+                "столов; --seats не нужен"
+            )
+        rows = [
+            row
+            for size in settings.TABLE_SIZES
+            for row in journal.load(settings.table_path(journal.PATH, size))
+        ]
         if not rows:
             parser.error("журнал пуст или недоступен; заполнение отменено")
         try:
@@ -112,6 +121,7 @@ def main():
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         return
+    rows = journal.load(settings.table_path(journal.PATH, args.seats))
     if args.session and not any(
         not row.get("dry_run")
         and (row.get("session_id") or row["hand_id"].split(":", 1)[0]) == args.session

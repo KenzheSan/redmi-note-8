@@ -53,15 +53,32 @@ def table_path(path: str, seats: int) -> str:
     return f"{root}-{seats}{ext}"
 
 
+def path_table_size(path: str) -> int:
+    """The table size a data file belongs to by its name: "-9" before the extension (table_path)
+    marks 9-max; anything else, archives included, is 5-max."""
+    name = os.path.basename(path)
+    if name.endswith(".gz"):
+        name = name[: -len(".gz")]
+    root, _ = os.path.splitext(name)
+    return 9 if root.endswith("-9") else 5
+
+
+def _seats_option(arg: str) -> bool:
+    """--seats as argparse accepts it: the full name or any unique prefix (--s, --sea, --seat),
+    alone or with "=value"; no other option starts with "--s"."""
+    name = arg.split("=", 1)[0]
+    return len(name) > len("--") and "--seats".startswith(name)
+
+
 def launch_command(argv, seats: int) -> str:
     """The bot command for another table size: the same options with only --seats changed."""
     kept, skip = [], False
     for arg in argv:
         if skip:
             skip = False
-        elif arg == "--seats":
-            skip = True
-        elif not arg.startswith("--seats="):
+        elif _seats_option(arg):
+            skip = "=" not in arg
+        else:
             kept.append(arg)
     if seats != Settings.seats:
         kept += ["--seats", str(seats)]

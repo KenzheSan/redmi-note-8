@@ -75,9 +75,10 @@ def felt_covered(s):
     return isinstance(s, image.Screen) and table.felt_covered(s)
 
 
-def seats_seen(s):
-    """table.seats_seen for a real screen; a stand-in frame without pixels proves no table size."""
-    return table.seats_seen(s) if isinstance(s, image.Screen) else None
+def seats_seen(s, launched):
+    """table.seats_seen for a real screen; a stand-in frame without pixels is taken as the launched
+    table, as felt_covered takes it as uncovered."""
+    return table.seats_seen(s) if isinstance(s, image.Screen) else launched
 
 
 def _log_felt(session, covered):

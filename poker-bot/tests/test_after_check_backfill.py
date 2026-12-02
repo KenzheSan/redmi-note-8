@@ -41,8 +41,10 @@ class TestAfterCheckBackfill(unittest.TestCase):
         argv = ["stats.py", "--backfill-after-check"] + (["--write"] if write else [])
 
         def five_seat_journal(path):
-            self.assertEqual(path, journal.PATH)
-            return load(str(self.history))
+            self.assertIn(
+                path, (journal.PATH, journal.PATH[: -len(".jsonl")] + "-9.jsonl")
+            )
+            return load(str(self.history)) if path == journal.PATH else []
 
         with (
             mock.patch("sys.argv", argv),

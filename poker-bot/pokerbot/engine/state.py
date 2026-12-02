@@ -65,6 +65,7 @@ class SessionState:
     hand: HandState = field(default_factory=HandState)
     table_size: int = 5
     table_size_mismatch: int = 0
+    table_size_confirmed: bool = False
     pre_sig: Optional[tuple] = None
     history: Optional[object] = None
     history_last_at: float = 0.0
