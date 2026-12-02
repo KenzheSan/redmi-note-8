@@ -155,6 +155,7 @@ class TestRuleReport(unittest.TestCase):
             "weak_strong_raise",
             "cheap_call_postflop",
             "committed_raise_allin",
+            "river_low_full_house_call",
         ):
             self.assertIn(key, keys)
         rows = acted(
@@ -186,6 +187,14 @@ class TestRuleReport(unittest.TestCase):
         )
         self.assertEqual(stats["committed_raise_allin"]["hands"], 1)
         self.assertNotIn("spr_commit", stats)
+
+    def test_river_low_full_house_counts_a_sent_call(self):
+        why = "strong river dry vs1 short stack upper22899 river low full house beaten9.4%"
+        stats = rule_report.summarize(
+            acted("f:1", why, -50.0, "call", ("call",), street="river")
+        )
+        self.assertEqual(stats["river_low_full_house_call"]["hands"], 1)
+        self.assertEqual(len(stats), 1)
 
     def test_render_is_russian_and_names_each_rule(self):
         text = rule_report.render(rule_report.summarize(acted("a:1", BARREL, 5.0)))

@@ -186,6 +186,13 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "river_low_full_house_call",
+        "Младший фулл-хаус на ривере коллирует ставку",
+        facing_bet.RIVER_LOW_FULL_HOUSE,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
         "weak_strong_raise",
         "Слабая «сильная» рука коллирует",
         " weak strong raise",

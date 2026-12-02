@@ -131,6 +131,10 @@ REAL_REASONS = {
         "пара на опасной доске, мокрая доска, один на один, против станции, стрит одной"
         " картой, младший, угроза флеша, спаренная доска"
     ),
+    "strong river dry vs1 short stack upper22899 river low full house beaten9.4%": (
+        "сильная рука, сухая доска, один на один, короткий стек, младший фулл-хаус,"
+        " нас бьют 9,4% рук"
+    ),
     "strong river dry vs1 station short stack upper2149 river raise for value pot-sized": (
         "сильная рука, сухая доска, один на один, против станции, короткий стек,"
         " рейз на вэлью, размером в банк"
@@ -180,6 +184,7 @@ class TestFullRussian(unittest.TestCase):
             " after size cancel",
             " vs short allin price9%",
             " vs light reraise price33%",
+            " river low full house beaten9.4%",
         )
         for marker in markers:
             with self.subTest(marker=marker):

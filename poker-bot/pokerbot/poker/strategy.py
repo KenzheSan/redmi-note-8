@@ -349,7 +349,8 @@ def river_raise_made_fold(hole, board, call, pot, ctx):
     """Veto the river call of a raise over our delivered bet with own two pair or trips/set when at
     least as many combos beat us as worse strong hands could raise (agreed 2026-11-22, backlog 16).
     Hands that postflop() raises a river bet with for value (full house+, trips+ on a non-scary
-    board) are never folded: no raise-then-fold. The bet must be seen on the table: a dry-run or
+    board) are never folded: no raise-then-fold. A low full house only calls a river bet since
+    2026-12-02 (facing_bet.river_low_full_house) and is not folded either. The bet must be seen on the table: a dry-run or
     unconfirmed input sets bet_delivered_this_street without chips (review 2026-11-22)."""
     made = hand_eval.best(hole + board)[0] if len(board) == 5 else 0
     if (

@@ -55,6 +55,10 @@ ONE_CARD_FLUSH_MAX_BEATEN = 2
 
 RIVER_FULL_HOUSE_RAISE_POT_SHARE = 0.60
 
+RIVER_LOW_FULL_HOUSE = " river low full house"
+
+RIVER_LOW_FULL_HOUSE_BEATEN_SHARE = 0.07
+
 PAIR_MID_RIVER_POT_SHARE = 0.27
 
 
@@ -213,6 +217,23 @@ def weak_strong_raise(hole, board, ctx):
     if share < STRONG_RAISE_BEATEN_SHARE:
         return None
     return f" weak strong raise eq{win:.0%} beaten{share:.1%}"
+
+
+def river_low_full_house(hole, board, villain):
+    """' river low full house beaten..' when a river full house facing a bet calls instead of
+    raising (agreed with the user 2026-12-02), else None. Only our own full house, above what the
+    board plays, that at least RIVER_LOW_FULL_HOUSE_BEATEN_SHARE of unseen hands already beat: the
+    pool's river bets on paired boards are often a higher full house and a raise is paid mostly by
+    those. A maniac keeps the raise."""
+    if len(board) != 5 or villain == "maniac":
+        return None
+    ours = hand_eval.best(hole + board)
+    if ours[0] != 6 or ours <= hand_eval.best(board):
+        return None
+    share = hand_eval.beaten_share(hole, board)
+    if share < RIVER_LOW_FULL_HOUSE_BEATEN_SHARE:
+        return None
+    return f"{RIVER_LOW_FULL_HOUSE} beaten{share:.1%}"
 
 
 def _allin_proven(ctx, hole, board, opponents):
@@ -691,6 +712,9 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
         and terms["villain"] != "nit"
         and not ctx.get("raised_this_street")
     ):
+        low = river_low_full_house(hole, board, terms["villain"])
+        if low is not None:
+            return "call", why + low, 0
         size = int(to * 2.5)
         reason = why + " river raise for value"
         if made >= 6:

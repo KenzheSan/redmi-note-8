@@ -83,20 +83,25 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
 
     def test_reraise_of_our_value_raise_keeps_call(self):
         hole, board = "7h 4s", "7s Ac As Ad Jc"
-        action, why, _ = strategy.decide(
-            hole.split(),
-            board.split(),
-            5000,
-            15000,
-            1000,
-            "BTN",
-            5,
-            False,
-            1,
-            {"eff": 200000},
-        )
-        self.assertEqual(action, "raise")
-        self.assertIn("river raise for value", why)
+        for villain, first, reason in (
+            ("maniac", "raise", "river raise for value"),
+            (None, "call", "river low full house"),
+        ):
+            with self.subTest(villain=villain):
+                action, why, _ = strategy.decide(
+                    hole.split(),
+                    board.split(),
+                    5000,
+                    15000,
+                    1000,
+                    "BTN",
+                    5,
+                    False,
+                    1,
+                    {"eff": 200000, "villain": villain},
+                )
+                self.assertEqual(action, first)
+                self.assertIn(reason, why)
         ours = dict(HERO_BET, action="raise", to=12500)
         self.assertIsNone(veto(hole, board, 17500, 52500, history_events=[ours]))
         self.assertEqual(

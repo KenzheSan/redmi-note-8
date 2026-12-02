@@ -100,6 +100,7 @@ PHRASES = (
     (("multiway", "draw"), "дро втроём"),
     (("cheap", "wide"), "дешёвый колл"),
     (("river", "raise", "made", "fold"), "фолд готовой рукой на рейз ривера"),
+    (("river", "low", "full", "house"), "младший фулл-хаус"),
     (("river", "overcall", "one-pair", "fold"), "одна пара против ставки и колла"),
     (("second", "barrel", "after", "flop", "call"), "вторая ставка после колла флопа"),
     (("over", "unknown-depth", "cap"), "выше предела неизвестной глубины"),
@@ -216,6 +217,9 @@ def _number_word(word):
     match = re.fullmatch(r"beaten(\d+)", word)
     if match:
         return f"нас бьют {match.group(1)} комб."
+    match = re.fullmatch(r"beaten([\d.]+)%", word)
+    if match:
+        return f"нас бьют {match.group(1).replace('.', ',')}% рук"
     match = re.fullmatch(r"threat=([\w+]+)", word)
     if match:
         threats = [THREATS.get(t) for t in match.group(1).split("+")]
