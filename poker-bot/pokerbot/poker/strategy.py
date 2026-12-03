@@ -57,7 +57,12 @@ def sized_open(why, raise_to, bb):
     )
 
 
-LIMP_CALL_REASONS = (" limp complete", " overlimp small pair", " overlimp suited")
+LIMP_CALL_REASONS = (
+    " limp complete",
+    " overlimp small pair",
+    " overlimp suited",
+    preflop.LIMP_EDGE,
+)
 
 
 def four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx):
@@ -1120,7 +1125,7 @@ def playable_preflop(hole, pos, size, eff=None, bb=None):
         if pos == "SB":
             keep |= ranges.LIMP_COMPLETE_SB
         if pos in ("CO", "BTN"):
-            keep |= ranges.OVERLIMP_SUITED
+            keep |= ranges.OVERLIMP_SUITED | ranges.OVERLIMP_EDGE[pos]
     if not (eff and bb and eff > ranges.SHORT_BB * bb):
         keep |= ranges.SHORT_PUSH_LATE | ranges.SHORT_CALL
     if pos == "BB":

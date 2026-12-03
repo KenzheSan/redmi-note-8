@@ -1,4 +1,6 @@
-"""5-max preflop agreed with the user on 2026-10-26: positional opens, value 3-bets, no 3-bet bluffs."""
+"""5-max preflop agreed with the user on 2026-10-26: positional opens, value 3-bets, no 3-bet bluffs.
+
+Since 2026-12-03 MP/CO/BTN open and isolate only the tight core chart (ranges.OPEN_CORE)."""
 
 import unittest
 
@@ -16,7 +18,7 @@ def act(hole, call, pos, pot, **ctx):
 
 class TestOpens(unittest.TestCase):
     def test_range_sizes(self):
-        for pos, pct in (("MP", 16.4), ("CO", 24.6), ("BTN", 33.9), ("SB", 24.3)):
+        for pos, pct in (("MP", 11.8), ("CO", 11.8), ("BTN", 11.8), ("SB", 24.3)):
             with self.subTest(pos=pos):
                 self.assertAlmostEqual(
                     combos(ranges.OPEN_5MAX[pos]) / 1326 * 100, pct, delta=0.1
@@ -25,23 +27,23 @@ class TestOpens(unittest.TestCase):
     def test_each_position_opens_its_own_range(self):
         for pos, hole, expected in (
             ("MP", ["6c", "6d"], "fold"),
-            ("MP", ["Ah", "5h"], "raise"),
-            ("MP", ["Kd", "Jc"], "raise"),
+            ("MP", ["Ah", "5h"], "fold"),
+            ("MP", ["Kd", "Jc"], "fold"),
             ("MP", ["Ad", "Tc"], "raise"),
             ("MP", ["Ad", "9c"], "fold"),
-            ("CO", ["Ah", "8s"], "raise"),
-            ("CO", ["Kh", "8h"], "raise"),
+            ("CO", ["Ah", "8s"], "fold"),
+            ("CO", ["Kh", "8h"], "fold"),
             ("CO", ["Kd", "7d"], "fold"),
-            ("CO", ["Ah", "2h"], "raise"),
-            ("CO", ["Qd", "Tc"], "raise"),
-            ("CO", ["8h", "7h"], "raise"),
+            ("CO", ["Ah", "2h"], "fold"),
+            ("CO", ["Qd", "Tc"], "fold"),
+            ("CO", ["8h", "7h"], "fold"),
             ("CO", ["7h", "6h"], "fold"),
-            ("BTN", ["Kh", "8h"], "raise"),
-            ("BTN", ["Ad", "8c"], "raise"),
-            ("BTN", ["Kd", "9c"], "raise"),
-            ("BTN", ["9s", "8d"], "raise"),
-            ("BTN", ["Ad", "6s"], "raise"),
-            ("BTN", ["Tc", "8s"], "raise"),
+            ("BTN", ["Kh", "8h"], "fold"),
+            ("BTN", ["Ad", "8c"], "fold"),
+            ("BTN", ["Kd", "9c"], "fold"),
+            ("BTN", ["9s", "8d"], "fold"),
+            ("BTN", ["Ad", "6s"], "fold"),
+            ("BTN", ["Tc", "8s"], "fold"),
             ("BTN", ["9d", "7s"], "fold"),
             ("BTN", ["5h", "4h"], "fold"),
             ("SB", ["Ad", "8c"], "raise"),
@@ -54,7 +56,9 @@ class TestOpens(unittest.TestCase):
         self.assertEqual(act(["7c", "7d"], 10, "MP", 15), ("raise", "77 MP", 30))
 
     def test_isolation_is_one_step_tighter(self):
-        self.assertEqual(act(["Ah", "9d"], 10, "BTN", 25), ("raise", "A9o BTN", 50))
+        self.assertEqual(act(["Ah", "9d"], 10, "BTN", 25)[0], "fold")
+        self.assertEqual(act(["Ah", "Td"], 10, "BTN", 25), ("raise", "ATo BTN", 50))
+        self.assertEqual(act(["Ah", "Td"], 10, "CO", 25)[0], "fold")
         self.assertEqual(act(["Kh", "8h"], 10, "BTN", 25)[0], "fold")
         self.assertEqual(act(["Qd", "Tc"], 10, "CO", 25)[0], "fold")
         self.assertEqual(act(["7c", "7d"], 10, "CO", 25)[0], "raise")

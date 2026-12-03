@@ -240,6 +240,7 @@ class TestLimpRuntime(unittest.TestCase):
         for hole, why, small in (
             (["2h", "2d"], "22 SB limp complete", True),
             (["4h", "4d"], "44 BTN overlimp small pair", True),
+            (["As", "5s"], "A5s CO overlimp edge", False),
             (["Ah", "Td"], "ATo SB limp complete", False),
             (["4h", "4d"], "legacy", False),
         ):

@@ -35,21 +35,26 @@ OPEN_9MAX = {
     "SB": OPEN_6MAX["SB"],
 }
 
+OPEN_CORE = frozenset(expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo"))
+_ISO_CORE = OPEN_CORE - expand("ATo")
 _ISO_MP = expand("22+, A8s+, A5s, A4s, KTs+, QTs+, JTs, T9s, 98s, AJo+, KJo+")
 _ISO_CO = expand("22+, A2s+, K9s+, Q9s+, J9s+, T9s, 98s, 87s, A9o+, KTo+, QTo+, JTo")
-_CO_5MAX = _ISO_CO | expand("K8s, Q8s, A8o")
 OPEN_5MAX = {
-    "MP": _ISO_MP | expand("K9s, ATo"),
-    "CO": _CO_5MAX,
-    "BTN": _CO_5MAX | expand("K5s+, J8s, A2o+, K9o, T8o, 98o"),
+    "MP": OPEN_CORE,
+    "CO": OPEN_CORE,
+    "BTN": OPEN_CORE,
     "SB": _ISO_CO | expand("K8s, A8o"),
 }
 ISO_5MAX = {
-    "MP": _ISO_MP,
-    "CO": _ISO_MP,
+    "MP": _ISO_CORE,
+    "CO": _ISO_CORE,
     "SB": _ISO_MP,
-    "BTN": _ISO_CO,
+    "BTN": OPEN_CORE,
     "BB": _ISO_MP,
+}
+OVERLIMP_EDGE = {
+    "CO": expand("A5s, A4s, T9s, 98s"),
+    "BTN": expand("A7s, A6s, A5s, A4s, A3s, A2s, T9s, 98s"),
 }
 LIMP_COMPLETE_SB = expand(
     "66-22, ATo, KTo, QTo, JTo, KJo, QJo, A2s+, "

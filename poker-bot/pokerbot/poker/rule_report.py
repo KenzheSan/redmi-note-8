@@ -82,6 +82,13 @@ RULES = (
     ),
     ("preflop_cheap", "Префлоп-колл до 8% банка", " cheap price", ("call",), PREFLOP),
     ("limp_complete", "Доплата SB в лимп-банке", " limp complete", ("call",), PREFLOP),
+    (
+        "overlimp_edge",
+        "Овер-лимп CO/BTN одномастным краем чарта",
+        preflop.LIMP_EDGE,
+        ("call",),
+        PREFLOP,
+    ),
     ("overlimp", "Овер-лимп CO/BTN", " overlimp", ("call",), PREFLOP),
     (
         "turn_check_raise_trap",

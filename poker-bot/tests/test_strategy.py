@@ -40,7 +40,7 @@ class TestPreflop(unittest.TestCase):
 
     def test_tight_blue_chart_in_every_position(self):
         for hole, pot, pos, expected in (
-            (["9s", "8d"], 3000, "BTN", "raise"),
+            (["9s", "8d"], 3000, "BTN", "fold"),
             (["Ks", "4s"], 3000, "BTN", "fold"),
             (["As", "8s"], 5000, "CO", "raise"),
         ):
@@ -1065,7 +1065,7 @@ class TestLiveHands20261022(unittest.TestCase):
     def test_late_position_isolates_one_step_tighter(self):
         self.assertEqual(st.decide(["Ks", "Tc"], [], 50, 125, 50, "CO", 5)[0], "fold")
         self.assertEqual(
-            st.decide(["Ah", "9d"], [], 2000, 4995, 2000, "BTN", 5)[0], "raise"
+            st.decide(["Ah", "9d"], [], 2000, 4995, 2000, "BTN", 5)[0], "fold"
         )
         self.assertEqual(
             st.decide(["Ah", "Td"], [], 2000, 4995, 2000, "BTN", 5),
@@ -1076,7 +1076,7 @@ class TestLiveHands20261022(unittest.TestCase):
     def test_isolation_range_stays_tight_where_it_should(self):
         self.assertEqual(st.decide(["As", "3d"], [], 50, 125, 50, "CO", 5)[0], "fold")
         self.assertEqual(st.decide(["Ks", "Tc"], [], 50, 125, 50, "MP", 5)[0], "fold")
-        self.assertEqual(st.decide(["Ks", "Tc"], [], 50, None, 50, "CO", 5)[0], "raise")
+        self.assertEqual(st.decide(["Ks", "Tc"], [], 50, None, 50, "CO", 5)[0], "fold")
 
     def test_flush_draw_overcard_bonus_depends_on_opponent_count(self):
         action, why, _ = st.decide(

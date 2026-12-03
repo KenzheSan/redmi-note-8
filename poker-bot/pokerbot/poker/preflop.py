@@ -9,7 +9,7 @@ from pokerbot.poker import (
     ranges,
 )
 
-OPEN_RAISE = hand_codes.expand("AA-77, A8s+, KTs+, QTs+, JTs, ATo+, KQo")
+OPEN_RAISE = ranges.OPEN_CORE
 
 EXCLUDED_SMALL_PAIRS = hand_codes.expand("66-22")
 
@@ -329,6 +329,8 @@ BB_WIDE_HU_RAISE = " bb vs raise hu"
 
 BB_SET_MINE = " bb set mine"
 
+LIMP_EDGE = " overlimp edge"
+
 
 def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
     """A lower bound permits only the new cheap call, never a short-stack All-in."""
@@ -352,13 +354,16 @@ def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
     if not limits.valid_amount(depth, positive=True) or depth <= ranges.SHORT_BB * bb:
         return None
     small_pair = code in EXCLUDED_SMALL_PAIRS
-    suited = pos in ("CO", "BTN") and code in ranges.OVERLIMP_SUITED
+    edge = code in ranges.OVERLIMP_EDGE.get(pos, ())
+    suited = pos in ("CO", "BTN") and (code in ranges.OVERLIMP_SUITED or edge)
     if (small_pair or suited) and depth < ranges.LIMP_SET_MINE_DEPTH_MULTIPLE * call:
         return None
     if pos == "SB" and code in ranges.LIMP_COMPLETE_SB:
         return " limp complete"
     if pos in ("CO", "BTN") and small_pair:
         return " overlimp small pair"
+    if edge:
+        return LIMP_EDGE
     if suited:
         return " overlimp suited"
     return None

@@ -123,6 +123,7 @@ PHRASES = (
     (("small", "pair", "limp", "no", "set"), "малая пара без сета"),
     (("excluded", "small", "pair"), "малые пары не играем"),
     (("overlimp", "small", "pair"), "овер-лимп малой парой"),
+    (("overlimp", "edge"), "овер-лимп краем чарта"),
     (("bb", "set", "mine"), "колл BB ради сета"),
     (("bb", "wide", "suited"), "широкая защита BB одномастной"),
     (("bb", "wide", "offsuit", "hu"), "защита BB один на один"),

@@ -159,6 +159,7 @@ class TestFullRussian(unittest.TestCase):
             strategy.RIVER_BLUFF,
             preflop.SB_LATE_OPEN_3BET,
             preflop.SB_LATE_ISO_3BET,
+            preflop.LIMP_EDGE,
             strategy.RIVER_DELAYED_BLUFF,
             strategy.MULTIWAY_DRAW,
             strategy.TURN_BARREL + strategy.SEMI_BLUFF,

@@ -441,11 +441,25 @@ class TestNineSeatPlay(unittest.TestCase):
         for hole in (["Kh", "9h"], ["Ah", "5h"], ["Kh", "Td"], ["9h", "8h"]):
             with self.subTest(hole):
                 self.assertEqual(
-                    strategy.decide(hole, [], 1000, 1500, 1000, "BTN", 5)[0], "raise"
-                )
-                self.assertEqual(
                     strategy.decide(hole, [], 1000, 1500, 1000, "BTN", 9)[0], "fold"
                 )
+        deep = dict(eff=100000, eff_low=100000)
+        self.assertEqual(
+            strategy.decide(["Ah", "5h"], [], 500, 2500, 1000, "SB", 5, ctx=deep)[0],
+            "raise",
+        )
+        self.assertEqual(
+            strategy.decide(["Ah", "5h"], [], 500, 2500, 1000, "SB", 9, ctx=deep)[0],
+            "fold",
+        )
+        action, why, _ = strategy.decide(
+            ["Ah", "5h"], [], 1000, 2500, 1000, "BTN", 5, ctx=deep
+        )
+        self.assertEqual((action, why), ("call", "A5s BTN overlimp edge"))
+        self.assertEqual(
+            strategy.decide(["Ah", "5h"], [], 1000, 2500, 1000, "BTN", 9, ctx=deep)[0],
+            "fold",
+        )
         for pos in ("EP", "MP", "CO", "BTN"):
             with self.subTest(pos):
                 self.assertEqual(

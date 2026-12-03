@@ -56,7 +56,10 @@ class TestOverlimpSuited(unittest.TestCase):
 
     def test_the_raise_charts_keep_priority(self):
         self.assertEqual(act(["Jh", "Th"], "CO", 1250, eff=50000)[0], "raise")
-        self.assertEqual(act(["Kh", "9h"], "BTN", 1250, eff=50000)[0], "raise")
+        self.assertEqual(act(["Ah", "8h"], "BTN", 1250, eff=50000)[0], "raise")
+        action, why, _ = act(["Kh", "9h"], "BTN", 1250, eff=50000)
+        self.assertEqual(action, "call")
+        self.assertIn("overlimp suited", why)
 
     def test_never_first_in_and_never_against_a_raise(self):
         self.assertEqual(act(["6s", "4s"], "CO", 750, eff=50000)[0], "fold")

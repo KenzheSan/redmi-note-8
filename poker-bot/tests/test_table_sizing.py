@@ -4,7 +4,8 @@
 48% below 50%. A loose table (two profiles with 10 known hands, no nit) gets a 3.5bb open from MP/CO/BTN,
 exactly the panel's Pot preset, and one big blind more over limpers (the slider sends 5-8bb). Review
 2026-11-16: 4bb and 2.5bb have no preset and are too short for the slider, so the tighter-table size
-was dropped. Hands are from history.jsonl 15.11, VPIPs from the players' profiles."""
+was dropped. Hands are from history.jsonl 15.11, VPIPs from the players' profiles; since 2026-12-03 the
+KTo/QTo/KJo of those spots fold (the tight 5-max edge), so the sizes are checked with KQo/ATo."""
 
 import unittest
 from types import SimpleNamespace
@@ -30,7 +31,7 @@ def raise_size(hole, pos, pot, table, eff=50000, call=BB, **ctx):
 class TestLooseTable(unittest.TestCase):
     def test_real_opens_at_loose_tables_go_pot_sized(self):
         for hole, pos, vpips in (
-            (["Kc", "Th"], "CO", (1.0, 0.81)),
+            (["Kc", "Qh"], "CO", (1.0, 0.81)),
             (["Ad", "Ac"], "CO", (0.58, 0.74, 0.96)),
             (["Qs", "Qh"], "MP", (1.0, 0.74, 0.64, 0.96)),
         ):
@@ -41,7 +42,7 @@ class TestLooseTable(unittest.TestCase):
 
     def test_real_isolations_get_one_big_blind_more(self):
         self.assertEqual(
-            raise_size(["Qc", "Th"], "BTN", 1245, read(1.0, 0.71))[2], 3000
+            raise_size(["Ac", "Th"], "BTN", 1245, read(1.0, 0.71))[2], 3000
         )
         self.assertEqual(
             raise_size(["Kh", "Jc"], "SB", 2245, read(1.0, 0.74, 0.64, 0.96))[2], 4000
@@ -64,7 +65,7 @@ class TestLooseTable(unittest.TestCase):
             (read(0.9, 0.8), 0),
         ):
             with self.subTest(table=table, pot=pot):
-                action, why, size = raise_size(["Kc", "Th"], "CO", pot, table)
+                action, why, size = raise_size(["Kc", "Qh"], "CO", pot, table)
                 self.assertEqual((action, size), ("raise", 1500))
                 self.assertNotIn("table", why)
 
@@ -127,7 +128,7 @@ class TestLooseCallersOpen(unittest.TestCase):
 
     def test_real_opens_with_loose_players_behind_go_5bb(self):
         for hole, pos, vpips in (
-            (["Kh", "Jc"], "MP", (0.82, 1.0, 0.76, 0.9)),
+            (["Kh", "Qc"], "MP", (0.82, 1.0, 0.76, 0.9)),
             (["Ac", "Kd"], "MP", (0.82, 1.0, 0.76, 0.9)),
             (["Kd", "Qc"], "CO", (0.5, 0.54, 0.92)),
             (["As", "Ks"], "CO", (0.9, 0.82)),
@@ -148,15 +149,15 @@ class TestLooseCallersOpen(unittest.TestCase):
             (behind(1.0, 0.45, 0.7), 5 * BB),
         ):
             with self.subTest(table=table):
-                self.assertEqual(raise_size(["Kc", "Th"], "CO", 750, table)[2], size)
+                self.assertEqual(raise_size(["Kc", "Qh"], "CO", 750, table)[2], size)
 
     def test_limpers_small_blind_and_unread_pot_are_unchanged(self):
         loose = behind(0.9, 0.8, 0.7)
-        self.assertEqual(raise_size(["Qc", "Th"], "BTN", 1245, loose)[2], 3000)
+        self.assertEqual(raise_size(["Ac", "Th"], "BTN", 1245, loose)[2], 3000)
         self.assertEqual(
             raise_size(["Ad", "Ac"], "SB", 750, loose, call=250)[2], 3 * BB
         )
-        self.assertEqual(raise_size(["Kc", "Th"], "CO", 0, loose)[2], 3 * BB)
+        self.assertEqual(raise_size(["Kc", "Qh"], "CO", 0, loose)[2], 3 * BB)
 
     def test_the_3bet_answer_scales_with_the_5bb_open(self):
         self.assertAlmostEqual(preflop.open_scale(7500, 5000, BB, 2500), 5 / 3)

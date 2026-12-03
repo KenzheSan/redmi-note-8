@@ -168,6 +168,20 @@ class TestRuleReport(unittest.TestCase):
         )
         self.assertIn("bb_wide_suited", rule_report.summarize(rows))
 
+    def test_the_edge_overlimp_has_its_own_row(self):
+        stats = rule_report.summarize(
+            acted(
+                "e:1",
+                "A5s CO" + preflop.LIMP_EDGE,
+                1.0,
+                "call",
+                ("call",),
+                street="preflop",
+            )
+        )
+        self.assertIn("overlimp_edge", stats)
+        self.assertNotIn("overlimp", stats)
+
     def test_multiway_flop_draw_has_its_own_row(self):
         why = "draw flop wet vs4 outs9" + facing_bet.MULTIWAY_FLOP_DRAW + "9 price22%"
         stats = rule_report.summarize(
