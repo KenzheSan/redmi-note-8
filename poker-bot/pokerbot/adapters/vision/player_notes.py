@@ -7,10 +7,12 @@ from pokerbot.adapters.vision import layout
 
 ADD_TEXT = "+ добавить метку"
 EDITOR_HEADER = "введите метку, которая будет видна только вам"
+LATIN_LOOKALIKES = str.maketrans("abcehkmoptxy", "авсенкмортху")
 
 
 def _normalized(text):
-    return " ".join(text.split()).casefold()
+    """Fixed control text for comparison; OCR may read a Cyrillic letter as its Latin twin."""
+    return " ".join(text.split()).casefold().translate(LATIN_LOOKALIKES)
 
 
 def _inside(item, box):
@@ -45,7 +47,9 @@ def _area_items(items, box):
 
 
 def _control(items, text, box):
-    matches = [it for it in _in_box(items, box) if _normalized(it["t"]) == text]
+    matches = [
+        it for it in _in_box(items, box) if _normalized(it["t"]) == _normalized(text)
+    ]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -199,11 +203,13 @@ def _profile_note(items):
     ]
     if (
         len(labels) == 1
-        and _normalized(labels[0]["t"]) == ADD_TEXT
+        and _normalized(labels[0]["t"]) == _normalized(ADD_TEXT)
         and _inside(labels[0], layout.NOTE_PROFILE_ADD_BOX)
     ):
         return {"empty": True, "add": _center(labels[0])}
-    if labels and not any(_normalized(it["t"]) == ADD_TEXT for it in labels):
+    if labels and not any(
+        _normalized(it["t"]) == _normalized(ADD_TEXT) for it in labels
+    ):
         label = _field_text(items, layout.NOTE_PROFILE_LABEL_BOX)
         if label is not None:
             return {"label": label}

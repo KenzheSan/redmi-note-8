@@ -8,10 +8,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 from pokerbot import settings
+from pokerbot.adapters.vision import player_notes as note_vision
 from pokerbot.engine import actions
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import players
 from pokerbot.poker.history import HandHistory
+from tests.test_note_vision import recorded_note_frame
+
+READ_NOTE_VIEW = note_vision.read
 
 
 def note_module(test):
@@ -737,6 +741,21 @@ class TestPlayerNotes(unittest.TestCase):
         self.assertIn("window_suspect", self.session.player_notes)
         statuses = [r.get("status") for r in self.rows if r["type"] == "player_note"]
         self.assertEqual(statuses[-1], "window_unverified")
+
+    def test_recorded_editor_with_a_latin_header_saves_the_typed_label(self):
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"].update(stage="filled", label="bot2149")
+        editor = recorded_note_frame("notes-editor-latin-header-20261203.json.gz")
+        view.side_effect = READ_NOTE_VIEW
+        with (
+            mock.patch.object(notes.android, "grab_once", return_value=editor),
+            mock.patch.object(notes.android, "ocr", return_value=editor.items),
+        ):
+            notes.step(self.session, self.args, [])
+        self.assertEqual(tap.call_args.args[:2], (808, 610))
+        self.assertEqual(self.session.player_notes["attempt"]["stage"], "saving")
 
     def test_ok_at_the_end_of_work_gets_a_timeout_it_can_meet(self):
         notes = note_module(self)

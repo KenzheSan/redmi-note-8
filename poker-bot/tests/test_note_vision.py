@@ -162,6 +162,24 @@ class TestNoteVision(unittest.TestCase):
         self.assertEqual(result["kind"], "editor")
         self.assertEqual(result.get("text"), "")
 
+    def test_recorded_editor_header_with_a_latin_letter_is_the_editor(self):
+        screen = recorded_note_frame("notes-editor-latin-header-20261203.json.gz")
+        header = next(it["t"] for it in screen.items if it["t"].startswith("Введите"))
+        self.assertTrue(header.endswith("Вaм"))
+        result = self.read(screen.items, screen)
+        self.assertEqual(result["kind"], "editor")
+        self.assertEqual(result.get("text"), "bot2149")
+        self.assertTrue(result["yellow_selected"])
+        self.assertEqual(result["cancel"], (271, 608))
+        self.assertEqual(result["confirm"], (808, 610))
+
+    def test_header_with_a_different_word_is_still_not_the_editor(self):
+        items = editor_items()
+        items[0] = item(
+            "Введите метку, которая будет видна только Вам всем", 16, 108, 1046, 54
+        )
+        self.assertEqual(self.read(items, editor_screen())["kind"], "unknown")
+
     def test_unread_ink_in_the_recorded_empty_editor_blocks_typing(self):
         screen = recorded_note_frame("notes-empty-editor-20261109.json.gz")
         actual_pixel = screen.px

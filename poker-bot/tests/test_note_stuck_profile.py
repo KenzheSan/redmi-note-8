@@ -28,6 +28,16 @@ class TestLongProfileName(unittest.TestCase):
         self.assertTrue(view["empty"])
         self.assertEqual(view["close"], (184, 735))
 
+    def test_latin_twins_in_the_add_control_and_markers_keep_the_empty_profile(self):
+        frame = recorded_note_frame(FIXTURE)
+        swaps = {"+ добавить метку": "+ дoбавить метку", "Всего": "Bсего"}
+        items = [dict(it, t=swaps.get(it["t"], it["t"])) for it in frame.items]
+        view = note_vision.read(items, frame, 5)
+        self.assertEqual(view["kind"], "profile")
+        self.assertTrue(view["empty"])
+        self.assertNotIn("label", view)
+        self.assertEqual(view["add"], (330, 1203))
+
     def test_trophy_number_above_the_add_control_is_ignored(self):
         path = Path(__file__).parent / "fixtures" / TROPHY_ITEMS
         with gzip.open(path, "rt") as source:
@@ -133,6 +143,14 @@ class TestStrayWindow(unittest.TestCase):
         self.close()
         self.close()
         self.assertEqual(self.tap.call_count, player_notes.STRAY_CLOSE_LIMIT + 1)
+
+    def test_editor_with_a_latin_letter_in_its_header_is_cancelled(self):
+        editor = recorded_note_frame("notes-editor-latin-header-20261203.json.gz")
+        self.assertTrue(self.close(editor))
+        self.tap.assert_not_called()
+        self.assertTrue(self.close(editor))
+        self.tap.assert_called_once()
+        self.assertEqual(self.tap.call_args.args[:2], (271, 608))
 
     def test_dry_run_never_taps(self):
         for _ in range(3):
