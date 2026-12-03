@@ -99,6 +99,37 @@ class TestBehindLimpers(unittest.TestCase):
         self.assertEqual(act(["Ah", "Tc"], "CO", 500, 1745, 84350, 84350)[0], "fold")
 
 
+def free(hole, pos, pot, eff_low):
+    """A free preflop option at blinds 250/500, as on 03.12 03:41 (859f169a35eb:52)."""
+    return st.decide(
+        hole,
+        [],
+        0,
+        pot,
+        500,
+        pos,
+        5,
+        aggressor=False,
+        ctx=dict(eff=None, eff_low=eff_low, opponents=1, live_behind=0),
+    )
+
+
+class TestFreeOption(unittest.TestCase):
+    def test_real_free_btn_option_checks_the_edge(self):
+        self.assertEqual(free(["Ah", "5h"], "BTN", 995, 16813), ("check", "A5s BTN", 0))
+
+    def test_the_big_blind_chart_cut_to_the_core_still_raises(self):
+        for hole in (["Ah", "8h"], ["Ad", "Jc"], ["Kd", "Qc"]):
+            for pos in ("MP", "CO", "BTN"):
+                with self.subTest(hole=hole, pos=pos):
+                    self.assertEqual(free(hole, pos, 995, 16813)[0], "raise")
+
+    def test_no_new_raise_outside_the_big_blind_chart(self):
+        self.assertEqual(free(["Ad", "Tc"], "MP", 1995, None)[0], "check")
+        self.assertEqual(free(["Ad", "Tc"], "BTN", 995, 16813)[0], "check")
+        self.assertEqual(free(["Kh", "Jd"], "BTN", 995, 16813)[0], "check")
+
+
 class TestBlindsKeepTheirCharts(unittest.TestCase):
     def test_real_sb_isolation_still_raises(self):
         self.assertEqual(act(["Ad", "5d"], "SB", 500, 1745, None, 61350)[0], "raise")

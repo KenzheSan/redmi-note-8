@@ -462,11 +462,10 @@ def _preflop_5max(
 ):
     """The agreed 5-max chart (2026-10-26); short stacks are handled before this."""
     if facing == 0:
-        return (
-            ("raise", tag, iso_to)
-            if code in ranges.ISO_5MAX["BB"]
-            else ("check", tag, 0)
-        )
+        chart = ranges.ISO_5MAX["BB"]
+        if pos in ("MP", "CO", "BTN"):
+            chart = chart & ranges.OPEN_CORE
+        return ("raise", tag, iso_to) if code in chart else ("check", tag, 0)
     if facing <= bb and pos != "BB":
         chart = ranges.OPEN_5MAX[pos] if limpers == 0 else ranges.ISO_5MAX[pos]
         if code in chart and code not in EXCLUDED_SMALL_PAIRS:
