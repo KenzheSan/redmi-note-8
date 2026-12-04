@@ -110,7 +110,11 @@ def pre_step(session, s, args, templates, *, hole=None, board=None, info=None):
         tracking.track_hand(session, hole, board, observation=s)
         or session.hand.start_pending
     ):
-        info = info if info is not None else observations.read_frame_table(s)
+        info = (
+            info
+            if info is not None
+            else observations.read_frame_table(s, session.table_size)
+        )
         items = info["items"]
         _, info, _, eff = tracking.table_context(session, s, items)
         bb = table.read_table_bb(items) or args.bb
@@ -171,7 +175,7 @@ def _turn_step(session, args, templates):
     hole, board, unknown = timings.call(
         session, "cards", cards.read_cards, s, templates
     )
-    displayed = observations.read_frame_table(s)
+    displayed = observations.read_frame_table(s, session.table_size)
     info = displayed
     screen = table.screen_kind(info)
     covered = screen == "table" and observations.felt_covered(s)

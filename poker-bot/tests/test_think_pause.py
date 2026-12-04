@@ -125,7 +125,9 @@ class TestThinkPause(unittest.TestCase):
     def test_a_changed_button_after_the_pause_sends_no_input(self):
         old = {"buttons": [("Fold", 140, 2150), ("Check", 500, 2140)]}
         new = {"buttons": [("Fold", 140, 2150), ("Call 3000", 500, 2140)]}
-        session = SimpleNamespace(pause_rng=random.Random(5), timings=None)
+        session = SimpleNamespace(
+            pause_rng=random.Random(5), timings=None, table_size=5
+        )
         with (
             mock.patch.object(loop.time, "sleep"),
             mock.patch.object(

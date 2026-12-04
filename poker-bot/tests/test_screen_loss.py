@@ -37,7 +37,7 @@ class TestScreenLoss(unittest.TestCase):
         screen = SimpleNamespace()
         self.grab.return_value = screen
         self.assertFalse(loop.turn_step(self.session, Settings(), []))
-        self.read.assert_called_with(screen)
+        self.read.assert_called_with(screen, 5)
         return screen
 
     def test_night_gap_keeps_current_frame_after_threshold_then_every_ten_minutes(self):

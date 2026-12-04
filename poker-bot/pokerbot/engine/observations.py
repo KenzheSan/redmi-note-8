@@ -20,8 +20,10 @@ from pokerbot.poker import (
 from pokerbot.settings import HISTORY_INTERVAL
 
 
-def read_frame_table(s):
-    """Share full-screen OCR between history and decisions, only within this exact frame."""
+def read_frame_table(s, size):
+    """Share full-screen OCR between history and decisions, only within this exact frame.
+
+    `size` is the launched table's: a 9-max frame re-reads the T2 note from its own crop."""
     cached = getattr(s, "__dict__", {}).get("_bot_table")
     if isinstance(cached, dict):
         return cached
@@ -30,6 +32,9 @@ def read_frame_table(s):
     info = timings.measure(recorder, "ocr", table.read_table, png)
     crop = timings.measure(
         recorder, "stack_check", table.repair_hero_stack, info["items"], png, s
+    )
+    timings.measure(
+        recorder, "label_check", table.repair_crowded_labels, info["items"], png, size
     )
     try:
         if crop is not None:
@@ -104,7 +109,7 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
             session.history.hand.skip_covered()
             session.history_last_at = 0.0
         return
-    info = info if info is not None else read_frame_table(s)
+    info = info if info is not None else read_frame_table(s, session.table_size)
     seats = table.table_layout(session.table_size)
     hero_cards = (
         False if not hole else True if hand_eval.valid_cards(hole, []) else None

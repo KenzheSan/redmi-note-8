@@ -555,7 +555,7 @@ class TestHeroMillionStack(unittest.TestCase):
                     table_vision, "read_table", return_value={"items": items}
                 ),
             ):
-                observations.read_frame_table(shot)
+                observations.read_frame_table(shot, 5)
                 step = table_vision.amount_step(items[0]["t"])
                 seat = {
                     "ME": {
@@ -599,7 +599,7 @@ class TestHeroMillionStack(unittest.TestCase):
                         table_vision, "read_table", return_value={"items": items}
                     ),
                 ):
-                    observations.read_frame_table(shot)
+                    observations.read_frame_table(shot, 5)
                     info = observations.balance_info(shot, seat)
                 self.assertEqual(ocr.call_count, 1)
                 self.assertFalse(info["_balance_verified"])

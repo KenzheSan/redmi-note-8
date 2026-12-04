@@ -334,10 +334,10 @@ def _frame(attempt):
     timeout = _remaining(attempt)
     if timeout <= 0:
         raise _Expired("ocr")
-    return s, _measure(attempt, "ocr", android.ocr, png, timeout=timeout)
+    return s, png, _measure(attempt, "ocr", android.ocr, png, timeout=timeout)
 
 
-def _on_table(session, attempt, s, items, view):
+def _on_table(session, attempt, s, items, view, png):
     info = {
         "items": items,
         "buttons": [
@@ -349,6 +349,18 @@ def _on_table(session, attempt, s, items, view):
     if attempt["stage"] == "opening" and "cleanup_deadline" not in attempt:
         return False
     if attempt["stage"] == "saving":
+        timeout = _remaining(attempt)
+        if timeout <= 0:
+            raise _Expired("ocr")
+        _measure(
+            attempt,
+            "ocr",
+            table.repair_crowded_labels,
+            items,
+            png,
+            session.table_size,
+            timeout=timeout,
+        )
         seats = table.read_seats(items, table.table_layout(session.table_size), s)
         saved = any(rec.get("label") == attempt.get("label") for rec in seats.values())
         _finish(session, attempt, "saved" if saved else "save_unconfirmed")
@@ -460,7 +472,7 @@ def _step(session, attempt, templates):
     if _remaining(attempt) <= 0:
         raise _Expired("step")
     try:
-        s, items = _frame(attempt)
+        s, png, items = _frame(attempt)
     except IOError:
         attempt["capture_failures"] = attempt.get("capture_failures", 0) + 1
         if attempt["capture_failures"] > CAPTURE_RETRIES:
@@ -469,7 +481,7 @@ def _step(session, attempt, templates):
     view = _measure(attempt, "vision", note_vision.read, items, s, session.table_size)
     if time.monotonic() >= attempt["deadline"]:
         _abort(session, attempt, "deadline")
-    if _on_table(session, attempt, s, items, view):
+    if _on_table(session, attempt, s, items, view, png):
         return True
     if view["kind"] != "editor":
         hole, _, _ = cards.read_cards(s, templates)

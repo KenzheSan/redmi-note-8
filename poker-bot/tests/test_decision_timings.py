@@ -172,8 +172,8 @@ class TestTimingIO(unittest.TestCase):
             ),
         ):
             self.assertIs(timings.capture(session), frame)
-            self.assertIs(observations.read_frame_table(frame), info)
-            self.assertIs(observations.read_frame_table(frame), info)
+            self.assertIs(observations.read_frame_table(frame, 5), info)
+            self.assertIs(observations.read_frame_table(frame, 5), info)
         grab.assert_called_once_with()
         png.assert_called_once_with(frame)
         ocr.assert_called_once_with("frame.png")

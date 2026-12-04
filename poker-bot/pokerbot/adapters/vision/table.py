@@ -9,7 +9,7 @@ from typing import Dict, NamedTuple, Optional, Tuple
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import cards, layout
 from pokerbot.adapters.vision.cache import VisionCache
-from pokerbot.settings import BADGE_TEMPLATES
+from pokerbot.settings import BADGE_TEMPLATES, IO_TIMEOUT
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 FRACTION = re.compile(r"\d+\.\d{2}")
@@ -986,6 +986,26 @@ def _yellow_label_text(s, item, scale):
             )
             total += 1
     return total > 0 and yellow / total >= layout.PLAYER_LABEL_MIN_SHARE
+
+
+def repair_crowded_labels(items, png, size, *, timeout=IO_TIMEOUT):
+    """Re-read the notes the top bar crowds from an upscaled crop of their box (2026-12-04).
+
+    Under the bar's star and gear, full-screen OCR read the T2 note bot2174 as '12', 'bot21',
+    'bot2' or nothing, bot2187 as 'bot218' and bot759 as 'h 1759' on 8 of 11 saved 9-max frames of
+    03-04.12, and a misread note logged a new player at T2 in 149 9-max hands; the crop read all
+    11. The crop's tokens replace the box's own, so an empty crop leaves no note. A 5-max table
+    has no crowded seat and reads no crop."""
+    box = layout.PLAYER_LABEL_BOX_TOP
+    for name, dx, dy in table_layout(size):
+        if name not in layout.CROWDED_LABEL_SEATS:
+            continue
+        cx, cy = dx * layout.K, dy * layout.K
+        region = (int(cx + box[0]), int(cy + box[2]), box[1] - box[0], box[3] - box[2])
+        line = android.ocr(png, region, timeout=timeout)
+        items[:] = [it for it in items if not _in_box(it, cx, cy, box)] + [
+            it for it in line if _in_box(it, cx, cy, box)
+        ]
 
 
 def _seat_label(items, dx, dy, s):

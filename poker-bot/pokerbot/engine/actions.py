@@ -200,7 +200,7 @@ def do_raise(
     info = None
     turn_current = on_table = table.our_turn(before)
     if not turn_current:
-        info = observations.read_frame_table(before)
+        info = observations.read_frame_table(before, session.table_size)
         on_table = table.screen_kind(info) == "table"
         turn_current = on_table and table.button_state(info) == "active"
     if on_table and observations.felt_covered(before):
@@ -212,7 +212,11 @@ def do_raise(
         or (tuple(hole), tuple(board)) != expected_cards
     )
     if not state_changed:
-        info = observations.read_frame_table(before) if info is None else info
+        info = (
+            observations.read_frame_table(before, session.table_size)
+            if info is None
+            else info
+        )
         state_changed = table.button_state(info) != "active" or _panel_covers_controls(
             info
         )
@@ -951,7 +955,11 @@ def slide_raise(
 
 def handle_open_panel(session, s: image.Screen, info=None) -> bool:
     """Cancel a labelled panel, or observe an ambiguous overlay without blind input."""
-    info = info if info is not None else observations.read_frame_table(s)
+    info = (
+        info
+        if info is not None
+        else observations.read_frame_table(s, session.table_size)
+    )
     if table.screen_kind(info) != "table":
         return False
     presets = table.panel_from_items(info.get("items", []))

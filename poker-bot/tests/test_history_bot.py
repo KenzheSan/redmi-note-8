@@ -221,9 +221,9 @@ class TestHistoryBot(unittest.TestCase):
             ) as read,
         ):
             self.assertIs(
-                observations.read_frame_table(s), observations.read_frame_table(s)
+                observations.read_frame_table(s, 5), observations.read_frame_table(s, 5)
             )
-            observations.read_frame_table(SimpleNamespace())
+            observations.read_frame_table(SimpleNamespace(), 5)
         self.assertEqual(read.call_count, 2)
 
     def test_passive_observation_uses_raw_stacks_after_hero_fold(self):

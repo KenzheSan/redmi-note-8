@@ -82,7 +82,9 @@ class TestRaiseButtonGuard(unittest.TestCase):
         )
         patch(table, "our_turn", return_value=True)
         self.frame = patch(
-            actions.observations, "read_frame_table", side_effect=lambda s: self.info
+            actions.observations,
+            "read_frame_table",
+            side_effect=lambda s, size: self.info,
         )
         self.png = patch(image, "png_from", return_value="frame.png")
         self.debug = patch(actions.storage, "keep_debug", return_value="redirect.png")
@@ -117,7 +119,7 @@ class TestRaiseButtonGuard(unittest.TestCase):
         self.panel.assert_not_called()
         self.swipe.assert_not_called()
         self.grab.assert_called_once_with()
-        self.frame.assert_called_once_with(self.before)
+        self.frame.assert_called_once_with(self.before, 5)
         self.debug.assert_called_once_with("raise-redirected")
         details = self.event.call_args.kwargs
         self.assertEqual(self.event.call_args.args[1], "raise_redirected")

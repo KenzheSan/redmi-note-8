@@ -195,7 +195,7 @@ class TestBalanceVerification(unittest.TestCase):
                 ),
                 mock.patch.object(android, "ocr", side_effect=crop_ocr) as ocr,
             ):
-                info = observations.read_frame_table(frame)
+                info = observations.read_frame_table(frame, 5)
                 seats = table.read_seats(
                     info["items"], [layout.SEATS_5[3]], precision=True
                 )
