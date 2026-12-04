@@ -157,6 +157,7 @@ class TestRuleReport(unittest.TestCase):
             "committed_raise_allin",
             "river_low_full_house_call",
             "cheap_raise_call",
+            "allin_behind_call",
         ):
             self.assertIn(key, keys)
         rows = acted(
@@ -168,6 +169,19 @@ class TestRuleReport(unittest.TestCase):
             street="preflop",
         )
         self.assertIn("bb_wide_suited", rule_report.summarize(rows))
+
+    def test_the_allin_call_with_players_behind_has_its_own_row(self):
+        stats = rule_report.summarize(
+            acted(
+                "f:1",
+                "99 MP" + preflop.ALLIN_BEHIND_CALL + " price44%",
+                -3.0,
+                "call",
+                ("call",),
+                street="preflop",
+            )
+        )
+        self.assertIn("allin_behind_call", stats)
 
     def test_the_edge_overlimp_has_its_own_row(self):
         stats = rule_report.summarize(

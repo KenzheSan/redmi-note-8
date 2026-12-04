@@ -74,6 +74,13 @@ RULES = (
         PREFLOP,
     ),
     (
+        "allin_behind_call",
+        "Колл олл-ина при игроках за нами",
+        preflop.ALLIN_BEHIND_CALL,
+        ("call",),
+        PREFLOP,
+    ),
+    (
         "big_raise_pair",
         "TT/JJ против рейза до 10 ББ",
         " vs big raise pair",

@@ -245,9 +245,12 @@ def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
         and limits.valid_amount(call, positive=True)
         and limits.valid_amount(pot, positive=True)
     ):
-        chart = allin_call_chart(call / (pot + call), behind, call, bb, ctx)
+        price = call / (pot + call)
+        chart = allin_call_chart(price, behind, call, bb, ctx)
         if code in chart:
-            return "call", f"{tag} vs allin price{call / (pot + call):.0%}", 0
+            return "call", f"{tag} vs allin price{price:.0%}", 0
+        if allin_behind_call(code, price, behind, bb, size, ctx):
+            return "call", f"{tag}{ALLIN_BEHIND_CALL} price{price:.0%}", 0
     unraised = facing == 0 or (facing <= bb and pos != "BB")
 
     if eff and eff <= ranges.SHORT_BB * bb:
@@ -319,6 +322,38 @@ def allin_call_chart(price, behind, call, bb, ctx):
     if behind == 1:
         chart |= extra if step <= 2 else ranges.CALL_VS_ALLIN_ONE_BEHIND
     return chart
+
+
+ALLIN_BEHIND_CALL = " vs allin behind"
+
+
+def allin_behind_call(code, price, behind, bb, size, ctx):
+    """True when a 5-seat proven all-in is called with players behind (agreed 2026-12-04).
+
+    Only the shover is in the pot (opponents - live_behind == 1) and 1-3 players are still to act:
+    99-JJ/AQs call up to 50%, 88/AQo/AJs up to ALLIN_BEHIND_CHEAP_PRICE. The pool's shows and
+    overcalls behind a shove make these calls profitable; a nit or regular in the hand, a money
+    conflict that can hide a caller, a short stack (push/fold) or another table keep the old charts."""
+    opponents, eff = ctx.get("opponents"), ctx.get("eff")
+    read = ctx.get("table_read") or {}
+    if (
+        size != 5
+        or behind < 1
+        or not isinstance(opponents, int)
+        or opponents - behind != 1
+        or price > ALLIN_PRICE_STEPS[-1]
+        or ctx.get("amount_conflict")
+        or read.get("nit")
+        or read.get("reg")
+        or (limits.valid_amount(eff, positive=True) and eff <= ranges.SHORT_BB * bb)
+    ):
+        return False
+    if code in ranges.CALL_VS_ALLIN_BEHIND:
+        return True
+    return (
+        price <= ranges.ALLIN_BEHIND_CHEAP_PRICE
+        and code in ranges.CALL_VS_ALLIN_BEHIND_CHEAP
+    )
 
 
 BB_WIDE_SUITED = " bb wide suited"
