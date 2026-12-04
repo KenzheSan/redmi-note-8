@@ -393,7 +393,7 @@ def _turn_step(session, args, templates):
         if ctx["depth_upper"] is not None:
             money_note += f" depth_upper={ctx['depth_upper']['upper']}"
     ctx["raise_allin_kinds"] = (
-        tracking.seat_kinds(session, seat_info, in_hand) if board and call > 0 else None
+        tracking.seat_kinds(session, seat_info, in_hand) if call > 0 else None
     )
     decision = turn_policies.decide(
         session,

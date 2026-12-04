@@ -160,6 +160,7 @@ class AllinCallTests(unittest.TestCase):
                 hero_stack_conflict=False,
                 amount_conflict=False,
                 owed_from_label=False,
+                behind_unpaid=True,
             ),
         )
         self.assertFalse(

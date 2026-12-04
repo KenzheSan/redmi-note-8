@@ -1524,6 +1524,7 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         bets_below_blind=None,
         hero_bet_low=None,
         bettors=None,
+        behind_unpaid=False,
     )
     result["owed_from_label"] = from_label
     if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
@@ -1593,6 +1594,7 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         result["bets_at_blind"] = sum(low <= bb <= high for low, high in others)
         result["bets_above_blind"] = sum(low > bb for low, _ in others)
         result["bets_below_blind"] = sum(high < bb for _, high in others)
+    behind = []
     for seat, rec in raw.items():
         if seat == "ME" or not rec.get("cards") or rec.get("badge") == "fold":
             continue
@@ -1625,7 +1627,19 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             )
         ):
             result["live_behind"] += 1
+            behind.append(seat)
+    result["behind_unpaid"] = _behind_unpaid(behind, bets, price_known)
     return result
+
+
+def _behind_unpaid(behind, bets, price_known):
+    """Every live seat behind bet provably less than the top bet: no one of them already paid it
+    (review 2026-12-04: equal rounded labels left a caller counted as a player behind)."""
+    tops = [interval[0] for seat, interval in bets.items() if seat != "ME" and interval]
+    if not price_known or not tops:
+        return False
+    top_low = max(tops)
+    return all(bets[seat] is not None and bets[seat][1] < top_low for seat in behind)
 
 
 def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False):
@@ -1682,6 +1696,7 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             other_bets_low=None,
             hero_bet_low=None,
             bettors=None,
+            behind_unpaid=False,
         )
     return result
 

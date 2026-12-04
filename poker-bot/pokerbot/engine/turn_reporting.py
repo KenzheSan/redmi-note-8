@@ -61,6 +61,7 @@ def record(
         hero_bet_low=ctx.get("hero_bet_low"),
         bettors=ctx.get("bettors"),
         hero_covers=ctx.get("hero_covers"),
+        behind_unpaid=ctx.get("behind_unpaid"),
         amount_conflict=ctx.get("amount_conflict"),
         table_read=ctx["table_read"],
         villain=ctx["villain"],
