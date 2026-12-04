@@ -9,6 +9,7 @@ from pokerbot.engine import events, game_log, raise_watch, timings
 from pokerbot.poker import (
     amounts,
     bet_responses,
+    call_bounds,
     hand_eval,
     limits,
     opponent_actions,
@@ -318,6 +319,16 @@ def _exact_displayed_call(ledger, money, info):
     return ours + value if ledger.context(value)["known"] else None
 
 
+def _proven_fraction(captured, info):
+    """The two-decimal Call label the pot proves on this captured frame (2026-12-04), else None."""
+    label = info.get("call_fraction")
+    if captured is None or label is None or info.get("call_known") is not False:
+        return None
+    return call_bounds.fractional_call(
+        captured["hand"], label, info.get("pot"), info.get("pot_step")
+    )
+
+
 def decision_table(session, s, info):
     """Use proven current amounts; unread labels never become inferred permission to call."""
     view, recoveries = dict(info), []
@@ -333,7 +344,22 @@ def decision_table(session, s, info):
 
     money = ledger.context(owed(info.get("call"))) if ledger is not None else {}
     call_step = info.get("call_step", 1)
-    if type(call_step) is not int or call_step != 1:
+    fraction = _proven_fraction(captured, info)
+    if fraction is not None:
+        recoveries.append(
+            dict(
+                seat=None,
+                field="call",
+                before=info["call_fraction"],
+                value=fraction["call"],
+                step=0,
+                reason="fractional_call_pot_growth",
+                bound=fraction["bound"],
+            )
+        )
+        view.update(call=fraction["call"], call_step=1, call_known=True)
+        money = ledger.context(owed(fraction["call"]))
+    elif type(call_step) is not int or call_step != 1:
         expected = _exact_displayed_call(ledger, money, info)
         if expected is not None:
             recoveries.append(

@@ -1,5 +1,9 @@
 """Prove call-related chip bounds without inventing exact stacks or pots."""
 
+import math
+import re
+from decimal import Decimal
+
 from pokerbot.poker import hand_eval, history_events, limits, players
 from pokerbot.poker.amounts import bounds
 
@@ -418,6 +422,129 @@ def _decision_snapshot(hand, observed_at):
     ):
         return None
     return latest
+
+
+FRACTION_LABEL = re.compile(r"\d+\.\d{2}")
+FRACTION_LOST_UNIT = 1000
+FRACTION_LABEL_SLACK = 1
+
+
+def fractional_call(hand, label, pot, pot_step):
+    """The Call total a two-decimal label without K or M stands for, or None.
+
+    RST prints fractional chips with two decimals ('Call 52.90': a 52.9-chip river all-in on
+    2026-12-04, folded as unknown), while OCR may drop the K of '5.29K'. The pot rules the lost unit
+    out: the Pot label now minus the Pot label on the first frame of this street, where every seat's
+    bet read zero, each label widened by a chip for fractions, must stay below the label read in
+    thousands. Later frames that read every bet zero may already count chips in flight, so they never
+    serve. The decision frame carries no money conflict, an opponent's chips show the same whole
+    amount at step 0, and no bet read with a known step exceeds the label. Returns the label rounded
+    up, a conservative price, and the pot bound; any doubt returns None and the label stays unknown."""
+    value = _label_fraction(label)
+    current = getattr(hand, "previous", None)
+    now = bounds(pot, pot_step)
+    if value is None or now is None or not isinstance(current, dict):
+        return None
+    board = current.get("board")
+    if not isinstance(board, list) or len(board) not in (3, 4, 5):
+        return None
+    latest = _latest_snapshot(hand)
+    if latest is None or _money_conflict(latest):
+        return None
+    reference = _unbet_street_frame(hand, current)
+    if reference is None:
+        return None
+    recoveries = reference.get("amount_recovery", {}).get("recoveries", ())
+    start = interval(reference, "pot", recoveries)
+    if start is None:
+        return None
+    bound = now[1] - start[0] + 2 * FRACTION_LABEL_SLACK
+    total = math.ceil(value)
+    if not value <= bound < value * FRACTION_LOST_UNIT:
+        return None
+    if not _chips_show_fraction(current.get("seats"), value, total):
+        return None
+    return {"call": total, "bound": bound}
+
+
+def _label_fraction(label):
+    if type(label) is not str or not FRACTION_LABEL.fullmatch(label):
+        return None
+    value = Decimal(label)
+    return value if value != value.to_integral_value() else None
+
+
+def _latest_snapshot(hand):
+    return next(
+        (
+            e
+            for e in reversed(getattr(hand, "events", []))
+            if e.get("type") == "snapshot"
+        ),
+        None,
+    )
+
+
+def _money_conflict(frame):
+    return bool(
+        frame.get("pot_conflict") or frame.get("amount_recovery", {}).get("conflicts")
+    )
+
+
+def _street_snapshots(hand):
+    """This street's snapshots, newest first; None past an observation break or without its start."""
+    street = []
+    for event in reversed(getattr(hand, "events", [])):
+        kind = event.get("type")
+        if kind in ("street", "hand_start"):
+            return street
+        if kind in ALLIN_PROOF_BREAKS:
+            return None
+        if kind == "snapshot" and event.get("source") != "raw_deferred_frame":
+            street.append(event)
+    return None
+
+
+def _unbet_street_frame(hand, current):
+    """The first frame of this street when every seat's bet read zero on it; never the decision frame,
+    which is the latest snapshot."""
+    seats = current.get("seats")
+    street = _street_snapshots(hand)
+    if not isinstance(seats, dict) or street is None or len(street) < 2:
+        return None
+    if any(e.get("board") != current.get("board") for e in street):
+        return None
+    first = street[-1]
+    frame = first.get("seats")
+    if (
+        not isinstance(frame, dict)
+        or not frame.keys() >= seats.keys()
+        or _money_conflict(first)
+        or any(interval(rec, "bet") != (0, 0) for rec in frame.values())
+    ):
+        return None
+    return first
+
+
+def _chips_show_fraction(seats, value, total):
+    """An opponent's bet reads the label's whole amount at step 0, the reading of a fraction (it
+    compares the rounding, not the digits), and no bet read with a known step exceeds the label."""
+    if not isinstance(seats, dict):
+        return False
+    for rec in seats.values():
+        read = interval(rec, "bet")
+        if read is not None and read[0] > total:
+            return False
+    shown = round(value)
+    return any(
+        seat != "ME"
+        and type(rec.get("bet")) is int
+        and rec["bet"] == shown
+        and rec.get("bet_step") == 0
+        and rec.get("bet_conflict") is not True
+        and rec.get("badge") != "fold"
+        for seat, rec in seats.items()
+    )
 
 
 def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):

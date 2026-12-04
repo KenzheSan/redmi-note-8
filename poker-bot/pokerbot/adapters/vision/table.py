@@ -12,6 +12,7 @@ from pokerbot.adapters.vision.cache import VisionCache
 from pokerbot.settings import BADGE_TEMPLATES
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
+FRACTION = re.compile(r"\d+\.\d{2}")
 MILLION = 1000000
 DAMAGED_MILLIONS = re.compile(r"(?=[Il|\dO.,]*[Il|\d.,])[Il|\dO.,]+[Mm]")
 DISPLAY_SIG_DIGITS = 3
@@ -91,6 +92,20 @@ def amount_step(text: str) -> int:
     return step
 
 
+def raw_fraction(text: str) -> Optional[str]:
+    """A plain two-decimal amount without K or M ('52.90', a 52.9-chip all-in on 2026-12-04), else
+    None. The text alone proves nothing: OCR may have lost a K, which only the pot can rule out
+    (call_bounds.fractional_call)."""
+    token = re.sub(r"^call\s*:?\s*", "", text.strip(), flags=re.IGNORECASE)
+    token = _letter_zeros(token.replace(" ", ""))
+    if (
+        not FRACTION.fullmatch(token)
+        or Decimal(token) == Decimal(token).to_integral_value()
+    ):
+        return None
+    return token
+
+
 def read_table(png):
     """OCR the parts we need: blinds, pot, button labels and the amount on the call button."""
     items = android.ocr(png)
@@ -121,6 +136,7 @@ def read_table(png):
         info["pot_step"] = max(step for _, step in pots_seen)
     amounts = []
     call_steps = []
+    fractions = []
     check_seen = False
     for t, x, y in info["buttons"]:
         if layout.MID_BUTTON_X[0] < x < layout.MID_BUTTON_X[1]:
@@ -133,6 +149,7 @@ def read_table(png):
                 step = amount_step(t)
                 amounts.append(parse_amount(t) if step else None)
                 call_steps.append(step)
+                fractions.append(raw_fraction(t))
     check = mid_button_text(info).strip().lower() == "check"
     info["call_known"] = (
         bool(amounts) and None not in amounts and len(set(amounts)) == 1 and not check
@@ -142,6 +159,8 @@ def read_table(png):
         info["call_step"] = 0 if check_seen else max(call_steps)
     elif info["call_known"]:
         info["call_step"] = 1
+    elif not check_seen and None not in fractions and len(set(fractions)) == 1:
+        info["call_fraction"] = fractions[0]
     return info
 
 
