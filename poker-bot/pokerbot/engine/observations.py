@@ -319,13 +319,18 @@ def _exact_displayed_call(ledger, money, info):
     return ours + value if ledger.context(value)["known"] else None
 
 
-def _proven_fraction(captured, info):
-    """The two-decimal Call label the pot proves on this captured frame (2026-12-04), else None."""
+def _proven_fraction(captured, s, info):
+    """The two-decimal Call label the pot proves on this captured frame (2026-12-04), else None. The
+    journal snapshot must be this screen's own: a repeat the journal skipped proves nothing."""
     label = info.get("call_fraction")
     if captured is None or label is None or info.get("call_known") is not False:
         return None
     return call_bounds.fractional_call(
-        captured["hand"], label, info.get("pot"), info.get("pot_step")
+        captured["hand"],
+        label,
+        info.get("pot"),
+        info.get("pot_step"),
+        getattr(s, "__dict__", {}).get("_history_time"),
     )
 
 
@@ -344,7 +349,7 @@ def decision_table(session, s, info):
 
     money = ledger.context(owed(info.get("call"))) if ledger is not None else {}
     call_step = info.get("call_step", 1)
-    fraction = _proven_fraction(captured, info)
+    fraction = _proven_fraction(captured, s, info)
     if fraction is not None:
         recoveries.append(
             dict(

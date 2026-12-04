@@ -13,6 +13,7 @@ from pokerbot.settings import BADGE_TEMPLATES
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 FRACTION = re.compile(r"\d+\.\d{2}")
+CALL_FRACTION_TEXT = re.compile(r"call\s*:?\s*[\d.,O ]+", re.IGNORECASE)
 MILLION = 1000000
 DAMAGED_MILLIONS = re.compile(r"(?=[Il|\dO.,]*[Il|\d.,])[Il|\dO.,]+[Mm]")
 DISPLAY_SIG_DIGITS = 3
@@ -159,7 +160,12 @@ def read_table(png):
         info["call_step"] = 0 if check_seen else max(call_steps)
     elif info["call_known"]:
         info["call_step"] = 1
-    elif not check_seen and None not in fractions and len(set(fractions)) == 1:
+    elif (
+        not check_seen
+        and None not in fractions
+        and len(set(fractions)) == 1
+        and CALL_FRACTION_TEXT.fullmatch(mid_button_text(info).strip())
+    ):
         info["call_fraction"] = fractions[0]
     return info
 
