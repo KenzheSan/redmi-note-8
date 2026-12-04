@@ -49,6 +49,8 @@ SECOND_BARREL_MAX_PRICE = 0.20
 
 STATION_RAISE_CALL_MAX_PRICE = 0.15
 
+CHEAP_RAISE_CALL = " cheap raise call"
+
 SECOND_BARREL_DRAW_OUTS = 8
 
 ONE_CARD_FLUSH_MAX_BEATEN = 2
@@ -812,26 +814,67 @@ def _facing_one_pair_folds(hole, board, call, pot, opponents, ctx, terms):
         and price > MULTIWAY_RAISE_FOLD_MIN_PRICE
     ):
         return "fold", why + " raised after our multiway call", 0
+    reason = _raise_fold_reason(hole, board, ctx, terms)
+    if reason is None:
+        return None
+    cheap = cheap_raise_call(hole, board, call, pot, villain, ctx)
+    if cheap is not None and terms["pair_affordable"]:
+        return "call", why + CHEAP_RAISE_CALL + f" price{cheap:.1%} over" + reason, 0
+    return "fold", why + reason, 0
+
+
+def _raise_fold_reason(hole, board, ctx, terms):
+    """Why one pair folds to a raise of our bet: a weak kicker on the turn, a station's or a regular's
+    raise."""
+    kind, villain = terms["kind"], terms["villain"]
+    if kind not in ("pair_top", "pair_scary") or not ctx.get(
+        "bet_delivered_this_street"
+    ):
+        return None
     if (
-        street == "turn"
-        and kind in ("pair_top", "pair_scary")
+        terms["street"] == "turn"
         and villain is None
-        and ctx.get("bet_delivered_this_street")
         and hand_eval.weak_top_pair(hole, board)
     ):
-        return "fold", why + " weak kicker raised on turn", 0
-    if (
-        kind in ("pair_top", "pair_scary")
-        and villain in ("station", "reg")
-        and ctx.get("bet_delivered_this_street")
-        and (
-            kind == "pair_scary"
-            or price > STATION_RAISE_CALL_MAX_PRICE
-            or (not overpair and hand_eval.weak_top_pair(hole, board))
-        )
+        return " weak kicker raised on turn"
+    if villain in ("station", "reg") and (
+        kind == "pair_scary"
+        or terms["price"] > STATION_RAISE_CALL_MAX_PRICE
+        or (not terms["overpair"] and hand_eval.weak_top_pair(hole, board))
     ):
-        return "fold", f"{why} raised by {villain}", 0
+        return f" raised by {villain}"
     return None
+
+
+def cheap_raise_call(hole, board, call, pot, villain, ctx):
+    """The price of a one-pair call against a raise of our bet when it is cheap, or None (2026-12-04).
+
+    The Call label must lie within the debt the frame's bets prove (owed_low..owed_high) and the price
+    uses its upper bound, so a misread label can neither make a big raise look cheap nor slip under the
+    one-pair cap. A regular or a nit on any seat of the hand (raise_allin_kinds), unread bets, disputed
+    amounts and a range model that saw the raise below the price plus RANGE_CALL_MARGIN keep the fold
+    (review xhigh 2026-12-04)."""
+    kinds = ctx.get("raise_allin_kinds")
+    low, high = ctx.get("owed_low"), ctx.get("owed_high")
+    if (
+        villain in ("reg", "nit")
+        or not isinstance(kinds, dict)
+        or any(kind in ("reg", "nit") for kind in kinds.values())
+        or ctx.get("amount_conflict")
+        or not limits.valid_amount(low)
+        or not limits.valid_amount(high, positive=True)
+        or not limits.valid_amount(call, positive=True)
+        or not limits.valid_amount(pot, positive=True)
+        or not low <= call <= high
+    ):
+        return None
+    price = high / (pot + high)
+    if price > CHEAP_PAIR_CALL_PRICE:
+        return None
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
+    if win is not None and win < price + RANGE_CALL_MARGIN:
+        return None
+    return price
 
 
 def _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms):

@@ -228,6 +228,13 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "cheap_raise_call",
+        "Колл пары на рейз нашей ставки до 10%",
+        facing_bet.CHEAP_RAISE_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
         "cheap_call_postflop",
         "Дешёвый колл после флопа (пара или карта выше доски)",
         " cheap price",

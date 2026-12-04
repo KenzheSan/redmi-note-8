@@ -156,6 +156,7 @@ class TestRuleReport(unittest.TestCase):
             "cheap_call_postflop",
             "committed_raise_allin",
             "river_low_full_house_call",
+            "cheap_raise_call",
         ):
             self.assertIn(key, keys)
         rows = acted(
