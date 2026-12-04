@@ -226,6 +226,14 @@ class TestCheapRaiseCall(unittest.TestCase):
         action, _, _ = decide(spot, owed_low=8990, owed_high=9000, eff_low=None)
         self.assertEqual(action, "fold")
 
+    def test_a_one_card_straight_keeps_the_fold(self):
+        spot = dict(KT, hole=["Ac", "5c"], board=["6c", "7d", "8s", "9h"], opponents=1)
+        action, why, _ = decide(
+            spot, raise_allin_kinds={"TL": "station"}, bettors=["TL"]
+        )
+        self.assertEqual(action, "fold", why)
+        self.assertIn("raised by station", why)
+
     def test_the_rule_is_listed_in_the_report(self):
         row = next(r for r in rule_report.RULES if r[0] == "cheap_raise_call")
         self.assertEqual(row[2], facing_bet.CHEAP_RAISE_CALL)

@@ -870,11 +870,13 @@ def cheap_raise_call(hole, board, call, pot, villain, ctx):
     caller checks the one-pair cap against that bound too. Every seat with a bet on the frame needs
     its own profile (raise_allin_kinds holds only seats whose cards are read), and none of them may
     be a regular or a nit. Unread bets, disputed amounts and a range model that applied this street's
-    raise and puts us below the price plus RANGE_CALL_MARGIN keep the fold (reviews 2026-12-04)."""
+    raise and puts us below the price plus RANGE_CALL_MARGIN keep the fold (reviews 2026-12-04). Only a
+    pair: a one-card straight or flush, which pair_scary also holds, keeps its fold."""
     kinds, bettors = ctx.get("raise_allin_kinds"), ctx.get("bettors")
     low, high = ctx.get("owed_low"), ctx.get("owed_high")
     if (
-        villain in ("reg", "nit")
+        hand_eval.best(hole + board)[0] > 2
+        or villain in ("reg", "nit")
         or not isinstance(kinds, dict)
         or not isinstance(bettors, (list, tuple))
         or not bettors
