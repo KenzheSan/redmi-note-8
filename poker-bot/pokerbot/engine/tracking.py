@@ -1522,6 +1522,8 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         bets_at_blind=None,
         bets_above_blind=None,
         bets_below_blind=None,
+        hero_bet_low=None,
+        bettors=None,
     )
     result["owed_from_label"] = from_label
     if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
@@ -1564,6 +1566,15 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         result["owed_high"] = max(0, top - bets["ME"][0])
         top_low = max(interval[0] for interval in bets.values() if interval is not None)
         result["owed_low"] = max(0, top_low - bets["ME"][1])
+        result["hero_bet_low"] = bets["ME"][0]
+        result["bettors"] = sorted(
+            seat
+            for seat, interval in bets.items()
+            if seat != "ME"
+            and interval is not None
+            and interval[1] > 0
+            and raw[seat].get("badge") != "fold"
+        )
         result["top_bet_high"] = top
         top_seat = max(
             (seat for seat in bets if bets[seat] is not None),
@@ -1669,6 +1680,8 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             owed_low=None,
             top_bet_high=None,
             other_bets_low=None,
+            hero_bet_low=None,
+            bettors=None,
         )
     return result
 

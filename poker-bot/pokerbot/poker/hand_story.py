@@ -68,6 +68,12 @@ PHRASES = (
         ("raised", "after", "our", "multiway", "call"),
         "рейз после нашего колла в мультипоте",
     ),
+    (("cheap", "raise", "call"), "колл пары на дешёвый рейз нашей ставки"),
+    (
+        ("instead", "of", "weak", "kicker", "raised", "on", "turn"),
+        "вместо фолда: слабый кикер, рейз на тёрне",
+    ),
+    (("instead", "of", "raised", "by", "station"), "вместо фолда на рейз станции"),
     (("weak", "kicker", "raised", "on", "turn"), "слабый кикер, рейз на тёрне"),
     (("vs", "cheap", "unproven", "reraise"), "против дешёвого недоказанного перерейза"),
     (("river", "raise", "one-pair", "fold"), "одна пара сбрасывает рейз ривера"),

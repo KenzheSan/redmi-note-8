@@ -672,6 +672,7 @@ def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
         affordable=call <= limit_chips or committed,
         draw_affordable=draw_affordable,
         overpair=overpair,
+        pair_limit=pair_limit_chips,
         pair_affordable=draw_affordable or (overpair and call <= before),
         second_middle_barrel=(
             kind == "pair_mid"
@@ -818,9 +819,23 @@ def _facing_one_pair_folds(hole, board, call, pot, opponents, ctx, terms):
     if reason is None:
         return None
     cheap = cheap_raise_call(hole, board, call, pot, villain, ctx)
-    if cheap is not None and terms["pair_affordable"]:
-        return "call", why + CHEAP_RAISE_CALL + f" price{cheap:.1%} over" + reason, 0
+    if cheap is not None and _pair_affordable(ctx["owed_high"], terms):
+        return (
+            "call",
+            why + CHEAP_RAISE_CALL + f" price{cheap:.1%} instead of" + reason,
+            0,
+        )
     return "fold", why + reason, 0
+
+
+def _pair_affordable(amount, terms):
+    """The one-pair limit of _facing_terms for another amount: the pair cap, a committed stack or an
+    overpair within the pot before the bet."""
+    return (
+        amount <= terms["pair_limit"]
+        or terms["committed"]
+        or (terms["overpair"] and amount <= terms["before"])
+    )
 
 
 def _raise_fold_reason(hole, board, ctx, terms):
@@ -849,19 +864,25 @@ def _raise_fold_reason(hole, board, ctx, terms):
 def cheap_raise_call(hole, board, call, pot, villain, ctx):
     """The price of a one-pair call against a raise of our bet when it is cheap, or None (2026-12-04).
 
-    The Call label must lie within the debt the frame's bets prove (owed_low..owed_high) and the price
-    uses its upper bound, so a misread label can neither make a big raise look cheap nor slip under the
-    one-pair cap. A regular or a nit on any seat of the hand (raise_allin_kinds), unread bets, disputed
-    amounts and a range model that saw the raise below the price plus RANGE_CALL_MARGIN keep the fold
-    (review xhigh 2026-12-04)."""
-    kinds = ctx.get("raise_allin_kinds")
+    The frame must show the raise: our bet above zero and every bettor strictly above it (hero_bet_low,
+    owed_low). The Call label must lie within the debt the frame's bets prove (owed_low..owed_high)
+    and the price uses its upper bound, so a misread label cannot make a big raise look cheap; the
+    caller checks the one-pair cap against that bound too. Every seat with a bet on the frame needs
+    its own profile (raise_allin_kinds holds only seats whose cards are read), and none of them may
+    be a regular or a nit. Unread bets, disputed amounts and a range model that applied this street's
+    raise and puts us below the price plus RANGE_CALL_MARGIN keep the fold (reviews 2026-12-04)."""
+    kinds, bettors = ctx.get("raise_allin_kinds"), ctx.get("bettors")
     low, high = ctx.get("owed_low"), ctx.get("owed_high")
     if (
         villain in ("reg", "nit")
         or not isinstance(kinds, dict)
+        or not isinstance(bettors, (list, tuple))
+        or not bettors
+        or any(seat not in kinds for seat in bettors)
         or any(kind in ("reg", "nit") for kind in kinds.values())
         or ctx.get("amount_conflict")
-        or not limits.valid_amount(low)
+        or not limits.valid_amount(ctx.get("hero_bet_low"), positive=True)
+        or not limits.valid_amount(low, positive=True)
         or not limits.valid_amount(high, positive=True)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
@@ -871,10 +892,24 @@ def cheap_raise_call(hole, board, call, pot, villain, ctx):
     price = high / (pot + high)
     if price > CHEAP_PAIR_CALL_PRICE:
         return None
-    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
-    if win is not None and win < price + RANGE_CALL_MARGIN:
-        return None
+    result = ctx.get("equity")
+    if _model_saw_raise(result, board):
+        win = range_equity(result, hole, board, chip_error=True)
+        if win is not None and win < price + RANGE_CALL_MARGIN:
+            return None
     return price
+
+
+def _model_saw_raise(result, board):
+    """Whether the range model applied a raise or an all-in on this street."""
+    street = {3: "flop", 4: "turn", 5: "river"}.get(len(board))
+    assumptions = (result or {}).get("assumptions") or {}
+    return any(
+        e.get("street") == street and e.get("action") in ("raise", "allin")
+        for a in assumptions.values()
+        if isinstance(a, dict)
+        for e in a.get("actions") or ()
+    )
 
 
 def _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms):

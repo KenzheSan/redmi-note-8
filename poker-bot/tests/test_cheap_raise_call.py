@@ -10,7 +10,8 @@ without that proof. The frames prove the debt: owed_high 334 and 1 124.
 
 import unittest
 
-from pokerbot.poker import facing_bet, rule_report, session_report, strategy
+from pokerbot.engine import tracking
+from pokerbot.poker import facing_bet, hand_story, rule_report, session_report, strategy
 
 AJ = dict(
     hole=["Ad", "Jc"],
@@ -25,6 +26,8 @@ AJ = dict(
         "owed_high": 1124,
         "owed_low": 1096,
         "raise_allin_kinds": {"BR": None},
+        "bettors": ["BR"],
+        "hero_bet_low": 2725,
         "hero_stack_low": 28700,
         "hero_covers": True,
         "villain_allin": True,
@@ -48,6 +51,8 @@ KT = dict(
         "owed_high": 334,
         "owed_low": 306,
         "raise_allin_kinds": {"TL": "station", "BL": None},
+        "bettors": ["BL", "TL"],
+        "hero_bet_low": 3715,
         "hero_stack_low": 58900,
         "hero_covers": True,
         "villain_allin": True,
@@ -59,6 +64,40 @@ KT = dict(
     },
 )
 BB = 200
+KT_FRAME = {
+    "TL": {"stack": None, "bet": 4040, "bet_step": 10, "badge": "allin", "cards": True},
+    "TR": {"stack": None, "bet": 0, "bet_step": 1, "badge": "fold", "cards": False},
+    "BR": {"stack": None, "bet": 0, "bet_step": 1, "badge": "fold", "cards": False},
+    "ME": {
+        "stack": 58900,
+        "stack_step": 100,
+        "bet": 3720,
+        "bet_step": 10,
+        "cards": True,
+    },
+    "BL": {
+        "stack": 48700,
+        "stack_step": 100,
+        "bet": 3720,
+        "bet_step": 10,
+        "cards": True,
+    },
+}
+
+
+def model(tl_action):
+    """A known range model that put us at 5% after TL's flop action."""
+    return {
+        "known": True,
+        "hole": KT["hole"],
+        "board": KT["board"],
+        "equity": 0.05,
+        "stderr_equity": 0.01,
+        "assumptions": {
+            "TL": {"actions": [{"street": "flop", "action": tl_action}]},
+            "BL": {"actions": [{"street": "flop", "action": "call"}]},
+        },
+    }
 
 
 def decide(spot, **changes):
@@ -83,8 +122,42 @@ class TestCheapRaiseCall(unittest.TestCase):
                 self.assertIn(facing_bet.CHEAP_RAISE_CALL + " " + price, why)
 
     def test_the_reason_names_the_overridden_fold(self):
-        self.assertTrue(decide(AJ)[1].endswith(" over weak kicker raised on turn"))
-        self.assertTrue(decide(KT)[1].endswith(" over raised by station"))
+        self.assertTrue(
+            decide(AJ)[1].endswith(" instead of weak kicker raised on turn")
+        )
+        self.assertTrue(decide(KT)[1].endswith(" instead of raised by station"))
+
+    def test_the_short_story_explains_the_call_in_russian(self):
+        text = hand_story.reason(decide(KT)[1])
+        self.assertIn("колл пары на дешёвый рейз нашей ставки", text)
+        self.assertIn("вместо фолда на рейз станции", text)
+        self.assertNotIn("instead", text)
+        text = hand_story.reason(decide(AJ)[1])
+        self.assertIn("вместо фолда: слабый кикер, рейз на тёрне", text)
+
+    def test_the_frame_proves_our_bet_and_the_bettors(self):
+        values = tracking.allin_call_values(KT_FRAME, 325, BB)
+        self.assertEqual(values["bettors"], ["BL", "TL"])
+        self.assertEqual(values["hero_bet_low"], 3715)
+        self.assertEqual((values["owed_low"], values["owed_high"]), (306, 334))
+
+    def test_the_cap_uses_the_upper_bound_of_the_debt(self):
+        spot = dict(KT, call=7995, pot=200000)
+        action, why, _ = decide(spot, owed_low=7900, owed_high=8094, eff_low=None)
+        self.assertEqual(action, "fold", why)
+
+    def test_our_bet_must_stand_on_the_frame(self):
+        self.assertEqual(decide(KT, hero_bet_low=0)[0], "fold")
+        self.assertEqual(decide(KT, hero_bet_low=None)[0], "fold")
+
+    def test_the_raise_must_be_above_our_bet(self):
+        self.assertEqual(decide(KT, owed_low=0)[0], "fold")
+
+    def test_a_bettor_without_a_profile_keeps_the_fold(self):
+        self.assertEqual(decide(AJ, raise_allin_kinds={})[0], "fold")
+        self.assertEqual(decide(KT, bettors=["BL", "TL", "TR"])[0], "fold")
+        self.assertEqual(decide(KT, bettors=None)[0], "fold")
+        self.assertEqual(decide(KT, bettors=[])[0], "fold")
 
     def test_the_session_report_names_the_rule(self):
         event = {"street": "flop", "why": decide(KT)[1]}
@@ -119,18 +192,10 @@ class TestCheapRaiseCall(unittest.TestCase):
         self.assertEqual(decide(KT, raise_allin_kinds=None)[0], "fold")
 
     def test_range_model_below_the_price_keeps_the_fold(self):
-        model = {
-            "known": True,
-            "hole": KT["hole"],
-            "board": KT["board"],
-            "equity": 0.05,
-            "stderr_equity": 0.01,
-            "assumptions": {
-                "TL": {"actions": [{"street": "flop"}]},
-                "BL": {"actions": [{"street": "flop"}]},
-            },
-        }
-        self.assertEqual(decide(KT, equity=model)[0], "fold")
+        self.assertEqual(decide(KT, equity=model("raise"))[0], "fold")
+
+    def test_a_model_that_missed_the_raise_does_not_veto(self):
+        self.assertEqual(decide(KT, equity=model("call"))[0], "call")
 
     def test_a_price_above_ten_percent_keeps_the_fold(self):
         spot = dict(KT, call=2200)

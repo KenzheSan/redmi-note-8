@@ -155,6 +155,8 @@ class AllinCallTests(unittest.TestCase):
                 bets_at_blind=0,
                 bets_above_blind=1,
                 bets_below_blind=0,
+                hero_bet_low=0,
+                bettors=["TL"],
                 hero_stack_conflict=False,
                 amount_conflict=False,
                 owed_from_label=False,
