@@ -615,6 +615,9 @@ def lower_bound_lifts_call(eff, ctx):
 def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
     """Respond to a wager using the call price, depth limits and hand strength."""
     terms = _facing_terms(hole, board, call, pot, opponents, ctx, assessment)
+    reraise = river_nuts_reraise(hole, board, call, opponents, ctx, terms)
+    if reraise is not None:
+        return reraise
     if terms["kind"] == "strong":
         return _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet)
     for group in (
@@ -699,9 +702,6 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
         size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
         marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
         return bet(why + " raise for value" + marker, size)
-    reraise = river_nuts_reraise(hole, board, call, opponents, ctx, terms)
-    if reraise is not None:
-        return reraise
     if (
         not ctx.get("raised_this_street")
         and hand_eval.unbeatable(hole, board)
@@ -740,7 +740,9 @@ def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
     """All-in over a raise of our delivered river bet with the absolute nuts (agreed 2026-12-05).
 
     No two unseen cards beat the hand and it improves on the board, so the All-in risks at most a
-    split, and a fold of the raiser wins the same pot as our Call. The target is our whole proven
+    split, and a fold of the raiser wins the same pot as our Call. Checked before the strength
+    classes: a kicker to board quads is the nuts outside 'strong'. The frame's bets must prove the
+    raise: a positive debt (owed_low..owed_high) that holds the Call price. The target is our whole proven
     stack plus our bet: the panel's Max covers a shorter raiser, its All-in a deeper one, so the
     raiser's own stack may stay unread. One opponent, our stack and bet read, no money conflict and
     no all-in sign (raise_allin_proof included); our total must top the raise. One attempt per
@@ -753,6 +755,7 @@ def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
     ):
         return None
     stack, ours = ctx.get("hero_stack_low"), ctx.get("hero_bet_low")
+    low, high = ctx.get("owed_low"), ctx.get("owed_high")
     if (
         opponents != 1
         or ctx.get("villain_allin")
@@ -763,6 +766,9 @@ def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(stack, positive=True)
         or not limits.valid_amount(ours, positive=True)
+        or not limits.valid_amount(low, positive=True)
+        or not limits.valid_amount(high, positive=True)
+        or not low <= call <= high
         or stack + ours <= terms["to"]
     ):
         return None

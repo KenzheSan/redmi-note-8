@@ -75,8 +75,8 @@ class TestRiverNutsReraise(unittest.TestCase):
             eff_low=26406,
             hero_stack_low=208500,
             hero_bet_low=3655,
-            owed_low=None,
-            owed_high=None,
+            owed_low=7325 - 3664,
+            owed_high=7334 - 3655,
             shown_call=7330,
         )
         self.assertEqual(
@@ -106,6 +106,45 @@ class TestRiverNutsReraise(unittest.TestCase):
         ):
             with self.subTest(**changes):
                 self.assertEqual(a3(**changes), ("call", "strong river wet vs1", 0))
+
+    def test_a_raise_the_frame_bets_do_not_prove_keeps_the_call(self):
+        for changes in (
+            dict(owed_low=None, owed_high=None),
+            dict(owed_low=0, owed_high=0),
+            dict(owed_low=24851, owed_high=None),
+            dict(owed_low=25000, owed_high=25100),
+            dict(owed_low=24000, owed_high=24900),
+        ):
+            with self.subTest(**changes):
+                self.assertEqual(a3(**changes), ("call", "strong river wet vs1", 0))
+
+    def test_kings_kicker_to_board_quads_goes_all_in_outside_the_strong_class(self):
+        ctx = raised_ctx(
+            hero_stack_low=100000,
+            hero_bet_low=10000,
+            shown_call=30000,
+            owed_low=19950,
+            owed_high=20050,
+        )
+        quads = ["Ah", "Ad", "Ac", "2d", "As"]
+        self.assertEqual(
+            st.decide(["Kh", "Qc"], quads, 20000, 60000, 1000, "BB", 5, False, 1, ctx),
+            (
+                "allin",
+                "weak river dry vs1" + facing_bet.RIVER_NUTS_RERAISE_ALLIN,
+                110000,
+            ),
+        )
+        self.assertEqual(
+            st.decide(["Kh", "Qc"], quads, 20000, 60000, 1000, "BB", 5, False, 2, ctx)[
+                0
+            ],
+            "call",
+        )
+        self.assertEqual(
+            st.decide(["Qh", "Jc"], quads, 20000, 60000, 1000, "BB", 5, False, 1, ctx),
+            ("fold", "weak river dry vs1", 0),
+        )
 
     def test_two_opponents_keep_the_call(self):
         self.assertEqual(a3(opponents=2)[0], "call")

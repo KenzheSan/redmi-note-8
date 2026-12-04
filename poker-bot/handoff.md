@@ -72,8 +72,11 @@ handoff» за 04.12 в `docs/agreed-rules.md` и `docs/strategy.md` ссыла�
   `allin` 204 485 и 212 155. Ревью xhigh 05.12: исправлены запасной Fold при неоткрытой панели (теперь колл,
   `do_raise(call_fallback=True)`), `raise_allin_proof`, `lower_bound_push`, строка `history.py --rules`, тесты
   исполнителя на кадре с Call; не исправлены (записаны в `docs/strategy.md`) — EV-колл в `decide` раньше правила
-  (0 из 793) и грубая подпись нашей ставки. Тесты `tests/test_river_nuts_reraise.py`, правило —
-  `docs/strategy.md`, `docs/agreed-rules.md`. Вживую не проверено.
+  (0 из 793) и грубая подпись нашей ставки. Внешнее ревью 05.12: добавлены проверка рейза ставками на кадре
+  (`owed_low`–`owed_high`) и проверка правила до деления на классы (кикер к каре на борде); `_call_covers_stack`
+  без вычета нашей ставки — в бэклоге (общий для всех рейзов); отметка попытки после перехода на Call — не
+  исправлялась (с натсом не потеря). Тесты `tests/test_river_nuts_reraise.py`, правило — `docs/strategy.md`,
+  `docs/agreed-rules.md`. Вживую не проверено.
 
 - Сейчас: на ривере обе ветки рейза в `facing_bet._facing_strong` («river nuts raise for value» и «river raise for
   value») требуют `not raised_this_street`. Наша ставка на этой улице уже считается попыткой, поэтому на рейз
