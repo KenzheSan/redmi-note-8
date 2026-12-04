@@ -108,6 +108,30 @@ class TestLabelIdentity(unittest.TestCase):
         self.assertEqual(players.label_key(" AL  FA "), players.label_key("al fa"))
         self.assertNotEqual(players.label_key("ALFA"), players.label_key("АLFA"))
 
+    def test_ocr_spaces_inside_a_recorded_note_keep_the_same_profile(self):
+        for before, after in (
+            ("bot794", "bot7 94"),
+            ("bot1 6nurs", "bot16nurs"),
+            ("bot16nurs", "bot 1 6nurs"),
+            ("bot759", "bo t759"),
+        ):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(players.label_key(before), players.label_key(after))
+                self.assertEqual(players.profile_id(before), players.profile_id(after))
+                self.assertFalse(players.label_changed(before, after))
+        self.assertTrue(players.label_changed("bot794", "bot795"))
+
+    def test_dots_split_by_a_space_still_mark_a_clipped_note(self):
+        for label in ("bot12. ..", "bot12.. .", "bot12 ...", "bot12…"):
+            with self.subTest(label=label):
+                self.assertEqual(players.label_key(label), "")
+                self.assertEqual(players.profile_id(label), "")
+                self.assertEqual(players.identities({"TL": {"label": label}}), {})
+        for label in ("bot7 94", " AL  FA ", "1 рейзит"):
+            with self.subTest(label=label):
+                key = players.label_key(label)
+                self.assertEqual(players.label_key(key), key)
+
     def test_dotless_i_cannot_prove_the_same_profile(self):
         self.assertNotEqual(players.label_key("nıran"), players.label_key("niran"))
         self.assertTrue(players.label_changed("niran", "nıran"))
@@ -348,6 +372,37 @@ class TestLabeledAmounts(unittest.TestCase):
                 result, report = tracker.resolve(after)
                 self.assertEqual(result, after)
                 self.assertFalse(report["recoveries"])
+
+
+class TestRecordedLabelSpace(unittest.TestCase):
+    def test_space_in_a_recorded_note_keeps_the_player_and_his_flop_wager(self):
+        with gzip.open(
+            Path(__file__).parent / "fixtures" / "label-space-20261201.json.gz", "rt"
+        ) as source:
+            fixture = json.load(source)
+        hand = history.HandHistory(fixture["hand_id"], fixture["hole"])
+        labels = set()
+        for snapshot_ in fixture["snapshots"]:
+            labels.add(snapshot_["seats"]["BR"]["label"])
+            hand.observe(deepcopy(snapshot_))
+        self.assertEqual(labels, {"bot794", "bot7 94"})
+        self.assertFalse(any(e.get("reason") == "player_changed" for e in hand.events))
+        last = fixture["snapshots"][-1]
+        self.assertEqual(hand.profile_ids.get("BR"), "label:bot794")
+        self.assertEqual(players.identities(last["seats"])["BR"], "label:bot794")
+        wagers = [
+            e
+            for e in hand.events
+            if e.get("type") == "action"
+            and e.get("street") == "flop"
+            and e.get("seat") == "BR"
+        ]
+        self.assertEqual(wagers[0]["action"], "bet")
+        self.assertEqual(sum(e["amount"] for e in wagers), 1000)
+        result = analysis.context(
+            hand, fixture["hole"], last["board"], 0, seat_order=last["seat_order"]
+        )
+        self.assertTrue(result["known"], result["reasons"])
 
 
 class TestLabeledEquity(unittest.TestCase):

@@ -48,15 +48,13 @@ def skeleton(name):
 
 
 def label_key(label):
-    """A complete visible note, without fuzzy edits or the nickname's ten-letter limit."""
-    if (
-        not isinstance(label, str)
-        or "…" in label
-        or "..." in label
-        or not any(ch.isalpha() for ch in label)
-    ):
+    """A complete visible note without spaces, fuzzy edits or the nickname's ten-letter limit."""
+    if not isinstance(label, str):
         return ""
-    return " ".join(label.casefold().split())
+    compact = "".join(label.casefold().split())
+    if "…" in compact or "..." in compact or not any(ch.isalpha() for ch in compact):
+        return ""
+    return compact
 
 
 def duplicate_labels(seats):
