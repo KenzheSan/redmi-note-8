@@ -994,8 +994,10 @@ def repair_crowded_labels(items, png, size, *, timeout=IO_TIMEOUT):
     Under the bar's star and gear, full-screen OCR read the T2 note bot2174 as '12', 'bot21',
     'bot2' or nothing, bot2187 as 'bot218' and bot759 as 'h 1759' on 8 of 11 saved 9-max frames of
     03-04.12, and a misread note logged a new player at T2 in 149 9-max hands; the crop read all
-    11. The crop's tokens replace the box's own, so an empty crop leaves no note. A 5-max table
-    has no crowded seat and reads no crop."""
+    11. The crop's tokens replace the box's own, so an empty crop leaves no note. The box shares
+    rows with STACK_BOX: an amount there stays as the full screen read it and the crop's amount
+    is dropped, so the note fix never erases or replaces a stack. A 5-max table has no crowded
+    seat and reads no crop."""
     box = layout.PLAYER_LABEL_BOX_TOP
     for name, dx, dy in table_layout(size):
         if name not in layout.CROWDED_LABEL_SEATS:
@@ -1003,9 +1005,15 @@ def repair_crowded_labels(items, png, size, *, timeout=IO_TIMEOUT):
         cx, cy = dx * layout.K, dy * layout.K
         region = (int(cx + box[0]), int(cy + box[2]), box[1] - box[0], box[3] - box[2])
         line = android.ocr(png, region, timeout=timeout)
-        items[:] = [it for it in items if not _in_box(it, cx, cy, box)] + [
-            it for it in line if _in_box(it, cx, cy, box)
+        items[:] = [it for it in items if not _note_box_token(it, cx, cy)] + [
+            it for it in line if _note_box_token(it, cx, cy)
         ]
+
+
+def _note_box_token(item, cx, cy):
+    return _in_box(item, cx, cy, layout.PLAYER_LABEL_BOX_TOP) and not (
+        numeric_token(item["t"]) and _in_box(item, cx, cy, layout.STACK_BOX)
+    )
 
 
 def _seat_label(items, dx, dy, s):

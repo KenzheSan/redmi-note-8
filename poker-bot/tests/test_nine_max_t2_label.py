@@ -86,6 +86,23 @@ class TestT2NoteCrop(unittest.TestCase):
                 after.pop("T2")
                 self.assertEqual(after, before)
 
+    def shared_rows_stack(self, extra_crop):
+        items = [dict(it) for it in FRAMES["table_read"]["items"]]
+        stack = next(it for it in items if it["t"] == "14.6K")
+        stack["y"] -= 12
+        crop = FRAMES["table_read"]["crop"] + [
+            dict(stack, t=text) for text in extra_crop
+        ]
+        with mock.patch.object(table.android, "ocr", return_value=crop):
+            table.repair_crowded_labels(items, "frame.png", 9)
+        return table.read_seats(items, table.table_layout(9))["T2"]["stack"]
+
+    def test_a_stack_in_the_rows_shared_with_the_note_box_stays(self):
+        self.assertEqual(self.shared_rows_stack([]), 14600)
+
+    def test_cut_digits_in_the_crop_never_become_the_t2_stack(self):
+        self.assertEqual(self.shared_rows_stack(["4.6K"]), 14600)
+
     def test_an_empty_crop_leaves_no_t2_note(self):
         items, _ = cropped("card_bot21", crop=[])
         self.assertIsNone(labels(items, "card_bot21")["T2"])
