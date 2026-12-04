@@ -161,6 +161,7 @@ class AllinCallTests(unittest.TestCase):
                 amount_conflict=False,
                 owed_from_label=False,
                 behind_unpaid=True,
+                pot_floor=None,
             ),
         )
         self.assertFalse(

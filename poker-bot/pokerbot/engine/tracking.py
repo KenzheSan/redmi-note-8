@@ -1525,6 +1525,7 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         hero_bet_low=None,
         bettors=None,
         behind_unpaid=False,
+        pot_floor=None,
     )
     result["owed_from_label"] = from_label
     if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
@@ -1629,7 +1630,25 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             result["live_behind"] += 1
             behind.append(seat)
     result["behind_unpaid"] = _behind_unpaid(behind, bets, price_known)
+    if preflop:
+        result["pot_floor"] = _pot_floor(bets, pot)
     return result
+
+
+def _pot_floor(bets, pot):
+    """The least preflop pot both the Pot label and the bets on the frame allow, or None.
+
+    Preflop the read pot is exactly the bets on the table (label_proven_seats): every seat's bet
+    must be read and the label's interval must meet their sum (review 2026-12-04: a 10.2K label
+    over 8 950 of bets priced 88 at 44.6% instead of 47.8%)."""
+    label = amounts.bounds(*pot) if pot else None
+    if label is None or not bets or any(interval is None for interval in bets.values()):
+        return None
+    low = sum(interval[0] for interval in bets.values())
+    high = sum(interval[1] for interval in bets.values())
+    if low > label[1] or high < label[0]:
+        return None
+    return max(low, label[0])
 
 
 def _behind_unpaid(behind, bets, price_known):
@@ -1697,6 +1716,7 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             hero_bet_low=None,
             bettors=None,
             behind_unpaid=False,
+            pot_floor=None,
         )
     return result
 

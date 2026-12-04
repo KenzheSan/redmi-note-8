@@ -335,28 +335,36 @@ def allin_behind_call(code, price, behind, call, bb, size, ctx):
     overcalls behind a shove make these calls profitable. The frame must prove it (review
     2026-12-04): no seat behind already paid the shove (behind_unpaid), the Call label lies inside
     the debt by the frame's bets and not derived from the label itself, every seat kind is known
-    with no nit or regular, no money conflict and a known depth above push/fold."""
+    with no nit or regular, no money conflict and a known depth above push/fold. The price is the
+    worse of the label's and the highest debt over the least pot the Pot label and the frame's bets
+    allow (pot_floor), and our stack must exceed that highest debt (hero_stack_low)."""
     opponents = ctx.get("opponents")
     kinds = ctx.get("raise_allin_kinds")
     owed_low, owed_high = ctx.get("owed_low"), ctx.get("owed_high")
+    floor, stack = ctx.get("pot_floor"), ctx.get("hero_stack_low")
     depth = known_depth(ctx)
     if (
         size != 5
         or behind < 1
         or not isinstance(opponents, int)
         or opponents - behind != 1
-        or price > ALLIN_PRICE_STEPS[-1]
         or ctx.get("behind_unpaid") is not True
         or ctx.get("amount_conflict")
         or ctx.get("owed_from_label")
         or not limits.valid_amount(owed_low)
         or not limits.valid_amount(owed_high)
         or not owed_low <= call <= owed_high
+        or not limits.valid_amount(floor, positive=True)
+        or not limits.valid_amount(stack, positive=True)
+        or stack <= owed_high
         or not isinstance(kinds, dict)
         or any(kind in ("nit", "reg") for kind in kinds.values())
         or depth is None
         or depth <= ranges.SHORT_BB * bb
     ):
+        return False
+    price = max(price, owed_high / (floor + owed_high))
+    if price > ALLIN_PRICE_STEPS[-1]:
         return False
     if code in ranges.CALL_VS_ALLIN_BEHIND:
         return True

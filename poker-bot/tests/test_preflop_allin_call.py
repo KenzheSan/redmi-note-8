@@ -35,12 +35,14 @@ def proofs(call, bb, **changes):
         owed_from_label=False,
         raise_allin_kinds={},
         eff_low=100 * bb,
+        hero_stack_low=1000 * bb,
     )
     ctx.update(changes)
     return ctx
 
 
 def decide_behind(hole, call, pot, bb, opponents, behind, pos="BB", **changes):
+    changes.setdefault("pot_floor", pot)
     return decide(
         hole, call, pot, bb, opponents, behind, pos, **proofs(call, bb, **changes)
     )
@@ -311,6 +313,71 @@ class TestPreflopAllinCallHeadsUp(unittest.TestCase):
                     )[1],
                 )
 
+    def test_the_pot_must_agree_with_the_bets_on_the_frame(self):
+        hole = ("8s", "8c")
+        self.assertEqual(
+            decide_behind(hole, 8200, 10200, 500, 2, 1, "BTN", pot_floor=10200)[0],
+            "call",
+        )
+        for floor in (8950, None):
+            with self.subTest(pot_floor=floor):
+                self.assertEqual(
+                    decide_behind(hole, 8200, 10200, 500, 2, 1, "BTN", pot_floor=floor)[
+                        0
+                    ],
+                    "fold",
+                )
+
+    def test_our_stack_must_cover_the_highest_possible_debt(self):
+        hole = ("8s", "8c")
+        bounds = dict(owed_low=19950, owed_high=20099)
+        self.assertEqual(
+            decide_behind(
+                hole, 20000, 26000, 500, 2, 1, "BTN", hero_stack_low=20100, **bounds
+            )[0],
+            "call",
+        )
+        for stack in (20025, 20099, None):
+            with self.subTest(hero_stack_low=stack):
+                self.assertEqual(
+                    decide_behind(
+                        hole,
+                        20000,
+                        26000,
+                        500,
+                        2,
+                        1,
+                        "BTN",
+                        hero_stack_low=stack,
+                        **bounds,
+                    )[0],
+                    "fold",
+                )
+
+    def test_the_real_frame_proves_the_pot_floor(self):
+        values = tracking.allin_call_values(
+            FRAME_13_11, 177050, 5000, pot=(227000, 1000), preflop=True
+        )
+        self.assertEqual(values["pot_floor"], 226500)
+        for pot in ((240000, 1000), (227000, 0), None):
+            with self.subTest(pot=pot):
+                self.assertIsNone(
+                    tracking.allin_call_values(
+                        FRAME_13_11, 177050, 5000, pot=pot, preflop=True
+                    )["pot_floor"]
+                )
+        unread = dict(FRAME_13_11, BR=dict(FRAME_13_11["BR"], bet=None, bet_step=0))
+        self.assertIsNone(
+            tracking.allin_call_values(
+                unread, 177050, 5000, pot=(227000, 1000), preflop=True
+            )["pot_floor"]
+        )
+        self.assertIsNone(
+            tracking.allin_call_values(FRAME_13_11, 177050, 5000, pot=(227000, 1000))[
+                "pot_floor"
+            ]
+        )
+
     def test_an_unconfirmed_seat_behind_is_not_a_regular(self):
         hole, call, pot, bb, opponents, behind, pos = NINES_13_11
         merged = dict(
@@ -338,12 +405,12 @@ class TestPreflopAllinCallHeadsUp(unittest.TestCase):
 
     def test_the_real_frames_prove_who_has_not_paid_the_shove(self):
         nines = tracking.allin_call_values(
-            FRAME_13_11, 177050, 5000, pot=226500, preflop=True
+            FRAME_13_11, 177050, 5000, pot=(227000, 1000), preflop=True
         )
         self.assertEqual(nines["live_behind"], 1)
         self.assertIs(nines["behind_unpaid"], True)
         paid = tracking.allin_call_values(
-            FRAME_04_12, 8220, 500, pot=17550, preflop=True
+            FRAME_04_12, 8220, 500, pot=(17600, 100), preflop=True
         )
         self.assertTrue(paid["villain_allin"])
         self.assertEqual(paid["live_behind"], 2)
@@ -351,9 +418,15 @@ class TestPreflopAllinCallHeadsUp(unittest.TestCase):
 
     def test_a_caller_already_in_on_the_real_04_12_frame_keeps_88_folding(self):
         values = tracking.allin_call_values(
-            FRAME_04_12, 8220, 500, pot=17550, preflop=True
+            FRAME_04_12, 8220, 500, pot=(17600, 100), preflop=True
         )
-        ctx = dict(values, raise_allin_kinds={}, eff_low=101750)
+        ctx = dict(
+            values,
+            raise_allin_kinds={},
+            eff_low=101750,
+            hero_stack_low=101500,
+            pot_floor=17550,
+        )
         action, why, _ = strategy.decide(
             ["8s", "8c"], [], 8220, 17550, 500, "SB", 5, False, 3, ctx
         )
@@ -412,6 +485,7 @@ class TestPlayersBehindReachTheJournal(unittest.TestCase):
         decision = next(r for r in rows if r["type"] == "decision")
         self.assertIsInstance(decision["raise_allin_kinds"], dict)
         self.assertIn("behind_unpaid", decision)
+        self.assertIn("pot_floor", decision)
 
 
 if __name__ == "__main__":
