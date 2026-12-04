@@ -26,6 +26,8 @@ BUTTONS = {"left": (179, 2106), "mid": (540, 2106), "right": (899, 2106)}
 
 BUTTONS_Y = 2020
 
+RIGHT_ICON_Y_MAX = 2100
+
 MID_BUTTON_X = (380, 700)
 
 GRID_W, GRID_H = 8, 12

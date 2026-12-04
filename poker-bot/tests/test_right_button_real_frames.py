@@ -79,5 +79,44 @@ class TestRightButtonRealFrames(unittest.TestCase):
                 self.assertIsNone(table.right_button_label(frame))
 
 
+ARROW_FIXTURE = Path(__file__).parent / "fixtures" / "right-button-arrow-20261204.json"
+ARROW_FRAMES = json.loads(ARROW_FIXTURE.read_text())
+ARROW_SHOTS = {
+    "195016-raise-redirected.png",
+    "195303-raise-redirected.png",
+    "200429-raise-redirected.png",
+    "200801-raise-redirected.png",
+}
+
+
+def replayed(frame):
+    items = [{"t": text, "x": x, "y": y} for text, x, y in frame["buttons"]]
+    with mock.patch.object(android, "ocr", return_value=items):
+        info = table.read_table(frame["file"])
+    return table.button_state(info), table.right_button_label(info)
+
+
+class TestRaiseArrowFrames(unittest.TestCase):
+    """9-max frames of 04.12: OCR read the red arrow over Raise as a lone 'T' (y 2044)."""
+
+    def test_the_arrow_over_raise_leaves_the_raise_label(self):
+        arrow = [
+            frame for frame in ARROW_FRAMES if ["T", 866, 2044] in frame["buttons"]
+        ]
+        self.assertEqual({frame["file"] for frame in arrow}, ARROW_SHOTS)
+        for frame in arrow:
+            with self.subTest(file=frame["file"]):
+                self.assertEqual(replayed(frame), ("active", "raise"))
+
+    def test_other_saved_frames_keep_their_right_label(self):
+        others = [frame for frame in ARROW_FRAMES if frame["file"] not in ARROW_SHOTS]
+        self.assertEqual(len(others), 11)
+        for frame in others:
+            with self.subTest(file=frame["file"]):
+                self.assertEqual(
+                    replayed(frame), (frame["state"], frame["expected_label"])
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,7 @@ from tests.test_raise_safety import labelled
 
 def controls(right="Raise", middle="Call", call=100, step=1, known=True):
     return dict(
-        buttons=[("Fold", 100, 1900), (middle, 450, 1900), (right, 750, 1900)],
+        buttons=[("Fold", 100, 2152), (middle, 450, 2152), (right, 750, 2152)],
         call=call,
         call_step=step,
         call_known=known,
@@ -40,7 +40,7 @@ class TestRightButtonLabel(unittest.TestCase):
 
     def test_middle_labels_never_authorize_right_tap(self):
         info = controls("???")
-        info["buttons"] += [("Raise", layout.MID_BUTTON_X[1], 1900)]
+        info["buttons"] += [("Raise", layout.MID_BUTTON_X[1], 2152)]
         self.assertIsNone(table.right_button_label(info))
 
     def test_unread_conflicting_or_partial_labels_are_unknown(self):
@@ -54,13 +54,43 @@ class TestRightButtonLabel(unittest.TestCase):
         ):
             with self.subTest(texts=texts):
                 info = controls()
-                info["buttons"] = [(text, 750, 1900) for text in texts]
+                info["buttons"] = [(text, 750, 2152) for text in texts]
                 self.assertIsNone(table.right_button_label(info))
 
     def test_conflicting_right_amounts_are_ambiguous_even_with_same_label(self):
         info = controls("All-in100")
-        info["buttons"].append(("All-in200", 750, 1950))
+        info["buttons"].append(("All-in200", 750, 2152))
         self.assertIsNone(table.right_button_label(info))
+
+    def test_the_icon_glyph_over_the_caption_is_not_part_of_it(self):
+        for right, expected in (
+            ((("Raise", 855, 2152),), "raise"),
+            (
+                (("All-in", 860, 2132), ("4.78K", 860, 2159)),
+                "allin",
+            ),
+        ):
+            with self.subTest(right=right):
+                info = controls()
+                info["buttons"][2:] = [("T", 866, 2044), *right]
+                self.assertEqual(table.right_button_label(info), expected)
+
+    def test_a_two_line_right_caption_keeps_its_label(self):
+        info = controls()
+        info["buttons"][2:] = [("All-in", 860, 2132), ("4.78K", 860, 2159)]
+        self.assertEqual(table.right_button_label(info), "allin")
+
+    def test_text_or_another_amount_over_the_caption_still_blocks_the_right_tap(self):
+        for extra in (("Отмена", 760, 2097), ("10K", 760, 2097), ("1", 910, 2105)):
+            with self.subTest(extra=extra):
+                info = controls("Raise 50K")
+                info["buttons"].append(extra)
+                self.assertIsNone(table.right_button_label(info))
+
+    def test_the_icon_glyph_does_not_hide_the_direct_allin_amount(self):
+        info = controls()
+        info["buttons"][2:] = [("T", 866, 2044), ("All-in 4.78K", 860, 2152)]
+        self.assertTrue(actions._matching_direct_allin(info, 4775, None))
 
 
 class TestRaiseButtonGuard(unittest.TestCase):
@@ -285,7 +315,7 @@ class TestRaiseButtonGuard(unittest.TestCase):
 
     def test_ring_does_not_authorize_pre_action_controls(self):
         self.info = controls("Call Any")
-        self.info["buttons"][0] = ("Check/Fold", 100, 1900)
+        self.info["buttons"][0] = ("Check/Fold", 100, 2152)
         self.raise_now()
         self.tap.assert_not_called()
 
@@ -325,7 +355,7 @@ class TestRaiseButtonGuard(unittest.TestCase):
 
     def test_preset_only_conflicting_right_amounts_cannot_fall_back_to_hero_stack(self):
         self.info = controls("All-in 4.78K", "Check", call=0)
-        self.info["buttons"].append(("10K", 750, 1950))
+        self.info["buttons"].append(("10K", 750, 2152))
         self.seats.return_value = {"ME": dict(stack=4775, stack_step=1)}
         self.raise_now(4775, allin=True, preset_only=True)
         self.assert_redirect("check", "mid")

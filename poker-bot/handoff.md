@@ -84,7 +84,7 @@ handoff» за 04.12 в `AGENTS.md` и `docs/strategy.md` ссылаются н�
 - Шаг 0: прогнать обе раздачи через `facing_bet.respond` и исполнитель — чем исполнится олл-ин при `eff` = None
   (пресет All-in/Max, `lower_bound_push`), сработает ли 25.11 без прочитанного стека.
 
-### Пункт 2 — 9 мест: стрелка Raise читается как «T» · ветка `fix/raise-arrow-ocr`
+### Пункт 2 — 9 мест: стрелка Raise читается как «T» · ветка `fix/raise-arrow-ocr` · сделано 05.12, ждёт «вливай»
 
 - Сейчас: OCR всего кадра читает красную стрелку правой кнопки отдельным токеном `T` (y≈2044, подпись Raise
   y≈2152). `table.right_button_label` видит лишний токен справа → None → `right_button_unreadable` →
@@ -96,6 +96,11 @@ handoff» за 04.12 в `AGENTS.md` и `docs/strategy.md` ссылаются н�
 - Снимки: `debug/audit-20261204-195016-raise-redirected.png`, `…-195303-…`, `…-200429-…`, `…-200801-…`.
 - **Шаг 0 сделан 05.12:** если не учитывать справа токены выше строки подписи, `right_button_label` на 4 снимках из 4
   даёт `raise`, на остальных снимках `debug/` результат не меняется. Порог — константой в `layout.py`.
+- **Сделано 05.12** (ветка `fix/raise-arrow-ocr` от `docs/item-4-live-numbers`): `table.right_tokens` отбрасывает
+  только значок — одиночный не цифровой символ с `y < layout.RIGHT_ICON_Y_MAX` (2100); общий отбор для подписи,
+  `_matching_direct_allin` и `lone_all_in_button`. Первый вариант (порог 2135 по всей полосе) ревью xhigh 05.12
+  отклонило: отсекал двухстрочную All-in и прятал полосу нажатия. Фикстура `right-button-arrow-20261204.json`; в
+  `tests/test_raise_button_guard.py` ряд `controls()` перенесён с y 1900/1950 на 2152. Вживую не проверено.
 
 ### Пункт 3 — пробел в метке игрока · ветка `fix/label-spaces`
 

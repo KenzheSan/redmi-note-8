@@ -563,9 +563,7 @@ def _current_stack(before, info):
 def _matching_direct_allin(info, target, stack):
     """A preset-only short-stack push must prove the direct button covers this target."""
     readings = []
-    for text, x, _ in info.get("buttons", []):
-        if x <= layout.MID_BUTTON_X[1]:
-            continue
+    for text, _, _ in table.right_tokens(info):
         text = re.sub(r"(?i)^all[- ]?in\s*", "", text.strip())
         if not text:
             continue

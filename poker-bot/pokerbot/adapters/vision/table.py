@@ -185,13 +185,25 @@ def can_open_raise_panel(info):
     return bool(re.search(r"\b(raise|bet)\b", words))
 
 
+def right_tokens(info):
+    """Button-row tokens of the right control, without the control's icon glyph."""
+    return [
+        (text, x, y)
+        for text, x, y in info.get("buttons", [])
+        if x > layout.MID_BUTTON_X[1] and not _icon_glyph(text, y)
+    ]
+
+
+def _icon_glyph(text, y):
+    token = text.strip()
+    return y < layout.RIGHT_ICON_Y_MAX and len(token) == 1 and not token.isdigit()
+
+
 def right_button_label(info):
     """Return one unambiguous right control; middle labels never authorize its tap."""
     labels = set()
     amounts = set()
-    for text, x, _ in info.get("buttons", []):
-        if x <= layout.MID_BUTTON_X[1]:
-            continue
+    for text, _, _ in right_tokens(info):
         token = text.strip().lower()
         if numeric_token(token):
             amounts.add((parse_amount(token), amount_step(token)))
@@ -209,8 +221,7 @@ def right_button_label(info):
 def lone_all_in_button(info):
     """An All-in label on the right of a bar without Raise/Bet: pressing it shoves at once."""
     return not can_open_raise_panel(info) and any(
-        re.fullmatch(r"all[- ]?in", t.strip().lower()) and x > layout.MID_BUTTON_X[1]
-        for t, x, _ in info["buttons"]
+        re.fullmatch(r"all[- ]?in", t.strip().lower()) for t, _, _ in right_tokens(info)
     )
 
 
