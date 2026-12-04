@@ -168,13 +168,16 @@ def do_raise(
     minimum_amount: Optional[int] = None,
     lower_bound_push: bool = False,
     block_bet_pot_bounds: Optional[Tuple[int, int]] = None,
+    call_fallback: bool = False,
 ) -> str:
     """Select a proven size; an optional hard cap includes all amount uncertainty.
 
     lower_bound_push: an All-in whose target is only the remembered eff_low (no read eff); only
     then may "Max" be pressed above the target (agreed 2026-11-18, review: a read eff keeps the
     1% tolerance and the cover raise).
-    A block bet needs a fresh free Check and a pot compatible with its accepted proof."""
+    A block bet needs a fresh free Check and a pot compatible with its accepted proof.
+    call_fallback: the decision's own alternative is a Call (river nuts after a raise of our bet,
+    agreed 2026-12-05): a redirect never folds; it taps the middle Call, as that Call decision would."""
     if (
         not limits.valid_amount(raise_to, positive=True)
         or (
@@ -263,6 +266,7 @@ def do_raise(
             max_amount=max_amount,
             preset_only=preset_only,
             below_minimum=below_minimum,
+            call_fallback=call_fallback,
         )
     opened_input = tap(session, "right", action="open_raise_panel")
     if getattr(opened_input, "returncode", None) != 0:
@@ -653,8 +657,11 @@ def redirect_raise(
     max_amount,
     preset_only,
     below_minimum,
+    call_fallback=False,
 ):
-    """Diagnose a changed control before exactly one separately authorized input."""
+    """Diagnose a changed control before exactly one separately authorized input.
+
+    With call_fallback an unproven middle Call is still tapped instead of Fold."""
     free = (
         info.get("call_known") is True
         and type(info.get("call")) is int
@@ -679,8 +686,11 @@ def redirect_raise(
     if action != "allin" and not free and label in ("call", "allin", None):
         if _proven_middle_call(session, before, info):
             action = "call"
-        elif label is not None:
-            reason = "middle_call_unproven"
+        else:
+            if label is not None:
+                reason = "middle_call_unproven"
+            if call_fallback:
+                action = "call"
     fallback_info = info if free else dict(info, call_known=False)
     button, action = (
         ("right", "allin") if action == "allin" else button_for(action, fallback_info)

@@ -155,6 +155,7 @@ class TestRuleReport(unittest.TestCase):
             "weak_strong_raise",
             "cheap_call_postflop",
             "committed_raise_allin",
+            "river_nuts_reraise",
             "river_low_full_house_call",
             "cheap_raise_call",
             "allin_behind_call",
@@ -216,6 +217,14 @@ class TestRuleReport(unittest.TestCase):
         )
         self.assertEqual(stats["committed_raise_allin"]["hands"], 1)
         self.assertNotIn("spr_commit", stats)
+
+    def test_river_nuts_reraise_counts_a_sent_shove(self):
+        why = "strong river wet vs1" + facing_bet.RIVER_NUTS_RERAISE_ALLIN
+        stats = rule_report.summarize(
+            acted("n:1", why, 54.3, "allin", ("allin",), street="river")
+        )
+        self.assertEqual(stats["river_nuts_reraise"]["hands"], 1)
+        self.assertNotIn("committed_raise_allin", stats)
 
     def test_river_low_full_house_counts_a_sent_call(self):
         why = "strong river dry vs1 short stack upper22899 river low full house beaten9.4%"

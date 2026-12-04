@@ -200,6 +200,13 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "river_nuts_reraise",
+        "Олл-ин натсом на рейз нашей ставки ривера",
+        facing_bet.RIVER_NUTS_RERAISE_ALLIN,
+        ("allin", "raise"),
+        POSTFLOP,
+    ),
+    (
         "river_low_full_house_call",
         "Младший фулл-хаус на ривере коллирует ставку",
         facing_bet.RIVER_LOW_FULL_HOUSE,

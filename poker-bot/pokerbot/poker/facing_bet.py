@@ -699,6 +699,9 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
         size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
         marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
         return bet(why + " raise for value" + marker, size)
+    reraise = river_nuts_reraise(hole, board, call, opponents, ctx, terms)
+    if reraise is not None:
+        return reraise
     if (
         not ctx.get("raised_this_street")
         and hand_eval.unbeatable(hole, board)
@@ -727,6 +730,45 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
             size = target
         return bet(reason, size)
     return "call", why, 0
+
+
+RIVER_NUTS_RERAISE_ALLIN = " river nuts reraise allin"
+RIVER_NUTS_RERAISE_CALL = " river nuts reraise call after attempt"
+
+
+def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
+    """All-in over a raise of our delivered river bet with the absolute nuts (agreed 2026-12-05).
+
+    No two unseen cards beat the hand and it improves on the board, so the All-in risks at most a
+    split, and a fold of the raiser wins the same pot as our Call. The target is our whole proven
+    stack plus our bet: the panel's Max covers a shorter raiser, its All-in a deeper one, so the
+    raiser's own stack may stay unread. One opponent, our stack and bet read, no money conflict and
+    no all-in sign (raise_allin_proof included); our total must top the raise. One attempt per
+    street, then the Call; the executor keeps the Call when the panel cannot open (call_fallback)."""
+    if not (
+        ctx.get("raised_this_street")
+        and ctx.get("bet_delivered_this_street")
+        and hand_eval.unbeatable(hole, board)
+        and hand_eval.best(hole + board) > hand_eval.best(board)
+    ):
+        return None
+    stack, ours = ctx.get("hero_stack_low"), ctx.get("hero_bet_low")
+    if (
+        opponents != 1
+        or ctx.get("villain_allin")
+        or ctx.get("all_in_signal")
+        or ctx.get("raise_allin_proof")
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or not limits.valid_amount(call, positive=True)
+        or not limits.valid_amount(stack, positive=True)
+        or not limits.valid_amount(ours, positive=True)
+        or stack + ours <= terms["to"]
+    ):
+        return None
+    if ctx.get("allin_attempted_this_street"):
+        return "call", terms["why"] + RIVER_NUTS_RERAISE_CALL, 0
+    return "allin", terms["why"] + RIVER_NUTS_RERAISE_ALLIN, stack + ours
 
 
 def _facing_allin(hole, board, call, pot, opponents, ctx, terms):

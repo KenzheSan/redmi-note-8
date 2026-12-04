@@ -258,7 +258,8 @@ def execute(
                 lower_bound_push=action == "allin"
                 and not limits.valid_amount(eff, positive=True)
                 and raise_to == session.hand.depth_low
-                and facing_bet.COMMITTED_RAISE_ALLIN not in why,
+                and facing_bet.COMMITTED_RAISE_ALLIN not in why
+                and facing_bet.RIVER_NUTS_RERAISE_ALLIN not in why,
                 **(
                     {"max_amount": decision.max_amount}
                     if decision.max_amount is not None
@@ -268,6 +269,11 @@ def execute(
                     action, raise_to, bb, why, decision.capped_pair_bet
                 ),
                 **({"preset_only": True} if decision.preset_only else {}),
+                **(
+                    {"call_fallback": True}
+                    if facing_bet.RIVER_NUTS_RERAISE_ALLIN in why
+                    else {}
+                ),
                 **(
                     {"block_bet_pot_bounds": decision.block_bet_pot_bounds}
                     if decision.block_bet_pot_bounds is not None
