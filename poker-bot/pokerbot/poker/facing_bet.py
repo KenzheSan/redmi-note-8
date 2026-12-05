@@ -980,14 +980,16 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     A♥K♣ 05.12 on 2♣8♥K♥ only called Molo's 1000 into 11 450 three times and Molo showed K♠7♦;
     13.11-05.12 the pool folded 55% to a raise of a small bet and called 31%. Only the flop and the
     turn, top pair with an A/K kicker or an overpair on a board without three of a suit, four to a
-    straight (pair_top) or a pair, one to three opponents, each with a kind on this frame
-    (raise_allin_kinds) and none a nit or a regular. Only the first bet we face on the street: not
-    after our bet, raise or call, nor after a proven raise between opponents; no all-in sign, side
-    pots or amount conflict. With eff read a raise that would leave at most half the pot after it
-    behind is an All-in (at least a big blind of eff and of eff_low); with eff unread the raise must
-    fit min(ONE_PAIR_MAX_BB, our stack) (limits.one_pair_depth_limit), else the call stays."""
-    kinds, bb = ctx.get("raise_allin_kinds"), ctx.get("bb")
-    to, before = terms["to"], terms["before"]
+    straight (pair_top) or a pair, one to three opponents, each with a confirmed kind on this frame
+    (raise_allin_kinds, "unconfirmed" keeps the call) and none a nit or a regular. Only the first
+    bet we face on the street, at most a third of the pot before it: the pot less the bet of every
+    seat with chips in front (bettors, read on this frame, else the call stays); not after our bet,
+    raise or call, nor after a proven raise between opponents; no all-in sign, side pots or amount
+    conflict. The raise itself is sized on the current pot. With eff read a raise that would leave
+    at most half the pot after it behind is an All-in (at least a big blind of eff and of eff_low);
+    with eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
+    kinds, bb, bettors = ctx.get("raise_allin_kinds"), ctx.get("bb"), ctx.get("bettors")
+    to = terms["to"]
     street = {3: "flop", 4: "turn"}.get(len(board))
     if (
         street is None
@@ -998,8 +1000,10 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or terms["villain"] in ("nit", "reg")
         or not isinstance(kinds, dict)
         or len(kinds) != opponents
-        or any(k in ("nit", "reg") for k in kinds.values())
+        or any(k in ("nit", "reg", "unconfirmed") for k in kinds.values())
         or nit_in_hand(ctx)
+        or not isinstance(bettors, (list, tuple))
+        or not bettors
         or ctx.get("raised_this_street")
         or ctx.get("bet_delivered_this_street")
         or ctx.get("called_this_street")
@@ -1012,7 +1016,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or not limits.valid_amount(bb, positive=True)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
-        or SMALL_BET_MAX_POT_SHARE * to > before
+        or SMALL_BET_MAX_POT_SHARE * to > pot - to * len(bettors)
     ):
         return None
     size = to + int((pot + call) * SMALL_BET_RAISE_POT_SHARE)
@@ -1025,10 +1029,19 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         if eff < bb or (limits.valid_amount(eff_low, positive=True) and eff_low < bb):
             return None
         return "allin", reason + " allin", eff
-    cap = limits.one_pair_depth_limit(bb, ctx.get("hero_stack_low"))
+    cap = small_bet_raise_limit(bb, ctx)
     if cap is None or size > cap:
         return None
     return "raise", reason, size
+
+
+def small_bet_raise_limit(bb, ctx):
+    """The executor's hard cap for small_bet_raise with eff unread: min(40 BB, our stack); None with
+    eff read. A raise panel without the slider may pick a preset up to 150% of the target (review
+    2026-12-05), so the cap the target was checked against goes to the executor too."""
+    if limits.valid_amount(ctx.get("eff"), positive=True):
+        return None
+    return limits.one_pair_depth_limit(bb, ctx.get("hero_stack_low"))
 
 
 def _small_bet_raise_hand(hole, board):

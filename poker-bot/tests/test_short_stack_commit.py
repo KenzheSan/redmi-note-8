@@ -7,9 +7,11 @@ Real hands: Q♠Q♦ 05.12 14:56 on 5♥6♣7♦ bet 1033 of the 3265 left behin
 bet a third to a half of a stack that was at most a third of the pot."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from pokerbot.engine import tracking
+from pokerbot.engine import decision_context, tracking
+from pokerbot.engine.state import SessionState
 from pokerbot.poker import rule_report
 from pokerbot.poker import strategy as st
 from tests.test_allin_raise_call_runtime import TestAllinRaiseCallRuntime
@@ -62,6 +64,11 @@ QQ_SEATS = {
     },
 }
 
+RUNTIME_SEATS = {
+    seat: {field: value for field, value in rec.items() if field != "badge"}
+    for seat, rec in QQ_SEATS.items()
+}
+
 QQ = (["Qs", "Qd"], ["5h", "6c", "7d"], 50650, 3265, 500)
 
 
@@ -96,6 +103,32 @@ class TestLiveOpponents(unittest.TestCase):
                 self.assertEqual(
                     tracking.live_opponents(seats, ["BR", "BL"]), ["BR", "BL"]
                 )
+
+
+class TestLiveOpponentsFromTheFrame(unittest.TestCase):
+    def test_the_frame_seats_prove_the_all_in_the_table_read_cannot(self):
+        self.assertEqual(
+            tracking.live_opponents(RUNTIME_SEATS, ["BR", "BL"]), ["BR", "BL"]
+        )
+        frame = SimpleNamespace(_bot_call_seats=QQ_SEATS)
+        kinds = decision_context.live_opponents(
+            SessionState(), frame, QQ[1], RUNTIME_SEATS, ["BR", "BL"]
+        )
+        self.assertEqual(list(kinds), ["BL"])
+
+    def test_without_the_frame_seats_every_seat_stays_live(self):
+        kinds = decision_context.live_opponents(
+            SessionState(), SimpleNamespace(), QQ[1], RUNTIME_SEATS, ["BR", "BL"]
+        )
+        self.assertEqual(list(kinds), ["BR", "BL"])
+
+    def test_preflop_has_no_live_opponents(self):
+        frame = SimpleNamespace(_bot_call_seats=QQ_SEATS)
+        self.assertIsNone(
+            decision_context.live_opponents(
+                SessionState(), frame, [], RUNTIME_SEATS, ["BR", "BL"]
+            )
+        )
 
 
 class TestShortStackCommit(unittest.TestCase):
@@ -187,6 +220,20 @@ class TestShortStackCommit(unittest.TestCase):
                     decision,
                 )
 
+    def test_a_delayed_bet_with_a_pair_and_a_draw_shoves_too(self):
+        action, why, amount = free(
+            ["Ah", "Ks"],
+            ["Kd", "8s", "3s", "2s"],
+            10000,
+            2000,
+            500,
+            live={"TR": None},
+            prev_street_action="check",
+        )
+        self.assertEqual((action, amount), ("allin", 2000))
+        self.assertIn(" delayed c-bet", why)
+        self.assertIn(st.SHORT_STACK_COMMIT, why)
+
     def test_no_own_pair_no_shove(self):
         decision = ("raise", "weak flop dry vs1 c-bet", 1167)
         ctx = dict(bb=500, eff=2335, eff_low=2335, live_opponents={"TR": None})
@@ -198,11 +245,35 @@ class TestShortStackCommit(unittest.TestCase):
         )
 
 
+def sent(why):
+    return [
+        dict(
+            type="decision",
+            hand_id="h",
+            street="flop",
+            action="allin",
+            why=why,
+            time="2026-12-05T14:56:00",
+        ),
+        dict(type="input_sent", hand_id="h", action="allin"),
+        dict(type="hand_result", result_hand_id="h", delta_bb=6.5),
+    ]
+
+
 class TestShortStackReport(unittest.TestCase):
-    def test_rule_report_counts_the_shove_apart_and_as_spr_commit(self):
+    def test_rule_report_has_its_own_row(self):
         keys = {rule[0]: rule for rule in rule_report.RULES}
         self.assertEqual(keys["short_stack_commit"][2], st.SHORT_STACK_COMMIT)
-        self.assertIn(keys["spr_commit"][2], st.SHORT_STACK_COMMIT)
+
+    def test_summarize_counts_the_sent_shove_in_its_own_row(self):
+        why = "pair_top flop dry vs1" + st.SHORT_STACK_COMMIT + " allin"
+        self.assertEqual(
+            sorted(rule_report.summarize(sent(why))), ["short_stack_commit"]
+        )
+
+    def test_the_old_spr_commit_shove_keeps_its_row(self):
+        why = "pair_top flop vs1" + st.SPR_COMMIT + " value allin"
+        self.assertEqual(sorted(rule_report.summarize(sent(why))), ["spr_commit"])
 
 
 class TestLiveOpponentsReachStrategy(unittest.TestCase):

@@ -9,6 +9,8 @@ opponents on the flop, again on the turn and on the river; Molo showed K♠7♦.
 
 import unittest
 
+from pokerbot.engine import turn_policies
+from pokerbot.engine.state import SessionState
 from pokerbot.poker import facing_bet, rule_report
 from pokerbot.poker import strategy as st
 
@@ -63,6 +65,18 @@ class TestSmallBetRaise(unittest.TestCase):
         action, _, amount = facing(AK, FLOP, 1000, 12450, eff=65100)
         self.assertEqual((action, amount), ("raise", 1000 + 13450 * 2 // 3))
 
+    def test_a_caller_before_us_keeps_the_raise_sized_on_the_current_pot(self):
+        action, why, amount = facing(AK, FLOP, 1000, 13450, bettors=["BR", "TR"])
+        self.assertEqual((action, amount), ("raise", 1000 + 14450 * 2 // 3))
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_the_first_bet_is_measured_against_the_pot_before_it(self):
+        action, why, _ = facing(
+            AK, FLOP, 1200, 5400, shown_call=1200, bettors=["BR", "TR"]
+        )
+        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+        self.assertNotIn(action, ("raise", "allin"))
+
     def test_an_overpair_raises(self):
         action, why, _ = facing(["Jd", "Jc"], ["8d", "7h", "2c"], 1000, 12450)
         self.assertEqual(action, "raise")
@@ -75,6 +89,9 @@ class TestSmallBetRaise(unittest.TestCase):
             dict(opponents=4, raise_allin_kinds=four),
             dict(raise_allin_kinds=dict(MOLO_KINDS, TR="reg")),
             dict(raise_allin_kinds=dict(MOLO_KINDS, BL="nit")),
+            dict(raise_allin_kinds=dict(MOLO_KINDS, TR="unconfirmed")),
+            dict(bettors=None),
+            dict(bettors=[]),
             dict(raise_allin_kinds=None),
             dict(raise_allin_kinds={"BR": "station"}),
             dict(villain="nit"),
@@ -143,6 +160,42 @@ class TestSmallBetRaise(unittest.TestCase):
         self.assertEqual(action, "call")
         self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
+    def test_real_hands_with_an_unconfirmed_opponent_keep_calling(self):
+        cases = (
+            (
+                ["Kh", "Td"],
+                ["4c", "Th", "9h", "7d"],
+                6995,
+                3,
+                71001,
+                97450,
+                {"TL": "unconfirmed", "BR": "station", "BL": None},
+            ),
+            (
+                ["Ah", "Qc"],
+                ["Qs", "6s", "9d"],
+                10450,
+                2,
+                39850,
+                126500,
+                {"TL": "unconfirmed", "BR": "station"},
+            ),
+        )
+        for hole, board, pot, opponents, eff_low, own, kinds in cases:
+            with self.subTest(hole=hole):
+                action, why, _ = facing(
+                    hole,
+                    board,
+                    1000,
+                    pot,
+                    opponents=opponents,
+                    eff_low=eff_low,
+                    hero_stack_low=own,
+                    raise_allin_kinds=kinds,
+                )
+                self.assertEqual(action, "call")
+                self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+
     def test_an_all_in_needs_a_big_blind_of_depth(self):
         action, why, _ = facing(AK, FLOP, 1000, 12450, eff=15200, eff_low=300)
         self.assertNotEqual(action, "allin")
@@ -152,6 +205,57 @@ class TestSmallBetRaise(unittest.TestCase):
         row = next(r for r in rule_report.RULES if r[0] == "small_bet_raise")
         self.assertEqual(row[2], facing_bet.SMALL_BET_RAISE)
         self.assertEqual(row[3], ("raise", "allin"))
+
+    def test_summarize_counts_the_sent_raise_and_all_in(self):
+        why = "pair_top flop dry vs3 station" + facing_bet.SMALL_BET_RAISE
+        for action, reason in (("raise", why), ("allin", why + " allin")):
+            with self.subTest(action=action):
+                rows = [
+                    dict(
+                        type="decision",
+                        hand_id="h",
+                        street="flop",
+                        action=action,
+                        why=reason,
+                        time="2026-12-05T12:57:00",
+                    ),
+                    dict(type="input_sent", hand_id="h", action=action),
+                    dict(type="hand_result", result_hand_id="h", delta_bb=12.0),
+                ]
+                self.assertEqual(
+                    sorted(rule_report.summarize(rows)), ["small_bet_raise"]
+                )
+
+
+class TestSmallBetRaiseExecutorLimit(unittest.TestCase):
+    def limit(self, eff, pot=26050):
+        action, why, amount = facing(AK, FLOP, 1000, pot, eff=eff)
+        ctx = dict(
+            eff=eff, eff_low=65050, hero_stack_low=112500, raised_this_street=False
+        )
+        table_context = ([], {}, ["TR", "BR", "BL"], eff)
+        return turn_policies._limit_bet(
+            SessionState(),
+            AK,
+            FLOP,
+            1000,
+            500,
+            {"pot": pot},
+            table_context,
+            ctx,
+            (action, why, amount, None, False),
+        )
+
+    def test_an_unread_stack_caps_the_executor_at_forty_big_blinds(self):
+        action, why, amount, max_amount, _ = self.limit(None)
+        self.assertEqual((action, amount), ("raise", 1000 + 27050 * 2 // 3))
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+        self.assertEqual(max_amount, 20000)
+
+    def test_a_read_stack_leaves_the_executor_as_before(self):
+        action, _, _, max_amount, _ = self.limit(65100, pot=12450)
+        self.assertEqual(action, "raise")
+        self.assertIsNone(max_amount)
 
 
 if __name__ == "__main__":

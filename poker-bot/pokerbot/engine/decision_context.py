@@ -82,6 +82,7 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         )
     )
     ctx["all_in_signal"] = all_in_signal(history_hand, seat_info, in_hand)
+    ctx["live_opponents"] = live_opponents(session, frame, board, seat_info, in_hand)
     ctx["shown_call"] = info["call"]
     ctx["hero_open_to"] = hand.open_to
     ctx["called_this_street"] = tracking.called_this_street(
@@ -155,6 +156,20 @@ def journal_position(history_hand, board):
         return None
     order = (history_hand.previous or {}).get("seat_order") or []
     return hand_analysis._positions(history_hand, order).get("ME")
+
+
+def live_opponents(session, frame, board, seat_info, in_hand):
+    """Postflop kinds of the in-hand seats not proven all-in (strategy.short_stack_commit), or None.
+
+    The proof needs the All-in badge, which only the raw seats observations captured on this exact
+    frame carry (_bot_call_seats); the table read in seat_info has none, so without them every seat
+    stays live (review 2026-12-05: Q♠Q♦ 05.12 14:56 kept the all-in A♥A♣ as a second opponent)."""
+    if not board:
+        return None
+    raw = getattr(frame, "__dict__", {}).get("_bot_call_seats", {})
+    return tracking.seat_kinds(
+        session, seat_info, tracking.live_opponents(raw, in_hand)
+    )
 
 
 def all_in_signal(history_hand, seat_info, in_hand):

@@ -172,17 +172,17 @@ RULES = (
         POSTFLOP,
     ),
     (
-        "spr_commit",
-        "Олл-ин одной парой при SPR ≤ 1",
-        strategy.SPR_COMMIT,
-        ("allin", "raise"),
-        POSTFLOP,
-    ),
-    (
         "short_stack_commit",
         "Олл-ин вэлью при остатке ≤ ⅓ банка",
         strategy.SHORT_STACK_COMMIT,
         ("allin",),
+        POSTFLOP,
+    ),
+    (
+        "spr_commit",
+        "Олл-ин одной парой при SPR ≤ 1",
+        strategy.SPR_COMMIT,
+        ("allin", "raise"),
         POSTFLOP,
     ),
     (
