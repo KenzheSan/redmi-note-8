@@ -48,10 +48,12 @@ def skeleton(name):
 
 
 def label_key(label):
-    """A complete visible note without spaces, fuzzy edits or the nickname's ten-letter limit."""
+    """A complete visible note without spaces, fuzzy edits or the nickname's ten-letter limit.
+
+    OCR's '/' for a note's '7' reads as '7'."""
     if not isinstance(label, str):
         return ""
-    compact = "".join(label.casefold().split())
+    compact = "".join(label.casefold().split()).replace("/", "7")
     if "…" in compact or "..." in compact or not any(ch.isalpha() for ch in compact):
         return ""
     return compact

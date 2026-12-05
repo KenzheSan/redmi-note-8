@@ -121,6 +121,22 @@ class TestLabelIdentity(unittest.TestCase):
                 self.assertFalse(players.label_changed(before, after))
         self.assertTrue(players.label_changed("bot794", "bot795"))
 
+    def test_ocr_slash_for_seven_keeps_the_same_profile(self):
+        for before, after in (
+            ("bot742", "bot/42"),
+            ("bot572", "bot5/2"),
+            ("bot837", "bot83/"),
+            ("bot760", "bot/ 60"),
+            ("bot776", "bot7/6"),
+        ):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(players.label_key(before), players.label_key(after))
+                self.assertEqual(players.profile_id(before), players.profile_id(after))
+                self.assertFalse(players.label_changed(before, after))
+        self.assertTrue(players.label_changed("bot742", "bot/43"))
+        self.assertEqual(players.label_key("bot/ 60"), "bot760")
+        self.assertEqual(players.label_key(players.label_key("bot/ 60")), "bot760")
+
     def test_dots_split_by_a_space_still_mark_a_clipped_note(self):
         for label in ("bot12. ..", "bot12.. .", "bot12 ...", "bot12…"):
             with self.subTest(label=label):
@@ -403,6 +419,25 @@ class TestRecordedLabelSpace(unittest.TestCase):
             hand, fixture["hole"], last["board"], 0, seat_order=last["seat_order"]
         )
         self.assertTrue(result["known"], result["reasons"])
+
+
+class TestRecordedLabelSlash(unittest.TestCase):
+    def test_slash_read_for_seven_keeps_the_player_before_our_decision(self):
+        with gzip.open(
+            Path(__file__).parent / "fixtures" / "label-slash-20261119.json.gz", "rt"
+        ) as source:
+            fixture = json.load(source)
+        hand = history.HandHistory(fixture["hand_id"], fixture["hole"])
+        labels = []
+        for snapshot_ in fixture["snapshots"]:
+            labels.append(snapshot_["seats"]["TR"]["label"])
+            hand.observe(deepcopy(snapshot_))
+        self.assertEqual(labels, ["bot/60", "bot760"])
+        self.assertFalse(any(e.get("reason") == "player_changed" for e in hand.events))
+        self.assertEqual(hand.profile_ids.get("TR"), "label:bot760")
+        last = fixture["snapshots"][-1]
+        self.assertEqual(players.identities(last["seats"])["TR"], "label:bot760")
+        self.assertNotIn("player_changed", hand.pot_ledger.context(500)["reasons"])
 
 
 class TestLabeledEquity(unittest.TestCase):
