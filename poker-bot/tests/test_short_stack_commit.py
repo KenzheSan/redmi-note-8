@@ -177,6 +177,8 @@ class TestShortStackCommit(unittest.TestCase):
             dict(villain="reg"),
             dict(eff=16884),
             dict(eff_low=300),
+            dict(eff_low=0),
+            dict(eff_low=None),
             dict(raised_this_street=True),
         )
         for ctx in cases:

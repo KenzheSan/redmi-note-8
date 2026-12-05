@@ -635,8 +635,7 @@ def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
         _facing_committed_raise,
         _facing_made_hand_calls,
         _facing_one_pair_folds,
-        small_bet_raise,
-        _facing_one_pair_calls,
+        _facing_one_pair_calls_or_raise,
         _facing_middle_pair,
         _facing_draws,
         _facing_cheap_calls,
@@ -982,15 +981,13 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     turn, top pair with an A/K kicker or an overpair on a board without three of a suit, four to a
     straight (pair_top) or a pair, one to three opponents, each with a confirmed kind on this frame
     (raise_allin_kinds, "unconfirmed" keeps the call) and none a nit or a regular. Only the first
-    bet we face on the street, at most a third of the pot before it: the pot less the bet of every
-    seat with chips in front (bettors, read on this frame, else the call stays), every bet on the
-    frame at one level (single_raise) and the Call price within the debt the frame's bets prove
-    (owed_low..owed_high); not after our bet, raise or call, nor after a proven raise between
-    opponents; no all-in sign, side pots or amount conflict (review 2026-12-05). The raise itself is sized on the current pot. With eff read a raise that would leave
-    at most half the pot after it behind is an All-in (at least a big blind of eff and of eff_low);
-    with eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
-    kinds, bb, bettors = ctx.get("raise_allin_kinds"), ctx.get("bb"), ctx.get("bettors")
-    low, high = ctx.get("owed_low"), ctx.get("owed_high")
+    bet we face on the street, proven on this frame (_small_bet_frame); not after our bet, raise or
+    call, nor after a proven raise between opponents; no all-in sign, side pots or amount conflict
+    (review 2026-12-05). It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
+    is sized on the current pot. With eff read a raise that would leave at most half the pot after
+    it behind is an All-in (eff and a known eff_low at least a big blind, review 2026-12-05); with
+    eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
+    kinds, bb = ctx.get("raise_allin_kinds"), ctx.get("bb")
     to = terms["to"]
     street = {3: "flop", 4: "turn"}.get(len(board))
     if (
@@ -1004,9 +1001,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or len(kinds) != opponents
         or any(k in ("nit", "reg", "unconfirmed") for k in kinds.values())
         or nit_in_hand(ctx)
-        or not isinstance(bettors, (list, tuple))
-        or not bettors
-        or ctx.get("single_raise") is not True
+        or not _small_bet_frame(call, pot, ctx)
         or ctx.get("raised_this_street")
         or ctx.get("bet_delivered_this_street")
         or ctx.get("called_this_street")
@@ -1017,12 +1012,6 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or ctx.get("hero_stack_conflict")
         or history_events.raise_after_bet(ctx.get("history_events", ()), street)
         or not limits.valid_amount(bb, positive=True)
-        or not limits.valid_amount(call, positive=True)
-        or not limits.valid_amount(pot, positive=True)
-        or not limits.valid_amount(low, positive=True)
-        or not limits.valid_amount(high, positive=True)
-        or not low <= call <= high
-        or SMALL_BET_MAX_POT_SHARE * to > pot - to * len(bettors)
     ):
         return None
     size = to + int((pot + call) * SMALL_BET_RAISE_POT_SHARE)
@@ -1032,13 +1021,49 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         after = pot + call + size - to
         if eff - size > after // 2:
             return "raise", reason, size
-        if eff < bb or (limits.valid_amount(eff_low, positive=True) and eff_low < bb):
+        if not limits.valid_amount(eff_low, positive=True) or min(eff, eff_low) < bb:
             return None
         return "allin", reason + " allin", eff
     cap = small_bet_raise_limit(bb, ctx)
     if cap is None or size > cap:
         return None
     return "raise", reason, size
+
+
+def _small_bet_frame(call, pot, ctx):
+    """This frame proves one first bet of at most a third of the pot before it (reviews 2026-12-05).
+
+    Every opponent's bet is one level strictly above a big blind: after the flop a bet of one big
+    blind raised by another seat is a second level that single_raise, built for the blinds, does not
+    see. The Call price lies within the debt the frame's bets prove (owed_low..owed_high), and the
+    upper bound of the top bet stays within a third of the pot (its lower bound when rounded) less
+    every bettor's bet at that bound."""
+    bettors, top = ctx.get("bettors"), ctx.get("top_bet_high")
+    low, high = ctx.get("owed_low"), ctx.get("owed_high")
+    return (
+        isinstance(bettors, (list, tuple))
+        and bool(bettors)
+        and ctx.get("single_raise") is True
+        and ctx.get("bets_at_blind") == 0
+        and ctx.get("bets_below_blind") == 0
+        and limits.valid_amount(call, positive=True)
+        and limits.valid_amount(pot, positive=True)
+        and limits.valid_amount(low, positive=True)
+        and limits.valid_amount(high, positive=True)
+        and low <= call <= high
+        and limits.valid_amount(top, positive=True)
+        and SMALL_BET_MAX_POT_SHARE * top <= pot - top * len(bettors)
+    )
+
+
+def _facing_one_pair_calls_or_raise(hole, board, call, pot, opponents, ctx, terms):
+    """The one-pair call, raised by small_bet_raise only where the call stands: a bet above the
+    one-pair call limit stays a fold (review 2026-12-05)."""
+    decision = _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms)
+    if decision is None or decision[0] != "call":
+        return decision
+    raised = small_bet_raise(hole, board, call, pot, opponents, ctx, terms)
+    return decision if raised is None else raised
 
 
 def small_bet_raise_limit(bb, ctx):

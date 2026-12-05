@@ -9,7 +9,7 @@ opponents on the flop, again on the turn and on the river; Molo showed K♠7♦.
 
 import unittest
 
-from pokerbot.engine import turn_policies
+from pokerbot.engine import tracking, turn_policies
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import facing_bet, rule_report
 from pokerbot.poker import strategy as st
@@ -37,11 +37,24 @@ def facing(hole, board, call, pot, opponents=3, **ctx):
         bettors=["BR"],
         owed_low=995,
         owed_high=1009,
+        top_bet_high=1009,
         hero_bet_low=0,
         single_raise=True,
+        bets_at_blind=0,
+        bets_below_blind=0,
     )
     base.update(ctx)
     return st.postflop(hole, board, call, pot, False, opponents, base)
+
+
+def frame_seats(**bets):
+    """Raw seats of one postflop frame: the given opponents' bets and our empty bet."""
+    seats = {
+        seat: dict(stack=40000, stack_step=1, bet=bet, bet_step=1, cards=True)
+        for seat, bet in bets.items()
+    }
+    seats["ME"] = dict(stack=112500, stack_step=1, bet=0, bet_step=1, cards=True)
+    return seats
 
 
 class TestSmallBetRaise(unittest.TestCase):
@@ -94,6 +107,11 @@ class TestSmallBetRaise(unittest.TestCase):
             dict(bettors=None),
             dict(single_raise=False),
             dict(single_raise=None),
+            dict(bets_at_blind=1),
+            dict(bets_at_blind=None),
+            dict(bets_below_blind=1),
+            dict(bets_below_blind=None),
+            dict(top_bet_high=None),
             dict(owed_low=11995, owed_high=12009),
             dict(owed_low=None),
             dict(owed_high=None),
@@ -203,9 +221,75 @@ class TestSmallBetRaise(unittest.TestCase):
                 self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
     def test_an_all_in_needs_a_big_blind_of_depth(self):
-        action, why, _ = facing(AK, FLOP, 1000, 12450, eff=15200, eff_low=300)
-        self.assertNotEqual(action, "allin")
+        for eff_low in (300, 0, None):
+            with self.subTest(eff_low=eff_low):
+                action, why, _ = facing(
+                    AK, FLOP, 1000, 12450, eff=15200, eff_low=eff_low
+                )
+                self.assertNotEqual(action, "allin")
+                self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_a_bet_above_the_one_pair_call_limit_stays_a_fold(self):
+        action, why, _ = facing(
+            AK,
+            FLOP,
+            25000,
+            125000,
+            opponents=1,
+            eff=250000,
+            eff_low=250000,
+            hero_stack_low=300000,
+            raise_allin_kinds={"BR": "station"},
+            owed_low=25000,
+            owed_high=25000,
+            top_bet_high=25000,
+        )
+        self.assertEqual(action, "fold")
         self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_an_overpair_call_above_the_one_pair_limit_is_still_raised(self):
+        action, why, amount = facing(
+            ["Jd", "Jc"],
+            ["8d", "7h", "2c"],
+            25000,
+            125000,
+            opponents=1,
+            eff=250000,
+            eff_low=250000,
+            hero_stack_low=300000,
+            raise_allin_kinds={"BR": "station"},
+            owed_low=25000,
+            owed_high=25000,
+            top_bet_high=25000,
+        )
+        self.assertEqual((action, amount), ("allin", 250000))
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_a_rounded_bet_above_a_third_of_the_pot_keeps_the_call(self):
+        action, why, _ = facing(AK, FLOP, 1000, 4000)
+        self.assertEqual(action, "call")
+        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_an_exact_bet_of_a_third_of_the_pot_raises(self):
+        action, why, _ = facing(
+            AK, FLOP, 1000, 4000, owed_low=1000, owed_high=1000, top_bet_high=1000
+        )
+        self.assertEqual(action, "raise")
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_the_frame_seats_decide_one_bet_level(self):
+        cases = (
+            (frame_seats(BR=1000), 12450, "raise"),
+            (frame_seats(BR=1000, TR=1000), 13450, "raise"),
+            (frame_seats(BR=500, TR=1000), 12950, "call"),
+        )
+        for seats, pot, expected in cases:
+            with self.subTest(bets={s: r["bet"] for s, r in seats.items()}):
+                frame = tracking.allin_call_values(seats, 1000, 500)
+                self.assertTrue(frame["single_raise"])
+                action, why, _ = facing(AK, FLOP, 1000, pot, **frame)
+                self.assertEqual(action, expected)
+                self.assertEqual(facing_bet.SMALL_BET_RAISE in why, expected == "raise")
 
     def test_rule_report_counts_the_raise(self):
         row = next(r for r in rule_report.RULES if r[0] == "small_bet_raise")

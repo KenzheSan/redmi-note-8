@@ -731,7 +731,8 @@ def short_stack_commit(hole, board, pot, kind, ctx, decision):
     third to a half of such stacks with K♠J♥ 26.11, Q♠J♠ 28.11 and Q♣T♣ 30.11: at that price the
     opponent pays any size. live_opponents holds every in-hand seat except one proven all-in on this
     frame (tracking.live_opponents) with its kind; without it nothing changes. Not against a nit or a
-    regular, below a big blind of eff or of eff_low, after our raise on this street, or for a bluff,
+    regular, below a big blind of eff, with eff_low unknown or below a big blind (review 2026-12-05:
+    a remembered eff is only an upper bound), after our raise on this street, or for a bluff,
     a semi-bluff or a check. The reason carries SPR_COMMIT, so later policies keep the shove and
     check_to_raiser keeps its check."""
     action, why, _ = decision
@@ -749,9 +750,9 @@ def short_stack_commit(hole, board, pot, kind, ctx, decision):
         and limits.valid_amount(pot, positive=True)
         and limits.valid_amount(bb, positive=True)
         and limits.valid_amount(eff, positive=True)
-        and bb <= eff
         and SHORT_STACK_POT_SHARE * eff <= pot
-        and not (limits.valid_amount(eff_low, positive=True) and eff_low < bb)
+        and limits.valid_amount(eff_low, positive=True)
+        and bb <= min(eff, eff_low)
         and not ctx.get("raised_this_street")
     ):
         return decision
