@@ -616,9 +616,10 @@ def _preflop_5max(
     if not aggressor and pos in ("BTN", "SB", "BB") and code in ranges.THREE_BET_LATE:
         return "raise", tag + " 3bet", three_bet
     villain = ctx.get("villain")
-    value_3bets = (
-        ranges.THREE_BET_VS_UNKNOWN if villain is None else ranges.THREE_BET_VS_STATION
-    )
+    value_3bets = {
+        "station": ranges.THREE_BET_VS_STATION,
+        "maniac": ranges.THREE_BET_VS_MANIAC,
+    }.get(villain, ranges.THREE_BET_VS_UNKNOWN)
     if (
         not aggressor
         and villain in ("station", "maniac", None)
@@ -628,6 +629,8 @@ def _preflop_5max(
         )
     ):
         return "raise", f"{tag} 3bet vs {villain or 'unknown'}", three_bet
+    if not aggressor and villain == "station" and code in ranges.CALL_VS_STATION:
+        return "call", tag + STATION_CALL, 0
     if pos == "BB":
         price = facing / (pot + facing) if pot else 1.0
         calls = (
@@ -654,6 +657,8 @@ SB_LATE_OPEN_3BET = " 3bet vs late open"
 
 SB_LATE_ISO_3BET = " 3bet vs late iso"
 
+STATION_CALL = " station call"
+
 
 def sb_late_three_bet_limpers(code, pos, call, bb, aggressor, ctx):
     """The limpers still to act when the SB 3-bets AQo against a late open, or None.
@@ -665,8 +670,8 @@ def sb_late_three_bet_limpers(code, pos, call, bb, aggressor, ctx):
     raise level (single_raise) with exactly one bet on it, every other bet holds the big blind by
     its interval (the BB and the limps, bets_at_blind) and none lies between: a caller of the raise
     keeps the fold. The frame's top bet stays within SB_LATE_3BET_MAX_RAISE_BB and the Call label
-    within the debt the bets prove (review 2026-11-29). A station or maniac keeps its own 26.10
-    3-bet branch."""
+    within the debt the bets prove (review 2026-11-29). A maniac keeps its own 26.10 3-bet
+    branch and a station is called (STATION_CALL, agreed 2026-12-05)."""
     top, low, high = ctx.get("top_bet_high"), ctx.get("owed_low"), ctx.get("owed_high")
     at_blind = ctx.get("bets_at_blind")
     if (

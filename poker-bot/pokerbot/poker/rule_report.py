@@ -67,6 +67,13 @@ RULES = (
         PREFLOP,
     ),
     (
+        "station_call",
+        "Колл AQo/AJs/KQs против открытия станции",
+        preflop.STATION_CALL,
+        ("call",),
+        PREFLOP,
+    ),
+    (
         "short_allin_call",
         "Колл короткого олл-ина до 10 ББ",
         " vs short allin",

@@ -175,13 +175,14 @@ class TestAqoSmallBlindThreeBet(unittest.TestCase):
         )
         self.assertEqual((action, amount), ("raise", 12000), why)
 
-    def test_station_and_maniac_keep_their_old_three_bet(self):
+    def test_maniac_keeps_its_three_bet_and_station_is_called(self):
         hole, call, pot, ctx, _ = NOW_THREE_BET["CO open 27.11"]
-        for villain in ("station", "maniac"):
-            with self.subTest(villain):
-                action, why, _ = decide(hole, call, pot, **dict(ctx, villain=villain))
-                self.assertEqual(action, "raise", why)
-                self.assertIn(f"3bet vs {villain}", why)
+        action, why, _ = decide(hole, call, pot, **dict(ctx, villain="maniac"))
+        self.assertEqual(action, "raise", why)
+        self.assertIn("3bet vs maniac", why)
+        action, why, _ = decide(hole, call, pot, **dict(ctx, villain="station"))
+        self.assertEqual(action, "call", why)
+        self.assertIn(preflop.STATION_CALL, why)
 
     def test_only_aqo_changes(self):
         hole, call, pot, ctx, _ = NOW_THREE_BET["CO open 27.11"]

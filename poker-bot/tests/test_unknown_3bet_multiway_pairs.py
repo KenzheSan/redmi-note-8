@@ -7,6 +7,7 @@ Real hands from history.jsonl 13-18.11; the bot was 3-betting AQo/AJs/KQs agains
 import unittest
 
 from pokerbot.engine import tracking
+from pokerbot.poker import preflop
 from pokerbot.poker import strategy as st
 
 
@@ -31,8 +32,12 @@ class TestNoLight3BetVsUnknown(unittest.TestCase):
         self.assertEqual(action, "raise")
         self.assertIn("3bet vs unknown", why)
 
-    def test_station_and_maniac_still_get_the_value_3bet(self):
-        for villain in ("station", "maniac"):
+    def test_maniac_gets_the_value_3bet_and_station_a_call(self):
+        expected = {
+            "maniac": ("raise", "3bet vs maniac"),
+            "station": ("call", preflop.STATION_CALL),
+        }
+        for villain, (action_expected, marker) in expected.items():
             with self.subTest(villain=villain):
                 action, why, _ = st.decide(
                     ["Ad", "Qh"],
@@ -44,8 +49,8 @@ class TestNoLight3BetVsUnknown(unittest.TestCase):
                     5,
                     ctx={"villain": villain},
                 )
-                self.assertEqual(action, "raise")
-                self.assertIn(f"3bet vs {villain}", why)
+                self.assertEqual(action, action_expected)
+                self.assertIn(marker, why)
 
 
 class TestMultiwayMiddlePair(unittest.TestCase):

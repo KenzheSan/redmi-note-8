@@ -940,7 +940,7 @@ class TestAgreedAdjustments20261026(unittest.TestCase):
             ("raise", "AKo BTN 3bet", 30000),
         )
 
-    def test_station_raiser_meets_more_value_3bets(self):
+    def test_station_raiser_meets_aqs_3bet_and_calls(self):
         for hole in (
             ["Ah", "Qh"],
             ["Ah", "Qd"],
@@ -951,8 +951,12 @@ class TestAgreedAdjustments20261026(unittest.TestCase):
                 action, why, size = preflop.preflop(
                     hole, 6000, 2000, "CO", 5, 9000, {"villain": "station"}
                 )
-                self.assertEqual((action, size), ("raise", 18000))
-                self.assertIn("3bet vs station", why)
+                if hole == ["Ah", "Qh"]:
+                    self.assertEqual((action, size), ("raise", 18000))
+                    self.assertIn("3bet vs station", why)
+                else:
+                    self.assertEqual((action, size), ("call", 0))
+                    self.assertIn(preflop.STATION_CALL, why)
                 self.assertEqual(
                     preflop.preflop(hole, 6000, 2000, "CO", 5, 9000)[:1],
                     ("raise",) if hole == ["Ah", "Qh"] else ("call",),
@@ -1133,8 +1137,8 @@ class TestAggression20261107(unittest.TestCase):
         action, why, _ = st.decide(
             ["Ac", "Qh"], [], 12505, 22450, 5000, "SB", 5, ctx=station
         )
-        self.assertEqual(action, "raise")
-        self.assertIn("3bet vs station", why)
+        self.assertEqual(action, "call")
+        self.assertIn(preflop.STATION_CALL, why)
 
     def test_3bet_stays_off_against_nit_and_above_the_limit(self):
         nit = {"villain": "nit"}
