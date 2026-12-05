@@ -28,6 +28,7 @@ class TestScreenLoss(unittest.TestCase):
         self.kind = mocked(loop.table, "screen_kind", return_value="unknown")
         self.keep = mocked(loop.storage, "keep_debug", return_value="screen-lost.png")
         self.log = mocked(loop.logger, "safe_log")
+        self.notice = mocked(loop.game_log, "notice")
         self.tap = mocked(loop.android, "tap")
         mocked(loop.events, "emit_history")
         mocked(loop.tracking, "commit_start")
@@ -61,6 +62,8 @@ class TestScreenLoss(unittest.TestCase):
         self.assertEqual(len(messages), 2)
         self.assertIn("duration=30s", messages[0])
         self.assertIn("duration=630s", messages[1])
+        self.notice.assert_called_once()
+        self.assertIn("Стол не виден 30 с", self.notice.call_args.args[1])
 
     def test_unknown_to_other_does_not_restart_loss_timer(self):
         self.frame(0)

@@ -815,6 +815,63 @@ class TestPlayerNotes(unittest.TestCase):
         aborting = [r for r in self.rows if r.get("status") == "aborting"]
         self.assertEqual(aborting[-1]["shot"], "debug/x.png")
 
+    def test_typed_note_running_out_of_budget_keeps_its_frame_and_last_reading(self):
+        notes = note_module(self)
+        self.io(notes)
+        self.start(notes)
+        self.session.player_notes["attempt"].update(stage="filled", label="bot2149")
+        editor = recorded_note_frame("notes-editor-latin-header-20261203.json.gz")
+        header = "Введите метку, которая будет видна только Вaм"
+        items = [
+            dict(it, t="Введите метку, которая будет видна толbко вам")
+            if it["t"] == header
+            else it
+            for it in editor.items
+        ]
+        with ExitStack() as stack:
+            stack.enter_context(
+                mock.patch.object(notes.note_vision, "read", side_effect=READ_NOTE_VIEW)
+            )
+            stack.enter_context(
+                mock.patch.object(notes.android, "grab_once", return_value=editor)
+            )
+            stack.enter_context(
+                mock.patch.object(notes.android, "ocr", return_value=items)
+            )
+            keep = stack.enter_context(
+                mock.patch.object(
+                    notes.storage, "keep_debug", return_value="debug/unsaved.png"
+                )
+            )
+            notes.step(self.session, self.args, [])
+            self.now += notes.BUDGET_SECONDS
+            notes.step(self.session, self.args, [])
+            self.now += notes.CLEANUP_SECONDS
+            notes.step(self.session, self.args, [])
+        self.assertFalse(notes.active(self.session))
+        keep.assert_called_once_with("note-unsaved")
+        ended = [r for r in self.rows if r.get("status") == "window_unverified"]
+        self.assertEqual(len(ended), 1)
+        self.assertEqual(ended[0]["label"], "bot2149")
+        self.assertEqual(ended[0]["stage"], "filled")
+        self.assertEqual(ended[0]["shot"], "debug/unsaved.png")
+        self.assertEqual(ended[0]["last_view"]["kind"], "unknown")
+
+    def test_budget_running_out_before_typing_keeps_no_extra_frame(self):
+        notes = note_module(self)
+        self.io(notes)
+        self.start(notes)
+        with mock.patch.object(notes.storage, "keep_debug") as keep:
+            self.now += notes.BUDGET_SECONDS + 0.1
+            notes.step(self.session, self.args, [])
+            self.now += notes.CLEANUP_SECONDS
+            notes.step(self.session, self.args, [])
+        self.assertFalse(notes.active(self.session))
+        keep.assert_not_called()
+        ended = [r for r in self.rows if r.get("status") == "window_unverified"]
+        self.assertNotIn("shot", ended[0])
+        self.assertNotIn("last_view", ended[0])
+
     def test_one_failed_capture_is_retried_before_giving_up(self):
         notes = note_module(self)
         self.io(notes)

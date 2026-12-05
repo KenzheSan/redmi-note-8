@@ -9,6 +9,7 @@ from pokerbot.engine import (
     actions,
     decision_context,
     events,
+    game_log,
     input_recovery,
     observations,
     player_notes,
@@ -64,7 +65,10 @@ def check_table_size(session, s):
 
 
 def report_screen_loss(session, screen):
-    """Keep the already encoded current frame, with bounded diagnostics while waiting."""
+    """Keep the already encoded current frame, with bounded diagnostics while waiting.
+
+    The first report of a loss also tells the user in game.log; after an unverified note
+    window the bot.log line says 'still open' for Monitor (02.12 and 03.12: 4–6 silent minutes)."""
     now = time.monotonic()
     if session.screen_lost_at is None:
         session.screen_lost_at = now
@@ -74,12 +78,28 @@ def report_screen_loss(session, screen):
         and now - session.screen_lost_report_at < SCREEN_LOST_REPEAT
     ):
         return
+    first = session.screen_lost_report_at is None
     session.screen_lost_report_at = now
     shot = storage.keep_debug("screen-lost")
+    note_window = player_notes.window_unresolved(session)
+    cause = " after an unverified note window (still open)" if note_window else ""
     logger.safe_log(
-        f"screen={screen}: no verified poker table; duration={elapsed:.0f}s; "
+        f"screen={screen}: no verified poker table{cause}; duration={elapsed:.0f}s; "
         f"waiting without input; shot {shot}"
     )
+    if not first:
+        return
+    if note_window:
+        game_log.notice(
+            session,
+            f"⚠ Окно метки не распознано, стол не виден {elapsed:.0f} с — бот ждёт "
+            "без нажатий. Остановите бота, закройте окно («Отмена» или крестик) и "
+            "запустите снова",
+        )
+    else:
+        game_log.notice(
+            session, f"⚠ Стол не виден {elapsed:.0f} с — бот ждёт без нажатий"
+        )
 
 
 def collect_step(templates):

@@ -290,7 +290,7 @@ def _abort(session, attempt, reason):
         )
 
 
-def _finish(session, attempt, status):
+def _finish(session, attempt, status, **diagnosis):
     pending = session.player_notes.setdefault("pending", {})
     name = pending.pop(attempt["seat"], None)
     if status in ("saved", "existing_preserved"):
@@ -315,8 +315,10 @@ def _finish(session, attempt, status):
         elapsed=elapsed,
         frames=attempt.get("frames", 0),
         timings=timings,
+        **diagnosis,
     )
     detail = " ".join(f"{key}={value:.3f}s" for key, value in timings.items())
+    detail += "".join(f" {key}={value}" for key, value in diagnosis.items())
     logger.safe_log(
         f"player note: {status} seat={attempt['seat']} label={attempt.get('label')} "
         f"elapsed={elapsed:.3f}s frames={attempt.get('frames', 0)} {detail}"
@@ -455,9 +457,30 @@ def step(session, args, templates):
         return _step(session, attempt, templates)
     except _Expired:
         attempt.setdefault("reason", "deadline")
-        _finish(session, attempt, "window_unverified")
+        _finish(session, attempt, "window_unverified", **_unsaved_note(attempt))
         session.player_notes["window_suspect"] = time.monotonic()
         return True
+
+
+def _unsaved_note(attempt):
+    """A typed note the budget ran out on keeps its frame and last reading (bot2148, 03.12)."""
+    if not attempt.get("label"):
+        return {}
+    return {
+        "stage": attempt["stage"],
+        "last_view": attempt.get("last_view"),
+        "shot": storage.keep_debug("note-unsaved"),
+    }
+
+
+def _view_summary(view):
+    """The editor checks a save needs: window kind, read text, selected yellow, OK control."""
+    return {
+        "kind": view.get("kind"),
+        "text": view.get("text"),
+        "yellow_selected": view.get("yellow_selected"),
+        "confirm": bool(view.get("confirm")),
+    }
 
 
 def _step(session, attempt, templates):
@@ -479,6 +502,7 @@ def _step(session, attempt, templates):
             _abort(session, attempt, "note_capture_failed")
         return True
     view = _measure(attempt, "vision", note_vision.read, items, s, session.table_size)
+    attempt["last_view"] = _view_summary(view)
     if time.monotonic() >= attempt["deadline"]:
         _abort(session, attempt, "deadline")
     if _on_table(session, attempt, s, items, view, png):
@@ -529,7 +553,12 @@ def close_stray(session, args, s, items):
     if control is None:
         state.pop("stray_seen", None)
         if view.get("occluded") is False:
-            for key in ("stray_closes", "stray_reported", "window_suspect"):
+            for key in (
+                "stray_closes",
+                "stray_reported",
+                "window_suspect",
+                "window_unresolved",
+            ):
                 state.pop(key, None)
             return False
         return _suspect_blocks(state)
@@ -575,8 +604,14 @@ def _suspect_blocks(state):
     if time.monotonic() - since < SUSPECT_SECONDS:
         return True
     state.pop("window_suspect", None)
+    state["window_unresolved"] = True
     logger.safe_log("note window unverified; no clear table frame, resuming play")
     return False
+
+
+def window_unresolved(session):
+    """An unverified note window may still cover the table until a clear table frame is seen."""
+    return bool(session.player_notes.get("window_unresolved"))
 
 
 def _report_stuck(view, closes):

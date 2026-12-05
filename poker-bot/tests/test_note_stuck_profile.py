@@ -172,6 +172,81 @@ class TestStrayWindow(unittest.TestCase):
             self.close()
 
 
+class TestScreenLossNotice(unittest.TestCase):
+    """02.12 12:22 and 03.12 16:32: behind an unrecognised note window the bot waited
+    4–6 minutes and only bot.log said so, in lines no Monitor filter matched."""
+
+    def setUp(self):
+        from pokerbot.engine import game_log, loop
+
+        self.loop = loop
+        self.session = SessionState()
+        self.args = settings.Settings(auto_notes=False)
+        profile = recorded_note_frame(FIXTURE)
+        self.cover = SimpleNamespace(w=profile.w, h=profile.h, px=profile.px, items=[])
+        self.clear = recorded_clear_table()
+        self.now = 100.0
+        clock = {"side_effect": lambda: self.now}
+        patches = (
+            mock.patch.object(player_notes.time, "monotonic", **clock),
+            mock.patch.object(loop.time, "monotonic", **clock),
+            mock.patch.object(player_notes.logger, "safe_log"),
+            mock.patch.object(loop.logger, "safe_log"),
+            mock.patch.object(
+                loop.storage, "keep_debug", return_value="debug/lost.png"
+            ),
+            mock.patch.object(game_log, "notice"),
+        )
+        _, _, _, self.log, _, self.notice = (p.start() for p in patches)
+        for p in patches:
+            self.addCleanup(p.stop)
+
+    def close(self, frame):
+        return player_notes.close_stray(self.session, self.args, frame, frame.items)
+
+    def lose_table(self, seconds):
+        self.loop.report_screen_loss(self.session, "unknown")
+        self.now += seconds
+        self.loop.report_screen_loss(self.session, "unknown")
+
+    def leave_note_window_unverified(self):
+        self.session.player_notes["window_suspect"] = self.now
+        self.assertTrue(self.close(self.cover))
+        self.now += player_notes.SUSPECT_SECONDS
+        self.assertFalse(self.close(self.cover))
+
+    def test_long_screen_loss_tells_the_user_once(self):
+        self.lose_table(settings.SCREEN_LOST_AFTER)
+        self.notice.assert_called_once()
+        self.assertIn("Стол не виден 30 с", self.notice.call_args.args[1])
+        self.assertNotIn("still open", self.log.call_args.args[0])
+        self.now += settings.SCREEN_LOST_REPEAT
+        self.loop.report_screen_loss(self.session, "unknown")
+        self.assertEqual(self.log.call_count, 2)
+        self.notice.assert_called_once()
+
+    def test_short_screen_loss_stays_silent(self):
+        self.lose_table(settings.SCREEN_LOST_AFTER - 1)
+        self.notice.assert_not_called()
+        self.log.assert_not_called()
+
+    def test_unverified_note_window_left_on_screen_is_reported_as_still_open(self):
+        self.leave_note_window_unverified()
+        self.lose_table(settings.SCREEN_LOST_AFTER)
+        line = self.log.call_args.args[0]
+        self.assertIn("still open", line)
+        self.assertIn("debug/lost.png", line)
+        self.notice.assert_called_once()
+        self.assertIn("Окно метки", self.notice.call_args.args[1])
+
+    def test_clear_table_forgets_the_unverified_window(self):
+        self.leave_note_window_unverified()
+        self.assertFalse(self.close(self.clear))
+        self.lose_table(settings.SCREEN_LOST_AFTER)
+        self.assertNotIn("still open", self.log.call_args.args[0])
+        self.assertNotIn("Окно метки", self.notice.call_args.args[1])
+
+
 class TestLoopWiring(unittest.TestCase):
     def test_open_window_blocks_every_game_input(self):
         from pokerbot.engine import loop
