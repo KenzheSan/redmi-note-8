@@ -431,6 +431,49 @@ class TestPostflopBalanceRecovery(unittest.TestCase):
             calls.png.assert_not_called()
             calls.decide.assert_called_once()
 
+    def keep(self):
+        return mock.patch.object(
+            loop.storage, "keep_debug", return_value="debug/003344-balance-mismatch.png"
+        )
+
+    def test_unverified_frame_on_our_turn_is_kept_once_per_wait(self):
+        with (
+            self.io(
+                [SimpleNamespace() for _ in range(2)],
+                crops=[(71200, 100), (71200, 100)],
+            ) as calls,
+            self.keep() as keep,
+        ):
+            self.assertFalse(self.step())
+            self.assertFalse(self.step())
+        keep.assert_called_once_with("balance-mismatch")
+        calls.log.assert_any_call(
+            "balance unverified: stack=974000 step=1000; "
+            "shot debug/003344-balance-mismatch.png"
+        )
+        calls.decide.assert_not_called()
+        calls.tap.assert_not_called()
+
+    def test_wait_on_an_agreeing_frame_keeps_no_shot(self):
+        with self.io([SimpleNamespace()]) as calls, self.keep() as keep:
+            self.assertFalse(self.step())
+        calls.log.assert_any_call("waiting: balance_confirmation; no game input")
+        keep.assert_not_called()
+
+    def test_next_wait_keeps_its_own_shot(self):
+        crops = [(71200, 100), (974000, 1000), (974000, 1000), (71200, 100)]
+        with (
+            self.io([SimpleNamespace() for _ in crops], crops=crops) as calls,
+            self.keep() as keep,
+        ):
+            self.assertFalse(self.step())
+            self.assertFalse(self.step())
+            self.assertTrue(self.step())
+            self.session.balance_pending = True
+            self.assertFalse(self.step())
+        self.assertEqual(keep.call_count, 2)
+        calls.decide.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

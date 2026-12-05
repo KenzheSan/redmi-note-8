@@ -87,6 +87,20 @@ def report_screen_loss(session, screen):
     )
 
 
+def report_unverified_balance(balance):
+    """Keep the already encoded frame whose hero stack the label crop did not confirm.
+
+    06.12: full-frame OCR read 71.2K as 2000 or 7000 on our turn; the wait outlived the turn."""
+    if balance.get("_balance_verified") is not False:
+        return
+    me = balance.get("ME", {})
+    stack = me.get("shown_stack", me.get("stack"))
+    shot = storage.keep_debug("balance-mismatch")
+    logger.safe_log(
+        f"balance unverified: stack={stack} step={me.get('stack_step')}; shot {shot}"
+    )
+
+
 def collect_step(templates):
     try:
         s = android.grab()
@@ -323,19 +337,16 @@ def _turn_step(session, args, templates):
     if not args.dry_run and (
         (not board and not session.hand.observed) or session.balance_pending
     ):
+        balance = observations.balance_info(s, seat_info)
         if not tracking.check_balance(
-            session,
-            observations.balance_info(s, seat_info),
-            bb=bb,
-            pos=pos,
-            observation=s,
-            board=board,
+            session, balance, bb=bb, pos=pos, observation=s, board=board
         ):
             reason = "balance_confirmation"
             if session.start_wait_reason != reason:
                 session.start_wait_reason = reason
                 events.emit_history(session, "decision_wait", reason=reason)
                 logger.safe_log(f"waiting: {reason}; no game input")
+                report_unverified_balance(balance)
             return False
     session.start_wait_reason = None
     opp = len(in_hand)
