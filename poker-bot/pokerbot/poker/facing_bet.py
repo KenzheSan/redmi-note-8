@@ -982,8 +982,8 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     straight (pair_top) or a pair, one to three opponents, each with a confirmed kind on this frame
     (raise_allin_kinds, "unconfirmed" keeps the call) and none a nit or a regular. Only the first
     bet we face on the street, proven on this frame (_small_bet_frame); not after our bet, raise or
-    call, nor after a proven raise between opponents; no all-in sign, side pots or amount conflict
-    (review 2026-12-05). It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
+    call, nor after a proven raise between opponents; no all-in sign, side pots, amount or Pot label
+    conflict (reviews 2026-12-05). It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
     is sized on the current pot. With eff read a raise that would leave at most half the pot after
     it behind is an All-in (eff and a known eff_low at least a big blind, review 2026-12-05); with
     eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
@@ -1010,6 +1010,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or (ctx.get("pots") or {}).get("required")
         or ctx.get("amount_conflict")
         or ctx.get("hero_stack_conflict")
+        or ctx.get("pot_conflict")
         or history_events.raise_after_bet(ctx.get("history_events", ()), street)
         or not limits.valid_amount(bb, positive=True)
     ):
@@ -1033,9 +1034,9 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
 def _small_bet_frame(call, pot, ctx):
     """This frame proves one first bet of at most a third of the pot before it (reviews 2026-12-05).
 
-    Every opponent's bet is one level strictly above a big blind: after the flop a bet of one big
-    blind raised by another seat is a second level that single_raise, built for the blinds, does not
-    see. The Call price lies within the debt the frame's bets prove (owed_low..owed_high), and the
+    Our own bet on the frame is zero (hero_bet_low) and every opponent's bet is one level strictly
+    above a big blind: after the flop a bet of one big blind raised by another seat is a second
+    level that single_raise, built for the blinds, does not see. The Call price lies within the debt the frame's bets prove (owed_low..owed_high), and the
     upper bound of the top bet stays within a third of the pot (its lower bound when rounded) less
     every bettor's bet at that bound."""
     bettors, top = ctx.get("bettors"), ctx.get("top_bet_high")
@@ -1044,6 +1045,7 @@ def _small_bet_frame(call, pot, ctx):
         isinstance(bettors, (list, tuple))
         and bool(bettors)
         and ctx.get("single_raise") is True
+        and ctx.get("hero_bet_low") == 0
         and ctx.get("bets_at_blind") == 0
         and ctx.get("bets_below_blind") == 0
         and limits.valid_amount(call, positive=True)

@@ -205,6 +205,11 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         if hand is not None
         else []
     )
+    s._bot_pot_conflict = bool(
+        hand is not None
+        and not covered
+        and (hand.pot_ledger.resolved or {}).get("pot_conflict")
+    )
     if hand is not None:
         current = hand.profile_ids
         changed = {

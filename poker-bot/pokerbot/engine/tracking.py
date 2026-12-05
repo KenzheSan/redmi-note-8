@@ -1720,6 +1720,7 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             result["allin_badge_max"] = False
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
     result["amount_conflict"] = bool(conflicts)
+    result["pot_conflict"] = bool(getattr(s, "__dict__", {}).get("_bot_pot_conflict"))
     result["hero_stack_conflict"] = any(
         str(reason).startswith("ME:stack") for reason in conflicts
     )

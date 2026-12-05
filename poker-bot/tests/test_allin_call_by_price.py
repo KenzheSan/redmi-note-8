@@ -159,6 +159,7 @@ class AllinCallTests(unittest.TestCase):
                 bettors=["TL"],
                 hero_stack_conflict=False,
                 amount_conflict=False,
+                pot_conflict=False,
                 owed_from_label=False,
                 behind_unpaid=True,
                 pot_floor=None,

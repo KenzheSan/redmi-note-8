@@ -47,13 +47,13 @@ def facing(hole, board, call, pot, opponents=3, **ctx):
     return st.postflop(hole, board, call, pot, False, opponents, base)
 
 
-def frame_seats(**bets):
-    """Raw seats of one postflop frame: the given opponents' bets and our empty bet."""
+def frame_seats(hero_bet=0, **bets):
+    """Raw seats of one postflop frame: the given opponents' bets and our own bet."""
     seats = {
         seat: dict(stack=40000, stack_step=1, bet=bet, bet_step=1, cards=True)
         for seat, bet in bets.items()
     }
-    seats["ME"] = dict(stack=112500, stack_step=1, bet=0, bet_step=1, cards=True)
+    seats["ME"] = dict(stack=112500, stack_step=1, bet=hero_bet, bet_step=1, cards=True)
     return seats
 
 
@@ -112,6 +112,9 @@ class TestSmallBetRaise(unittest.TestCase):
             dict(bets_below_blind=1),
             dict(bets_below_blind=None),
             dict(top_bet_high=None),
+            dict(hero_bet_low=500),
+            dict(hero_bet_low=None),
+            dict(pot_conflict=True),
             dict(owed_low=11995, owed_high=12009),
             dict(owed_low=None),
             dict(owed_high=None),
@@ -279,15 +282,16 @@ class TestSmallBetRaise(unittest.TestCase):
 
     def test_the_frame_seats_decide_one_bet_level(self):
         cases = (
-            (frame_seats(BR=1000), 12450, "raise"),
-            (frame_seats(BR=1000, TR=1000), 13450, "raise"),
-            (frame_seats(BR=500, TR=1000), 12950, "call"),
+            (frame_seats(BR=1000), 1000, 12450, "raise"),
+            (frame_seats(BR=1000, TR=1000), 1000, 13450, "raise"),
+            (frame_seats(BR=500, TR=1000), 1000, 12950, "call"),
+            (frame_seats(hero_bet=500, TR=1000), 500, 12950, "call"),
         )
-        for seats, pot, expected in cases:
+        for seats, call, pot, expected in cases:
             with self.subTest(bets={s: r["bet"] for s, r in seats.items()}):
-                frame = tracking.allin_call_values(seats, 1000, 500)
+                frame = tracking.allin_call_values(seats, call, 500)
                 self.assertTrue(frame["single_raise"])
-                action, why, _ = facing(AK, FLOP, 1000, pot, **frame)
+                action, why, _ = facing(AK, FLOP, call, pot, **frame)
                 self.assertEqual(action, expected)
                 self.assertEqual(facing_bet.SMALL_BET_RAISE in why, expected == "raise")
 

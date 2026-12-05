@@ -732,7 +732,8 @@ def short_stack_commit(hole, board, pot, kind, ctx, decision):
     opponent pays any size. live_opponents holds every in-hand seat except one proven all-in on this
     frame (tracking.live_opponents) with its kind; without it nothing changes. Not against a nit or a
     regular, below a big blind of eff, with eff_low unknown or below a big blind (review 2026-12-05:
-    a remembered eff is only an upper bound), after our raise on this street, or for a bluff,
+    a remembered eff is only an upper bound), with an amount, own stack or Pot label conflict on the
+    frame, after our raise on this street, or for a bluff,
     a semi-bluff or a check. The reason carries SPR_COMMIT, so later policies keep the shove and
     check_to_raiser keeps its check."""
     action, why, _ = decision
@@ -753,6 +754,9 @@ def short_stack_commit(hole, board, pot, kind, ctx, decision):
         and SHORT_STACK_POT_SHARE * eff <= pot
         and limits.valid_amount(eff_low, positive=True)
         and bb <= min(eff, eff_low)
+        and not ctx.get("amount_conflict")
+        and not ctx.get("hero_stack_conflict")
+        and not ctx.get("pot_conflict")
         and not ctx.get("raised_this_street")
     ):
         return decision

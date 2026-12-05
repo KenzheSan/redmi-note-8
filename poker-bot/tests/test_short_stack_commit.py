@@ -6,15 +6,20 @@ Real hands: Q♠Q♦ 05.12 14:56 on 5♥6♣7♦ bet 1033 of the 3265 left behin
 26.11 on the turn, Q♠J♠ 28.11 on the turn and the river against a station and Q♣T♣ 30.11 on the flop
 bet a third to a half of a stack that was at most a third of the pot."""
 
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pokerbot.engine import decision_context, tracking
-from pokerbot.engine.state import SessionState
+from pokerbot.adapters import journal
+from pokerbot.adapters.vision import layout, table
+from pokerbot.engine import decision_context, observations, tracking
+from pokerbot.engine.state import HandState, SessionState
 from pokerbot.poker import rule_report
 from pokerbot.poker import strategy as st
 from tests.test_allin_raise_call_runtime import TestAllinRaiseCallRuntime
+from tests.test_amount_accounting import opening, raised
 from tests.test_turn_value_policy import TestRuntime as TurnValueRuntime
 
 QQ_SEATS = {
@@ -179,6 +184,9 @@ class TestShortStackCommit(unittest.TestCase):
             dict(eff_low=300),
             dict(eff_low=0),
             dict(eff_low=None),
+            dict(amount_conflict=True),
+            dict(hero_stack_conflict=True),
+            dict(pot_conflict=True),
             dict(raised_this_street=True),
         )
         for ctx in cases:
@@ -307,6 +315,51 @@ class TestLiveOpponentsReachStrategy(unittest.TestCase):
             selected, _, _ = TestAllinRaiseCallRuntime().run_scene()
         self.assertEqual(list(seen[0]["live_opponents"]), ["BL"])
         self.assertEqual(selected["live_opponents"], seen[0]["live_opponents"])
+
+
+class TestFramePotConflict(unittest.TestCase):
+    """A Pot label against exact contributions on the decision frame reaches both rules as
+    ctx["pot_conflict"] (review 2026-12-05); a matching label does not."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.session = SessionState(
+            hand=HandState(hole=("Qd", "Td"), history_id=1),
+            history=journal.Journal(
+                os.path.join(temporary.name, "history.jsonl"), session_id="s"
+            ),
+        )
+
+    def observe(self, seats, pot):
+        screen = SimpleNamespace()
+        info = dict(items=[], bb=2000, pot=pot, pot_step=1, buttons=[])
+        with (
+            patch.object(table, "table_layout", return_value=layout.SEATS_5),
+            patch.object(table, "read_history_seats", return_value=seats),
+            patch.object(table, "acting_seat", return_value="ME"),
+            patch.object(table, "dealer_seat", return_value="TR"),
+            patch.object(observations.raise_watch, "check"),
+            patch.object(observations.logger, "safe_log"),
+        ):
+            observations.observe_history(
+                self.session,
+                screen,
+                SimpleNamespace(bb=None),
+                ["Qd", "Td"],
+                [],
+                info=info,
+                force=True,
+            )
+        return tracking.allin_call_context(self.session, screen, 0, 2000)
+
+    def test_a_pot_label_against_exact_contributions_is_a_conflict(self):
+        self.observe(opening()["seats"], 3000)
+        self.assertIs(self.observe(raised()["seats"], 3000)["pot_conflict"], True)
+
+    def test_a_matching_pot_label_is_no_conflict(self):
+        self.observe(opening()["seats"], 3000)
+        self.assertIs(self.observe(raised()["seats"], 14000)["pot_conflict"], False)
 
 
 if __name__ == "__main__":
