@@ -63,6 +63,16 @@ RIVER_LOW_FULL_HOUSE_BEATEN_SHARE = 0.07
 
 PAIR_MID_RIVER_POT_SHARE = 0.27
 
+SMALL_BET_RAISE = " small bet raise"
+
+SMALL_BET_MAX_POT_SHARE = 3
+
+SMALL_BET_RAISE_POT_SHARE = 2 / 3
+
+SMALL_BET_RAISE_MAX_OPPONENTS = 3
+
+SMALL_BET_RAISE_KICKER = hand_codes.RV["K"]
+
 
 def draw_outs(hole, board, n_outs, opponents=1):
     """Discounted overcard outs only heads-up without a three-suited board."""
@@ -625,6 +635,7 @@ def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
         _facing_committed_raise,
         _facing_made_hand_calls,
         _facing_one_pair_folds,
+        small_bet_raise,
         _facing_one_pair_calls,
         _facing_middle_pair,
         _facing_draws,
@@ -960,6 +971,78 @@ def _model_saw_raise(result, board):
         if isinstance(a, dict)
         for e in a.get("actions") or ()
     )
+
+
+def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
+    """(action, reason, amount) raising a bet of at most a third of the pot to two thirds of the pot
+    after our call, else None (agreed with the user 2026-12-05, handoff items 1 and 4).
+
+    A♥K♣ 05.12 on 2♣8♥K♥ only called Molo's 1000 into 11 450 three times and Molo showed K♠7♦;
+    13.11-05.12 the pool folded 55% to a raise of a small bet and called 31%. Only the flop and the
+    turn, top pair with an A/K kicker or an overpair on a board without three of a suit, four to a
+    straight (pair_top) or a pair, one to three opponents, each with a kind on this frame
+    (raise_allin_kinds) and none a nit or a regular. Only the first bet we face on the street: not
+    after our bet, raise or call, nor after a proven raise between opponents; no all-in sign, side
+    pots or amount conflict. With eff read a raise that would leave at most half the pot after it
+    behind is an All-in (at least a big blind of eff and of eff_low); with eff unread the raise must
+    fit min(ONE_PAIR_MAX_BB, our stack) (limits.one_pair_depth_limit), else the call stays."""
+    kinds, bb = ctx.get("raise_allin_kinds"), ctx.get("bb")
+    to, before = terms["to"], terms["before"]
+    street = {3: "flop", 4: "turn"}.get(len(board))
+    if (
+        street is None
+        or terms["kind"] != "pair_top"
+        or not _small_bet_raise_hand(hole, board)
+        or hand_eval.paired(board)
+        or not 1 <= opponents <= SMALL_BET_RAISE_MAX_OPPONENTS
+        or terms["villain"] in ("nit", "reg")
+        or not isinstance(kinds, dict)
+        or len(kinds) != opponents
+        or any(k in ("nit", "reg") for k in kinds.values())
+        or nit_in_hand(ctx)
+        or ctx.get("raised_this_street")
+        or ctx.get("bet_delivered_this_street")
+        or ctx.get("called_this_street")
+        or ctx.get("all_in_signal")
+        or ctx.get("villain_allin")
+        or (ctx.get("pots") or {}).get("required")
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or history_events.raise_after_bet(ctx.get("history_events", ()), street)
+        or not limits.valid_amount(bb, positive=True)
+        or not limits.valid_amount(call, positive=True)
+        or not limits.valid_amount(pot, positive=True)
+        or SMALL_BET_MAX_POT_SHARE * to > before
+    ):
+        return None
+    size = to + int((pot + call) * SMALL_BET_RAISE_POT_SHARE)
+    reason = terms["why"] + SMALL_BET_RAISE
+    eff, eff_low = ctx.get("eff"), ctx.get("eff_low")
+    if limits.valid_amount(eff, positive=True):
+        after = pot + call + size - to
+        if eff - size > after // 2:
+            return "raise", reason, size
+        if eff < bb or (limits.valid_amount(eff_low, positive=True) and eff_low < bb):
+            return None
+        return "allin", reason + " allin", eff
+    cap = limits.one_pair_depth_limit(bb, ctx.get("hero_stack_low"))
+    if cap is None or size > cap:
+        return None
+    return "raise", reason, size
+
+
+def _small_bet_raise_hand(hole, board):
+    """An overpair, or one pair of the board's top rank with an A or K kicker."""
+    if not hand_eval.own_one_pair(hole, board):
+        return False
+    if hand_eval.is_overpair(hole, board):
+        return True
+    top = max(hand_codes.RV[c[0]] for c in board)
+    ranks = [hand_codes.RV[c[0]] for c in hole]
+    if ranks[0] == ranks[1] or top not in ranks:
+        return False
+    kicker = min(ranks) if max(ranks) == top else max(ranks)
+    return kicker >= SMALL_BET_RAISE_KICKER
 
 
 def _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms):

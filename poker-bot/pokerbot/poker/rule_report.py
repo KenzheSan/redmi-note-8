@@ -179,6 +179,20 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "short_stack_commit",
+        "Олл-ин вэлью при остатке ≤ ⅓ банка",
+        strategy.SHORT_STACK_COMMIT,
+        ("allin",),
+        POSTFLOP,
+    ),
+    (
+        "small_bet_raise",
+        "Рейз топ-парой на маленькую ставку",
+        facing_bet.SMALL_BET_RAISE,
+        ("raise", "allin"),
+        POSTFLOP,
+    ),
+    (
         "allin_raise_call",
         "Колл олл-ин-рейза топ-парой",
         " allin raise call",

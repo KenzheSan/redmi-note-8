@@ -399,6 +399,13 @@ def _turn_step(session, args, templates):
     ctx["raise_allin_kinds"] = (
         tracking.seat_kinds(session, seat_info, in_hand) if call > 0 else None
     )
+    ctx["live_opponents"] = (
+        tracking.seat_kinds(
+            session, seat_info, tracking.live_opponents(seat_info, in_hand)
+        )
+        if board
+        else None
+    )
     decision = turn_policies.decide(
         session,
         args,

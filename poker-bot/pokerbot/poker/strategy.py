@@ -127,6 +127,17 @@ RIVER_BLUFF_POT_SHARE = 0.5
 MULTIWAY_DRAW = " multiway draw bet"
 MULTIWAY_DRAW_POT_SHARE = 2 / 3
 CHECK_TO_RAISER = " check to raiser"
+SHORT_STACK_COMMIT = SPR_COMMIT + " short stack"
+SHORT_STACK_POT_SHARE = 3
+NOT_VALUE_MARKERS = (
+    BLUFF_CBET,
+    SEMI_BLUFF,
+    TURN_BARREL,
+    TURN_PROBE,
+    TURN_SCARE_BLUFF,
+    RIVER_BLUFF,
+    MULTIWAY_DRAW,
+)
 
 
 def limit_depth(eff, eff_low, bb=None, own=None):
@@ -712,6 +723,41 @@ def spr_commit_allin(hole, board, pot, opponents, kind, ctx):
     return "allin", f"pair_top {street} vs1{SPR_COMMIT} value allin", eff
 
 
+def short_stack_commit(hole, board, pot, kind, ctx, decision):
+    """Turn our free value bet with one pair or better into an All-in when the only live opponent's
+    read stack is at most a third of the pot (agreed with the user 2026-12-05, handoff item 4).
+
+    The one-pair caps (half the depth, a third of eff) bet 1033 of the 3265 left in Q♠Q♦ 05.12 and a
+    third to a half of such stacks with K♠J♥ 26.11, Q♠J♠ 28.11 and Q♣T♣ 30.11: at that price the
+    opponent pays any size. live_opponents holds every in-hand seat except one proven all-in on this
+    frame (tracking.live_opponents) with its kind; without it nothing changes. Not against a nit or a
+    regular, below a big blind of eff or of eff_low, after our raise on this street, or for a bluff,
+    a semi-bluff or a check. The reason carries SPR_COMMIT, so later policies keep the shove and
+    check_to_raiser keeps its check."""
+    action, why, _ = decision
+    live = ctx.get("live_opponents")
+    eff, bb, eff_low = ctx.get("eff"), ctx.get("bb"), ctx.get("eff_low")
+    if not (
+        action == "raise"
+        and len(board) in (3, 4, 5)
+        and (kind == "strong" or hand_eval.own_one_pair(hole, board))
+        and not any(marker in why for marker in NOT_VALUE_MARKERS)
+        and isinstance(live, dict)
+        and len(live) == 1
+        and not any(careful_villain(k) for k in live.values())
+        and not careful_villain(ctx.get("villain"))
+        and limits.valid_amount(pot, positive=True)
+        and limits.valid_amount(bb, positive=True)
+        and limits.valid_amount(eff, positive=True)
+        and bb <= eff
+        and SHORT_STACK_POT_SHARE * eff <= pot
+        and not (limits.valid_amount(eff_low, positive=True) and eff_low < bb)
+        and not ctx.get("raised_this_street")
+    ):
+        return decision
+    return "allin", f"{why}{SHORT_STACK_COMMIT} allin", eff
+
+
 class _PostflopAssessment(NamedTuple):
     kind: str
     street: str
@@ -783,8 +829,15 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
         return "raise", reason, size
 
     if call == 0:
-        return _postflop_free(
-            hole, board, pot, aggressor, opponents, ctx, assessment, bet
+        return short_stack_commit(
+            hole,
+            board,
+            pot,
+            assessment.kind,
+            ctx,
+            _postflop_free(
+                hole, board, pot, aggressor, opponents, ctx, assessment, bet
+            ),
         )
     return facing_bet.respond(hole, board, call, pot, opponents, ctx, assessment, bet)
 

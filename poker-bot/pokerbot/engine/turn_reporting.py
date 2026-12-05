@@ -55,6 +55,7 @@ def record(
         raise_allin_proof=ctx["raise_allin_proof"],
         depth_upper=ctx.get("depth_upper"),
         raise_allin_kinds=ctx["raise_allin_kinds"],
+        live_opponents=ctx.get("live_opponents"),
         hero_stack_low=ctx.get("hero_stack_low"),
         owed_high=ctx.get("owed_high"),
         owed_low=ctx.get("owed_low"),

@@ -1306,6 +1306,26 @@ def seat_kind(session, info, seat, identity):
     )
 
 
+def live_opponents(info, in_hand):
+    """The in-hand seats except one proven all-in on this frame: an exact zero stack (step 1) and
+    the All-in badge (agreed with the user 2026-12-05, strategy.short_stack_commit). Any unread,
+    rounded or missing part keeps the seat live."""
+    live = []
+    for seat in in_hand:
+        rec = info.get(seat) or {}
+        stack, step = rec.get("stack"), rec.get("stack_step")
+        proven = (
+            rec.get("badge") == "allin"
+            and limits.valid_amount(stack)
+            and stack == 0
+            and limits.valid_amount(step, positive=True)
+            and step == 1
+        )
+        if not proven:
+            live.append(seat)
+    return live
+
+
 def seat_kinds(session, info, seats):
     """Each seat's own kind for the all-in raise call (facing_bet.allin_raise_pair_call): the user's
     note first, a confirmed player's statistics next; an unconfirmed identity is "unconfirmed", not an

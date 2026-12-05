@@ -1,0 +1,158 @@
+"""Agreed with the user 2026-12-05 (handoff items 1 and 4): on the flop or the turn top pair with an
+A/K kicker or an overpair raises a bet of at most a third of the pot to two thirds of the pot after
+our call, against up to three opponents, on a board without three of a suit, four to a straight or a
+pair, and never against a regular or a nit. With the stack read, a raise that would leave at most
+half the pot behind is an All-in; with the stack unread the raise must fit min(40 BB, our stack).
+
+Real hand: A♥K♣ 05.12 12:57 on 2♣8♥K♥ only called Molo's (BR, station) 1000 into 11 450 with three
+opponents on the flop, again on the turn and on the river; Molo showed K♠7♦."""
+
+import unittest
+
+from pokerbot.poker import facing_bet, rule_report
+from pokerbot.poker import strategy as st
+
+AK = ["Ah", "Kc"]
+FLOP = ["2c", "8h", "Kh"]
+TURN = ["2c", "8h", "Kh", "3c"]
+RIVER = ["2c", "8h", "Kh", "3c", "6h"]
+MOLO_KINDS = {"TR": "station", "BR": "station", "BL": "maniac"}
+
+
+def facing(hole, board, call, pot, opponents=3, **ctx):
+    base = dict(
+        bb=500,
+        eff=None,
+        eff_low=65050,
+        hero_stack_low=112500,
+        villain="station",
+        raise_allin_kinds=dict(MOLO_KINDS),
+        shown_call=call,
+        all_in_signal=False,
+        villain_allin=False,
+        amount_conflict=False,
+        hero_stack_conflict=False,
+        bettors=["BR"],
+        owed_low=995,
+        owed_high=1009,
+        hero_bet_low=0,
+    )
+    base.update(ctx)
+    return st.postflop(hole, board, call, pot, False, opponents, base)
+
+
+class TestSmallBetRaise(unittest.TestCase):
+    def test_molo_flop_raises_to_two_thirds_of_the_pot(self):
+        action, why, amount = facing(AK, FLOP, 1000, 12450)
+        self.assertEqual((action, amount), ("raise", 1000 + 13450 * 2 // 3))
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_molo_turn_raises_too(self):
+        action, why, amount = facing(
+            AK, TURN, 1000, 15450, eff_low=64050, hero_stack_low=111500
+        )
+        self.assertEqual((action, amount), ("raise", 1000 + 16450 * 2 // 3))
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_a_read_stack_left_at_most_half_the_pot_goes_all_in(self):
+        action, why, amount = facing(AK, FLOP, 1000, 12450, eff=15200)
+        self.assertEqual((action, amount), ("allin", 15200))
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_a_deep_read_stack_keeps_the_raise(self):
+        action, _, amount = facing(AK, FLOP, 1000, 12450, eff=65100)
+        self.assertEqual((action, amount), ("raise", 1000 + 13450 * 2 // 3))
+
+    def test_an_overpair_raises(self):
+        action, why, _ = facing(["Jd", "Jc"], ["8d", "7h", "2c"], 1000, 12450)
+        self.assertEqual(action, "raise")
+        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_outside_the_rule_the_call_stays(self):
+        four = dict(MOLO_KINDS, TL="station")
+        cases = (
+            dict(hole=["Ah", "Qc"]),
+            dict(opponents=4, raise_allin_kinds=four),
+            dict(raise_allin_kinds=dict(MOLO_KINDS, TR="reg")),
+            dict(raise_allin_kinds=dict(MOLO_KINDS, BL="nit")),
+            dict(raise_allin_kinds=None),
+            dict(raise_allin_kinds={"BR": "station"}),
+            dict(villain="nit"),
+            dict(villain="reg"),
+            dict(board=["2c", "8h", "Kh", "8c"], pot=15450),
+            dict(board=["2h", "8h", "Kh"]),
+            dict(
+                board=RIVER, pot=17450, opponents=1, raise_allin_kinds={"BR": "station"}
+            ),
+            dict(call=4000, pot=15450, shown_call=4000),
+            dict(hero_stack_low=9000),
+            dict(hero_stack_low=None),
+            dict(raised_this_street=True),
+            dict(bet_delivered_this_street=True),
+            dict(called_this_street=True),
+            dict(all_in_signal=True),
+            dict(villain_allin=True),
+            dict(amount_conflict=True),
+            dict(hero_stack_conflict=True),
+            dict(pots={"required": True, "known": False}),
+            dict(
+                history_events=[
+                    dict(
+                        type="action",
+                        street="flop",
+                        seat="BR",
+                        action="bet",
+                        certainty="observed",
+                        frame=1,
+                    ),
+                    dict(
+                        type="action",
+                        street="flop",
+                        seat="BL",
+                        action="raise",
+                        certainty="inferred",
+                        frame=2,
+                    ),
+                ]
+            ),
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                case = dict(case)
+                hole = case.pop("hole", AK)
+                board = case.pop("board", FLOP)
+                call = case.pop("call", 1000)
+                pot = case.pop("pot", 12450)
+                action, why, _ = facing(hole, board, call, pot, **case)
+                self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+                self.assertNotIn(action, ("raise", "allin"))
+
+    def test_real_kq_with_a_queen_kicker_keeps_calling(self):
+        action, why, _ = facing(
+            ["Kh", "Qd"],
+            ["8s", "Kc", "4s"],
+            1000,
+            10150,
+            opponents=1,
+            bb=1000,
+            eff_low=17251,
+            hero_stack_low=153500,
+            villain=None,
+            raise_allin_kinds={"TL": None},
+        )
+        self.assertEqual(action, "call")
+        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_an_all_in_needs_a_big_blind_of_depth(self):
+        action, why, _ = facing(AK, FLOP, 1000, 12450, eff=15200, eff_low=300)
+        self.assertNotEqual(action, "allin")
+        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+
+    def test_rule_report_counts_the_raise(self):
+        row = next(r for r in rule_report.RULES if r[0] == "small_bet_raise")
+        self.assertEqual(row[2], facing_bet.SMALL_BET_RAISE)
+        self.assertEqual(row[3], ("raise", "allin"))
+
+
+if __name__ == "__main__":
+    unittest.main()
