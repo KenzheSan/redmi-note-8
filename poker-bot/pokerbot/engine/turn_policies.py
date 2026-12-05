@@ -373,7 +373,7 @@ def decide(
         history_hand is not None
         and not getattr(session.history, "disabled", True)
         and not (bet_policy and bet_policy["handled"])
-        and not float_guard
+        and (not float_guard or strategy.SHORT_STACK_COMMIT in why)
     ):
         turn_policy = _turn_value_result(
             session, history_hand, hole, board, call, action, in_hand

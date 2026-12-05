@@ -983,12 +983,14 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     straight (pair_top) or a pair, one to three opponents, each with a confirmed kind on this frame
     (raise_allin_kinds, "unconfirmed" keeps the call) and none a nit or a regular. Only the first
     bet we face on the street, at most a third of the pot before it: the pot less the bet of every
-    seat with chips in front (bettors, read on this frame, else the call stays); not after our bet,
-    raise or call, nor after a proven raise between opponents; no all-in sign, side pots or amount
-    conflict. The raise itself is sized on the current pot. With eff read a raise that would leave
+    seat with chips in front (bettors, read on this frame, else the call stays), every bet on the
+    frame at one level (single_raise) and the Call price within the debt the frame's bets prove
+    (owed_low..owed_high); not after our bet, raise or call, nor after a proven raise between
+    opponents; no all-in sign, side pots or amount conflict (review 2026-12-05). The raise itself is sized on the current pot. With eff read a raise that would leave
     at most half the pot after it behind is an All-in (at least a big blind of eff and of eff_low);
     with eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
     kinds, bb, bettors = ctx.get("raise_allin_kinds"), ctx.get("bb"), ctx.get("bettors")
+    low, high = ctx.get("owed_low"), ctx.get("owed_high")
     to = terms["to"]
     street = {3: "flop", 4: "turn"}.get(len(board))
     if (
@@ -1004,6 +1006,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or nit_in_hand(ctx)
         or not isinstance(bettors, (list, tuple))
         or not bettors
+        or ctx.get("single_raise") is not True
         or ctx.get("raised_this_street")
         or ctx.get("bet_delivered_this_street")
         or ctx.get("called_this_street")
@@ -1016,6 +1019,9 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or not limits.valid_amount(bb, positive=True)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
+        or not limits.valid_amount(low, positive=True)
+        or not limits.valid_amount(high, positive=True)
+        or not low <= call <= high
         or SMALL_BET_MAX_POT_SHARE * to > pot - to * len(bettors)
     ):
         return None

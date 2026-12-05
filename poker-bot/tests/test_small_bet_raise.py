@@ -38,6 +38,7 @@ def facing(hole, board, call, pot, opponents=3, **ctx):
         owed_low=995,
         owed_high=1009,
         hero_bet_low=0,
+        single_raise=True,
     )
     base.update(ctx)
     return st.postflop(hole, board, call, pot, False, opponents, base)
@@ -91,6 +92,11 @@ class TestSmallBetRaise(unittest.TestCase):
             dict(raise_allin_kinds=dict(MOLO_KINDS, BL="nit")),
             dict(raise_allin_kinds=dict(MOLO_KINDS, TR="unconfirmed")),
             dict(bettors=None),
+            dict(single_raise=False),
+            dict(single_raise=None),
+            dict(owed_low=11995, owed_high=12009),
+            dict(owed_low=None),
+            dict(owed_high=None),
             dict(bettors=[]),
             dict(raise_allin_kinds=None),
             dict(raise_allin_kinds={"BR": "station"}),

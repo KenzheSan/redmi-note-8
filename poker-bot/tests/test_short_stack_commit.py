@@ -15,6 +15,7 @@ from pokerbot.engine.state import SessionState
 from pokerbot.poker import rule_report
 from pokerbot.poker import strategy as st
 from tests.test_allin_raise_call_runtime import TestAllinRaiseCallRuntime
+from tests.test_turn_value_policy import TestRuntime as TurnValueRuntime
 
 QQ_SEATS = {
     "TL": {
@@ -274,6 +275,22 @@ class TestShortStackReport(unittest.TestCase):
     def test_the_old_spr_commit_shove_keeps_its_row(self):
         why = "pair_top flop vs1" + st.SPR_COMMIT + " value allin"
         self.assertEqual(sorted(rule_report.summarize(sent(why))), ["spr_commit"])
+
+
+class TestTurnValueGuardOverTheShove(unittest.TestCase):
+    def decision(self, why):
+        rows, _, _, _ = TurnValueRuntime().run_turn(decision=("allin", why, 75000))
+        return next(r for r in rows if r["type"] == "decision")
+
+    def test_turn_value_check_cancels_the_short_stack_shove(self):
+        why = "pair_top turn dry vs3 value" + st.SHORT_STACK_COMMIT + " allin"
+        decision = self.decision(why)
+        self.assertEqual(decision["action"], "check")
+        self.assertRegex(decision["why"], r"^turn-value-v1 check hs")
+
+    def test_the_older_spr_commit_shove_keeps_its_agreed_bypass(self):
+        why = "pair_top turn vs1" + st.SPR_COMMIT + " value allin"
+        self.assertEqual(self.decision(why)["action"], "allin")
 
 
 class TestLiveOpponentsReachStrategy(unittest.TestCase):

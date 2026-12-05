@@ -224,6 +224,7 @@ class TestRuntime(unittest.TestCase):
         all_in=(),
         stack=50000,
         extra_events=(),
+        decision=("raise", "pair_top turn dry vs3 value", 75000),
     ):
         hand = current_hand()
         hand.hole = list(HOLE)
@@ -307,7 +308,7 @@ class TestRuntime(unittest.TestCase):
             decide = patch(
                 strategy,
                 "decide",
-                return_value=("raise", "pair_top turn dry vs3 value", 75000),
+                return_value=decision,
             )
             if handled:
                 patch(
