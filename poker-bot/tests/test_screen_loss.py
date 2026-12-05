@@ -28,7 +28,6 @@ class TestScreenLoss(unittest.TestCase):
         self.kind = mocked(loop.table, "screen_kind", return_value="unknown")
         self.keep = mocked(loop.storage, "keep_debug", return_value="screen-lost.png")
         self.log = mocked(loop.logger, "safe_log")
-        self.notice = mocked(loop.game_log, "notice")
         self.tap = mocked(loop.android, "tap")
         mocked(loop.events, "emit_history")
         mocked(loop.tracking, "commit_start")
@@ -62,8 +61,6 @@ class TestScreenLoss(unittest.TestCase):
         self.assertEqual(len(messages), 2)
         self.assertIn("duration=30s", messages[0])
         self.assertIn("duration=630s", messages[1])
-        self.notice.assert_called_once()
-        self.assertIn("Стол не виден 30 с", self.notice.call_args.args[1])
 
     def test_unknown_to_other_does_not_restart_loss_timer(self):
         self.frame(0)
@@ -125,3 +122,24 @@ class TestScreenLoss(unittest.TestCase):
         self.session = SessionState()
         self.frame(2000)
         self.assertEqual(self.keep.call_count, 2)
+
+    def test_loss_behind_an_unverified_note_window_counts_from_the_first_frame(self):
+        """03.12 16:32: the note window stayed unverified at 16:32:35; the first loss report
+        came at 16:33:26, after the 20 s input block and 30 more seconds."""
+        from pokerbot.engine import player_notes
+
+        player_notes.recover_timeout(self.session)
+        for at in (0, 10, 19.9):
+            self.clock.return_value = at
+            self.grab.return_value = SimpleNamespace()
+            self.assertTrue(loop.turn_step(self.session, Settings(), []))
+        for at in (20, 29.9):
+            self.frame(at)
+        self.keep.assert_not_called()
+        self.frame(30)
+        self.keep.assert_called_once_with("screen-lost")
+        lines = [c.args[0] for c in self.log.call_args_list if "duration=" in c.args[0]]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("duration=30s", lines[0])
+        self.assertIn("still open", lines[0])
+        self.tap.assert_not_called()

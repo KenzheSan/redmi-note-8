@@ -333,6 +333,7 @@ def _frame(attempt):
     attempt["frames"] = attempt.get("frames", 0) + 1
     s = _measure(attempt, "capture", android.grab_once, timeout=timeout)
     png = _measure(attempt, "encode", image.png_from, s)
+    attempt["encoded"] = attempt["frames"]
     timeout = _remaining(attempt)
     if timeout <= 0:
         raise _Expired("ocr")
@@ -428,6 +429,7 @@ def _edit(session, attempt, view):
         if result.returncode != 0:
             raise actions.InputUncertain("note fill failed; stopping without retry")
         attempt["stage"] = "filled"
+        attempt["typed"] = True
     elif stage == "filled":
         if view.get("text") is not None and view["text"] != attempt["label"]:
             _abort(session, attempt, "note_text_mismatch")
@@ -458,29 +460,39 @@ def step(session, args, templates):
     except _Expired:
         attempt.setdefault("reason", "deadline")
         _finish(session, attempt, "window_unverified", **_unsaved_note(attempt))
-        session.player_notes["window_suspect"] = time.monotonic()
+        _mark_suspect(session.player_notes)
         return True
 
 
 def _unsaved_note(attempt):
-    """A typed note the budget ran out on keeps its frame and last reading (bot2148, 03.12)."""
-    if not attempt.get("label"):
+    """A typed note the budget ran out on keeps its frame and last reading (bot2148, 03.12).
+
+    The shot is the last encoded frame; its number may be newer than the reading's frame."""
+    if not attempt.get("typed"):
         return {}
     return {
         "stage": attempt["stage"],
         "last_view": attempt.get("last_view"),
         "shot": storage.keep_debug("note-unsaved"),
+        "shot_frame": attempt.get("encoded"),
     }
 
 
-def _view_summary(view):
+def _view_summary(view, frame):
     """The editor checks a save needs: window kind, read text, selected yellow, OK control."""
     return {
+        "frame": frame,
         "kind": view.get("kind"),
         "text": view.get("text"),
         "yellow_selected": view.get("yellow_selected"),
         "confirm": bool(view.get("confirm")),
     }
+
+
+def _mark_suspect(state):
+    """An unverified window may still cover the table: block input for a while and remember it."""
+    state["window_suspect"] = time.monotonic()
+    state["window_unresolved"] = True
 
 
 def _step(session, attempt, templates):
@@ -502,7 +514,7 @@ def _step(session, attempt, templates):
             _abort(session, attempt, "note_capture_failed")
         return True
     view = _measure(attempt, "vision", note_vision.read, items, s, session.table_size)
-    attempt["last_view"] = _view_summary(view)
+    attempt["last_view"] = _view_summary(view, attempt["frames"])
     if time.monotonic() >= attempt["deadline"]:
         _abort(session, attempt, "deadline")
     if _on_table(session, attempt, s, items, view, png):
@@ -541,25 +553,23 @@ def _step(session, attempt, templates):
     return True
 
 
-def close_stray(session, args, s, items):
+def close_stray(session, args, s, items, screen=None):
     """Close a profile or note editor that no attempt owns; True blocks game input this frame.
 
     13.11: with a profile open the frame still classified as "table" and the bot sat behind the
     window. A close needs the window on STRAY_SEEN_FRAMES consecutive frames; after an
-    unverified window, an occluded but unrecognised frame also blocks input until a clear one."""
+    unverified window, an occluded but unrecognised frame also blocks input until a clear one.
+    The unverified-window mark needs clear felt and a recognised table (`screen`)."""
     state = session.player_notes
     view = note_vision.read(items, s, session.table_size)
     control = _close_control(view)
     if control is None:
         state.pop("stray_seen", None)
         if view.get("occluded") is False:
-            for key in (
-                "stray_closes",
-                "stray_reported",
-                "window_suspect",
-                "window_unresolved",
-            ):
+            for key in ("stray_closes", "stray_reported", "window_suspect"):
                 state.pop(key, None)
+            if screen == "table":
+                state.pop("window_unresolved", None)
             return False
         return _suspect_blocks(state)
     state["stray_seen"] = state.get("stray_seen", 0) + 1
@@ -573,7 +583,7 @@ def close_stray(session, args, s, items):
         return True
     point, action = control
     state["stray_closes"], state["stray_seen"] = closes + 1, 0
-    state["window_suspect"] = time.monotonic()
+    _mark_suspect(state)
     events.emit_history(session, "gap", reason="player_note_ui", certainty="unknown")
     logger.safe_log(f"note window {view['kind']} open; {action} at {point}")
     result = actions.tap_at(session, *point, action, timeout=IO_TIMEOUT)
@@ -593,7 +603,7 @@ def recover_timeout(session):
         attempt["reason"] = "input_timeout"
         _finish(session, attempt, "window_unverified")
     state["disabled"] = True
-    state["window_suspect"] = time.monotonic()
+    _mark_suspect(state)
 
 
 def _suspect_blocks(state):
@@ -604,13 +614,12 @@ def _suspect_blocks(state):
     if time.monotonic() - since < SUSPECT_SECONDS:
         return True
     state.pop("window_suspect", None)
-    state["window_unresolved"] = True
     logger.safe_log("note window unverified; no clear table frame, resuming play")
     return False
 
 
 def window_unresolved(session):
-    """An unverified note window may still cover the table until a clear table frame is seen."""
+    """An unverified note window may still cover the table until a confirmed table frame."""
     return bool(session.player_notes.get("window_unresolved"))
 
 

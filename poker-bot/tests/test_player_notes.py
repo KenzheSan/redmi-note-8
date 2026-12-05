@@ -815,11 +815,31 @@ class TestPlayerNotes(unittest.TestCase):
         aborting = [r for r in self.rows if r.get("status") == "aborting"]
         self.assertEqual(aborting[-1]["shot"], "debug/x.png")
 
+    EMPTY_EDITOR = {
+        "kind": "editor",
+        "occluded": True,
+        "text": "",
+        "cancel": (270, 610),
+        "confirm": (808, 610),
+        "yellow": (340, 448),
+    }
+
+    def type_note(self, notes, view):
+        """Drive the real editor stage: an empty verified editor gets the reserved label."""
+        self.session.player_notes["attempt"]["stage"] = "editing"
+        view.return_value = dict(self.EMPTY_EDITOR)
+        notes.step(self.session, self.args, [])
+        self.assertEqual(self.session.player_notes["attempt"]["stage"], "filled")
+
+    def unsaved_ends(self):
+        return [r for r in self.rows if r.get("status") == "window_unverified"]
+
     def test_typed_note_running_out_of_budget_keeps_its_frame_and_last_reading(self):
         notes = note_module(self)
-        self.io(notes)
+        _, text, _, view = self.io(notes)
         self.start(notes)
-        self.session.player_notes["attempt"].update(stage="filled", label="bot2149")
+        self.type_note(notes, view)
+        text.assert_called_once()
         editor = recorded_note_frame("notes-editor-latin-header-20261203.json.gz")
         header = "Введите метку, которая будет видна только Вaм"
         items = [
@@ -828,10 +848,8 @@ class TestPlayerNotes(unittest.TestCase):
             else it
             for it in editor.items
         ]
+        view.side_effect = READ_NOTE_VIEW
         with ExitStack() as stack:
-            stack.enter_context(
-                mock.patch.object(notes.note_vision, "read", side_effect=READ_NOTE_VIEW)
-            )
             stack.enter_context(
                 mock.patch.object(notes.android, "grab_once", return_value=editor)
             )
@@ -850,12 +868,61 @@ class TestPlayerNotes(unittest.TestCase):
             notes.step(self.session, self.args, [])
         self.assertFalse(notes.active(self.session))
         keep.assert_called_once_with("note-unsaved")
-        ended = [r for r in self.rows if r.get("status") == "window_unverified"]
+        ended = self.unsaved_ends()
         self.assertEqual(len(ended), 1)
-        self.assertEqual(ended[0]["label"], "bot2149")
+        self.assertEqual(ended[0]["label"], "bot002")
         self.assertEqual(ended[0]["stage"], "filled")
         self.assertEqual(ended[0]["shot"], "debug/unsaved.png")
         self.assertEqual(ended[0]["last_view"]["kind"], "unknown")
+        self.assertEqual(ended[0]["last_view"]["frame"], ended[0]["shot_frame"])
+
+    def test_frame_encoded_after_the_last_reading_is_marked_as_newer(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.start(notes)
+        self.type_note(notes, view)
+        self.now = 100.0 + notes.BUDGET_SECONDS + notes.CLEANUP_SECONDS - 0.5
+
+        def slow_encode(*args):
+            self.now += 1
+            return "frame.png"
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                mock.patch.object(notes.image, "png_from", side_effect=slow_encode)
+            )
+            stack.enter_context(
+                mock.patch.object(notes.storage, "keep_debug", return_value="x.png")
+            )
+            notes.step(self.session, self.args, [])
+        self.assertFalse(notes.active(self.session))
+        ended = self.unsaved_ends()
+        self.assertEqual(ended[0]["last_view"]["frame"], 1)
+        self.assertEqual(ended[0]["last_view"]["text"], "")
+        self.assertEqual(ended[0]["shot_frame"], 2)
+
+    def test_reserved_number_without_typed_text_keeps_no_unsaved_frame(self):
+        notes = note_module(self)
+        _, text, reserve, view = self.io(notes)
+        self.start(notes)
+        self.now = 100.0 + notes.BUDGET_SECONDS - notes.EDITOR_RESERVE_SECONDS - 0.5
+        self.session.player_notes["attempt"]["stage"] = "editing"
+        view.return_value = dict(self.EMPTY_EDITOR)
+
+        def reserve_with_disk_delay(*args):
+            self.now += 1
+            return "bot002"
+
+        reserve.side_effect = reserve_with_disk_delay
+        with mock.patch.object(notes.storage, "keep_debug") as keep:
+            notes.step(self.session, self.args, [])
+            view.return_value = {"kind": "unknown", "occluded": True}
+            self.now += notes.CLEANUP_SECONDS
+            notes.step(self.session, self.args, [])
+        text.assert_not_called()
+        self.assertFalse(notes.active(self.session))
+        keep.assert_not_called()
+        self.assertNotIn("shot", self.unsaved_ends()[0])
 
     def test_budget_running_out_before_typing_keeps_no_extra_frame(self):
         notes = note_module(self)

@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -174,10 +175,11 @@ class TestStrayWindow(unittest.TestCase):
 
 class TestScreenLossNotice(unittest.TestCase):
     """02.12 12:22 and 03.12 16:32: behind an unrecognised note window the bot waited
-    4–6 minutes and only bot.log said so, in lines no Monitor filter matched."""
+    4–6 minutes; the window said only "Не вижу стол", and no Monitor filter matched bot.log."""
 
     def setUp(self):
-        from pokerbot.engine import game_log, loop
+        from pokerbot.adapters import logging as log_module
+        from pokerbot.engine import loop
 
         self.loop = loop
         self.session = SessionState()
@@ -186,23 +188,35 @@ class TestScreenLossNotice(unittest.TestCase):
         self.cover = SimpleNamespace(w=profile.w, h=profile.h, px=profile.px, items=[])
         self.clear = recorded_clear_table()
         self.now = 100.0
-        clock = {"side_effect": lambda: self.now}
+        self.window = []
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.bot_log = Path(folder.name) / "bot.log"
         patches = (
-            mock.patch.object(player_notes.time, "monotonic", **clock),
-            mock.patch.object(loop.time, "monotonic", **clock),
-            mock.patch.object(player_notes.logger, "safe_log"),
-            mock.patch.object(loop.logger, "safe_log"),
+            mock.patch.object(loop.time, "monotonic", side_effect=lambda: self.now),
+            mock.patch.object(log_module, "LOG", str(self.bot_log)),
+            mock.patch.object(log_module, "say", side_effect=self.show),
             mock.patch.object(
                 loop.storage, "keep_debug", return_value="debug/lost.png"
             ),
-            mock.patch.object(game_log, "notice"),
         )
-        _, _, _, self.log, _, self.notice = (p.start() for p in patches)
         for p in patches:
+            p.start()
             self.addCleanup(p.stop)
 
-    def close(self, frame):
-        return player_notes.close_stray(self.session, self.args, frame, frame.items)
+    def show(self, lines, to_file=True):
+        self.window.extend(lines)
+        return True
+
+    def bot_lines(self):
+        if not self.bot_log.exists():
+            return []
+        return self.bot_log.read_text(encoding="utf-8").splitlines()
+
+    def close(self, frame, screen):
+        return player_notes.close_stray(
+            self.session, self.args, frame, frame.items, screen=screen
+        )
 
     def lose_table(self, seconds):
         self.loop.report_screen_loss(self.session, "unknown")
@@ -210,41 +224,54 @@ class TestScreenLossNotice(unittest.TestCase):
         self.loop.report_screen_loss(self.session, "unknown")
 
     def leave_note_window_unverified(self):
-        self.session.player_notes["window_suspect"] = self.now
-        self.assertTrue(self.close(self.cover))
+        player_notes.recover_timeout(self.session)
+        self.assertTrue(self.close(self.cover, "unknown"))
         self.now += player_notes.SUSPECT_SECONDS
-        self.assertFalse(self.close(self.cover))
+        self.assertFalse(self.close(self.cover, "unknown"))
 
-    def test_long_screen_loss_tells_the_user_once(self):
+    def test_each_loss_report_reaches_the_window_once(self):
         self.lose_table(settings.SCREEN_LOST_AFTER)
-        self.notice.assert_called_once()
-        self.assertIn("Стол не виден 30 с", self.notice.call_args.args[1])
-        self.assertNotIn("still open", self.log.call_args.args[0])
+        self.assertEqual(len(self.window), 1)
+        self.assertIn("Не вижу стол 30 с", self.window[0])
+        self.assertFalse(any("still open" in line for line in self.bot_lines()))
         self.now += settings.SCREEN_LOST_REPEAT
         self.loop.report_screen_loss(self.session, "unknown")
-        self.assertEqual(self.log.call_count, 2)
-        self.notice.assert_called_once()
+        self.assertEqual(len(self.window), 2)
+        self.assertIn("Не вижу стол 630 с", self.window[1])
 
     def test_short_screen_loss_stays_silent(self):
         self.lose_table(settings.SCREEN_LOST_AFTER - 1)
-        self.notice.assert_not_called()
-        self.log.assert_not_called()
+        self.assertEqual(self.window, [])
+        self.assertEqual(self.bot_lines(), [])
 
     def test_unverified_note_window_left_on_screen_is_reported_as_still_open(self):
         self.leave_note_window_unverified()
+        self.window.clear()
         self.lose_table(settings.SCREEN_LOST_AFTER)
-        line = self.log.call_args.args[0]
-        self.assertIn("still open", line)
-        self.assertIn("debug/lost.png", line)
-        self.notice.assert_called_once()
-        self.assertIn("Окно метки", self.notice.call_args.args[1])
+        lost = [line for line in self.bot_lines() if "duration=" in line]
+        self.assertEqual(len(lost), 1)
+        self.assertIn("still open", lost[0])
+        self.assertIn("debug/lost.png", lost[0])
+        self.assertEqual(len(self.window), 1)
+        self.assertIn("Окно метки", self.window[0])
 
-    def test_clear_table_forgets_the_unverified_window(self):
+    def test_confirmed_table_forgets_the_unverified_window(self):
         self.leave_note_window_unverified()
-        self.assertFalse(self.close(self.clear))
+        self.assertFalse(self.close(self.clear, "table"))
+        self.window.clear()
         self.lose_table(settings.SCREEN_LOST_AFTER)
-        self.assertNotIn("still open", self.log.call_args.args[0])
-        self.assertNotIn("Окно метки", self.notice.call_args.args[1])
+        self.assertFalse(any("still open" in line for line in self.bot_lines()))
+        self.assertEqual(len(self.window), 1)
+        self.assertIn("Не вижу стол", self.window[0])
+
+    def test_clear_felt_without_a_recognised_table_keeps_the_window_mark(self):
+        self.leave_note_window_unverified()
+        self.assertFalse(self.close(self.clear, "unknown"))
+        self.window.clear()
+        self.lose_table(settings.SCREEN_LOST_AFTER)
+        lost = [line for line in self.bot_lines() if "duration=" in line]
+        self.assertIn("still open", lost[-1])
+        self.assertIn("Окно метки", self.window[-1])
 
 
 class TestLoopWiring(unittest.TestCase):

@@ -9,7 +9,6 @@ from pokerbot.engine import (
     actions,
     decision_context,
     events,
-    game_log,
     input_recovery,
     observations,
     player_notes,
@@ -67,8 +66,8 @@ def check_table_size(session, s):
 def report_screen_loss(session, screen):
     """Keep the already encoded current frame, with bounded diagnostics while waiting.
 
-    The first report of a loss also tells the user in game.log; after an unverified note
-    window the bot.log line says 'still open' for Monitor (02.12 and 03.12: 4–6 silent minutes)."""
+    Each report reaches the bot window through `notices`; after an unverified note window the
+    line says 'still open' for Monitor (02.12 and 03.12: 4–6 minutes behind the window)."""
     now = time.monotonic()
     if session.screen_lost_at is None:
         session.screen_lost_at = now
@@ -78,7 +77,6 @@ def report_screen_loss(session, screen):
         and now - session.screen_lost_report_at < SCREEN_LOST_REPEAT
     ):
         return
-    first = session.screen_lost_report_at is None
     session.screen_lost_report_at = now
     shot = storage.keep_debug("screen-lost")
     note_window = player_notes.window_unresolved(session)
@@ -87,19 +85,6 @@ def report_screen_loss(session, screen):
         f"screen={screen}: no verified poker table{cause}; duration={elapsed:.0f}s; "
         f"waiting without input; shot {shot}"
     )
-    if not first:
-        return
-    if note_window:
-        game_log.notice(
-            session,
-            f"⚠ Окно метки не распознано, стол не виден {elapsed:.0f} с — бот ждёт "
-            "без нажатий. Остановите бота, закройте окно («Отмена» или крестик) и "
-            "запустите снова",
-        )
-    else:
-        game_log.notice(
-            session, f"⚠ Стол не виден {elapsed:.0f} с — бот ждёт без нажатий"
-        )
 
 
 def collect_step(templates):
@@ -201,14 +186,18 @@ def _turn_step(session, args, templates):
     covered = screen == "table" and observations.felt_covered(s)
     if covered:
         turn_execution.mark_covered(session)
+    if screen == "table":
+        session.screen_lost_at = None
+        session.screen_lost_report_at = None
+    else:
+        report_screen_loss(session, screen)
     settling = input_recovery.input_settling(session)
     if not settling and player_notes.close_stray(
-        session, args, s, info.get("items", [])
+        session, args, s, info.get("items", []), screen=screen
     ):
         return True
     if screen != "table":
         session.table_size_confirmed = False
-        report_screen_loss(session, screen)
         if session.screen_kind != screen:
             events.emit_history(
                 session, "gap", reason="screen_not_table", certainty="unknown"
@@ -233,8 +222,6 @@ def _turn_step(session, args, templates):
         session.chips_candidate = None
         session.hand.empty_frames = 0
         return False
-    session.screen_lost_at = None
-    session.screen_lost_report_at = None
     session.screen_kind = screen
     if not check_table_size(session, s):
         return False
