@@ -68,7 +68,7 @@ RULES = (
     ),
     (
         "station_call",
-        "Колл AQo/AJs/KQs против открытия станции",
+        "Колл AQo/AJs/KQs против рейза станции",
         preflop.STATION_CALL,
         ("call",),
         PREFLOP,
