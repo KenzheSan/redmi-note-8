@@ -39,20 +39,37 @@ class TestNoteSupport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "notes.json"
             with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
-                self.assertEqual(self.reserve(), "bot002")
-                self.assertEqual(self.reserve(), "bot003")
+                self.assertEqual(self.reserve(), "dev001")
+                self.assertEqual(self.reserve(), "dev002")
             self.assertEqual(
-                json.loads(path.read_text()), {"schema": 1, "next_number": 4}
+                json.loads(path.read_text()),
+                {"schema": 1, "prefix": "dev", "next_number": 3},
             )
 
-    def test_known_and_visible_labels_are_reserved(self):
+    def test_dev_numbering_starts_anew_after_the_bot_counter(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "notes.json"
+            path.write_text('{"schema":1,"next_number":2373}')
             with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
                 self.assertEqual(
-                    self.reserve({"label:bot012": {}}, ["BOT099", "station"]),
-                    "bot100",
+                    self.reserve({"label:bot2372": {}}, ["bot2379"]), "dev001"
                 )
+                self.assertEqual(self.reserve(), "dev002")
+            self.assertEqual(
+                json.loads(path.read_text()),
+                {"schema": 1, "prefix": "dev", "next_number": 3},
+            )
+
+    def test_known_and_visible_dev_labels_are_reserved(self):
+        for profiles, labels, expected in (
+            ({"label:bot012": {}}, ["BOT099", "station"], "dev001"),
+            ({"label:dev150": {}}, ["DEV120"], "dev151"),
+            ({"label:bot2372": {}}, ["dev007", "bot2379"], "dev008"),
+        ):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "notes.json"
+                with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
+                    self.assertEqual(self.reserve(profiles, labels), expected)
 
     def test_corrupt_counter_never_resets_or_overwrites(self):
         for original in (
@@ -60,6 +77,8 @@ class TestNoteSupport(unittest.TestCase):
             '{"schema":1,"next_number":true}',
             '{"schema":2,"next_number":4}',
             '{"schema":true,"next_number":4}',
+            '{"schema":1,"prefix":5,"next_number":4}',
+            '{"schema":1,"prefix":"dev","next_number":0}',
         ):
             with self.subTest(original=original), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "notes.json"
@@ -93,19 +112,21 @@ class TestNoteSupport(unittest.TestCase):
         with mock.patch.object(
             android.subprocess, "run", return_value=mock.Mock(returncode=0)
         ) as run:
-            android.type_text("bot002", timeout=0.4)
+            android.type_text("dev002", timeout=0.4)
         self.assertEqual(
-            run.call_args.args[0], ["adb", "shell", "input", "text", "bot002"]
+            run.call_args.args[0], ["adb", "shell", "input", "text", "dev002"]
         )
         self.assertEqual(run.call_args.kwargs["timeout"], 0.4)
         self.assertNotIn("shell", run.call_args.kwargs)
         for text in (
-            "bot002;input tap 0 0",
+            "dev002;input tap 0 0",
             "station",
-            "bot 002",
-            "bot002\n",
+            "dev 002",
+            "dev002\n",
             "",
-            "бот002",
+            "дев002",
+            "bot002",
+            "DEV002",
         ):
             with (
                 self.subTest(text=text),
@@ -135,7 +156,7 @@ class TestNoteSupport(unittest.TestCase):
 
     def test_note_fill_sends_text_and_layout_yellow_in_one_bounded_command(self):
         self.assertTrue(callable(getattr(android, "fill_note", None)))
-        for text in ("bot002", "bot123456789012"):
+        for text in ("dev002", "dev123456789012"):
             with (
                 self.subTest(text=text),
                 mock.patch.object(layout, "NOTE_EDITOR_YELLOW", (123, 456)),
@@ -152,10 +173,16 @@ class TestNoteSupport(unittest.TestCase):
                 timeout=0.4,
             )
 
+    def test_note_fill_refuses_the_old_prefix(self):
+        with mock.patch.object(android.subprocess, "run") as run:
+            with self.assertRaises(ValueError):
+                android.fill_note("bot002")
+        run.assert_not_called()
+
     def test_note_fill_defaults_to_the_existing_io_timeout(self):
         self.assertTrue(callable(getattr(android, "fill_note", None)))
         with mock.patch.object(android.subprocess, "run") as run:
-            android.fill_note("bot002")
+            android.fill_note("dev002")
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.kwargs, {"timeout": settings.IO_TIMEOUT})
 
@@ -164,20 +191,20 @@ class TestNoteSupport(unittest.TestCase):
         for text in (
             None,
             2,
-            b"bot002",
+            b"dev002",
             "",
             "station",
-            "bot01",
-            "bot1234567890123",
-            "BOT002",
-            "bot 002",
-            "bot002\n",
-            "бот002",
-            "bot００２",
-            "bot002;input tap 0 0",
-            "bot002 && input tap 0 0",
-            "bot002$(input tap 0 0)",
-            "bot002`input tap 0 0`",
+            "dev01",
+            "dev1234567890123",
+            "DEV002",
+            "dev 002",
+            "dev002\n",
+            "дев002",
+            "dev００２",
+            "dev002;input tap 0 0",
+            "dev002 && input tap 0 0",
+            "dev002$(input tap 0 0)",
+            "dev002`input tap 0 0`",
         ):
             with (
                 self.subTest(text=text),
@@ -196,7 +223,7 @@ class TestNoteSupport(unittest.TestCase):
             "run",
             return_value=subprocess.CompletedProcess([], 0),
         ) as run:
-            result = actions.fill_note(session, "bot002", timeout=0.3)
+            result = actions.fill_note(session, "dev002", timeout=0.3)
         self.assertIs(result, run.return_value)
         run.assert_called_once()
         self.assertEqual(run.call_args.kwargs, {"timeout": 0.3})
@@ -205,7 +232,7 @@ class TestNoteSupport(unittest.TestCase):
             mock.ANY,
             action="note_fill",
             coordinates=list(layout.NOTE_EDITOR_YELLOW),
-            label="bot002",
+            label="dev002",
         )
 
     def test_note_fill_nonzero_exit_records_failed_input_without_retry(self):
@@ -217,7 +244,7 @@ class TestNoteSupport(unittest.TestCase):
             "run",
             return_value=subprocess.CompletedProcess([], 1),
         ) as run:
-            result = actions.fill_note(session, "bot002", timeout=0.3)
+            result = actions.fill_note(session, "dev002", timeout=0.3)
         self.assertEqual(result.returncode, 1)
         run.assert_called_once()
         session.history.event.assert_called_once_with(
@@ -226,7 +253,7 @@ class TestNoteSupport(unittest.TestCase):
             reason="input_failed",
             action="note_fill",
             certainty="unknown",
-            label="bot002",
+            label="dev002",
         )
 
     def test_note_fill_timeout_records_gap_and_raises_input_uncertain(self):
@@ -236,7 +263,7 @@ class TestNoteSupport(unittest.TestCase):
         timeout = subprocess.TimeoutExpired("adb", 0.2)
         with mock.patch.object(android.subprocess, "run", side_effect=timeout) as run:
             with self.assertRaises(actions.InputUncertain) as raised:
-                actions.fill_note(session, "bot002", timeout=0.2)
+                actions.fill_note(session, "dev002", timeout=0.2)
         self.assertIs(raised.exception.__cause__, timeout)
         run.assert_called_once()
         self.assertEqual(run.call_args.kwargs, {"timeout": 0.2})
@@ -247,7 +274,7 @@ class TestNoteSupport(unittest.TestCase):
             action="note_fill",
             certainty="unknown",
             coordinates=list(layout.NOTE_EDITOR_YELLOW),
-            label="bot002",
+            label="dev002",
         )
 
     def test_note_text_timeout_uses_the_existing_uncertain_input_stop(self):
@@ -259,7 +286,7 @@ class TestNoteSupport(unittest.TestCase):
             create=True,
         ):
             with self.assertRaises(actions.InputUncertain):
-                actions.type_note(SessionState(), "bot002", timeout=0.2)
+                actions.type_note(SessionState(), "dev002", timeout=0.2)
 
     def test_note_tap_passes_its_remaining_deadline(self):
         with mock.patch.object(

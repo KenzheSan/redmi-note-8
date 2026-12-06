@@ -11,10 +11,12 @@ from copy import deepcopy
 from typing import Optional, Sequence
 
 from pokerbot.adapters.vision import cards
-from pokerbot.settings import HANDS_PATH as HANDS
 from pokerbot.settings import (
+    FIRST_NOTE_NUMBER,
     HERE,
     KEEP_SHOTS,
+    LEGACY_NOTE_PREFIX,
+    NOTE_PREFIX,
     NOTES_PATH,
     PHONE_SETTING_KEYS,
     PHONE_SETTINGS_PATH,
@@ -23,6 +25,7 @@ from pokerbot.settings import (
     UNKNOWN,
     table_path,
 )
+from pokerbot.settings import HANDS_PATH as HANDS
 
 FIELDS = ["time", "hole", "pos", "bb", "stack_start", "stack_end", "delta", "delta_bb"]
 
@@ -91,31 +94,38 @@ def backfill_after_check(expected, replacements):
 def reserve_player_note(profiles, labels=()):
     """Reserve a never-reused neutral identity for the single phone controller.
 
-    bot001 was created during the manual UI calibration. A corrupt or unreadable
-    counter must stop allocation, rather than quietly reusing an existing identity.
+    The counter belongs to one prefix; a file without one is the botNNN counter (bot001 was set by
+    hand during the UI calibration). On 2026-12-06 the user ended botNNN: devNNN starts anew at
+    dev001 and existing botNNN notes stay as they are. A corrupt or unreadable counter must stop
+    allocation, rather than quietly reusing an existing identity.
     """
     try:
         with open(NOTES_PATH) as source:
             state = json.load(source)
     except FileNotFoundError:
-        state = {"schema": 1, "next_number": 2}
+        state = {"schema": 1, "prefix": NOTE_PREFIX, "next_number": FIRST_NOTE_NUMBER}
     if (
         not isinstance(state, dict)
         or type(state.get("schema")) is not int
         or state["schema"] != 1
         or type(state.get("next_number")) is not int
-        or state["next_number"] < 2
+        or state["next_number"] < FIRST_NOTE_NUMBER
+        or not isinstance(state.get("prefix", LEGACY_NOTE_PREFIX), str)
     ):
         raise ValueError("invalid player note counter; refusing to reuse identities")
-    number = state["next_number"]
+    current = state.get("prefix", LEGACY_NOTE_PREFIX) == NOTE_PREFIX
+    number = state["next_number"] if current else FIRST_NOTE_NUMBER
+    numbered = re.compile(rf"(?:label:)?{NOTE_PREFIX}([0-9]+)")
     for label in [*profiles, *labels]:
         if not isinstance(label, str):
             continue
-        match = re.fullmatch(r"(?:label:)?bot([0-9]+)", label.strip().casefold())
+        match = numbered.fullmatch(label.strip().casefold())
         if match:
             number = max(number, int(match[1]) + 1)
-    atomic_json_dump(NOTES_PATH, {"schema": 1, "next_number": number + 1})
-    return f"bot{number:03d}"
+    atomic_json_dump(
+        NOTES_PATH, {"schema": 1, "prefix": NOTE_PREFIX, "next_number": number + 1}
+    )
+    return f"{NOTE_PREFIX}{number:03d}"
 
 
 def append_hand(row, seats=5):

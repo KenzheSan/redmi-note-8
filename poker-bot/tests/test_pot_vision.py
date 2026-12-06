@@ -152,7 +152,7 @@ class TestPotVision(unittest.TestCase):
     def test_exact_and_million_displays_retain_their_steps(self):
         for bet, stack, values, steps in (
             ("1200", "120000", (1200, 120000), (1, 1)),
-            ("1.000K", "1.000000M", (1000, 1000000), (1, 1)),
+            ("1.000K", "1000000", (1000, 1000000), (1, 1)),
             ("1.2M", "2.3M", (1200000, 2300000), (10000, 10000)),
         ):
             items = [

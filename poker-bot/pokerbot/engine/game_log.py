@@ -44,7 +44,7 @@ def _story(session, result):
 def hand_finished(session, row):
     """Show the hand whose hands.csv `row` was just written; only when its cards match the row."""
     try:
-        session.game_bb += float(row.get("delta_bb") or 0)
+        session.game_chips += hand_story.row_chips(row)
         session.game_hands += 1
     except (TypeError, ValueError):
         pass
@@ -67,5 +67,8 @@ def session_end(session, exit_code):
         text += " с ошибкой, подробности в bot.log"
     text += f" · раздач {session.game_hands}"
     if session.game_hands:
-        text += f" · итог {hand_story.signed_bb(round(session.game_bb, 1))}"
+        chips = session.game_chips
+        text += (
+            f" · итог {hand_story.signed_chips(chips)} {hand_story.chips_word(chips)}"
+        )
     notice(session, text)

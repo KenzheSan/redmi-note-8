@@ -17,6 +17,8 @@ CALL_FRACTION_TEXT = re.compile(r"call\s*:?\s*[\d.,O ]+", re.IGNORECASE)
 MILLION = 1000000
 DAMAGED_MILLIONS = re.compile(r"(?=[Il|\dO.,]*[Il|\d.,])[Il|\dO.,]+[Mm]")
 DISPLAY_SIG_DIGITS = 3
+PRINTED_LABEL = re.compile(r"(\d+(?:\.\d+)?)[KM]")
+CROWN_GLYPH = "1"
 SHOWDOWN_CAPTIONS = frozenset(
     {
         "high card",
@@ -55,15 +57,18 @@ def numeric_token(t: str) -> bool:
     return NUMERIC.fullmatch(_letter_zeros(t.strip())) is not None
 
 
-def _amount_value(t: str) -> Optional[Tuple[Decimal, int]]:
-    """Normalize a complete token once so its value and display precision cannot disagree."""
+def _normalized_amount(t: str) -> str:
+    """One spelling of an amount token for its value, precision and significant digits."""
     t = re.sub(r"^(?:pot|call)\s*:?\s*", "", t.strip(), flags=re.IGNORECASE)
     t = _letter_zeros(t.replace(" ", ""))
     if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?[KM]?", t):
-        t = t.replace(",", "")
-    else:
-        t = t.replace(",", ".")
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)([KM]?)", t)
+        return t.replace(",", "")
+    return t.replace(",", ".")
+
+
+def _amount_value(t: str) -> Optional[Tuple[Decimal, int]]:
+    """Normalize a complete token once so its value and display precision cannot disagree."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([KM]?)", _normalized_amount(t))
     if not m:
         return None
     scale = {"": 1, "K": 1000, "M": 1000000}[m[2]]
@@ -107,9 +112,59 @@ def raw_fraction(text: str) -> Optional[str]:
     return token
 
 
+def _label_digits(text: str) -> Optional[int]:
+    """Significant digits of a K/M amount token, None for any other text. A printed zero counts:
+    the app shows 92.0K and 46K (06.12 frames), so '192.0K' has four."""
+    m = PRINTED_LABEL.fullmatch(_normalized_amount(text))
+    return len(m[1].replace(".", "").lstrip("0")) if m else None
+
+
+def printed_label(text: str) -> bool:
+    """A K/M amount as RST Poker prints it: at most DISPLAY_SIG_DIGITS significant digits."""
+    digits = _label_digits(text)
+    return digits is not None and digits <= DISPLAY_SIG_DIGITS
+
+
+def overprecise_label(text: str) -> bool:
+    """A K/M token with more significant digits than the app prints: an OCR artefact, never a stack.
+
+    05-06.12: opponent stacks read as 171.5K, 116.8K (about 17K behind), 16.75K and 1.931M in
+    21 hands; nothing tells which digit is extra, so the stack stays unknown."""
+    digits = _label_digits(text)
+    return digits is not None and digits > DISPLAY_SIG_DIGITS
+
+
+def without_hero_crown(items):
+    """Drop the crown glyph full-frame OCR reads as a leading '1' of the hero's stack label.
+
+    2026-12-06: a crown drawn left of the hero stack (x 468-500) turned 97.7K into '197.7K' on 13
+    frames, each token starting inside the crown at x 492-495 while a label alone starts at 505 or
+    later; the balance check held input on our turn for minutes. Only a hero token that starts in
+    the crown, cannot be printed (more than three significant digits) and leaves a printed label
+    that does not start with zero is repaired. On balance frames the stack crop must still agree."""
+    cx, cy = _hero_center()
+    return [_crown_free(it, cx, cy) for it in items]
+
+
+def _crown_free(item, cx, cy):
+    text = item["t"].strip()
+    rest = text[len(CROWN_GLYPH) :]
+    if (
+        text.startswith(CROWN_GLYPH)
+        and rest[:1].isdigit()
+        and rest[:1] != "0"
+        and not printed_label(text)
+        and printed_label(rest)
+        and item["x"] - cx < layout.HERO_CROWN_RIGHT
+        and _in_box(item, cx, cy, layout.STACK_BOX)
+    ):
+        return dict(item, t=rest)
+    return item
+
+
 def read_table(png):
     """OCR the parts we need: blinds, pot, button labels and the amount on the call button."""
-    items = android.ocr(png)
+    items = without_hero_crown(android.ocr(png))
     info = {
         "bb": read_table_bb(items),
         "pot": None,
@@ -966,6 +1021,8 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
         )
     ):
         stack = 0
+    if any(overprecise_label(it["t"]) for it in stack_items):
+        stack, stack_items = None, []
     stack_step = _matching_amount_step(stack, stack_items)
     if stack_items and stack_step == 0 and (stack == 0 or stack is None):
         numbers = [parse_amount(it["t"]) for it in stack_items]
@@ -1081,6 +1138,7 @@ def read_seats(items, seats, s=None, *, precision=False):
             ]
         )
         stack_item = line[0] if line else None
+        unknown = covered or any(overprecise_label(it["t"]) for it in line)
         box = layout.BET_BOX_TOP if top else layout.BET_BOX_BOTTOM
         for it in _bet_tokens(items, cx, cy, box, exclude=stack_item):
             rec["bet"] = max(rec["bet"], parse_amount(it["t"]) or 0)
@@ -1088,7 +1146,7 @@ def read_seats(items, seats, s=None, *, precision=False):
             t = it["t"].strip()
             if numeric_token(t):
                 if it is stack_item:
-                    rec["stack"] = None if covered else parse_amount(t)
+                    rec["stack"] = None if unknown else parse_amount(t)
             elif (
                 name != "ME"
                 and it["h"] >= layout.NAME_TEXT_MIN_HEIGHT

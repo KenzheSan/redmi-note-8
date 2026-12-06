@@ -129,7 +129,7 @@ class TestHandFinished(GameLogCase):
         text = self.written()
         self.assertTrue(text.startswith("22:31  A♦Q♥ · CO · ББ 500\n"), text)
         self.assertIn("  ривер 4♣: ставка 13 900 (27,8 ББ) в банк 27 850", text)
-        self.assertTrue(text.endswith("  итог: +32,0 ББ\n"), text)
+        self.assertTrue(text.endswith("  итог: +16 000 (+32,0 ББ)\n"), text)
         self.assertEqual(self.out.getvalue(), text)
 
     def test_other_hand_in_memory_writes_nothing(self):
@@ -175,8 +175,23 @@ class TestSessionEnd(GameLogCase):
         game_log.session_end(session, exit_code=0)
         self.assertRegex(
             self.written().splitlines()[-1],
-            r"^\d\d:\d\d ■ Бот остановлен · раздач 2 · итог \+31,1 ББ$",
+            r"^\d\d:\d\d ■ Бот остановлен · раздач 2 · итог \+15 550 фишек$",
         )
+
+    def test_stop_line_declines_the_chip_count(self):
+        for chips, text in (
+            (1451, "итог +1 451 фишка"),
+            (-22, "итог −22 фишки"),
+            (1350, "итог +1 350 фишек"),
+            (-11, "итог −11 фишек"),
+            (112, "итог +112 фишек"),
+            (0, "итог 0 фишек"),
+        ):
+            with self.subTest(chips=chips):
+                game_log.session_end(
+                    SessionState(game_hands=3, game_chips=chips), exit_code=0
+                )
+                self.assertTrue(self.written().splitlines()[-1].endswith(text))
 
     def test_stop_with_an_error_says_so(self):
         game_log.session_end(SessionState(), exit_code=1)
@@ -205,7 +220,7 @@ class TestWrittenWithHandsCsv(GameLogCase):
             [("AdQh", "32.0")],
         )
         self.assertIn("22:31  A♦Q♥ · CO · ББ 500\n", self.written())
-        self.assertTrue(self.written().endswith("  итог: +32,0 ББ\n"))
+        self.assertTrue(self.written().endswith("  итог: +16 000 (+32,0 ББ)\n"))
 
 
 if __name__ == "__main__":

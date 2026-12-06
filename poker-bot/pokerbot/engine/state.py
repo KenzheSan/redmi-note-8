@@ -78,7 +78,7 @@ class SessionState:
     finished_history: Optional[object] = None
     game_log_off: bool = False
     game_hands: int = 0
-    game_bb: float = 0.0
+    game_chips: int = 0
     pending_samples: Optional[dict] = None
     vision: VisionCache = field(default_factory=VisionCache)
     chips_candidate: Optional[dict] = None

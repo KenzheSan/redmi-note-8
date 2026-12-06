@@ -210,14 +210,14 @@ class TestStory(unittest.TestCase):
                 " мокрая доска, 2 соперника, на вэлью, контроль банка",
                 "  ривер 4♣: ставка 13 900 (27,8 ББ) в банк 27 850 — топ-пара,"
                 " мокрая доска, один на один, тонкое вэлью",
-                "  итог: +32,0 ББ",
+                "  итог: +16 000 (+32,0 ББ)",
             ],
         )
 
     def test_preflop_fold_is_one_line(self):
         self.assertEqual(
             hand_story.hand_lines(hand(self.events, 94), self.hands),
-            ["22:32  6♠5♠ · BB — фолд на 1 500 (3 ББ) · −0,9 ББ"],
+            ["22:32  6♠5♠ · BB — фолд на 1 500 (3 ББ) · −450 (−0,9 ББ)"],
         )
 
     def test_repeated_check_after_a_wait_is_shown_once(self):
@@ -230,7 +230,7 @@ class TestStory(unittest.TestCase):
                 "  тёрн 9♠: чек — средняя пара, сухая доска, 4 соперника, 4 аута",
                 "  ривер K♣: чек — слабая рука, сухая доска, 4 соперника",
                 "  вскрыл Lucky: Q♦7♣",
-                "  итог: +1,6 ББ",
+                "  итог: +800 (+1,6 ББ)",
             ],
         )
 
@@ -244,7 +244,7 @@ class TestStory(unittest.TestCase):
                 " мокрая доска, 3 соперника, 4 аута, цена 7%",
                 "  тёрн Q♣: фолд на 6 990 (14 ББ) — дро, сухая доска, один на один,"
                 " 8 аутов, против станции",
-                "  итог: −7,0 ББ",
+                "  итог: −3 500 (−7,0 ББ)",
             ],
         )
 
@@ -257,7 +257,7 @@ class TestStory(unittest.TestCase):
                 "  префлоп: колл 1 455 (2,9 ББ) — против олл-ина, цена 11%",
                 "  доска A♠2♦9♦7♠K♥",
                 "  вскрыл Lucky: 8♦5♣",
-                "  итог: +14,4 ББ",
+                "  итог: +7 200 (+14,4 ББ)",
             ],
         )
 
@@ -283,7 +283,7 @@ class TestStory(unittest.TestCase):
                 "  доска Q♠A♦8♣Q♥9♥",
                 "  вскрыл Maрго®®: A♥T♠",
                 "  вскрыл Темир...: A♠J♣",
-                "  итог: −0,8 ББ",
+                "  итог: −375 (−0,8 ББ)",
             ],
         )
 
@@ -302,7 +302,7 @@ class TestStory(unittest.TestCase):
             heads,
             [
                 "22:31  A♦Q♥ · CO · ББ 500",
-                "22:32  6♠5♠ · BB — фолд на 1 500 (3 ББ) · −0,9 ББ",
+                "22:32  6♠5♠ · BB — фолд на 1 500 (3 ББ) · −450 (−0,9 ББ)",
                 "22:38  7♠3♦ · BB · ББ 500",
                 "22:40  A♠T♦ · SB · ББ 500",
                 "22:41  T♠T♣ · CO · ББ 500",
@@ -384,7 +384,7 @@ class TestCommand(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("22:41  T♠T♣ · CO · ББ 500", text)
         self.assertEqual(text.count("22:43  K♠Q♦ · BB · ББ 500"), 1)
-        self.assertTrue(text.rstrip().endswith("  итог: +14,4 ББ"), text)
+        self.assertTrue(text.rstrip().endswith("  итог: +7 200 (+14,4 ББ)"), text)
 
     def test_follow_needs_short(self):
         with (

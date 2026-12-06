@@ -14,7 +14,7 @@ from typing import Optional, Tuple
 from pokerbot.adapters import logging as logger
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision.image import Screen
-from pokerbot.settings import IO_TIMEOUT, OCR_BIN, SHOT_PNG
+from pokerbot.settings import IO_TIMEOUT, NOTE_PREFIX, OCR_BIN, SHOT_PNG
 
 
 def require_connected():
@@ -401,8 +401,11 @@ def tap(x, y, *, timeout=IO_TIMEOUT):
 
 
 def _validate_note_text(text):
-    if not isinstance(text, str) or re.fullmatch(r"bot[0-9]{3,12}", text) is None:
-        raise ValueError("only a generated botNNN note can be typed")
+    if (
+        not isinstance(text, str)
+        or re.fullmatch(rf"{NOTE_PREFIX}[0-9]{{3,12}}", text) is None
+    ):
+        raise ValueError(f"only a generated {NOTE_PREFIX}NNN note can be typed")
 
 
 def type_text(text, *, timeout=IO_TIMEOUT):

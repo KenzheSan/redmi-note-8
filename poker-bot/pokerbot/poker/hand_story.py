@@ -311,6 +311,33 @@ def signed_bb(value):
     return f"{sign}{abs(value):.1f}".replace(".", ",") + " ББ"
 
 
+def signed_chips(value):
+    sign = "+" if value > 0 else (MINUS if value < 0 else "")
+    return f"{sign}{money(abs(value))}"
+
+
+def chips_word(value):
+    """фишка / фишки / фишек for the count."""
+    count = abs(int(value))
+    if count % 10 == 1 and count % 100 != 11:
+        return "фишка"
+    if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
+        return "фишки"
+    return "фишек"
+
+
+def row_chips(row):
+    """The hand's hands.csv result in chips."""
+    return int(float(row.get("delta") or 0))
+
+
+def signed_result(row):
+    """Chips first, BB in brackets (user 06.12): tables with other blinds add up only in chips."""
+    return (
+        f"{signed_chips(row_chips(row))} ({signed_bb(float(row.get('delta_bb') or 0))})"
+    )
+
+
 def _time(text):
     return datetime.strptime(text[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
 
@@ -431,8 +458,8 @@ def hand_lines(events, hands, result=None):
         and sent[0][0].get("action") == "fold"
     ):
         line = f"{clock}  {cards(hole)}{seat} — {_action_text(*sent[0], bb)}"
-        if row and float(row.get("delta_bb") or 0):
-            line += f" · {signed_bb(float(row['delta_bb']))}"
+        if row and row_chips(row):
+            line += f" · {signed_result(row)}"
         return [line]
     lines = [
         f"{clock}  {cards(hole)}{seat} · ББ {money(bb)}"
@@ -459,7 +486,7 @@ def hand_lines(events, hands, result=None):
             name = event.get("name") or event.get("seat")
             lines.append(f"  вскрыл {name}: {cards(event['cards'])}")
     if row:
-        lines.append(f"  итог: {signed_bb(float(row.get('delta_bb') or 0))}")
+        lines.append(f"  итог: {signed_result(row)}")
     elif not any(e["type"] == "hand_end" for e in events):
         lines.append("  итог: раздача идёт")
     else:
