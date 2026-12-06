@@ -60,16 +60,34 @@ class TestNoteSupport(unittest.TestCase):
                 {"schema": 1, "prefix": "dev", "next_number": 3},
             )
 
-    def test_known_and_visible_dev_labels_are_reserved(self):
-        for profiles, labels, expected in (
-            ({"label:bot012": {}}, ["BOT099", "station"], "dev001"),
-            ({"label:dev150": {}}, ["DEV120"], "dev151"),
-            ({"label:bot2372": {}}, ["dev007", "bot2379"], "dev008"),
+    def test_first_free_number_skips_known_and_visible_dev_labels(self):
+        dev7 = '{"schema":1,"prefix":"dev","next_number":7}'
+        for counter, profiles, labels, expected, saved in (
+            (None, {"label:bot012": {}}, ["BOT099", "station"], "dev001", 2),
+            (None, {"label:dev001": {}}, ["DEV002"], "dev003", 4),
+            (None, {}, ["dev 001"], "dev002", 3),
+            (dev7, {}, ["dev00/"], "dev008", 9),
+            (None, {"label:dev005": {}}, [], "dev001", 2),
         ):
-            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+            with (
+                self.subTest(expected=expected, labels=labels),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
                 path = Path(tmp) / "notes.json"
+                if counter:
+                    path.write_text(counter)
                 with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
                     self.assertEqual(self.reserve(profiles, labels), expected)
+                self.assertEqual(json.loads(path.read_text())["next_number"], saved)
+
+    def test_dev_labels_of_the_06_12_test_run_do_not_hold_the_count_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.json"
+            path.write_text('{"schema":1,"next_number":2383}')
+            profiles = {f"label:dev{n}": {} for n in (2380, 2381, 2382)}
+            with mock.patch.object(storage, "NOTES_PATH", str(path), create=True):
+                self.assertEqual(self.reserve(profiles), "dev001")
+                self.assertEqual(self.reserve(profiles), "dev002")
 
     def test_corrupt_counter_never_resets_or_overwrites(self):
         for original in (
@@ -79,6 +97,8 @@ class TestNoteSupport(unittest.TestCase):
             '{"schema":true,"next_number":4}',
             '{"schema":1,"prefix":5,"next_number":4}',
             '{"schema":1,"prefix":"dev","next_number":0}',
+            '{"schema":1,"prefix":"deev","next_number":4}',
+            '{"schema":1,"prefix":"bot","next_number":4}',
         ):
             with self.subTest(original=original), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "notes.json"

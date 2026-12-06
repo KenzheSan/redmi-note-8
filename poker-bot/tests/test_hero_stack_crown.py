@@ -14,9 +14,17 @@ from unittest import mock
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import image, layout, table
 from pokerbot.engine import observations
+from pokerbot.poker import amounts
+from pokerbot.poker.allin import AllInTracker
 
 HERO = [seat for seat in layout.SEATS_5 if seat[0] == "ME"]
 NO_CROWN_LABEL_X, NO_CROWN_LABEL_W = 516, 88
+LEFT_OF_CROWN_X = 461
+
+
+def no_amount(rec):
+    """Unknown as an amount: no step and no interval, whatever positive hint remains."""
+    return rec["stack_step"] == 0 and amounts.bounds(rec["stack"], 0) is None
 
 
 def load_fixture():
@@ -124,14 +132,21 @@ class TestHeroStackCrown(unittest.TestCase):
                 token.update(t=text, x=NO_CROWN_LABEL_X, w=NO_CROWN_LABEL_W)
                 info, me = self.read(items)
                 self.assertEqual(hero_token(info["items"])["t"], text)
-                self.assertIsNone(me["stack"])
+                self.assertTrue(no_amount(me))
 
     def test_crown_remainder_starting_with_zero_is_not_a_label(self):
         items = deepcopy(self.frames[0]["full_items"])
         hero_token(items)["t"] = "10.75K"
         info, me = self.read(items)
         self.assertEqual(hero_token(info["items"])["t"], "10.75K")
-        self.assertIsNone(me["stack"])
+        self.assertTrue(no_amount(me))
+
+    def test_token_starting_left_of_the_crown_is_not_repaired(self):
+        items = deepcopy(self.frames[0]["full_items"])
+        hero_token(items).update(x=LEFT_OF_CROWN_X)
+        info, me = self.read(items)
+        self.assertEqual(hero_token(info["items"])["t"], "197.7K")
+        self.assertTrue(no_amount(me))
 
     def test_comma_label_behind_the_crown_is_repaired(self):
         items = deepcopy(self.frames[0]["full_items"])
@@ -174,8 +189,7 @@ class TestOverpreciseStacks(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 rec = self.seats("TR", text)["TR"]
-                self.assertIsNone(rec["stack"])
-                self.assertEqual(rec["stack_step"], 0)
+                self.assertTrue(no_amount(rec))
                 self.assertFalse(rec["stack_exact"])
 
     def test_printed_opponent_stacks_keep_their_value(self):
@@ -199,17 +213,28 @@ class TestOverpreciseStacks(unittest.TestCase):
         with mock.patch.object(android, "ocr", return_value=items):
             info = table.read_table("frame.png")
         rec = table.read_seats(info["items"], layout.SEATS_5, precision=True)["TR"]
-        self.assertIsNone(rec["stack"])
-        self.assertEqual(rec["stack_step"], 0)
+        self.assertTrue(no_amount(rec))
 
     def test_unknown_stack_is_not_read_as_a_bet(self):
         printed = self.seats("TR", "143K")["TR"]["bet"]
         self.assertEqual(self.seats("TR", "171.5K")["TR"]["bet"], printed)
 
     def test_hero_label_left_overprecise_after_the_crown_check_is_unknown(self):
-        rec = self.seats("ME", "1197.7K")["ME"]
-        self.assertIsNone(rec["stack"])
-        self.assertEqual(rec["stack_step"], 0)
+        self.assertTrue(no_amount(self.seats("ME", "1197.7K")["ME"]))
+
+    def test_overprecise_reading_still_counters_a_lone_allin_badge(self):
+        for text in ("171.5K", "1.931M"):
+            with self.subTest(text=text):
+                rec = dict(
+                    self.seats("TR", text)["TR"],
+                    badge="allin",
+                    cards=True,
+                    bet_exact=True,
+                )
+                tracker = AllInTracker()
+                tracker.accept({"seats": {"TR": rec}}, {"TR": 5000})
+                self.assertEqual(tracker.states["TR"], "pending")
+                self.assertEqual(tracker.reasons["TR"], "badge_stack_conflict")
 
 
 if __name__ == "__main__":

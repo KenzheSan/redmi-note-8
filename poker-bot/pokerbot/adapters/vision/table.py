@@ -139,7 +139,7 @@ def without_hero_crown(items):
 
     2026-12-06: a crown drawn left of the hero stack (x 468-500) turned 97.7K into '197.7K' on 13
     frames, each token starting inside the crown at x 492-495 while a label alone starts at 505 or
-    later; the balance check held input on our turn for minutes. Only a hero token that starts in
+    later; a token starting outside the crown is never repaired; the balance check held input on our turn for minutes. Only a hero token that starts in
     the crown, cannot be printed (more than three significant digits) and leaves a printed label
     that does not start with zero is repaired. On balance frames the stack crop must still agree."""
     cx, cy = _hero_center()
@@ -155,7 +155,7 @@ def _crown_free(item, cx, cy):
         and rest[:1] != "0"
         and not printed_label(text)
         and printed_label(rest)
-        and item["x"] - cx < layout.HERO_CROWN_RIGHT
+        and layout.HERO_CROWN_LEFT <= item["x"] - cx < layout.HERO_CROWN_RIGHT
         and _in_box(item, cx, cy, layout.STACK_BOX)
     ):
         return dict(item, t=rest)
@@ -1022,7 +1022,7 @@ def _seat_precision(items, dx, dy, s, stack, *, allin=False):
     ):
         stack = 0
     if any(overprecise_label(it["t"]) for it in stack_items):
-        stack, stack_items = None, []
+        stack = None
     stack_step = _matching_amount_step(stack, stack_items)
     if stack_items and stack_step == 0 and (stack == 0 or stack is None):
         numbers = [parse_amount(it["t"]) for it in stack_items]

@@ -11,11 +11,11 @@ from copy import deepcopy
 from typing import Optional, Sequence
 
 from pokerbot.adapters.vision import cards
+from pokerbot.poker import players
 from pokerbot.settings import (
     FIRST_NOTE_NUMBER,
     HERE,
     KEEP_SHOTS,
-    LEGACY_NOTE_PREFIX,
     NOTE_PREFIX,
     NOTES_PATH,
     PHONE_SETTING_KEYS,
@@ -96,8 +96,10 @@ def reserve_player_note(profiles, labels=()):
 
     The counter belongs to one prefix; a file without one is the botNNN counter (bot001 was set by
     hand during the UI calibration). On 2026-12-06 the user ended botNNN: devNNN starts anew at
-    dev001 and existing botNNN notes stay as they are. A corrupt or unreadable counter must stop
-    allocation, rather than quietly reusing an existing identity.
+    dev001 and existing botNNN notes stay as they are. The first number from the counter that no
+    known or visible devNNN note holds is taken, comparing notes as profiles do (players.label_key:
+    'dev 007' and 'dev00/' hold 7). A corrupt counter or an unknown prefix stops allocation,
+    rather than quietly reusing an existing identity.
     """
     try:
         with open(NOTES_PATH) as source:
@@ -110,22 +112,23 @@ def reserve_player_note(profiles, labels=()):
         or state["schema"] != 1
         or type(state.get("next_number")) is not int
         or state["next_number"] < FIRST_NOTE_NUMBER
-        or not isinstance(state.get("prefix", LEGACY_NOTE_PREFIX), str)
+        or state.get("prefix", NOTE_PREFIX) != NOTE_PREFIX
     ):
         raise ValueError("invalid player note counter; refusing to reuse identities")
-    current = state.get("prefix", LEGACY_NOTE_PREFIX) == NOTE_PREFIX
-    number = state["next_number"] if current else FIRST_NOTE_NUMBER
-    numbered = re.compile(rf"(?:label:)?{NOTE_PREFIX}([0-9]+)")
-    for label in [*profiles, *labels]:
-        if not isinstance(label, str):
-            continue
-        match = numbered.fullmatch(label.strip().casefold())
-        if match:
-            number = max(number, int(match[1]) + 1)
+    number = state["next_number"] if "prefix" in state else FIRST_NOTE_NUMBER
+    held = _held_note_numbers([*profiles, *labels])
+    while number in held:
+        number += 1
     atomic_json_dump(
         NOTES_PATH, {"schema": 1, "prefix": NOTE_PREFIX, "next_number": number + 1}
     )
     return f"{NOTE_PREFIX}{number:03d}"
+
+
+def _held_note_numbers(labels):
+    numbered = re.compile(rf"(?:label:)?{NOTE_PREFIX}([0-9]+)")
+    keys = (players.label_key(label) for label in labels if isinstance(label, str))
+    return {int(m[1]) for m in map(numbered.fullmatch, keys) if m}
 
 
 def append_hand(row, seats=5):

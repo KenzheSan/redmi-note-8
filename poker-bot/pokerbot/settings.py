@@ -15,7 +15,6 @@ UNKNOWN = os.path.join(HERE, "debug", "unknown.json")
 PLAYERS_PATH = os.path.join(HERE, "players.json")
 NOTES_PATH = os.path.join(HERE, "player-notes.json")
 NOTE_PREFIX = "dev"
-LEGACY_NOTE_PREFIX = "bot"
 FIRST_NOTE_NUMBER = 1
 HANDS_PATH = os.path.join(HERE, "hands.csv")
 GAME_LOG_PATH = os.path.join(HERE, "game.log")
