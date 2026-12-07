@@ -47,13 +47,17 @@ def read_frame_table(s, size):
 
 def balance_info(s, seat_info):
     """A separate balance-only copy: full-frame and stack-crop OCR must agree on this frame."""
+    me = seat_info.get("ME", {})
+    shown = me.get("shown_stack", me.get("stack"))
+    step = me.get("stack_step", 1)
+    comparable = amounts.bounds(shown, step) is not None
     attributes = getattr(s, "__dict__", {})
     if "_bot_balance_stack" not in attributes:
         try:
             recorder = getattr(s, "_bot_timings", None)
             png = timings.measure(recorder, "png", image.png_from, s)
             reading = timings.measure(
-                recorder, "balance_ocr", table.read_balance_stack, png, s
+                recorder, "balance_ocr", table.read_balance_stack, png, s, comparable
             )
         except IOError:
             reading = None
@@ -63,13 +67,10 @@ def balance_info(s, seat_info):
             pass
     else:
         reading = attributes["_bot_balance_stack"]
-    me = seat_info.get("ME", {})
-    shown = me.get("shown_stack", me.get("stack"))
-    step = me.get("stack_step", 1)
     verified = bool(
         reading is not None
         and reading[0] == shown
-        and amounts.bounds(shown, step) is not None
+        and comparable
         and reading[1] == step
         and me.get("stack_exact", step == 1) == (step == 1)
     )

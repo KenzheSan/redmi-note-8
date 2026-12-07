@@ -111,6 +111,20 @@ class TestFlippedHeroStack(unittest.TestCase):
         self.assertEqual(verified["ME"]["stack"], 124)
         self.assertFalse(verified["_balance_verified"])
 
+    def test_label_crop_is_not_read_without_a_full_frame_stack(self):
+        """Review 2026-12-07: its reading could not verify the frame, only delay the next one."""
+        for text in (None, "1124.5K"):
+            with self.subTest(text=text):
+                full = deepcopy(self.frames[-1]["full_items"])
+                token = next(it for it in full if it["t"] == "124K")
+                if text is None:
+                    full.remove(token)
+                else:
+                    token["t"] = text
+                verified, regions = self.balance(self.frames[-1], full_items=full)
+                self.assertFalse(verified["_balance_verified"])
+                self.assertEqual(regions, [self.crop])
+
     def test_empty_label_crop_blocks(self):
         verified, _ = self.balance(self.frames[-1], label_items=[])
         self.assertFalse(verified["_balance_verified"])

@@ -138,7 +138,7 @@ class TestTimingIO(unittest.TestCase):
             self.assertTrue(observations.balance_info(frame, info)["_balance_verified"])
             self.assertTrue(observations.balance_info(frame, info)["_balance_verified"])
         png.assert_called_once_with(frame)
-        ocr.assert_called_once_with("frame.png", frame)
+        ocr.assert_called_once_with("frame.png", frame, True)
         self.assertEqual(trace.counts, {"png": 1, "balance_ocr": 1})
 
     def test_clock_failure_after_successful_input_keeps_delivery_event(self):

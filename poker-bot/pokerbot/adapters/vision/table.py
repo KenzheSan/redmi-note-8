@@ -913,15 +913,16 @@ def _same_units(line):
     )
 
 
-def read_balance_stack(png, s):
+def read_balance_stack(png, s, comparable):
     """Read only the hero's displayed stack for balance verification, never for decisions.
 
     2026-12-07: the wide crop read the upright label upside down (118K as 'Y8LL') or missed it on six
     frames and two turns passed. Only when it holds no amount at all is the label-only crop read: a
     complete K/M label there counts, a bare number does not, since OCR also drops the K (177 for
-    177K). An amount the wide crop did read is never replaced."""
+    177K). An amount the wide crop did read is never replaced. `comparable` says the full frame gave a
+    usable stack: without one no crop can verify the frame, so the second OCR is not spent."""
     line = _hero_crop_line(png, s)
-    if not line:
+    if not line and comparable:
         line = _hero_crop_line(png, s, layout.HERO_LABEL_STACK_CROP)
         if not all(printed_label(it["t"]) for it in line):
             return None
