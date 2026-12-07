@@ -35,7 +35,12 @@ def read_frame_table(s, size):
     label = None
     if crop is None:
         label, crop = timings.measure(
-            recorder, "cut_check", table.restore_cut_label, info["items"], png
+            recorder,
+            "cut_check",
+            table.restore_hero_label,
+            info["items"],
+            png,
+            hero_turn(s),
         )
     timings.measure(
         recorder, "label_check", table.repair_crowded_labels, info["items"], png, size
@@ -112,6 +117,11 @@ def balance_info(s, seat_info):
 def felt_covered(s):
     """table.felt_covered for a real screen; a stand-in frame without pixels is not covered."""
     return isinstance(s, image.Screen) and table.felt_covered(s)
+
+
+def hero_turn(s):
+    """table.our_turn for a real screen; a stand-in frame without pixels is not our turn."""
+    return isinstance(s, image.Screen) and table.our_turn(s)
 
 
 def seats_seen(s, launched):

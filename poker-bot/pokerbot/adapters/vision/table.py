@@ -3,13 +3,14 @@
 import json
 import math
 import re
+import time
 from decimal import ROUND_CEILING, Decimal
 from typing import Dict, NamedTuple, Optional, Tuple
 
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import cards, layout
 from pokerbot.adapters.vision.cache import VisionCache
-from pokerbot.settings import BADGE_TEMPLATES, IO_TIMEOUT
+from pokerbot.settings import BADGE_TEMPLATES, HERO_CROPS_TIMEOUT, IO_TIMEOUT
 
 NUMERIC = re.compile(r"^[\d.,]+[KkMm]?$")
 FRACTION = re.compile(r"\d+\.\d{2}")
@@ -851,7 +852,7 @@ def _stack_line(items):
 def _matching_amount_step(value, items):
     """Keep precision only when every printed numeric token agrees with the selected value.
 
-    A token restore_cut_label marked as disputed has none: a crop of the same frame read more."""
+    A token restore_hero_label marked as disputed has none: a crop of the same frame read more."""
     if value is None or not items or any(it.get("disputed") for it in items):
         return 0
     observations = [(parse_amount(it["t"]), amount_step(it["t"])) for it in items]
@@ -878,10 +879,10 @@ def _hero_stack_line(items):
     )
 
 
-def _hero_crop(png, region):
+def _hero_crop(png, region, **limit):
     cx, cy = _hero_center()
     x, y, width, height = region
-    return android.ocr(png, (int(cx) + x, int(cy) + y, width, height))
+    return android.ocr(png, (int(cx) + x, int(cy) + y, width, height), **limit)
 
 
 def _hero_label_line(png):
@@ -913,46 +914,80 @@ def repair_hero_stack(items, png, s):
     return line
 
 
-def restore_cut_label(items, png):
-    """Replace a hero stack token that is only the tail of the printed K label with the whole label.
+def restore_hero_label(items, png, turn):
+    """Complete a hero stack label the full-frame OCR cut or missed, if both stack crops read it.
 
-    2026-12-07: full-frame OCR read 71.5K as '5K' and 71.7K as '7K' on seven turn frames while the
-    label crop read them whole. A label has at most DISPLAY_SIG_DIGITS digits, so a token that
-    already has them is whole and costs no OCR. The stack also authorizes input on frames without a
-    balance check, so the balance crop must repeat the whole label here; otherwise the token is
-    marked as disputed and the stack is unknown. Either way the token keeps its own line: a crop
-    may draw it higher. A failed crop fails the frame: its buttons may be a whole OCR timeout old.
-    Returns the label and balance crop lines, None for a crop that was not read."""
+    2026-12-07: full frames gave '5K' for 71.5K, '111' for 111K or no label at all while both crops
+    read it whole, and turns passed. The stack also authorizes input on frames without a balance
+    check, so one crop is not enough: the label crop must complete what the full frame read, and the
+    balance crop must repeat it. Otherwise a token the label crop disputes is marked and the stack is
+    unknown. The token keeps its own line: a crop may draw it higher. Slow or failed crops fail the
+    frame: its buttons may be too old to press. Returns the label and balance crop lines, None for a
+    crop that was not read."""
     line = _hero_stack_line(items)
-    digits = _label_digits(line[0]["t"]) if len(line) == 1 else None
-    if digits is None or digits >= DISPLAY_SIG_DIGITS:
+    if not _needs_label_crop(line, turn):
         return None, None
-    label = _hero_label_line(png)
-    if len(label) != 1 or not _is_tail(line[0], label[0]):
+    deadline = time.monotonic() + HERO_CROPS_TIMEOUT
+    label = _hero_stack_line(_crop_before(deadline, png, layout.HERO_LABEL_STACK_CROP))
+    if len(label) != 1 or not _completes(line, label[0]):
         return label, None
-    balance = _balance_line(png)
-    if balance_reading(balance) == balance_reading(label):
+    balance = _balance_line(_crop_before(deadline, png, layout.BALANCE_STACK_CROP))
+    confirmed = balance_reading(balance) == balance_reading(label)
+    if line:
         whole = {key: label[0][key] for key in ("t", "x", "w")}
-        token = dict(line[0], **whole)
-    else:
-        token = dict(line[0], disputed=True)
-    items[:] = [token if it is line[0] else it for it in items]
+        token = dict(line[0], **(whole if confirmed else {"disputed": True}))
+        items[:] = [token if it is line[0] else it for it in items]
+    elif confirmed:
+        items += label
     return label, balance
 
 
-def _is_tail(tail, whole):
-    """Both tokens are one printed label: the same last characters end at the same pixel, and the
-    whole one starts further left but clear of the crown, which OCR can read as a digit."""
+def _needs_label_crop(line, turn):
+    """A label has at most DISPLAY_SIG_DIGITS digits, so one that has them is whole and costs no OCR;
+    a shorter one may be a tail. No label, or a number without its unit, is looked up on our turn."""
+    if len(line) > 1:
+        return False
+    digits = _label_digits(line[0]["t"]) if line else None
+    return turn if digits is None else digits < DISPLAY_SIG_DIGITS
+
+
+def _crop_before(deadline, png, region):
+    """One hero crop within the limit both share; an answer past it is refused as well."""
+    left = deadline - time.monotonic()
+    items = _hero_crop(png, region, timeout=left) if left > 0 else []
+    if time.monotonic() > deadline:
+        raise IOError("hero stack crops took too long")
+    return items
+
+
+def _completes(line, whole):
+    """The label crop read one printed label, clear of the crown, which OCR can read as a digit, and
+    the full frame read nothing else: no label, its tail or the same digits without the K."""
     cx, _ = _hero_center()
+    if not _starts_label(whole["t"]) or whole["x"] < cx + layout.HERO_CROWN_RIGHT:
+        return False
+    return not line or _is_tail(line[0], whole) or _lost_unit(line[0], whole)
+
+
+def _is_tail(tail, whole):
+    """The same last characters end at the same pixel, and the whole label starts further left."""
     edges = whole["x"] + whole["w"] - tail["x"] - tail["w"]
     text, end = _normalized_amount(whole["t"]), _normalized_amount(tail["t"])
     return (
-        _starts_label(whole["t"])
-        and text != end
+        text != end
         and text.endswith(end)
         and abs(edges) <= layout.HERO_LABEL_EDGE_TOLERANCE
-        and whole["x"] >= cx + layout.HERO_CROWN_RIGHT
         and tail["x"] - whole["x"] >= layout.HERO_LABEL_LOST_DIGIT
+    )
+
+
+def _lost_unit(bare, whole):
+    """The same digits start at the same pixel, and the whole label ends further right with a K."""
+    edges = whole["x"] + whole["w"] - bare["x"] - bare["w"]
+    return (
+        _normalized_amount(whole["t"]) == _normalized_amount(bare["t"]) + "K"
+        and abs(whole["x"] - bare["x"]) <= layout.HERO_LABEL_EDGE_TOLERANCE
+        and edges >= layout.HERO_LABEL_LOST_DIGIT
     )
 
 
@@ -976,8 +1011,8 @@ def read_balance_stack(png, s, comparable, label=None):
     complete K/M label there counts, a bare number does not, since OCR also drops the K (177 for
     177K). An amount the wide crop did read is never replaced. `comparable` says the full frame gave a
     usable stack: without one no crop can verify the frame, so the second OCR is not spent. `label`
-    is the label crop line when restore_cut_label already read it on this frame."""
-    line = _balance_line(png)
+    is the label crop line when restore_hero_label already read it on this frame."""
+    line = _balance_line(_hero_crop(png, layout.BALANCE_STACK_CROP))
     if not line and comparable:
         line = _hero_label_line(png) if label is None else label
         if not all(printed_label(it["t"]) for it in line):
@@ -985,10 +1020,8 @@ def read_balance_stack(png, s, comparable, label=None):
     return balance_reading(line)
 
 
-def _balance_line(png):
-    return _hero_stack_line(
-        [_without_crown_glyph(it) for it in _hero_crop(png, layout.BALANCE_STACK_CROP)]
-    )
+def _balance_line(items):
+    return _hero_stack_line([_without_crown_glyph(it) for it in items])
 
 
 def _without_crown_glyph(item):
@@ -1001,7 +1034,7 @@ def _without_crown_glyph(item):
     text = item["t"].strip()
     rest = text[1:].lstrip()
     if (
-        item["x"] < cx + layout.HERO_CROWN_RIGHT
+        item["x"] <= cx + layout.HERO_CROWN_LEFT
         and item["y"] <= cy + layout.HERO_CROWN_TOP
         and item["y"] + item["h"] >= cy + layout.HERO_CROWN_BOTTOM
         and not printed_label(text)

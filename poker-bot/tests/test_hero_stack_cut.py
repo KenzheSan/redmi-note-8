@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from pokerbot import settings
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import cards, image, layout, table
 from pokerbot.engine import actions, observations, tracking, turn_execution
@@ -43,7 +44,7 @@ class CutLabelCase(unittest.TestCase):
         self.crop = tuple(fixture["crop_region"])
         self.label = tuple(fixture["label_region"])
 
-    def read(self, frame, screen=None, pngs=None, **changed):
+    def read(self, frame, screen=None, pngs=None, turn=True, **changed):
         """Run the recorded OCR through the real frame, seat and balance readers.
 
         Returns the balance copy and the crops read; an exception as recorded items is raised.
@@ -62,6 +63,7 @@ class CutLabelCase(unittest.TestCase):
 
         screen = SimpleNamespace() if screen is None else screen
         with (
+            mock.patch.object(observations, "hero_turn", return_value=turn),
             mock.patch.object(
                 image, "png_from", return_value="frame.png", side_effect=pngs
             ),
@@ -300,10 +302,12 @@ class TestCutLabelInput(CutLabelCase):
         y = self.frame["label_items"][0]["y"]
         whole = self.label_items("46K", x=534, w=72)
         above = self.crown_items("11.46K", y=1612, h=30)
+        touching = self.crown_items("11.46K", x=CROWN_EDGE - 1, w=107)
         for name, label_y, crop in (
             ("same line", y, whole),
             ("label crop drawn higher", y - 20, whole),
             ("extra digit above the crown", y, above),
+            ("box only touches the crown", y, touching),
         ):
             with self.subTest(name=name):
                 _, tap, _ = self.run_input(
@@ -336,6 +340,127 @@ class TestCutLabelInput(CutLabelCase):
             return turn_execution.think_pause(session, {}, self.hole, self.board, info)
 
 
+class TestUnreadHeroStack(CutLabelCase):
+    """2026-12-07: full-frame OCR missed the label (10:33:45, the turn passed) or lost its K ('111'
+    for 111K, '93.1' for 93.1K), while both stack crops read it whole on all six frames."""
+
+    def setUp(self):
+        super().setUp()
+        self.unread = load("hero-stack-unread-20261207.json.gz")["frames"]
+        self.missing = next(
+            f for f in self.unread if f["time"] == "2026-12-07T10:33:45"
+        )
+        self.bare = next(f for f in self.unread if f["time"] == "2026-12-07T11:03:38")
+
+    def stack(self, frame, **changed):
+        info, regions = self.read(frame, **changed)
+        me = info["ME"]
+        return me["stack"], me["stack_step"], info["_balance_verified"], regions
+
+    def test_recorded_frames_take_the_label_both_crops_read(self):
+        for frame in self.unread:
+            with self.subTest(time=frame["time"]):
+                self.assertEqual(
+                    self.stack(frame, pngs=["frame.png"]),
+                    (
+                        frame["expected_stack"],
+                        frame["expected_step"],
+                        True,
+                        [self.label, self.crop],
+                    ),
+                )
+
+    def test_missed_turn_is_played_on_its_first_frame(self):
+        session, screen = SessionState(balance_bb=500), SimpleNamespace()
+        info, _ = self.read(self.missing, screen)
+        self.assertTrue(
+            tracking.check_balance(session, info, bb=500, pos="CO", observation=screen)
+        )
+
+    def test_crops_that_disagree_leave_a_missing_stack_unknown(self):
+        for name, changed in (
+            ("another amount", {"crop_items": self.label_items("11.1K")}),
+            ("empty balance crop", {"crop_items": []}),
+            ("empty label crop", {"label_items": []}),
+            ("no unit", {"label_items": self.label_items("111")}),
+            ("in the crown", {"label_items": self.label_items("111K", x=490)}),
+        ):
+            with self.subTest(name=name):
+                stack, step, verified, _ = self.stack(self.missing, **changed)
+                self.assertEqual((stack, step, verified), (None, 0, False))
+
+    def test_bare_number_disputed_by_one_crop_is_unknown(self):
+        """'93.1' alone would be a 93-chip stack, and any raise more than half of it."""
+        for text in ("93.1", "93.7K", "9.31K"):
+            with self.subTest(text=text):
+                _, step, verified, _ = self.stack(
+                    self.bare, crop_items=self.label_items(text)
+                )
+                self.assertEqual((step, verified), (0, False))
+
+    def test_whole_small_stack_is_kept(self):
+        own = self.label_items("640", x=545, w=62)
+        items = self.full_items("640", x=545, w=62)
+        stack, step, verified, _ = self.stack(
+            self.frame, full_items=items, label_items=own, crop_items=own
+        )
+        self.assertEqual((stack, step, verified), (640, 1, True))
+
+    def test_bare_number_of_another_label_is_not_completed(self):
+        for text, geometry in (("640", {}), ("93.1", {"x": 540, "w": 60})):
+            with self.subTest(text=text):
+                items = deepcopy(self.bare["full_items"])
+                next(it for it in items if it["t"] == "93.1").update(t=text, **geometry)
+                stack, _, verified, _ = self.stack(self.bare, full_items=items)
+                self.assertNotEqual(stack, 93100)
+                self.assertFalse(verified)
+
+    def test_crops_are_read_only_on_our_turn(self):
+        for frame in self.unread:
+            with self.subTest(time=frame["time"]):
+                _, _, verified, regions = self.stack(frame, turn=False)
+                self.assertFalse(verified)
+                self.assertNotIn(self.label, regions)
+
+
+class TestCropDeadline(CutLabelCase):
+    """Review 2026-12-07: two crops of 4 s each returned in time and a Call went out on a frame
+    8.5 s old. Both now share one limit, and a late answer is refused too."""
+
+    def restore(self, *durations):
+        clock, timeouts = [100.0], []
+        answers = [self.label_items(WHOLE), self.label_items(WHOLE)]
+
+        def ocr(_, region, timeout):
+            timeouts.append(timeout)
+            clock[0] += durations[len(timeouts) - 1]
+            return answers[len(timeouts) - 1]
+
+        items = self.full_items(TAIL)
+        with (
+            mock.patch.object(android, "ocr", side_effect=ocr),
+            mock.patch.object(table.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            try:
+                table.restore_hero_label(items, "frame.png", True)
+            except IOError:
+                return None, timeouts
+        return table.read_seats(items, HERO, precision=True)["ME"]["stack"], timeouts
+
+    def test_second_crop_gets_the_rest_of_the_limit(self):
+        stack, timeouts = self.restore(0.7, 0.2)
+        self.assertEqual(stack, 71500)
+        self.assertAlmostEqual(timeouts[0], settings.HERO_CROPS_TIMEOUT)
+        self.assertAlmostEqual(timeouts[1], settings.HERO_CROPS_TIMEOUT - 0.7)
+
+    def test_late_crops_fail_the_frame(self):
+        for durations, reads in (((0.6, 0.6), 2), ((1.1, 0.1), 1)):
+            with self.subTest(durations=durations):
+                stack, timeouts = self.restore(*durations)
+                self.assertIsNone(stack)
+                self.assertEqual(len(timeouts), reads)
+
+
 class TestCrownInTheBalanceCrop(CutLabelCase):
     def test_crown_glyph_is_dropped_for_a_whole_full_frame_label(self):
         for text in ("471.5K", "J 71.5K", "- 71.5K", "171,5K"):
@@ -360,13 +485,15 @@ class TestCrownInTheBalanceCrop(CutLabelCase):
                     crop_items=self.crown_items(text),
                 )
 
-    def test_extra_digit_outside_the_crown_still_blocks(self):
-        self.assert_balance(
-            71500,
-            False,
-            full_items=self.full_items(WHOLE),
-            crop_items=self.label_items("471.5K", x=CROWN_EDGE + 1),
-        )
+    def test_extra_digit_of_a_box_that_does_not_cover_the_crown_blocks(self):
+        for x in (CROWN_EDGE + 1, CROWN_EDGE - 1, CROWN_EDGE - 30):
+            with self.subTest(x=x):
+                self.assert_balance(
+                    71500,
+                    False,
+                    full_items=self.full_items(WHOLE),
+                    crop_items=self.crown_items("471.5K", x=x, w=607 - x),
+                )
 
     def test_glyph_of_a_token_above_or_below_the_crown_is_kept(self):
         for y in (1612, 1662):

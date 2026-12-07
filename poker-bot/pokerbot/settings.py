@@ -21,6 +21,7 @@ GAME_LOG_PATH = os.path.join(HERE, "game.log")
 HISTORY_PATH = os.path.join(HERE, "history.jsonl")
 HISTORY_DRY_PATH = os.path.join(HERE, "debug", "history-dry-run.jsonl")
 IO_TIMEOUT = 5.0
+HERO_CROPS_TIMEOUT = 1.0
 HISTORY_INTERVAL = 0.8
 KEEP_SHOTS = 20
 SCREEN_LOST_AFTER = 30.0
