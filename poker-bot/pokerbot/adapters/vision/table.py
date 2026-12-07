@@ -849,8 +849,10 @@ def _stack_line(items):
 
 
 def _matching_amount_step(value, items):
-    """Keep precision only when every printed numeric token agrees with the selected value."""
-    if value is None or not items:
+    """Keep precision only when every printed numeric token agrees with the selected value.
+
+    A token restore_cut_label marked as disputed has none: a crop of the same frame read more."""
+    if value is None or not items or any(it.get("disputed") for it in items):
         return 0
     observations = [(parse_amount(it["t"]), amount_step(it["t"])) for it in items]
     if any(number != value or step == 0 for number, step in observations):
@@ -917,21 +919,25 @@ def restore_cut_label(items, png):
     2026-12-07: full-frame OCR read 71.5K as '5K' and 71.7K as '7K' on seven turn frames while the
     label crop read them whole. A label has at most DISPLAY_SIG_DIGITS digits, so a token that
     already has them is whole and costs no OCR. The stack also authorizes input on frames without a
-    balance check, so the balance crop must repeat the whole label here; otherwise both tokens stay
-    and the conflict leaves the stack unknown. A failed crop fails the frame: its buttons may be a
-    whole OCR timeout old. Returns the crop lines read, for read_balance_stack."""
+    balance check, so the balance crop must repeat the whole label here; otherwise the token is
+    marked as disputed and the stack is unknown. Either way the token keeps its own line: a crop
+    may draw it higher. A failed crop fails the frame: its buttons may be a whole OCR timeout old.
+    Returns the label and balance crop lines, None for a crop that was not read."""
     line = _hero_stack_line(items)
     digits = _label_digits(line[0]["t"]) if len(line) == 1 else None
     if digits is None or digits >= DISPLAY_SIG_DIGITS:
-        return {}
+        return None, None
     label = _hero_label_line(png)
     if len(label) != 1 or not _is_tail(line[0], label[0]):
-        return {"label": label}
+        return label, None
     balance = _balance_line(png)
     if balance_reading(balance) == balance_reading(label):
-        items[:] = [it for it in items if it is not line[0]]
-    items += label
-    return {"label": label, "balance": balance}
+        whole = {key: label[0][key] for key in ("t", "x", "w")}
+        token = dict(line[0], **whole)
+    else:
+        token = dict(line[0], disputed=True)
+    items[:] = [token if it is line[0] else it for it in items]
+    return label, balance
 
 
 def _is_tail(tail, whole):
@@ -962,19 +968,18 @@ def _same_units(line):
     )
 
 
-def read_balance_stack(png, s, comparable, crops=None):
+def read_balance_stack(png, s, comparable, label=None):
     """Read only the hero's displayed stack for balance verification, never for decisions.
 
     2026-12-07: the wide crop read the upright label upside down (118K as 'Y8LL') or missed it on six
     frames and two turns passed. Only when it holds no amount at all is the label-only crop used: a
     complete K/M label there counts, a bare number does not, since OCR also drops the K (177 for
     177K). An amount the wide crop did read is never replaced. `comparable` says the full frame gave a
-    usable stack: without one no crop can verify the frame, so the second OCR is not spent. `crops`
-    are the lines restore_cut_label already read on this frame."""
-    crops = crops or {}
-    line = crops["balance"] if "balance" in crops else _balance_line(png)
+    usable stack: without one no crop can verify the frame, so the second OCR is not spent. `label`
+    is the label crop line when restore_cut_label already read it on this frame."""
+    line = _balance_line(png)
     if not line and comparable:
-        line = crops["label"] if "label" in crops else _hero_label_line(png)
+        line = _hero_label_line(png) if label is None else label
         if not all(printed_label(it["t"]) for it in line):
             return None
     return balance_reading(line)
@@ -989,13 +994,16 @@ def _balance_line(png):
 def _without_crown_glyph(item):
     """Drop the one glyph the wide crop made of the crown: '471.7K' and 'J 71.5K' (2026-12-07).
 
-    Labels start right of the crown, so a token starting in it has one glyph too many. It is dropped
-    only when the text cannot be printed with it and is a printed label without it: '15.5K' stays."""
-    cx, _ = _hero_center()
+    Labels start right of the crown, so a token whose box covers it has one glyph too many. It is
+    dropped only when the text cannot be printed with it and is a printed label without it: '15.5K'
+    stays."""
+    cx, cy = _hero_center()
     text = item["t"].strip()
     rest = text[1:].lstrip()
     if (
         item["x"] < cx + layout.HERO_CROWN_RIGHT
+        and item["y"] <= cy + layout.HERO_CROWN_TOP
+        and item["y"] + item["h"] >= cy + layout.HERO_CROWN_BOTTOM
         and not printed_label(text)
         and _starts_label(rest)
     ):

@@ -43,10 +43,11 @@ class CutLabelCase(unittest.TestCase):
         self.crop = tuple(fixture["crop_region"])
         self.label = tuple(fixture["label_region"])
 
-    def read(self, frame, screen=None, **changed):
+    def read(self, frame, screen=None, pngs=None, **changed):
         """Run the recorded OCR through the real frame, seat and balance readers.
 
-        Returns the balance copy and the crops read; an exception as recorded items is raised."""
+        Returns the balance copy and the crops read; an exception as recorded items is raised.
+        `pngs` limits how many times the frame may be encoded."""
         recorded = dict(frame, **changed)
         regions = {
             None: recorded["full_items"],
@@ -61,7 +62,9 @@ class CutLabelCase(unittest.TestCase):
 
         screen = SimpleNamespace() if screen is None else screen
         with (
-            mock.patch.object(image, "png_from", return_value="frame.png"),
+            mock.patch.object(
+                image, "png_from", return_value="frame.png", side_effect=pngs
+            ),
             mock.patch.object(android, "ocr", side_effect=ocr) as calls,
         ):
             items = observations.read_frame_table(screen, 5)["items"]
@@ -227,6 +230,28 @@ class TestCutLabelVerification(CutLabelCase):
             with self.subTest(text=text):
                 self.assert_conflict(crop_items=self.label_items(text))
 
+    def test_conflict_does_not_depend_on_where_the_crop_draws_its_token(self):
+        """Review 2026-12-07: 16 px apart the two tokens were no longer one line and one was lost."""
+        y = self.frame["label_items"][0]["y"]
+        for shift in (-24, -16, 12):
+            with self.subTest(shift=shift):
+                self.assert_conflict(label_items=self.label_items("11.5K", y=y + shift))
+
+    def test_confirmed_label_keeps_the_line_of_the_full_frame(self):
+        y = self.frame["label_items"][0]["y"]
+        for shift in (-24, -16, 12):
+            with self.subTest(shift=shift):
+                self.assert_balance(
+                    71500, True, label_items=self.label_items(WHOLE, y=y + shift)
+                )
+
+    def test_restored_frame_is_encoded_once(self):
+        """Review 2026-12-07: the balance crop is already read, so the PNG is not written again."""
+        for frame in self.frames:
+            with self.subTest(time=frame["time"]):
+                info, _ = self.read(frame, pngs=["frame.png"])
+                self.assertTrue(info["_balance_verified"])
+
     def test_whole_short_label_is_kept_and_read_once(self):
         tail = next(it for it in self.frame["full_items"] if it["t"] == TAIL)
         for shift in (0, layout.HERO_LABEL_LOST_DIGIT + 2):
@@ -272,22 +297,26 @@ class TestCutLabelInput(CutLabelCase):
         raise to 3,000 press the right All-in button for all 46,000."""
         full = self.full_items("46K", x=534, w=70)
         next(it for it in full if it["t"] == "Raise")["t"] = "All-in"
-        recorded = [
-            full,
-            self.label_items("1.46K"),
-            self.label_items("46K", x=534, w=72),
-        ]
-        _, tap, _ = self.run_input(
-            lambda session: actions.do_raise(
-                session,
-                3000,
-                max_amount=4000,
-                expected_cards=(tuple(self.hole), tuple(self.board)),
-            ),
-            recorded,
-        )
-        self.assertEqual(tap.call_count, 1)
-        self.assertNotEqual(tap.call_args.args, layout.BUTTONS["right"])
+        y = self.frame["label_items"][0]["y"]
+        whole = self.label_items("46K", x=534, w=72)
+        above = self.crown_items("11.46K", y=1612, h=30)
+        for name, label_y, crop in (
+            ("same line", y, whole),
+            ("label crop drawn higher", y - 20, whole),
+            ("extra digit above the crown", y, above),
+        ):
+            with self.subTest(name=name):
+                _, tap, _ = self.run_input(
+                    lambda session: actions.do_raise(
+                        session,
+                        3000,
+                        max_amount=4000,
+                        expected_cards=(tuple(self.hole), tuple(self.board)),
+                    ),
+                    [full, self.label_items("1.46K", y=label_y), crop],
+                )
+                self.assertEqual(tap.call_count, 1)
+                self.assertNotEqual(tap.call_args.args, layout.BUTTONS["right"])
 
     def test_middle_button_check_reads_no_stack_crop(self):
         """Review 2026-12-07: the pause compares buttons only, so a stack crop could just fail it."""
@@ -338,6 +367,16 @@ class TestCrownInTheBalanceCrop(CutLabelCase):
             full_items=self.full_items(WHOLE),
             crop_items=self.label_items("471.5K", x=CROWN_EDGE + 1),
         )
+
+    def test_glyph_of_a_token_above_or_below_the_crown_is_kept(self):
+        for y in (1612, 1662):
+            with self.subTest(y=y):
+                self.assert_balance(
+                    71500,
+                    False,
+                    full_items=self.full_items(WHOLE),
+                    crop_items=self.crown_items("471.5K", y=y, h=30),
+                )
 
     def test_glyph_that_may_belong_to_the_label_is_kept(self):
         for full, text in (
