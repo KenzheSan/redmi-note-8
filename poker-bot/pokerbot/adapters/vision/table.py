@@ -894,7 +894,7 @@ def repair_hero_stack(items, png, s):
     label = [it for it in millions if _in_box(it, cx, cy, layout.STACK_BOX)]
     if not label:
         return None
-    line = _hero_crop_line(png, s, layout.HERO_MILLION_STACK_CROP)
+    line = _hero_crop_line(png, s, layout.HERO_LABEL_STACK_CROP)
     if not _same_units(line):
         return []
     items[:] = [it for it in items if it not in label] + line
@@ -914,8 +914,18 @@ def _same_units(line):
 
 
 def read_balance_stack(png, s):
-    """Read only the hero's displayed stack for balance verification, never for decisions."""
-    return balance_reading(_hero_crop_line(png, s))
+    """Read only the hero's displayed stack for balance verification, never for decisions.
+
+    2026-12-07: the wide crop read the upright label upside down (118K as 'Y8LL') or missed it on six
+    frames and two turns passed. Only when it holds no amount at all is the label-only crop read: a
+    complete K/M label there counts, a bare number does not, since OCR also drops the K (177 for
+    177K). An amount the wide crop did read is never replaced."""
+    line = _hero_crop_line(png, s)
+    if not line:
+        line = _hero_crop_line(png, s, layout.HERO_LABEL_STACK_CROP)
+        if not all(printed_label(it["t"]) for it in line):
+            return None
+    return balance_reading(line)
 
 
 def balance_reading(line):

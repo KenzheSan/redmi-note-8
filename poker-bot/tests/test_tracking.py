@@ -591,7 +591,7 @@ class TestHeroMillionStack(unittest.TestCase):
                 seat = {"ME": {"stack": 17000000, "bet": 0, "stack_step": 100000}}
                 with (
                     mock.patch.object(
-                        table_vision, "table_layout", return_value=self.seats
+                        table_vision, "hero_layout", return_value=self.seats
                     ),
                     mock.patch.object(android, "ocr", return_value=crop) as ocr,
                     mock.patch.object(screen_image, "png_from", return_value="f.png"),
@@ -600,6 +600,9 @@ class TestHeroMillionStack(unittest.TestCase):
                     ),
                 ):
                     observations.read_frame_table(shot, 5)
+                    self.assertEqual(
+                        ocr.call_args.args[1][2:], layout.HERO_LABEL_STACK_CROP[2:]
+                    )
                     info = observations.balance_info(shot, seat)
                 self.assertEqual(ocr.call_count, 1)
                 self.assertFalse(info["_balance_verified"])
