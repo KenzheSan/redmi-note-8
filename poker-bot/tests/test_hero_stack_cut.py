@@ -6,6 +6,7 @@ label as a digit ('471.7K'), so the restored stack was still refused and AKo was
 
 import gzip
 import json
+import random
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest import mock
 
 from pokerbot.adapters import android
 from pokerbot.adapters.vision import image, layout, table
-from pokerbot.engine import observations, tracking
+from pokerbot.engine import observations, timings, tracking, turn_execution
 from pokerbot.engine.state import SessionState
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -185,19 +186,28 @@ class TestCutHeroStack(CutLabelCase):
         _, regions = self.read(self.frame, full_items=items)
         self.assertEqual(regions, [self.crop])
 
-    def test_failed_label_crop_keeps_the_frame(self):
-        """The full frame was read: a failed extra crop must not lose the turn."""
-        whole = self.label_items("46K")
-        for crop, verified in ((whole, True), ([], False)):
-            with self.subTest(verified=verified):
-                regions = self.assert_balance(
-                    46000,
-                    verified,
-                    full_items=self.full_items("46K"),
-                    label_items=IOError("OCR failed"),
-                    crop_items=crop,
-                )
-                self.assertEqual(regions, [self.label, self.crop])
+    def test_failed_label_crop_gives_no_frame_to_press_on(self):
+        """Review 2026-12-07: the crop may time out after 5 s, and the buttons are as old by then."""
+        hole, board = ["Ac", "Kd"], []
+        mid = {"buttons": [("Call", 513, 2133), ("500", 513, 2160)]}
+        with (
+            mock.patch.object(image, "png_from", return_value="frame.png"),
+            mock.patch.object(
+                android,
+                "ocr",
+                side_effect=[self.full_items("46K"), IOError("OCR timed out")],
+            ),
+            mock.patch.object(timings, "capture", return_value=SimpleNamespace()),
+            mock.patch.object(turn_execution.time, "sleep"),
+            mock.patch.object(table, "our_turn", return_value=True),
+            mock.patch.object(table, "mid_button_text", return_value="Call 500"),
+            mock.patch.object(
+                turn_execution.cards, "read_cards", return_value=(hole, board, [])
+            ),
+            self.assertRaises(IOError),
+        ):
+            session = SessionState(pause_rng=random.Random(1))
+            turn_execution.think_pause(session, {}, hole, board, mid)
 
 
 class TestCutLabelVerification(CutLabelCase):
@@ -219,13 +229,14 @@ class TestCutLabelVerification(CutLabelCase):
 
     def test_whole_short_label_is_kept_and_read_once(self):
         tail = next(it for it in self.frame["full_items"] if it["t"] == TAIL)
-        own = self.label_items(TAIL, x=tail["x"], w=tail["w"])
-        for crop in (own, []):
-            with self.subTest(crop=len(crop)):
-                regions = self.assert_balance(
-                    5000, True, crop_items=crop, label_items=own
-                )
-                self.assertEqual(regions, [self.label, self.crop])
+        for shift in (0, layout.HERO_LABEL_LOST_DIGIT + 2):
+            own = self.label_items(TAIL, x=tail["x"] - shift, w=tail["w"] + shift)
+            for crop in (own, []):
+                with self.subTest(shift=shift, crop=len(crop)):
+                    regions = self.assert_balance(
+                        5000, True, crop_items=crop, label_items=own
+                    )
+                    self.assertEqual(regions, [self.label, self.crop])
 
 
 class TestCrownInTheBalanceCrop(CutLabelCase):
@@ -261,7 +272,12 @@ class TestCrownInTheBalanceCrop(CutLabelCase):
         )
 
     def test_glyph_that_may_belong_to_the_label_is_kept(self):
-        for full, text in (("5.50K", "15.5K"), ("0.50K", "40.50K")):
+        for full, text in (
+            ("5.50K", "15.5K"),
+            ("0.50K", "40.50K"),
+            ("1.5K", "401.5K"),
+            ("1.5K", "4O1.5K"),
+        ):
             with self.subTest(text=text):
                 info, _ = self.read(
                     self.frame,

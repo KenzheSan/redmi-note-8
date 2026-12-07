@@ -918,15 +918,13 @@ def restore_cut_label(items, png):
     label crop read them whole. A label has at most DISPLAY_SIG_DIGITS digits, so a token that
     already has them is whole and costs no OCR. Returns what the label crop can still prove about
     this frame: None when it was not read, its tokens when the stack stayed as the full frame read
-    it, [] when they became the stack (a reading never verifies itself) or the crop failed."""
+    it, [] when they became the stack (a reading never verifies itself). A failed crop fails the
+    frame: its buttons may be a whole OCR timeout old, so nothing may be pressed on them."""
     line = _hero_stack_line(items)
     digits = _label_digits(line[0]["t"]) if len(line) == 1 else None
     if digits is None or digits >= DISPLAY_SIG_DIGITS:
         return None
-    try:
-        label = _hero_label_line(png)
-    except IOError:
-        return []
+    label = _hero_label_line(png)
     if len(label) != 1 or not _is_tail(line[0], label[0]):
         return label
     items[:] = [it for it in items if it is not line[0]] + label
@@ -938,9 +936,11 @@ def _is_tail(tail, whole):
     whole one starts further left but clear of the crown, which OCR can read as a digit."""
     cx, _ = _hero_center()
     edges = whole["x"] + whole["w"] - tail["x"] - tail["w"]
+    text, end = _normalized_amount(whole["t"]), _normalized_amount(tail["t"])
     return (
-        printed_label(whole["t"])
-        and _normalized_amount(whole["t"]).endswith(_normalized_amount(tail["t"]))
+        _starts_label(whole["t"])
+        and text != end
+        and text.endswith(end)
         and abs(edges) <= layout.HERO_LABEL_EDGE_TOLERANCE
         and whole["x"] >= cx + layout.HERO_CROWN_RIGHT
         and tail["x"] - whole["x"] >= layout.HERO_LABEL_LOST_DIGIT
@@ -989,11 +989,15 @@ def _without_crown_glyph(item):
     if (
         item["x"] < cx + layout.HERO_CROWN_RIGHT
         and not printed_label(text)
-        and printed_label(rest)
-        and not rest.startswith("0")
+        and _starts_label(rest)
     ):
         return dict(item, t=rest)
     return item
+
+
+def _starts_label(text):
+    """A printed label read from its first digit: none starts with zero, also one read as 'O'."""
+    return printed_label(text) and not _normalized_amount(text).startswith("0")
 
 
 def balance_reading(line):
