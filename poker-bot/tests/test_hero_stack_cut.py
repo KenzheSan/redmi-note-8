@@ -1,0 +1,276 @@
+"""2026-12-07: full-frame OCR read only the tail of the hero's stack label (71.5K as '5K').
+
+Both stack crops saw 71.5K, the amounts disagreed and three turns of 09:35-09:36 passed without
+input. At 09:47 and 09:48 the tail was '7K' of 71.7K and the balance crop read the crown left of the
+label as a digit ('471.7K'), so the restored stack was still refused and AKo was not raised."""
+
+import gzip
+import json
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.adapters import android
+from pokerbot.adapters.vision import image, layout, table
+from pokerbot.engine import observations, tracking
+from pokerbot.engine.state import SessionState
+
+FIXTURES = Path(__file__).parent / "fixtures"
+HERO = [seat for seat in layout.SEATS_5 if seat[0] == "ME"]
+CROWN_EDGE = int(HERO[0][1] * layout.K + layout.HERO_CROWN_RIGHT)
+TAIL = "5K"
+WHOLE = "71.5K"
+
+
+def load(name):
+    with gzip.open(FIXTURES / name, "rt") as source:
+        return json.load(source)
+
+
+class CutLabelCase(unittest.TestCase):
+    def setUp(self):
+        fixture = load("hero-stack-cut-20261207.json.gz")
+        self.frames = fixture["frames"]
+        self.frame = next(f for f in self.frames if f["time"] == "2026-12-07T09:36:50")
+        self.crop = tuple(fixture["crop_region"])
+        self.label = tuple(fixture["label_region"])
+
+    def read(self, frame, screen=None, **changed):
+        """Run the recorded OCR through the real frame, seat and balance readers.
+
+        Returns the balance copy and the crops read; an exception as recorded items is raised."""
+        recorded = dict(frame, **changed)
+        regions = {
+            None: recorded["full_items"],
+            self.crop: recorded["crop_items"],
+            self.label: recorded["label_items"],
+        }
+
+        def ocr(_, region=None, **__):
+            if isinstance(regions[region], Exception):
+                raise regions[region]
+            return deepcopy(regions[region])
+
+        screen = SimpleNamespace() if screen is None else screen
+        with (
+            mock.patch.object(image, "png_from", return_value="frame.png"),
+            mock.patch.object(android, "ocr", side_effect=ocr) as calls,
+        ):
+            items = observations.read_frame_table(screen, 5)["items"]
+            me = table.read_seats(items, HERO, precision=True)["ME"]
+            me.update(bet=0, shown_bet=0, bet_step=1, bet_exact=True)
+            info = observations.balance_info(screen, {"ME": me})
+        return info, [call.args[1] for call in calls.call_args_list[1:]]
+
+    def full_items(self, text, **geometry):
+        """The 09:36:50 full OCR with the hero's stack token changed."""
+        items = deepcopy(self.frame["full_items"])
+        next(it for it in items if it["t"] == TAIL).update(t=text, **geometry)
+        return items
+
+    def label_items(self, text, **geometry):
+        return [dict(self.frame["label_items"][0], t=text, **geometry)]
+
+    def crown_items(self, text, **geometry):
+        """The 09:36:50 balance crop token, which starts inside the crown."""
+        return [dict(self.frame["crop_items"][0], t=text, **geometry)]
+
+    def assert_balance(self, stack, verified, **changed):
+        info, regions = self.read(self.frame, **changed)
+        self.assertEqual(info["ME"]["stack"], stack)
+        self.assertEqual(info["_balance_verified"], verified)
+        return regions
+
+
+class TestCutHeroStack(CutLabelCase):
+    def test_recorded_frames_take_the_whole_label_and_are_verified(self):
+        for frame in self.frames:
+            with self.subTest(time=frame["time"]):
+                info, regions = self.read(frame)
+                self.assertEqual(info["ME"]["stack"], frame["expected_stack"])
+                self.assertEqual(info["ME"]["stack_step"], 100)
+                self.assertTrue(info["_balance_verified"])
+                self.assertEqual(regions, [self.label, self.crop])
+
+    def test_missed_turns_are_played_on_their_first_frame(self):
+        for frame in self.frames:
+            with self.subTest(time=frame["time"]):
+                session = SessionState(balance_bb=500)
+                screen = SimpleNamespace()
+                info, _ = self.read(frame, screen)
+                self.assertTrue(
+                    tracking.check_balance(
+                        session, info, bb=500, pos="CO", observation=screen
+                    )
+                )
+                self.assertFalse(session.balance_pending)
+
+    def test_other_tails_of_a_label_are_restored(self):
+        for tail, whole, stack in (
+            ("0K", "71.0K", 71000),
+            ("1.5K", "71.5K", 71500),
+            ("1,5K", "71.5K", 71500),
+            ("76K", "176K", 176000),
+        ):
+            with self.subTest(tail=tail):
+                self.assert_balance(
+                    stack,
+                    True,
+                    full_items=self.full_items(tail),
+                    label_items=self.label_items(whole),
+                    crop_items=self.label_items(whole),
+                )
+
+    def test_one_lost_digit_is_restored(self):
+        """05.11: 77.9K read as '7.9K' starts only 12 px right of the whole label, and the label
+        crop draws its tokens about 3 px further right than the balance crop."""
+        recorded = load("hero-stack-77900.json.gz")
+        tail = next(it for it in recorded["full_items"] if it["t"] == "7.9K")
+        whole = next(it for it in recorded["crop_items"] if it["t"] == "77.9K")
+        self.assert_balance(
+            77900,
+            True,
+            full_items=self.full_items("7.9K", x=tail["x"], w=tail["w"]),
+            label_items=[dict(whole, x=whole["x"] + 3, w=whole["w"] - 3)],
+            crop_items=[whole],
+        )
+
+    def test_label_that_does_not_end_with_the_tail_changes_nothing(self):
+        for text in ("71.6K", "715", "71.5", "71.5M", "171.5K", "Y1.5K"):
+            with self.subTest(text=text):
+                self.assert_balance(5000, False, label_items=self.label_items(text))
+
+    def test_label_drawn_elsewhere_changes_nothing(self):
+        whole = self.frame["label_items"][0]
+        tail = next(it for it in self.frame["full_items"] if it["t"] == TAIL)
+        edge = whole["x"] + whole["w"]
+        for name, geometry in (
+            ("right edge apart", {"w": whole["w"] - 20}),
+            ("starts in the crown", {"x": CROWN_EDGE - 1, "w": edge - CROWN_EDGE + 1}),
+            ("no room for a digit", {"x": tail["x"] - 2, "w": edge - tail["x"] + 2}),
+        ):
+            with self.subTest(name=name):
+                self.assert_balance(
+                    5000, False, label_items=self.label_items(WHOLE, **geometry)
+                )
+
+    def test_label_crop_without_one_token_changes_nothing(self):
+        for tokens in ([], self.label_items(WHOLE) + self.label_items(WHOLE)):
+            with self.subTest(tokens=len(tokens)):
+                self.assert_balance(5000, False, label_items=tokens)
+
+    def test_two_stack_tokens_stay_a_conflict(self):
+        items = self.full_items(TAIL)
+        items.append(dict(self.label_items("71")[0], w=35))
+        info, regions = self.read(self.frame, full_items=items)
+        self.assertFalse(info["_balance_verified"])
+        self.assertNotIn(self.label, regions)
+
+    def test_three_digit_label_cannot_be_a_tail_and_costs_no_ocr(self):
+        for text, stack in (("71.5K", 71500), ("118K", 118000), ("5.00K", 5000)):
+            with self.subTest(text=text):
+                regions = self.assert_balance(
+                    stack,
+                    True,
+                    full_items=self.full_items(text),
+                    crop_items=self.label_items(text),
+                )
+                self.assertEqual(regions, [self.crop])
+
+    def test_opponent_stacks_are_not_read_again(self):
+        items = self.full_items(WHOLE)
+        next(it for it in items if it["t"] == "22.0K")["t"] = "2K"
+        _, regions = self.read(self.frame, full_items=items)
+        self.assertEqual(regions, [self.crop])
+
+    def test_failed_label_crop_keeps_the_frame(self):
+        """The full frame was read: a failed extra crop must not lose the turn."""
+        whole = self.label_items("46K")
+        for crop, verified in ((whole, True), ([], False)):
+            with self.subTest(verified=verified):
+                regions = self.assert_balance(
+                    46000,
+                    verified,
+                    full_items=self.full_items("46K"),
+                    label_items=IOError("OCR failed"),
+                    crop_items=crop,
+                )
+                self.assertEqual(regions, [self.label, self.crop])
+
+
+class TestCutLabelVerification(CutLabelCase):
+    def test_restored_stack_never_verifies_itself(self):
+        for text in (None, "Y8LL", "J"):
+            with self.subTest(text=text):
+                crop = [] if text is None else self.crown_items(text)
+                regions = self.assert_balance(71500, False, crop_items=crop)
+                self.assertEqual(regions, [self.label, self.crop])
+
+    def test_label_crop_with_a_wrong_first_digit_is_refused(self):
+        """11.5K for 71.5K would be a push/fold stack at a 1K big blind."""
+        self.assert_balance(11500, False, label_items=self.label_items("11.5K"))
+
+    def test_balance_crop_that_read_another_amount_still_blocks(self):
+        for text in (TAIL, "71.6K", "7.15K"):
+            with self.subTest(text=text):
+                self.assert_balance(71500, False, crop_items=self.label_items(text))
+
+    def test_whole_short_label_is_kept_and_read_once(self):
+        tail = next(it for it in self.frame["full_items"] if it["t"] == TAIL)
+        own = self.label_items(TAIL, x=tail["x"], w=tail["w"])
+        for crop in (own, []):
+            with self.subTest(crop=len(crop)):
+                regions = self.assert_balance(
+                    5000, True, crop_items=crop, label_items=own
+                )
+                self.assertEqual(regions, [self.label, self.crop])
+
+
+class TestCrownInTheBalanceCrop(CutLabelCase):
+    def test_crown_glyph_is_dropped_for_a_whole_full_frame_label(self):
+        for text in ("471.5K", "J 71.5K", "- 71.5K", "171,5K"):
+            with self.subTest(text=text):
+                regions = self.assert_balance(
+                    71500,
+                    True,
+                    full_items=self.full_items(WHOLE),
+                    crop_items=self.crown_items(text),
+                )
+                self.assertEqual(regions, [self.crop])
+
+    def test_only_one_glyph_is_dropped(self):
+        """'471.7K' must not confirm the tail '1.7K' of a label nothing restored."""
+        for tail, text in (("1.5K", "471.5K"), ("5K", "71.5K"), ("5K", "J 71.5K")):
+            with self.subTest(tail=tail, text=text):
+                self.assert_balance(
+                    table.parse_amount(tail),
+                    False,
+                    full_items=self.full_items(tail),
+                    label_items=[],
+                    crop_items=self.crown_items(text),
+                )
+
+    def test_extra_digit_outside_the_crown_still_blocks(self):
+        self.assert_balance(
+            71500,
+            False,
+            full_items=self.full_items(WHOLE),
+            crop_items=self.label_items("471.5K", x=CROWN_EDGE + 1),
+        )
+
+    def test_glyph_that_may_belong_to_the_label_is_kept(self):
+        for full, text in (("5.50K", "15.5K"), ("0.50K", "40.50K")):
+            with self.subTest(text=text):
+                info, _ = self.read(
+                    self.frame,
+                    full_items=self.full_items(full),
+                    label_items=[],
+                    crop_items=self.crown_items(text),
+                )
+                self.assertFalse(info["_balance_verified"])
+
+
+if __name__ == "__main__":
+    unittest.main()

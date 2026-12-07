@@ -33,12 +33,18 @@ def read_frame_table(s, size):
     crop = timings.measure(
         recorder, "stack_check", table.repair_hero_stack, info["items"], png, s
     )
+    label = None
+    if crop is None:
+        label = timings.measure(
+            recorder, "cut_check", table.restore_cut_label, info["items"], png
+        )
     timings.measure(
         recorder, "label_check", table.repair_crowded_labels, info["items"], png, size
     )
     try:
         if crop is not None:
             s._bot_balance_stack = table.balance_reading(crop)
+        s._bot_hero_label = label
         s._bot_table = info
     except (AttributeError, TypeError):
         pass
@@ -57,7 +63,13 @@ def balance_info(s, seat_info):
             recorder = getattr(s, "_bot_timings", None)
             png = timings.measure(recorder, "png", image.png_from, s)
             reading = timings.measure(
-                recorder, "balance_ocr", table.read_balance_stack, png, s, comparable
+                recorder,
+                "balance_ocr",
+                table.read_balance_stack,
+                png,
+                s,
+                comparable,
+                attributes.get("_bot_hero_label"),
             )
         except IOError:
             reading = None
