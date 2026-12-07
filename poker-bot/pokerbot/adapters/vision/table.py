@@ -916,19 +916,22 @@ def restore_cut_label(items, png):
 
     2026-12-07: full-frame OCR read 71.5K as '5K' and 71.7K as '7K' on seven turn frames while the
     label crop read them whole. A label has at most DISPLAY_SIG_DIGITS digits, so a token that
-    already has them is whole and costs no OCR. Returns what the label crop can still prove about
-    this frame: None when it was not read, its tokens when the stack stayed as the full frame read
-    it, [] when they became the stack (a reading never verifies itself). A failed crop fails the
-    frame: its buttons may be a whole OCR timeout old, so nothing may be pressed on them."""
+    already has them is whole and costs no OCR. The stack also authorizes input on frames without a
+    balance check, so the balance crop must repeat the whole label here; otherwise both tokens stay
+    and the conflict leaves the stack unknown. A failed crop fails the frame: its buttons may be a
+    whole OCR timeout old. Returns the crop lines read, for read_balance_stack."""
     line = _hero_stack_line(items)
     digits = _label_digits(line[0]["t"]) if len(line) == 1 else None
     if digits is None or digits >= DISPLAY_SIG_DIGITS:
-        return None
+        return {}
     label = _hero_label_line(png)
     if len(label) != 1 or not _is_tail(line[0], label[0]):
-        return label
-    items[:] = [it for it in items if it is not line[0]] + label
-    return []
+        return {"label": label}
+    balance = _balance_line(png)
+    if balance_reading(balance) == balance_reading(label):
+        items[:] = [it for it in items if it is not line[0]]
+    items += label
+    return {"label": label, "balance": balance}
 
 
 def _is_tail(tail, whole):
@@ -959,23 +962,28 @@ def _same_units(line):
     )
 
 
-def read_balance_stack(png, s, comparable, label=None):
+def read_balance_stack(png, s, comparable, crops=None):
     """Read only the hero's displayed stack for balance verification, never for decisions.
 
     2026-12-07: the wide crop read the upright label upside down (118K as 'Y8LL') or missed it on six
     frames and two turns passed. Only when it holds no amount at all is the label-only crop used: a
     complete K/M label there counts, a bare number does not, since OCR also drops the K (177 for
     177K). An amount the wide crop did read is never replaced. `comparable` says the full frame gave a
-    usable stack: without one no crop can verify the frame, so the second OCR is not spent. `label`
-    is what restore_cut_label left of a label crop already read on this frame."""
-    line = _hero_stack_line(
-        [_without_crown_glyph(it) for it in _hero_crop(png, layout.BALANCE_STACK_CROP)]
-    )
+    usable stack: without one no crop can verify the frame, so the second OCR is not spent. `crops`
+    are the lines restore_cut_label already read on this frame."""
+    crops = crops or {}
+    line = crops["balance"] if "balance" in crops else _balance_line(png)
     if not line and comparable:
-        line = _hero_label_line(png) if label is None else label
+        line = crops["label"] if "label" in crops else _hero_label_line(png)
         if not all(printed_label(it["t"]) for it in line):
             return None
     return balance_reading(line)
+
+
+def _balance_line(png):
+    return _hero_stack_line(
+        [_without_crown_glyph(it) for it in _hero_crop(png, layout.BALANCE_STACK_CROP)]
+    )
 
 
 def _without_crown_glyph(item):

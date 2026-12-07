@@ -28,14 +28,13 @@ def read_frame_table(s, size):
     if isinstance(cached, dict):
         return cached
     recorder = getattr(s, "_bot_timings", None)
-    png = timings.measure(recorder, "png", image.png_from, s)
-    info = timings.measure(recorder, "ocr", table.read_table, png)
+    png, info = _read_full_frame(s)
     crop = timings.measure(
         recorder, "stack_check", table.repair_hero_stack, info["items"], png, s
     )
-    label = None
+    crops = {}
     if crop is None:
-        label = timings.measure(
+        crops = timings.measure(
             recorder, "cut_check", table.restore_cut_label, info["items"], png
         )
     timings.measure(
@@ -44,11 +43,32 @@ def read_frame_table(s, size):
     try:
         if crop is not None:
             s._bot_balance_stack = table.balance_reading(crop)
-        s._bot_hero_label = label
+        s._bot_hero_crops = crops
         s._bot_table = info
     except (AttributeError, TypeError):
         pass
     return info
+
+
+def read_frame_buttons(s):
+    """Full-screen OCR alone, for a fresh frame that only confirms our turn and its buttons: no
+    stack or note is used there, so their crops could only delay or cancel the chosen input."""
+    attributes = getattr(s, "__dict__", {})
+    for name in ("_bot_table", "_bot_buttons"):
+        if isinstance(attributes.get(name), dict):
+            return attributes[name]
+    _, info = _read_full_frame(s)
+    try:
+        s._bot_buttons = info
+    except (AttributeError, TypeError):
+        pass
+    return info
+
+
+def _read_full_frame(s):
+    recorder = getattr(s, "_bot_timings", None)
+    png = timings.measure(recorder, "png", image.png_from, s)
+    return png, timings.measure(recorder, "ocr", table.read_table, png)
 
 
 def balance_info(s, seat_info):
@@ -69,7 +89,7 @@ def balance_info(s, seat_info):
                 png,
                 s,
                 comparable,
-                attributes.get("_bot_hero_label"),
+                attributes.get("_bot_hero_crops"),
             )
         except IOError:
             reading = None

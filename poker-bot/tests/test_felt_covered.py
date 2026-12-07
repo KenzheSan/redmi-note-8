@@ -320,6 +320,7 @@ class CoveredTurnTests(unittest.TestCase):
         with (
             mock.patch.object(loop.timings, "capture", return_value=s),
             mock.patch.object(loop.table, "our_turn", return_value=False),
+            mock.patch.object(loop.observations, "read_frame_buttons", return_value={}),
             mock.patch.object(loop.observations, "read_frame_table", return_value={}),
             mock.patch.object(loop.table, "screen_kind", return_value="table"),
             mock.patch.object(loop.table, "button_state", return_value="hidden"),
@@ -396,7 +397,7 @@ class CoveredTurnTests(unittest.TestCase):
             ),
             mock.patch.object(loop.table, "our_turn", return_value=False),
             mock.patch.object(
-                loop.observations, "read_frame_table", return_value={"items": []}
+                loop.observations, "read_frame_buttons", return_value={"items": []}
             ),
         ):
             self.assertIs(

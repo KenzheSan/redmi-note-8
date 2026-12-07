@@ -14,9 +14,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 from pokerbot.adapters import android
-from pokerbot.adapters.vision import image, layout, table
-from pokerbot.engine import observations, timings, tracking, turn_execution
+from pokerbot.adapters.vision import cards, image, layout, table
+from pokerbot.engine import actions, observations, tracking, turn_execution
 from pokerbot.engine.state import SessionState
+from pokerbot.poker import amounts
 
 FIXTURES = Path(__file__).parent / "fixtures"
 HERO = [seat for seat in layout.SEATS_5 if seat[0] == "ME"]
@@ -28,6 +29,10 @@ WHOLE = "71.5K"
 def load(name):
     with gzip.open(FIXTURES / name, "rt") as source:
         return json.load(source)
+
+
+def green_frame():
+    return SimpleNamespace(w=1080, h=2340, px=lambda x, y: (0, 120, 80))
 
 
 class CutLabelCase(unittest.TestCase):
@@ -188,44 +193,39 @@ class TestCutHeroStack(CutLabelCase):
 
     def test_failed_label_crop_gives_no_frame_to_press_on(self):
         """Review 2026-12-07: the crop may time out after 5 s, and the buttons are as old by then."""
-        hole, board = ["Ac", "Kd"], []
-        mid = {"buttons": [("Call", 513, 2133), ("500", 513, 2160)]}
-        with (
-            mock.patch.object(image, "png_from", return_value="frame.png"),
-            mock.patch.object(
-                android,
-                "ocr",
-                side_effect=[self.full_items("46K"), IOError("OCR timed out")],
-            ),
-            mock.patch.object(timings, "capture", return_value=SimpleNamespace()),
-            mock.patch.object(turn_execution.time, "sleep"),
-            mock.patch.object(table, "our_turn", return_value=True),
-            mock.patch.object(table, "mid_button_text", return_value="Call 500"),
-            mock.patch.object(
-                turn_execution.cards, "read_cards", return_value=(hole, board, [])
-            ),
-            self.assertRaises(IOError),
-        ):
-            session = SessionState(pause_rng=random.Random(1))
-            turn_execution.think_pause(session, {}, hole, board, mid)
+        with self.assertRaises(IOError):
+            self.read(
+                self.frame,
+                full_items=self.full_items("46K"),
+                label_items=IOError("OCR timed out"),
+            )
 
 
 class TestCutLabelVerification(CutLabelCase):
-    def test_restored_stack_never_verifies_itself(self):
+    def assert_conflict(self, **changed):
+        """The readings disagree: the stack has no bounds, so nothing is decided or pressed by it."""
+        info, regions = self.read(self.frame, **changed)
+        self.assertEqual(info["ME"]["stack_step"], 0)
+        self.assertIsNone(amounts.bounds(info["ME"]["stack"], 0))
+        self.assertFalse(info["_balance_verified"])
+        self.assertEqual(regions, [self.label, self.crop])
+
+    def test_label_crop_alone_leaves_the_stack_unknown(self):
         for text in (None, "Y8LL", "J"):
             with self.subTest(text=text):
-                crop = [] if text is None else self.crown_items(text)
-                regions = self.assert_balance(71500, False, crop_items=crop)
-                self.assertEqual(regions, [self.label, self.crop])
+                self.assert_conflict(
+                    crop_items=[] if text is None else self.crown_items(text)
+                )
 
     def test_label_crop_with_a_wrong_first_digit_is_refused(self):
         """11.5K for 71.5K would be a push/fold stack at a 1K big blind."""
-        self.assert_balance(11500, False, label_items=self.label_items("11.5K"))
+        self.assert_conflict(label_items=self.label_items("11.5K"))
 
     def test_balance_crop_that_read_another_amount_still_blocks(self):
+        """Also the same tail: 5,000 read twice is no stack while the label crop sees 71.5K."""
         for text in (TAIL, "71.6K", "7.15K"):
             with self.subTest(text=text):
-                self.assert_balance(71500, False, crop_items=self.label_items(text))
+                self.assert_conflict(crop_items=self.label_items(text))
 
     def test_whole_short_label_is_kept_and_read_once(self):
         tail = next(it for it in self.frame["full_items"] if it["t"] == TAIL)
@@ -237,6 +237,74 @@ class TestCutLabelVerification(CutLabelCase):
                         5000, True, crop_items=crop, label_items=own
                     )
                     self.assertEqual(regions, [self.label, self.crop])
+
+
+class TestCutLabelInput(CutLabelCase):
+    hole, board = ["Ac", "Kd"], []
+
+    def run_input(self, function, recorded):
+        """Call `function` on a fresh frame with the given OCR; returns its result, taps and crops."""
+        regions = {None: 0, self.label: 1, self.crop: 2}
+
+        def ocr(_, region=None, **__):
+            return deepcopy(recorded[regions[region]])
+
+        done = SimpleNamespace(returncode=0)
+        with (
+            mock.patch.object(image, "png_from", return_value="frame.png"),
+            mock.patch.object(android, "grab", side_effect=green_frame),
+            mock.patch.object(android, "ocr", side_effect=ocr) as calls,
+            mock.patch.object(android, "tap", return_value=done) as tap,
+            mock.patch.object(turn_execution.time, "sleep"),
+            mock.patch.object(table, "our_turn", return_value=True),
+            mock.patch.object(table, "badge", return_value=False),
+            mock.patch.object(
+                cards, "read_cards", return_value=(self.hole, self.board, [])
+            ),
+            mock.patch.object(actions.storage, "keep_debug", return_value="shot.png"),
+            mock.patch.object(actions.logger, "log"),
+        ):
+            result = function(SessionState(pause_rng=random.Random(1)))
+        return result, tap, [call.args[1:] for call in calls.call_args_list]
+
+    def test_unconfirmed_label_never_authorizes_an_all_in(self):
+        """Review 2026-12-07: 46K was whole, but '1.46K' ends with it. A 1,460 stack would let a
+        raise to 3,000 press the right All-in button for all 46,000."""
+        full = self.full_items("46K", x=534, w=70)
+        next(it for it in full if it["t"] == "Raise")["t"] = "All-in"
+        recorded = [
+            full,
+            self.label_items("1.46K"),
+            self.label_items("46K", x=534, w=72),
+        ]
+        _, tap, _ = self.run_input(
+            lambda session: actions.do_raise(
+                session,
+                3000,
+                max_amount=4000,
+                expected_cards=(tuple(self.hole), tuple(self.board)),
+            ),
+            recorded,
+        )
+        self.assertEqual(tap.call_count, 1)
+        self.assertNotEqual(tap.call_args.args, layout.BUTTONS["right"])
+
+    def test_middle_button_check_reads_no_stack_crop(self):
+        """Review 2026-12-07: the pause compares buttons only, so a stack crop could just fail it."""
+        full = self.full_items("46K")
+        with mock.patch.object(android, "ocr", return_value=deepcopy(full)):
+            info = table.read_table("frame.png")
+        for ring in (True, False):
+            with self.subTest(ring=ring):
+                result, _, reads = self.run_input(
+                    lambda session: self.pause(session, info, ring), [full, [], []]
+                )
+                self.assertTrue(result)
+                self.assertEqual(reads, [()])
+
+    def pause(self, session, info, ring):
+        with mock.patch.object(table, "our_turn", return_value=ring):
+            return turn_execution.think_pause(session, {}, self.hole, self.board, info)
 
 
 class TestCrownInTheBalanceCrop(CutLabelCase):

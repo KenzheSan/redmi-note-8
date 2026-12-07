@@ -68,7 +68,7 @@ def think_pause(session, templates, hole, board, info):
     if fresh is None:
         return False
     return table.mid_button_text(
-        observations.read_frame_table(fresh, session.table_size)
+        observations.read_frame_buttons(fresh)
     ) == table.mid_button_text(info)
 
 
@@ -76,7 +76,7 @@ def _fresh_decision_frame(session, templates, hole, board):
     """A new frame with our turn and the same proven cards, None, or COVERED."""
     fresh = timings.capture(session)
     ring = table.our_turn(fresh)
-    info = None if ring else observations.read_frame_table(fresh, session.table_size)
+    info = None if ring else observations.read_frame_buttons(fresh)
     if not ring and table.screen_kind(info) != "table":
         return None
     if observations.felt_covered(fresh):

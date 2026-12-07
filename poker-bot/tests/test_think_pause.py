@@ -134,7 +134,7 @@ class TestThinkPause(unittest.TestCase):
                 turn_execution, "_fresh_decision_frame", return_value=object()
             ),
             mock.patch.object(
-                loop.observations, "read_frame_table", side_effect=[new, old]
+                loop.observations, "read_frame_buttons", side_effect=[new, old]
             ),
         ):
             self.assertFalse(turn_execution.think_pause(session, [], [], [], old))

@@ -193,6 +193,7 @@ class TestCbetRuntime(unittest.TestCase):
             grab = patch(loop.android, "grab", return_value=screen)
             read_cards = patch(loop.cards, "read_cards", return_value=(hole, board, []))
             patch(loop.observations, "read_frame_table", return_value=info)
+            patch(loop.observations, "read_frame_buttons", return_value=info)
             patch(loop.observations, "observe_history", side_effect=observe)
             patch(loop.observations, "observe_shown")
             patch(loop.actions, "handle_open_panel", return_value=False)

@@ -667,7 +667,7 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(table_vision, "our_turn", return_value=False),
             mock.patch.object(
                 observations,
-                "read_frame_table",
+                "read_frame_buttons",
                 return_value={
                     "items": table_header(),
                     "buttons": [("Check", 132, 2132), ("Fold", 146, 2159)],
