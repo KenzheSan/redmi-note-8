@@ -3,7 +3,10 @@
 7-16 Nov the bot checked such turns with 8+ outs in 8 hands and won none (-133.5 BB), and with nothing on
 an overcard turn in 3 more (-38.5 BB). The pool folded to heads-up turn bets of 61-85% pot in 13 of 15
 answers (87%), our own 61-85% turn bets 6 of 6. Guides barrel draws and overcard turns and check bricks;
-stations and maniacs call, so they get no barrel."""
+stations and maniacs call, so they get no barrel.
+
+Since 2026-12-11 (agreed) only draws barrel: 13 Nov - 11 Dec the pool folded to 34% of our 168 second
+bets of 60%+ pot where 43% is needed, and to none of the eight barrels."""
 
 import unittest
 
@@ -35,23 +38,48 @@ class TestTurnBarrel(unittest.TestCase):
                 self.assertEqual((action, size), ("raise", 4500))
                 self.assertIn(st.TURN_BARREL, why)
 
-    def test_real_overcard_turns_barrel_with_nothing(self):
+    def test_real_overcard_turns_check_without_a_draw(self):
         for hole, board in (
             (["Ac", "Jc"], ["8c", "7d", "2h", "Td"]),
             (["As", "Ts"], ["6s", "3h", "6h", "9c"]),
             (["As", "2s"], ["Tc", "9h", "Td", "Qs"]),
         ):
             with self.subTest(hole=hole, board=board):
-                action, why, _ = turn(hole, board)
-                self.assertEqual(action, "raise")
-                self.assertIn("bluff", why)
+                action, why, size = turn(hole, board)
+                self.assertEqual((action, size), ("check", 0))
+                self.assertTrue(why.endswith(st.NO_SECOND_BLUFF), why)
+                self.assertNotIn(st.TURN_BARREL, why)
 
-    def test_air_cbet_on_connected_low_flop_does_not_barrel_without_a_draw(self):
-        hole, board = ["Ad", "4d"], ["3d", "7h", "8s", "Qs"]
-        context = dict(eff=38950, flop_air_cbet=True)
-        self.assertEqual(turn(hole, board, 15550, **context)[0], "check")
-        self.assertEqual(turn(hole, board, 15550, eff=38950)[0], "raise")
-        self.assertEqual(turn(hole, board[:3] + ["Qd"], 15550, **context)[0], "raise")
+    def test_real_ak_on_a_paired_flop_checks_the_queen(self):
+        action, why, _ = turn(
+            ["Ac", "Ks"],
+            ["9c", "9d", "7d", "Qc"],
+            14850,
+            bb=1000,
+            eff=None,
+            hero_stack_low=181500,
+        )
+        self.assertEqual(action, "check")
+        self.assertTrue(why.endswith(st.NO_SECOND_BLUFF), why)
+
+    def test_real_a4_checks_the_queen_and_barrels_with_a_flush_draw(self):
+        hole, flop = ["Ad", "4d"], ["3d", "7h", "8s"]
+        for air in (False, True):
+            with self.subTest(air=air):
+                context = dict(eff=38950, flop_air_cbet=air)
+                self.assertEqual(
+                    turn(hole, flop + ["Qs"], 15550, **context)[0], "check"
+                )
+                self.assertEqual(
+                    turn(hole, flop + ["Qd"], 15550, **context)[0], "raise"
+                )
+
+    def test_a_refused_second_bluff_does_not_become_a_scare_card_bluff(self):
+        reason = next(iter(st.AIR_CBET_UNKNOWN_REASONS))
+        hole, board = ["Kh", "4s"], ["2c", "7d", "Th", "Js"]
+        action, why, _ = turn(hole, board, villain_reason=reason)
+        self.assertEqual(action, "check")
+        self.assertTrue(why.endswith(st.NO_SECOND_BLUFF), why)
 
     def test_bricks_pairs_and_flush_cards_keep_checking_air(self):
         for hole, board in (

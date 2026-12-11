@@ -55,6 +55,7 @@ PHRASES = (
         ("no", "second", "bluff", "after", "air", "c-bet"),
         "без второго блефа после контбета воздухом",
     ),
+    (("no", "second", "bluff"), "без второго блефа"),
     (
         ("non-nut", "flush", "after", "paid", "flop", "raise"),
         "не натсовый флеш после колла рейза флопа",

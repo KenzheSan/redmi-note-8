@@ -117,6 +117,7 @@ def four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx):
 SEMI_BLUFF = " semi-bluff"
 SPR_COMMIT = " spr commit"
 TURN_BARREL = " turn barrel"
+NO_SECOND_BLUFF = " no second bluff"
 TURN_PROBE = " turn probe semi-bluff"
 RIVER_BLUFF = " river bluff"
 RIVER_DELAYED_BLUFF = RIVER_BLUFF + " after checked turn"
@@ -611,8 +612,10 @@ def turn_barrel(board, kind, n_outs, prev, loose, ctx):
 
     7-16 Nov the bot checked 8+ outs on such turns in 8 hands and won none (-133.5 BB), and nothing on
     an overcard turn in 3 more (-38.5 BB); the pool folded to heads-up turn bets of 61-85% pot 13 of 15
-    times. Draws barrel on any turn, hands without a draw only on a good card; made hands keep their
-    rules, combo draws the 2/3 semi-bluff above. Stations and maniacs call: no barrel into them."""
+    times. Draws barrel on any turn; made hands keep their rules, combo draws the 2/3 semi-bluff above.
+    Stations and maniacs call: no barrel into them. Since 2026-12-11 a good card without a draw is
+    NO_SECOND_BLUFF, a check that no other turn bluff replaces: the pool folded to 34% of 168 of our
+    second bets of 60%+ pot where 43% is needed."""
     if (
         len(board) != 4
         or prev not in ("raise", "allin")
@@ -626,7 +629,7 @@ def turn_barrel(board, kind, n_outs, prev, loose, ctx):
     if n_outs >= facing_bet.SECOND_BARREL_DRAW_OUTS:
         return TURN_BARREL + SEMI_BLUFF
     if hand_eval.good_barrel_card(board):
-        return TURN_BARREL + " bluff"
+        return NO_SECOND_BLUFF
     return None
 
 
@@ -1022,13 +1025,8 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
             return bet(why + " delayed c-bet", one_pair_size(int(pot / 2)))
         barrel = turn_barrel(board, kind, n_outs, prev, loose, ctx)
         if barrel is not None:
-            if (
-                n_outs == 0
-                and villain is None
-                and ctx.get("flop_air_cbet")
-                and hand_eval.draw_board(board[:3])
-            ):
-                return "check", why + " no second bluff after air c-bet", 0
+            if barrel == NO_SECOND_BLUFF:
+                return "check", why + barrel, 0
             size = int(pot * hu_bet_share(board))
             return bounded_bluff(why, size, barrel, barrel, eff, bb, ctx)
     scare = turn_scare_bluff(hole, board, kind, n_outs, opponents, ctx)

@@ -168,6 +168,7 @@ class TestFullRussian(unittest.TestCase):
             preflop.LOOSE_CALLERS,
             strategy.CHECK_TO_RAISER,
             " bluff after attempt",
+            strategy.NO_SECOND_BLUFF,
             " no second bluff after air c-bet",
             " bottom two pair multiway",
             " low paired river thin value",
