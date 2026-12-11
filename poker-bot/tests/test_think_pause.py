@@ -148,7 +148,8 @@ class TestThinkPause(unittest.TestCase):
         facing_bet,
         pot,
         captures,
-        call=None,
+        shown=None,
+        bb=1000,
     ):
         with (
             mock.patch.object(loop.time, "sleep") as sleep,
@@ -165,9 +166,9 @@ class TestThinkPause(unittest.TestCase):
                 board_cards=[],
                 facing_bet=facing_bet,
                 aggressor=False,
-                bb=1000,
+                bb=bb,
                 pot=pot,
-                displayed_amounts=None if call is None else {"call": call},
+                displayed_amounts=None if shown is None else {"call": shown},
                 baseline_decision=decision,
                 pause_rng=random.Random(8),
                 expected_captures=captures,
@@ -176,14 +177,28 @@ class TestThinkPause(unittest.TestCase):
         return sleep, tap, current
 
     def test_limped_preflop_check_and_limp_calls_skip_only_the_random_wait(self):
-        for hole, decision, facing, pot, call in (
-            (["6c", "4d"], ("check", "64o BB", 0), False, 2995, None),
-            (["4d", "4c"], ("call", "44 SB limp complete", 0), True, 4495, 500),
-            (["8h", "6h"], ("call", "86s CO overlimp suited", 0), True, 2495, 1000),
+        for hole, decision, facing, pot, shown, bb in (
+            (["6c", "4d"], ("check", "64o BB", 0), False, 2995, None, 1000),
+            (["4d", "4c"], ("call", "44 SB limp complete", 0), True, 4495, 1000, 1000),
+            (["Ah", "7h"], ("call", "A7s SB limp complete", 0), True, 4995, 2000, 2000),
+            (
+                ["8h", "6h"],
+                ("call", "86s CO overlimp suited", 0),
+                True,
+                2495,
+                1000,
+                1000,
+            ),
         ):
             with self.subTest(why=decision[1]):
                 sleep, tap, current = self.run_preflop(
-                    hole, decision, facing_bet=facing, pot=pot, call=call, captures=2
+                    hole,
+                    decision,
+                    facing_bet=facing,
+                    pot=pot,
+                    shown=shown,
+                    bb=bb,
+                    captures=2,
                 )
                 sleep.assert_not_called()
                 current.assert_called_once()
@@ -207,7 +222,7 @@ class TestThinkPause(unittest.TestCase):
             ("call", "44 SB limp complete", 0),
             facing_bet=True,
             pot=3000,
-            call=1000,
+            shown=1500,
             captures=2,
         )
         sleep.assert_called_once()

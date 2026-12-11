@@ -17,33 +17,29 @@ def think_pause_seconds(rng) -> float:
     return rng.uniform(THINK_PAUSE_MIN, THINK_PAUSE_MAX)
 
 
-def limped_preflop_tap(board, action, planned, why, call, bb) -> bool:
+def limped_preflop_tap(board, action, planned, why, shown, bb) -> bool:
     """A preflop tap in an unraised pot skips the random wait, not the fresh frame (user 2026-12-11).
 
     A free preflop check exists only for the big blind after limps; a call counts only when the
-    strategy named it a limp call (strategy.LIMP_CALL_REASONS). Its debt alone does not prove an
-    unraised pot: the small blind owes one big blind against a short all-in of 1.5 BB as well, so
-    the small blind's completion also needs a price of at most half a big blind. Calls of a raise
-    and every postflop check or call keep the wait. The fresh frame stays: a turn that ended
-    meanwhile leaves a pre-action Check on the middle button, which turns into Call (K8s BB
-    2026-10-22, reviews 2026-12-11)."""
+    strategy named it a limp call (strategy.LIMP_CALL_REASONS) and the Call label, which shows the
+    whole bet to match, is at most one big blind. The debt alone proves nothing: the small blind
+    owes one big blind against a short all-in of 1.5 BB as well, and a rounded own blind (1K read
+    at its lowest chips) overstates the debt at a big blind of 2000. Only the wait depends on it,
+    so the label's own value is enough. Calls of a raise and every postflop check or call keep the
+    wait. The fresh frame stays: a turn that ended meanwhile leaves a pre-action Check on the
+    middle button, which turns into Call (K8s BB 2026-10-22, reviews 2026-12-11)."""
     if board:
         return False
     if planned == "check":
         return True
     reason = why or ""
-    if (
-        planned != "call"
-        or action != "call"
-        or not reason.endswith(strategy.LIMP_CALL_REASONS)
-    ):
-        return False
-    if not reason.endswith(preflop.LIMP_COMPLETE):
-        return True
     return (
-        limits.valid_amount(call, positive=True)
+        planned == "call"
+        and action == "call"
+        and reason.endswith(strategy.LIMP_CALL_REASONS)
+        and limits.valid_amount(shown, positive=True)
         and limits.valid_amount(bb, positive=True)
-        and 2 * call <= bb
+        and shown <= bb
     )
 
 
@@ -175,7 +171,7 @@ def _restore_unattempted_raise(session, board, raised_board, street_action):
 
 
 def check_freshness(
-    session, args, templates, hole, board, info, decision, equity_result, *, call, bb
+    session, args, templates, hole, board, info, decision, equity_result, *, bb
 ):
     """Return whether input may continue and whether the raise will check its own frame."""
     action, why, raise_to = decision.action, decision.why, decision.amount
@@ -194,7 +190,7 @@ def check_freshness(
         and planned in THINK_PAUSE_ACTIONS
         and not (action in ("raise", "allin") and raise_to)
     )
-    wait = not limped_preflop_tap(board, action, planned, why, call, bb)
+    wait = not limped_preflop_tap(board, action, planned, why, info.get("call"), bb)
     paused = (
         think_pause(session, templates, hole, board, info, wait=wait) if pause else True
     )

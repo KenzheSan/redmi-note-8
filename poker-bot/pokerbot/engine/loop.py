@@ -446,7 +446,6 @@ def _turn_step(session, args, templates):
         info,
         decision,
         equity_result,
-        call=call,
         bb=bb,
     )
     if not fresh:
