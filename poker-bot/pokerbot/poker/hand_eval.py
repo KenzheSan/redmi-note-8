@@ -5,6 +5,8 @@ from typing import Sequence
 
 from pokerbot.poker import hand_codes
 
+STRONG_KICKER_MIN = hand_codes.RV["K"]
+
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
     """Partial dealing frames and duplicate cards never represent a decision state."""
@@ -248,6 +250,20 @@ def is_overpair(hole, board):
     return hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > max(
         hand_codes.RV[c[0]] for c in board
     )
+
+
+def strong_one_pair(hole, board):
+    """Our own one pair that is an overpair or the board's top rank with an A or K kicker."""
+    if not own_one_pair(hole, board):
+        return False
+    if is_overpair(hole, board):
+        return True
+    top = max(hand_codes.RV[c[0]] for c in board)
+    ranks = sorted((hand_codes.RV[c[0]] for c in hole), reverse=True)
+    if ranks[0] == ranks[1] or top not in ranks:
+        return False
+    kicker = ranks[1] if ranks[0] == top else ranks[0]
+    return kicker >= STRONG_KICKER_MIN
 
 
 def low_paired_river(hole, board):

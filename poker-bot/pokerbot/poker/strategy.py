@@ -24,6 +24,7 @@ AIR_CBET_UNKNOWN_REASONS = ("too_few_known_hands", "unclassified_statistics")
 RIVER_HU_VALUE_SHARE = 0.5
 BLUFF_CBET = " bluff c-bet"
 STRONG_MULTIWAY_BET_SHARE = 0.75
+STRONG_PAIR_MIN_OPPONENTS = 4
 RIVER_RAISE_NON_NUT_MAX_PRICE = 0.20
 RIVER_RAISE_MADE_MAX_PRICE = 0.10
 RIVER_RAISE_MADE_MIN_BEATERS = 10
@@ -929,14 +930,22 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
             return "check", capped, 0
     if kind == "pair_top" and opponents <= 2 and street != "river":
         return bet(why + " value", one_pair_size(int(pot * early_value_frac)))
+    no_board_straight = not hand_eval.straighty(board, 3) or hand_eval.is_overpair(
+        hole, board
+    )
     if (
         kind == "pair_top"
-        and opponents == 3
         and street != "river"
         and (
-            tex == "dry"
-            or not hand_eval.straighty(board, 3)
-            or hand_eval.is_overpair(hole, board)
+            (opponents == 3 and (tex == "dry" or no_board_straight))
+            or (
+                opponents >= STRONG_PAIR_MIN_OPPONENTS
+                and no_board_straight
+                and (
+                    hand_eval.strong_one_pair(hole, board)
+                    or hand_eval.two_own_pairs(hole, board)
+                )
+            )
         )
     ):
         return bet(why + " value", one_pair_size(int(pot / 2)))
