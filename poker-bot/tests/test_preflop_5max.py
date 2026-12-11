@@ -65,7 +65,9 @@ class TestOpens(unittest.TestCase):
         self.assertEqual(act(["Ad", "8c"], 5, "SB", 25)[0], "fold")
 
     def test_big_blind_raises_limpers_with_the_mp_range(self):
-        self.assertEqual(act(["7c", "7d"], 0, "BB", 30)[0], "raise")
+        self.assertEqual(act(["Tc", "Td"], 0, "BB", 30)[0], "raise")
+        self.assertEqual(act(["9c", "9d"], 0, "BB", 25)[0], "raise")
+        self.assertEqual(act(["9c", "9d"], 0, "BB", 30)[0], "check")
         self.assertEqual(act(["6c", "6d"], 0, "BB", 30)[0], "check")
         self.assertEqual(act(["Kh", "9h"], 0, "BB", 30)[0], "check")
 

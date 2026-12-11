@@ -382,6 +382,8 @@ BB_WIDE_HU_RAISE = " bb vs raise hu"
 
 BB_SET_MINE = " bb set mine"
 
+BB_PAIR_CHECK = " pair check over limpers"
+
 LIMP_EDGE = " overlimp edge"
 
 LIMP_COMPLETE = " limp complete"
@@ -512,11 +514,24 @@ def bb_wide_defend_reason(code, facing, raise_size, pot, bb, ctx):
     return None
 
 
+def bb_pair_check(code, pot, bb):
+    """77-99 in the free big blind check unless the read pot shows a single entrant (2026-12-11).
+
+    Two entrants make it three big blinds (a limper and the SB), one at most two and a half."""
+    one_entrant = (
+        limits.valid_amount(pot, positive=True)
+        and pot < ranges.BB_CHECK_PAIRS_MIN_POT_BB * bb
+    )
+    return code in ranges.BB_CHECK_PAIRS and not one_entrant
+
+
 def _preflop_5max(
     code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0, *, call=None
 ):
     """The agreed 5-max chart (2026-10-26); short stacks are handled before this."""
     if facing == 0:
+        if pos == "BB" and bb_pair_check(code, pot, bb):
+            return "check", tag + BB_PAIR_CHECK, 0
         chart = ranges.ISO_5MAX["BB"]
         if pos in ("MP", "CO", "BTN"):
             chart = chart & ranges.OPEN_CORE

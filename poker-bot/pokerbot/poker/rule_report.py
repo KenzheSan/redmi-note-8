@@ -60,6 +60,13 @@ RULES = (
         PREFLOP,
     ),
     (
+        "bb_pair_check",
+        "Чек 77–99 в BB после лимперов",
+        preflop.BB_PAIR_CHECK,
+        ("check",),
+        PREFLOP,
+    ),
+    (
         "sb_late_3bet",
         "3-бет AQo с SB против позднего открытия",
         " 3bet vs late",

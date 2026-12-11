@@ -52,6 +52,8 @@ ISO_5MAX = {
     "BTN": OPEN_CORE,
     "BB": _ISO_MP,
 }
+BB_CHECK_PAIRS = expand("99-77")
+BB_CHECK_PAIRS_MIN_POT_BB = 2.75
 OVERLIMP_EDGE = {
     "CO": expand("A5s, A4s, T9s, 98s"),
     "BTN": expand("A7s, A6s, A5s, A4s, A3s, A2s, T9s, 98s"),
