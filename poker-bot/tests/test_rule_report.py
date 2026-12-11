@@ -130,6 +130,49 @@ def big_three_bet_rows(hand="23a1047a1aa4:84"):
 
 
 class TestRuleReport(unittest.TestCase):
+    def test_exact_opener_call_matches_the_rounded_hero_raise_interval(self):
+        rows = big_three_bet_rows()
+        rows.insert(
+            8,
+            dict(
+                rows[7],
+                type="snapshot",
+                seats={"ME": dict(bet=7030, bet_step=10, bet_exact=False)},
+            ),
+        )
+        rows[-1].update(action="call", to=7035, rounded=True, certainty="inferred")
+        rows.append(
+            dict(
+                rows[-1],
+                type="snapshot",
+                seats={"TR": dict(bet=7035, bet_step=1, bet_exact=True)},
+            )
+        )
+        stats = rule_report.summarize(rows)["big_three_bet"]
+        self.assertEqual((stats["opener_confirmed"], stats["opener_folds"]), (1, 0))
+        rows[-2]["to"] = rows[-1]["seats"]["TR"]["bet"] = 7040
+        self.assertEqual(
+            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 0
+        )
+
+    def test_proven_calls_before_the_three_bet_preserve_the_opener(self):
+        rows = big_three_bet_rows()
+        scope = dict(schema=1, frame=4, street="preflop", hand_id=rows[0]["hand_id"])
+        rows[1:2] = [
+            dict(scope, type="gap", reason="ambiguous_actions", seats=["BR", "BL"]),
+            dict(rows[1], sequence=True),
+            dict(rows[1], seat="BL", sequence=True),
+            dict(
+                scope, type="snapshot", actor="ME", seat_order=["TR", "BR", "BL", "ME"]
+            ),
+        ]
+        stats = rule_report.summarize(rows)["big_three_bet"]
+        self.assertEqual((stats["opener_confirmed"], stats["opener_folds"]), (1, 1))
+        rows[3]["sequence"] = False
+        self.assertEqual(
+            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 0
+        )
+
     def test_rounded_open_is_matched_by_its_original_snapshot_interval(self):
         rows = big_three_bet_rows()
         rows[0].update(to=4500, rounded=True)

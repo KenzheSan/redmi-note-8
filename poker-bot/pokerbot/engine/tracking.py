@@ -1531,7 +1531,7 @@ def label_proven_seats(raw, shown, pot=None, preflop=False):
 
 
 def _could_hide_short_reraise(raw, bets, bb, price_high):
-    """An overlapping All-in might sit above another voluntary wager."""
+    """An unread or overlapping All-in might sit above another voluntary wager."""
     above_blind = {
         seat: bound for seat, bound in bets.items() if bound and bound[0] > bb
     }
@@ -1542,12 +1542,10 @@ def _could_hide_short_reraise(raw, bets, bb, price_high):
             and rec.get("stack_exact", True) is True
             and not rec.get("stack_conflict")
         )
-        if (
-            seat == "ME"
-            or bound is None
-            or not (rec.get("badge") == "allin" or zero_stack)
-        ):
+        if seat == "ME" or not (rec.get("badge") == "allin" or zero_stack):
             continue
+        if bound is None:
+            return True
         if bound[0] <= bb < bound[1]:
             return True
         if bound[0] <= bb:

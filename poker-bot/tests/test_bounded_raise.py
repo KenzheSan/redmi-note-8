@@ -280,6 +280,46 @@ class TestBoundedRaise(unittest.TestCase):
         self.assertEqual(self.tap.call_args.args[3], "raise")
         self.assertEqual(self.tap.call_args.kwargs["requested_to"], 15000)
 
+    def test_increase_needs_a_cap_when_fresh_stack_remains_unread(self):
+        presets = {
+            "min": (12000, 712, 1910),
+            "pot": (20000, 715, 1371),
+            "allin": (24000, 712, 1190),
+        }
+        for cap, target, chosen in (
+            (None, 15000, "raised via min=12000"),
+            (21000, 20000, "raised via pot=20000"),
+        ):
+            with self.subTest(cap=cap):
+                self.assertEqual(
+                    self.raise_with(
+                        presets, 20000, cap, minimum_amount=15000, fallback_to=15000
+                    ),
+                    chosen,
+                )
+                self.assertEqual(self.tap.call_args.kwargs["requested_to"], target)
+
+    def test_rounded_preset_and_max_must_prove_the_increase_floor(self):
+        for key in ("pot", "max"):
+            presets = {
+                "min": (12000, 712, 1910),
+                "half": (12500, 712, 1551),
+                key: table.PanelPreset(15000, 715, 1371, 15099),
+            }
+            if key == "pot":
+                presets["allin"] = (32000, 712, 1190)
+            for upper, target in ((15099, 14980), (15019, 15300)):
+                with self.subTest(preset=key, upper=upper):
+                    presets[key] = presets[key]._replace(max_amount=upper)
+                    self.raise_with(
+                        presets, 15300, 15500, minimum_amount=14980, fallback_to=14980
+                    )
+                    self.assertEqual(self.tap.call_args.kwargs["requested_to"], target)
+                    if target == 15300:
+                        self.assertEqual(
+                            self.tap.call_args.kwargs["min_actual_to"], 14981
+                        )
+
     def test_fresh_deeper_stack_caps_the_increased_target(self):
         presets = {
             "min": (10000, 712, 1910),

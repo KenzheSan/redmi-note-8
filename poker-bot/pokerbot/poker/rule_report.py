@@ -447,13 +447,13 @@ def _opener_response(events, decision, sent):
         return None
     opening = raises[0]
     opener = opening.get("seat")
-    opened = _opening_bounds(prefix, opening)
+    opened = _wager_bounds(prefix, opening)
     raise_bounds = pick.get("single_raise_bounds")
     shown = pick.get("shown_call", pick.get("call"))
     low, high = raise_bounds if raise_bounds is not None else (shown, shown)
     if (
         opener is None
-        or opener != history_events.last_preflop_raiser(prefix)
+        or opener != _original_raiser(prefix)
         or not (
             limits.valid_amount(low, positive=True)
             and limits.valid_amount(high, positive=True)
@@ -465,43 +465,65 @@ def _opener_response(events, decision, sent):
     return _direct_response(events[sent + 1 :], opener, min(high, opened[1]), delivery)
 
 
-def _opening_bounds(prefix, opening):
-    """The opener's price interval on the frame that produced the wager event."""
-    frame = opening.get("frame")
-    for event in prefix:
+def _original_raiser(prefix):
+    resolved = history_events.resolved_wager_gap_frames(prefix, PREFLOP)
+    return history_events.last_preflop_raiser(
+        e for e in prefix if not _resolved_actions_gap(e, resolved)
+    )
+
+
+def _resolved_actions_gap(event, resolved_frames):
+    return (
+        event.get("type") == "gap"
+        and event.get("reason") == "ambiguous_actions"
+        and event.get("frame") in resolved_frames
+    )
+
+
+def _wager_bounds(events, wager):
+    """Use the precision of the snapshot that produced this wager."""
+    frame = wager.get("frame")
+    for event in events:
         if (
             event.get("type") != "snapshot"
             or frame is None
             or event.get("frame") != frame
         ):
             continue
-        rec = (event.get("seats") or {}).get(opening.get("seat"), {})
-        if rec.get("bet") != opening.get("to") or (
+        rec = (event.get("seats") or {}).get(wager.get("seat"))
+        if rec is None:
+            continue
+        if rec.get("bet") != wager.get("to") or (
             event.get("amount_recovery") or {}
         ).get("conflicts"):
             return None
         return call_bounds.interval(rec, "bet")
-    return None if opening.get("rounded") else amounts.bounds(opening.get("to"), 1)
+    return None if wager.get("rounded") else amounts.bounds(wager.get("to"), 1)
 
 
-def _sent_raise_amount(event, opened_to, delivery):
+def _overlap(left, right):
+    if left is None or right is None:
+        return None
+    low, high = max(left[0], right[0]), min(left[1], right[1])
+    return (low, high) if low <= high else None
+
+
+def _sent_raise_bounds(tail, event, opened_to, delivery):
     """Match a recorded hero wager to the dispatched preset or slider interval."""
     low = delivery.get("min_actual_to", delivery.get("actual_to"))
     high = delivery.get("max_actual_to", delivery.get("actual_to"))
-    amount = event.get("to")
-    if not limits.valid_amount(amount, positive=True) or amount <= opened_to:
-        return None
     if not (
         limits.valid_amount(low, positive=True)
         and limits.valid_amount(high, positive=True)
-        and low <= amount <= high
     ):
         return None
     if event.get("action") == "contribution" or (
         event.get("action") == "raise"
         and event.get("certainty") in ("observed", "inferred")
     ):
-        return amount
+        price = _overlap(_wager_bounds(tail, event), (low, high))
+        if price is not None and price[0] > opened_to:
+            return price
     return None
 
 
@@ -514,7 +536,7 @@ def _direct_response(tail, opener, opened_to, delivery):
             return None
         if history_events.is_observation_gap(event):
             reason = event.get("reason")
-            if reason == "ambiguous_actions" and event.get("frame") in resolved_frames:
+            if _resolved_actions_gap(event, resolved_frames):
                 continue
             if reason == "cards_disappeared" and seat not in (None, "ME"):
                 continue
@@ -528,7 +550,7 @@ def _direct_response(tail, opener, opened_to, delivery):
         if kind != "action":
             continue
         if seat == "ME" and price is None:
-            price = _sent_raise_amount(event, opened_to, delivery)
+            price = _sent_raise_bounds(tail, event, opened_to, delivery)
             if price is not None:
                 continue
         if (
@@ -540,20 +562,27 @@ def _direct_response(tail, opener, opened_to, delivery):
         if action == "fold":
             if seat == opener:
                 return action
-        elif action == "call" and (
-            event.get("to") == price
-            or event.get("sequence") is True
-            and event.get("frame") in resolved_frames
-            or event.get("allin") is True
-            and limits.valid_amount(event.get("to"))
-            and opened_to < event["to"] < price
-        ):
+            continue
+        wager = _wager_bounds(tail, event)
+        if action == "call":
+            matched = _overlap(price, wager)
+            if matched is not None:
+                price = matched
+            elif not (
+                event.get("sequence") is True
+                and event.get("frame") in resolved_frames
+                or event.get("allin") is True
+                and wager is not None
+                and opened_to < wager[0] <= wager[1] < price[0]
+            ):
+                return None
             if seat == opener:
                 return action
         elif (
             action == "raise"
             and seat == opener
-            and (limits.valid_amount(event.get("to")) and event["to"] > price)
+            and wager is not None
+            and wager[0] > price[1]
         ):
             return action
         else:

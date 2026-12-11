@@ -259,20 +259,22 @@ def do_raise(
         )
     if fallback_to is not None:
         stack = _current_stack(before, info)
-        if stack is not None:
-            fresh_cap = stack[0] // 2
-            if fresh_cap <= fallback_to:
-                _note_raise_fallback(session, raise_to, fallback_to)
-                raise_to, minimum_amount, fallback_to = (
-                    fallback_to,
-                    info.get("bb") or 0,
-                    None,
-                )
-            else:
-                max_amount = (
-                    fresh_cap if max_amount is None else min(max_amount, fresh_cap)
-                )
-                raise_to = min(raise_to, max_amount)
+        fresh_cap = stack[0] // 2 if stack is not None else None
+        if (
+            fresh_cap is None
+            and max_amount is None
+            or fresh_cap is not None
+            and fresh_cap <= fallback_to
+        ):
+            _note_raise_fallback(session, raise_to, fallback_to)
+            raise_to, minimum_amount, fallback_to = (
+                fallback_to,
+                info.get("bb") or 0,
+                None,
+            )
+        elif fresh_cap is not None:
+            max_amount = fresh_cap if max_amount is None else min(max_amount, fresh_cap)
+            raise_to = min(raise_to, max_amount)
     label = table.right_button_label(info)
     minimum = info.get("bb") if minimum_amount is None else minimum_amount
     below_minimum = (
@@ -520,7 +522,12 @@ def _send_from_panel(
                 and getattr(v, "max_amount", v[0]) <= limit
             )
         )
-        and (allin or minimum_amount is None or v[0] >= minimum_amount)
+        and (
+            allin
+            or minimum_amount is None
+            or (_preset_minimum(v) if fallback_to is not None else v[0])
+            >= minimum_amount
+        )
         and (
             allin
             or (getattr(v, "max_amount", v[0]) + 1) * 100
@@ -538,11 +545,11 @@ def _send_from_panel(
         and top_max is not None
         and _coherent_top(top_max, presets)
         and raise_to >= top_max[0]
-        and (fallback_to is None or top_max[0] >= fallback_to)
         and (
             max_amount is None
             or getattr(top_max, "max_amount", top_max[0]) <= max_amount
         )
+        and (fallback_to is None or _preset_minimum(top_max) >= fallback_to)
     ):
         return press_preset(session, "max", top_max, raise_to)
     hero_total = (
@@ -551,7 +558,7 @@ def _send_from_panel(
         else _allin_covers_target(presets, raise_to, before, info, max_amount)
     )
     if hero_total is not None and (
-        fallback_to is None or presets["allin"][0] >= fallback_to
+        fallback_to is None or _preset_minimum(presets["allin"]) >= fallback_to
     ):
         _keep_panel_allin(
             session, before, opened, raise_to, presets["allin"], hero_total
@@ -1020,6 +1027,11 @@ def cover_raise(
     return f"raised via {key}={amount}"
 
 
+def _preset_minimum(preset):
+    amount = preset[0]
+    return max(1, 2 * amount - getattr(preset, "max_amount", amount))
+
+
 def press_preset(
     session, key: str, selected, raise_to: int, action: str = "raise"
 ) -> str:
@@ -1034,7 +1046,7 @@ def press_preset(
         requested_to=raise_to,
         actual_to=amount,
         actual_to_exact=upper == amount,
-        min_actual_to=max(1, 2 * amount - upper),
+        min_actual_to=_preset_minimum(selected),
         max_actual_to=upper,
         preset=key,
     )

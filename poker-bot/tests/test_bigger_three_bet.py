@@ -209,6 +209,22 @@ class TestBiggerThreeBet(unittest.TestCase):
         )
         self.assertEqual(ctx["single_raise_bounds"], (3000, 3000))
 
+    def test_allin_without_visible_cards_still_needs_a_read_bet(self):
+        seats = {
+            "ME": dict(bet=0, stack=50000, cards=True),
+            "TL": dict(bet=3000, stack=50000, cards=True),
+            "TR": dict(bet=None, bet_step=0, stack=None, cards=False, badge="allin"),
+            "BR": dict(bet=1000, stack=60000, cards=True),
+            "BL": dict(bet=500, stack=60000, cards=True),
+        }
+        for bet, step, expected in ((None, 0, None), (3000, 1, (3000, 3000))):
+            with self.subTest(allin_bet=bet):
+                seats["TR"].update(bet=bet, bet_step=step)
+                ctx = tracking.allin_call_values(
+                    seats, 3000, 1000, shown=(3000, 10), preflop=True
+                )
+                self.assertEqual(ctx["single_raise_bounds"], expected)
+
     def test_unproven_raise_level_keeps_the_old_size(self):
         self.assertEqual(
             three_bet(["Ks", "Kd"], 1750, 2495, 500, 99000, single_raise=None),
