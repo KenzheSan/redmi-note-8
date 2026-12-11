@@ -58,6 +58,30 @@ class TestLiveHands20261212(unittest.TestCase):
         )
 
 
+class TestStraightBoardSizingLimits(unittest.TestCase):
+    """Review 12.12: the half-pot size keeps the minimum bet and the eff <= pot value All-in."""
+
+    def test_tiny_pot_bets_at_least_one_big_blind(self):
+        self.assertEqual(
+            decide(["Js", "Jh"], ["Jd", "Ts", "2c", "7h", "Ac"], 1995),
+            ("raise", "strong river wet vs1 station value", 1000),
+        )
+
+    def test_read_stack_equal_to_the_pot_keeps_the_value_allin(self):
+        ctx = dict(STATION, eff=168500, eff_low=168500)
+        self.assertEqual(
+            decide(["Js", "Jh"], ["Jd", "Ts", "2c", "7h", "Ac"], 168500, ctx=ctx),
+            ("allin", "strong river wet vs1 station value allin", 168500),
+        )
+
+    def test_read_stack_above_the_pot_bets_half(self):
+        ctx = dict(STATION, eff=168501, eff_low=168501)
+        self.assertEqual(
+            decide(["Js", "Jh"], ["Jd", "Ts", "2c", "7h", "Ac"], 168500, ctx=ctx),
+            ("raise", "strong river wet vs1 station value", 84250),
+        )
+
+
 class TestUnchangedRiverValue(unittest.TestCase):
     def test_set_without_a_straight_window_keeps_the_overbet(self):
         self.assertEqual(

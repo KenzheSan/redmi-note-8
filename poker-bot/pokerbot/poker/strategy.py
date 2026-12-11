@@ -906,11 +906,14 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
         elif hand_eval.scary(board):
             frac = 0.75
         elif street == "river" and loose:
-            frac = (
-                RIVER_STRAIGHT_BOARD_VALUE_SHARE
-                if hand_eval.straight_board_below_straight(hole, board)
-                else RIVER_LOOSE_VALUE_SHARE
-            )
+            if hand_eval.straight_board_below_straight(hole, board) and not (
+                limits.valid_amount(eff, positive=True) and eff <= pot
+            ):
+                size = int(pot * RIVER_STRAIGHT_BOARD_VALUE_SHARE)
+                if limits.valid_amount(bb, positive=True):
+                    size = max(size, bb)
+                return bet(why + " value", size)
+            frac = RIVER_LOOSE_VALUE_SHARE
         elif street in ("flop", "turn") and not (
             limits.valid_amount(eff, positive=True) and eff < 2 * pot
         ):
