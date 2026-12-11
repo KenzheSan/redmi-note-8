@@ -479,10 +479,10 @@ def bb_set_mine_reason(code, call, facing, bb, pos, size, pot, ctx):
 def bb_wide_defend_reason(code, facing, raise_size, pot, bb, ctx):
     """Why the BB calls one raise with a hand outside its old charts (agreed 2026-12-02), or None.
 
-    Suited hands play well multiway: they join BB_DEFEND wherever it applies (a small raise or a
-    multiway price). Dominated offsuit hands call only heads-up: the pot itself shows no caller
-    (not clamped by the seat count, which misses an unread card strip) and one opponent is in the
-    hand. Heads-up against a 2.5-4bb raise BB_VS_RAISE_HU joins the narrow chart. An unread pot
+    K5s-K8s and Q8s (since 2026-12-11 the only suited hands) join BB_DEFEND wherever it applies (a
+    small raise or a multiway price). Dominated offsuit hands call only heads-up: the pot itself
+    shows no caller (not clamped by the seat count, which misses an unread card strip) and one
+    opponent is in the hand. Heads-up against a 2.5-4bb raise BB_VS_RAISE_HU joins the narrow chart. An unread pot
     never widens; the shared guards are bb_wide_blocked."""
     if (
         not limits.valid_amount(pot, positive=True)

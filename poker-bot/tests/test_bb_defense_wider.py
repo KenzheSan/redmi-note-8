@@ -3,6 +3,9 @@
 Every case is a real BB fold from the journal 13.11-02.12 (time, hand id, call, pot, bb and the
 depth the decision saw); the guides' advice: defend wide against small opens, multiway only with
 hands that play well multiway, dominated offsuit hands heads-up only, set-mine small pairs deep.
+
+Since 2026-12-11 (agreed) the suited part is K5s-K8s and Q8s only: 2-11 Dec the 15 calls below that line
+lost 35.5 BB against 15 for folding, and the guides tighten up multiway.
 """
 
 import unittest
@@ -21,18 +24,62 @@ def bb(hole, call, pot, big, opponents=1, **ctx):
 
 
 class TestSuitedWide(unittest.TestCase):
-    """A: suited hands below the chart call a small or well-priced raise, any number of callers."""
+    """A: K5s-K8s and Q8s call a small or well-priced raise, any number of callers."""
 
     def test_real_suited_folds_become_calls(self):
         for hole, call, pot, big, opponents, low in (
-            (["Kh", "2h"], 400, 1295, 200, 1, 11450),
             (["Ks", "6s"], 1000, 3995, 500, 2, 20350),
-            (["4d", "3d"], 500, 2995, 200, 4, 12901),
+            (["Ks", "6s"], 1250, 4245, 500, 2, 44401),
+            (["Ks", "7s"], 3505, 12950, 2000, 2, 116495),
+            (["Qh", "8h"], 2955, 9895, 1000, 3, 119996),
         ):
-            with self.subTest(hole=hole):
+            with self.subTest(hole=hole, call=call):
                 action, why, _ = bb(hole, call, pot, big, opponents, eff_low=low)
                 self.assertEqual(action, "call")
                 self.assertTrue(why.endswith(preflop.BB_WIDE_SUITED), why)
+
+    def test_real_weak_suited_calls_fold_again(self):
+        for hole, call, pot, big, opponents, low in (
+            (["Jh", "7h"], 1250, 3995, 500, 2, 20001),
+            (["Jd", "7d"], 1250, 5745, 500, 3, 128251),
+            (["8s", "5s"], 500, 2995, 500, 3, 27751),
+            (["Jc", "8c"], 1600, 6815, 500, 3, 20401),
+            (["6c", "4c"], 1120, 4495, 500, 3, 20550),
+            (["7h", "4h"], 1470, 4945, 500, 3, 49050),
+            (["Kc", "4c"], 1250, 3995, 500, 2, 98450),
+            (["Qc", "6c"], 1000, 3495, 500, 4, 32450),
+            (["9s", "6s"], 870, 3495, 500, 2, 80466),
+            (["Qd", "7d"], 1000, 3995, 500, 3, 40501),
+            (["7h", "4h"], 1755, 6495, 1000, 2, 12137),
+            (["8c", "5c"], 3505, 10950, 1000, 3, 66137),
+            (["7h", "4h"], 2005, 9950, 1000, 3, 95646),
+            (["Tc", "7c"], 2005, 8495, 1000, 3, 50037),
+            (["7d", "4d"], 1750, 7745, 500, 4, 180000),
+            (["Kh", "2h"], 1250, 5995, 500, 3, 122001),
+            (["Kh", "2h"], 400, 1295, 200, 1, 11450),
+            (["4d", "3d"], 500, 2995, 200, 4, 12901),
+        ):
+            with self.subTest(hole=hole, call=call):
+                action, why, _ = bb(hole, call, pot, big, opponents, eff_low=low)
+                self.assertEqual(action, "fold", why)
+
+    def test_the_line_runs_at_k5s_and_q8s(self):
+        for code, expected in (
+            ("K8", "call"),
+            ("K5", "call"),
+            ("K4", "fold"),
+            ("Q8", "call"),
+            ("Q7", "fold"),
+            ("J8", "fold"),
+            ("J9", "call"),
+            ("T8", "call"),
+            ("86", "call"),
+            ("54", "call"),
+        ):
+            with self.subTest(code=code):
+                hole = [code[0] + "s", code[1] + "s"]
+                result = bb(hole, 1250, 4245, 500, 2, eff_low=44401)
+                self.assertEqual(result[0], expected)
 
     def test_qh8h_at_a_multiway_price_now_calls(self):
         self.assertEqual(
@@ -40,8 +87,8 @@ class TestSuitedWide(unittest.TestCase):
         )
 
     def test_expensive_heads_up_raise_and_unread_pot_keep_the_fold(self):
-        self.assertEqual(bb(["Kh", "2h"], 1500, 2995, 500)[0], "fold")
-        self.assertEqual(bb(["Kh", "2h"], 400, 0, 200)[0], "fold")
+        self.assertEqual(bb(["Kh", "5h"], 1500, 2995, 500, eff_low=20350)[0], "fold")
+        self.assertEqual(bb(["Kh", "5h"], 400, 0, 200, eff_low=11450)[0], "fold")
 
     def test_after_our_own_raise_a_reraise_is_no_defence(self):
         result = st.decide(
@@ -162,7 +209,7 @@ class TestReviewGuards(unittest.TestCase):
 
     WIDE = (
         (["5h", "4h"], 1500, 2250, 500, 1),
-        (["Kh", "2h"], 500, 1250, 500, 1),
+        (["Kh", "5h"], 500, 1250, 500, 1),
         (["As", "5d"], 500, 750, 500, 1),
         (["4h", "4d"], 1000, 2250, 500, 1),
     )

@@ -97,10 +97,7 @@ BB_DEFEND = expand(
 BB_DEFEND_CHEAP = expand("T9o, 98o, 87o")
 BB_DEFEND_CHEAP_PRICE = 0.20
 
-BB_DEFEND_SUITED_WIDE = expand(
-    "K8s, K7s, K6s, K5s, K4s, K3s, K2s, Q8s, Q7s, Q6s, J8s, J7s, T7s, T6s, 96s, 85s, 74s, 64s,"
-    " 53s, 43s"
-)
+BB_DEFEND_SUITED_WIDE = expand("K8s, K7s, K6s, K5s, Q8s")
 BB_DEFEND_OFFSUIT_HU = expand(
     "A9o, A8o, A7o, A6o, A5o, A4o, A3o, A2o, K9o, Q9o, J9o, T9o, 98o, 87o"
 )
