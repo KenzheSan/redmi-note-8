@@ -17,6 +17,25 @@ def think_pause_seconds(rng) -> float:
     return rng.uniform(THINK_PAUSE_MIN, THINK_PAUSE_MAX)
 
 
+def limped_preflop_tap(board, action, planned, why) -> bool:
+    """A preflop tap in an unraised pot skips the random wait, not the fresh frame (user 2026-12-11).
+
+    A free preflop check exists only for the big blind after limps; a call counts only when the
+    strategy named it a limp call (strategy.LIMP_CALL_REASONS: price within one big blind over
+    limpers). Calls of a raise and every postflop check or call keep the wait. The fresh frame
+    stays: a turn that ended meanwhile leaves a pre-action Check on the middle button, which
+    turns into Call (K8s BB 2026-10-22, review 2026-12-11)."""
+    if board:
+        return False
+    if planned == "check":
+        return True
+    return (
+        planned == "call"
+        and action == "call"
+        and (why or "").endswith(strategy.LIMP_CALL_REASONS)
+    )
+
+
 COVERED = object()
 
 
@@ -48,12 +67,14 @@ def felt_wait(session):
     mark_covered(session)
 
 
-def think_pause(session, templates, hole, board, info):
-    """Wait a random time, then confirm on a fresh frame our turn, cards and the same middle
-    button: a turn that timed out and came back after a bet shows the same cards but turns
-    Check into Call or raises the price (review 2026-11-18). COVERED: the fresh frame is covered."""
-    seconds = think_pause_seconds(session.pause_rng)
-    timings.call(session, "think_pause", time.sleep, seconds)
+def think_pause(session, templates, hole, board, info, *, wait=True):
+    """Wait a random time unless wait is false, then confirm on a fresh frame our turn, cards and
+    the same middle button: a turn that timed out and came back after a bet shows the same cards
+    but turns Check into Call or raises the price (review 2026-11-18). COVERED: the fresh frame is
+    covered."""
+    if wait:
+        seconds = think_pause_seconds(session.pause_rng)
+        timings.call(session, "think_pause", time.sleep, seconds)
     fresh = timings.call(
         session,
         "freshness_total",
@@ -162,7 +183,10 @@ def check_freshness(
         and planned in THINK_PAUSE_ACTIONS
         and not (action in ("raise", "allin") and raise_to)
     )
-    paused = think_pause(session, templates, hole, board, info) if pause else True
+    wait = not limped_preflop_tap(board, action, planned, why)
+    paused = (
+        think_pause(session, templates, hole, board, info, wait=wait) if pause else True
+    )
     if paused is COVERED:
         felt_wait(session)
         return False, raise_checks_freshness
