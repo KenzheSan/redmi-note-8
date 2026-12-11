@@ -941,10 +941,7 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
             or (
                 opponents >= STRONG_PAIR_MIN_OPPONENTS
                 and no_board_straight
-                and (
-                    hand_eval.strong_one_pair(hole, board)
-                    or hand_eval.two_own_pairs(hole, board)
-                )
+                and hand_eval.strong_one_pair(hole, board)
             )
         )
     ):

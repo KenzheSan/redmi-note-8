@@ -50,12 +50,14 @@ class TestLiveHands20261212(unittest.TestCase):
             ("raise", "pair_top flop dry vs4 value", 12525),
         )
 
-    def test_aa_co_bets_the_four_way_turn(self):
-        ctx = {"eff": None, "eff_low": 34051, "bb": 1000}
-        self.assertEqual(
-            decide(["Ah", "Ad"], ["9c", "Ks", "2s", "2d"], 25050, 1000, 4, ctx),
-            ("raise", "pair_top turn dry vs4 outs4 value", 12525),
+    def test_ak_top_pair_bets_the_four_way_turn_with_a_read_pot(self):
+        ctx = {"eff": 44350, "eff_low": 44350, "bb": 500, "hero_stack_low": 130500}
+        action, why, amount = decide(
+            ["Ah", "Kd"], ["Td", "Ks", "4c", "8s"], 22450, 500, 4, ctx, False
         )
+        self.assertEqual((action, amount), ("raise", 11225))
+        self.assertTrue(why.startswith("pair_top turn wet vs4"), why)
+        self.assertTrue(why.endswith(" value"), why)
 
     def test_tt_btn_overpair_bets_a_wet_four_way_flop(self):
         ctx = {"eff": None, "eff_low": 115956, "bb": 500}
@@ -120,12 +122,25 @@ class TestMultiwayStrongPairLimits(unittest.TestCase):
             with self.subTest(hole=hole, board=board):
                 self.assertEqual(decide(hole, board, 25050, 1000, 4, ctx)[0], "check")
 
-    def test_two_own_pairs_on_a_paired_board_bet_like_top_pair(self):
-        ctx = {"eff": None, "eff_low": 55101, "bb": 1000}
-        self.assertEqual(
-            decide(["Ah", "Kd"], ["As", "Kc", "7d", "7h"], 25050, 1000, 4, ctx)[0:3:2],
-            ("raise", 12525),
-        )
+    def test_two_own_pairs_on_a_paired_board_keep_the_old_check(self):
+        for hole, board, pot, bb, ctx in (
+            (
+                ["Ah", "Kd"],
+                ["As", "Kc", "7d", "7h"],
+                25000,
+                1000,
+                {"eff": 20000, "eff_low": 20000, "bb": 1000},
+            ),
+            (
+                ["Td", "9s"],
+                ["2d", "2s", "Tc", "9h"],
+                2495,
+                500,
+                {"eff": None, "eff_low": 40000, "bb": 500},
+            ),
+        ):
+            with self.subTest(hole=hole, board=board):
+                self.assertEqual(decide(hole, board, pot, bb, 4, ctx)[0], "check")
 
 
 if __name__ == "__main__":
