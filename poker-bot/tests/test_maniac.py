@@ -208,7 +208,7 @@ class TestPostflopVsManiac(unittest.TestCase):
         )
 
     def test_value_bets_like_a_station(self):
-        board = ["6c", "Kd", "2s", "8h", "3c"]
+        board = ["6c", "Kd", "2s", "8h", "Ac"]
         ctx = {"villain": "maniac", "bb": BB, "eff": 4000000}
         self.assertEqual(
             st.postflop(["6s", "6d"], board, 0, 400000, False, 1, ctx)[2], 500000

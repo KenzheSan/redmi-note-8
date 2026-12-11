@@ -6,6 +6,7 @@ from typing import Sequence
 from pokerbot.poker import hand_codes
 
 STRONG_KICKER_MIN = hand_codes.RV["K"]
+STRAIGHT_RANK = 4
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -323,6 +324,11 @@ def board_beats_made(hole, board):
     4h-5h-4d-3h-7h into two players, was raised and lost 131 BB)."""
     made = best(hole + board)[0]
     return (suits_on(board) >= 4 and made < 5) or (straighty(board, 4) and made < 4)
+
+
+def straight_board_below_straight(hole, board):
+    """Three board cards fit a straight window while our made hand is weaker than a straight."""
+    return straighty(board, 3) and best(hole + board)[0] < STRAIGHT_RANK
 
 
 def top_straight(hole, board):

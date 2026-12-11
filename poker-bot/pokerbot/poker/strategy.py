@@ -22,6 +22,8 @@ DRY_BOARD_BET_SHARE = 2 / 3
 AIR_CBET_FLOOR = " size floor"
 AIR_CBET_UNKNOWN_REASONS = ("too_few_known_hands", "unclassified_statistics")
 RIVER_HU_VALUE_SHARE = 0.5
+RIVER_LOOSE_VALUE_SHARE = 1.25
+RIVER_STRAIGHT_BOARD_VALUE_SHARE = 0.5
 BLUFF_CBET = " bluff c-bet"
 STRONG_MULTIWAY_BET_SHARE = 0.75
 STRONG_PAIR_MIN_OPPONENTS = 4
@@ -904,7 +906,11 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
         elif hand_eval.scary(board):
             frac = 0.75
         elif street == "river" and loose:
-            frac = 1.25
+            frac = (
+                RIVER_STRAIGHT_BOARD_VALUE_SHARE
+                if hand_eval.straight_board_below_straight(hole, board)
+                else RIVER_LOOSE_VALUE_SHARE
+            )
         elif street in ("flop", "turn") and not (
             limits.valid_amount(eff, positive=True) and eff < 2 * pot
         ):
