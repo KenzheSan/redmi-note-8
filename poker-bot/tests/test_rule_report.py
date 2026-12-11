@@ -61,7 +61,110 @@ PRE_CHEAP = "K9s BTN cheap price7%"
 POST_CHEAP = "pair_mid flop dry vs2 cheap price4.8%"
 
 
+def big_three_bet_rows(hand="23a1047a1aa4:84"):
+    """Project the December 5 AKs squeeze and mark it for the December 11 rule."""
+    rows = [
+        dict(
+            type="action",
+            frame=3,
+            seat="TR",
+            action="raise",
+            to=1750,
+            certainty="inferred",
+        ),
+        dict(
+            type="action",
+            frame=4,
+            seat="BR",
+            action="call",
+            to=1750,
+            certainty="inferred",
+        ),
+        dict(
+            decision(hand, "AKs BTN" + preflop.BIG_THREE_BET, street="preflop"),
+            frame=5,
+            bb=500,
+            call=1750,
+            single_raise=True,
+            requested_to=7000,
+        ),
+        dict(type="input_sent", frame=5, action="open_raise_panel"),
+        dict(
+            type="input_sent",
+            frame=5,
+            action="raise",
+            requested_to=7000,
+            actual_to=7000,
+            min_actual_to=6894,
+            max_actual_to=7150,
+        ),
+        dict(type="gap", frame=6, seat="ME", reason="unread_bet"),
+        dict(type="gap", frame=7, seat="ME", reason="unknown_action", to=7030),
+        dict(
+            type="action",
+            frame=7,
+            seat="ME",
+            action="contribution",
+            to=7030,
+            certainty="unknown",
+        ),
+        dict(
+            type="action",
+            frame=8,
+            seat="TL",
+            action="fold",
+            to=500,
+            certainty="observed",
+        ),
+        dict(
+            type="action",
+            frame=9,
+            seat="TR",
+            action="fold",
+            to=1750,
+            certainty="observed",
+        ),
+    ]
+    return [dict(row, schema=1, hand_id=hand, street="preflop") for row in rows]
+
+
 class TestRuleReport(unittest.TestCase):
+    def test_opener_fold_rate_uses_only_confirmed_responses(self):
+        fold = big_three_bet_rows()
+        call = big_three_bet_rows("a:call")
+        call[-1].update(action="call", to=7030, certainty="inferred")
+        missing = big_three_bet_rows("a:missing")[:-1]
+        dry_run = [dict(row, dry_run=True) for row in big_three_bet_rows("a:dry")]
+        cancelled = big_three_bet_rows("a:cancelled")
+        cancelled[4]["action"] = "cancel_raise"
+        rows = fold + call + missing + dry_run + cancelled
+        summary = rule_report.summarize(rows)
+        stats = summary["big_three_bet"]
+        self.assertEqual(stats["hands"], 3)
+        self.assertEqual(stats["opener_folds"], 1)
+        self.assertEqual(stats["opener_confirmed"], 2)
+        self.assertIn("1 из 2 (50,0%)", rule_report.render(summary))
+        self.assertIn("неполных наблюдений — 1", rule_report.render(summary))
+
+    def test_unrelated_or_unconfirmed_actions_do_not_prove_a_response(self):
+        rows = big_three_bet_rows()
+        variants = (
+            rows[:1] + rows[2:7] + rows[8:],
+            rows[:-1] + [dict(rows[-1], street="flop")],
+            rows[:-2] + [dict(rows[-2], action="raise", to=9000)] + rows[-1:],
+            rows[:-2] + [dict(rows[-2], action="contribution", to=9000)] + rows[-1:],
+            rows[:-2]
+            + [dict(rows[-2], type="gap", reason="player_changed", seat="TR")]
+            + rows[-1:],
+            rows[:-2] + [dict(rows[-2], type="input_sent", action="call")] + rows[-1:],
+            rows[:-1] + [dict(rows[-1], certainty="unknown")],
+        )
+        for variant in variants:
+            with self.subTest(variant=variant[-3:]):
+                summary = rule_report.summarize(variant)
+                self.assertEqual(summary["big_three_bet"]["opener_confirmed"], 0)
+                self.assertIn("нет подтверждённых ответов", rule_report.render(summary))
+
     def test_each_rule_counts_its_hands_and_their_result(self):
         rows = acted("a:1", BARREL, 5.0) + acted("a:2", BARREL, -3.0, day="2026-11-30")
         stats = rule_report.summarize(rows)["turn_barrel"]
@@ -297,7 +400,11 @@ class TestRulesCli(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         patches = (
             mock.patch.object(
-                history.journal, "records", side_effect=lambda *a, **k: iter(rows)
+                history.journal,
+                "records",
+                side_effect=lambda path, types, problems: (
+                    row for row in rows if row["type"] in types
+                ),
             ),
             mock.patch.object(history.journal, "archive_paths", return_value=[]),
             mock.patch.object(history.storage, "load_hands", return_value=list(hands)),
@@ -328,6 +435,11 @@ class TestRulesCli(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Вторая ставка на тёрне", out)
         self.assertIn("-185.6", out)
+
+    def test_rules_reads_the_opener_response(self):
+        out, code = self.run_cli("--rules", rows=big_three_bet_rows())
+        self.assertEqual(code, 0)
+        self.assertIn("1 из 1 (100,0%)", out)
 
     def test_bad_since_and_conflicting_flags_are_errors(self):
         for argv in (

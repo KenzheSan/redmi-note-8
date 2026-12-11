@@ -12,10 +12,12 @@ results: judge a rule over distance (user's plan 2026-12-02).
 """
 
 import math
+from itertools import groupby
 
-from pokerbot.poker import facing_bet, preflop, strategy
+from pokerbot.poker import facing_bet, history_events, limits, preflop, strategy
 
 PREFLOP, POSTFLOP = "preflop", "postflop"
+BIG_THREE_BET = "big_three_bet"
 RULES = (
     (
         "bb_wide_suited",
@@ -67,7 +69,7 @@ RULES = (
         PREFLOP,
     ),
     (
-        "big_three_bet",
+        BIG_THREE_BET,
         "3-бет ×4 с QQ+ и AK на CO/BTN",
         preflop.BIG_THREE_BET,
         ("raise",),
@@ -298,8 +300,8 @@ SENT = {
     "fold": ("fold",),
     "check": ("check",),
 }
-TYPES = ("decision", "input_sent", "hand_result", "unattributed_balance_change")
 RESULT_TYPES = ("hand_result", "unattributed_balance_change")
+TYPES = ("decision", "input_sent", "action", "gap", "street", "snapshot") + RESULT_TYPES
 MIN_HANDS = 20
 T95 = {
     19: 2.093,
@@ -329,22 +331,16 @@ def rule_of(event):
     return None
 
 
-def summarize(rows, since=None, corrections=None):
-    """{rule key: hands, known, total_bb, mean_bb, ci_bb, won, first, last} in one pass over `rows`.
-
-    `since` (a date) drops hands whose acting decision is older; `corrections` maps a hands.csv time
-    to its delta_bb, which replaces the journal's for that hand."""
-    corrections = corrections or {}
-    start = since.isoformat() if since else None
-    results, acted, pending = {}, {}, {}
-    for row in rows:
-        kind, hand = row.get("type"), row.get("hand_id")
+def _sent_rules(events, start, results, corrections):
+    pending, sent = None, {}
+    for index, row in enumerate(events):
+        kind = row.get("type")
         if kind in RESULT_TYPES:
             delta = corrections.get(row.get("csv_time"), row.get("delta_bb"))
             if row.get("result_hand_id") and isinstance(delta, (int, float)):
                 results[row["result_hand_id"]] = delta
         elif kind == "decision":
-            pending.pop(hand, None)
+            pending = None
             rule = rule_of(row)
             day = (row.get("time") or "")[:10]
             if (
@@ -353,14 +349,143 @@ def summarize(rows, since=None, corrections=None):
                 and row.get("action") in rule[3]
                 and not (start and day < start)
             ):
-                pending[hand] = (rule[0], SENT[row["action"]], day)
-        elif kind == "input_sent" and hand in pending:
+                pending = (rule[0], SENT[row["action"]], day, index)
+        elif kind == "input_sent" and pending is not None:
             if row.get("action") == "open_raise_panel":
                 continue
-            key, inputs, day = pending.pop(hand)
+            key, inputs, day, decision = pending
+            pending = None
             if row.get("action") in inputs:
-                acted.setdefault(key, {}).setdefault(hand, day)
-    return {key: _stats(hands, results) for key, hands in acted.items()}
+                sent.setdefault(key, (day, decision, index))
+    return sent
+
+
+def summarize(rows, since=None, corrections=None):
+    """Summarize sent rules over the chronological journal, one hand at a time.
+
+    `since` filters acting decisions by date. `corrections` replaces deltas by hands.csv time.
+    The bigger 3-bet also tracks confirmed direct responses from the original raiser.
+    """
+    corrections = corrections or {}
+    start = since.isoformat() if since else None
+    results, acted, responses = {}, {}, {}
+    for hand, group in groupby(rows, key=lambda row: row.get("hand_id")):
+        events = list(group)
+        for key, (day, decision, sent) in _sent_rules(
+            events, start, results, corrections
+        ).items():
+            acted.setdefault(key, {}).setdefault(hand, day)
+            if key == BIG_THREE_BET and hand not in responses:
+                responses[hand] = _opener_response(events, decision, sent)
+    summary = {key: _stats(hands, results) for key, hands in acted.items()}
+    if BIG_THREE_BET in summary:
+        summary[BIG_THREE_BET].update(
+            opener_folds=sum(action == "fold" for action in responses.values()),
+            opener_confirmed=sum(action is not None for action in responses.values()),
+        )
+    return summary
+
+
+def _opener_response(events, decision, sent):
+    """Find an observed answer to this input before the price changes again."""
+    pick, delivery = events[decision], events[sent]
+    prefix = [e for e in events[: decision + 1] if e.get("street") == PREFLOP]
+    raises = [
+        e
+        for e in prefix
+        if e.get("type") == "action" and e.get("action") in ("bet", "raise")
+    ]
+    if (
+        len(raises) != 1
+        or pick.get("single_raise") is False
+        or delivery.get("street") != PREFLOP
+        or delivery.get("requested_to") != pick.get("requested_to")
+        or any(
+            e.get("type") == "action" or history_events.is_observation_gap(e)
+            for e in events[decision + 1 : sent]
+        )
+    ):
+        return None
+    opener, opened_to = raises[0].get("seat"), raises[0].get("to")
+    if (
+        opener is None
+        or opener != history_events.last_preflop_raiser(prefix)
+        or opened_to != pick.get("shown_call", pick.get("call"))
+    ):
+        return None
+    return _direct_response(events[sent + 1 :], opener, opened_to, delivery)
+
+
+def _sent_raise_amount(event, opened_to, delivery):
+    """Match a recorded hero wager to the dispatched preset or slider interval."""
+    low = delivery.get("min_actual_to", delivery.get("actual_to"))
+    high = delivery.get("max_actual_to", delivery.get("actual_to"))
+    amount = event.get("to")
+    if not limits.valid_amount(amount, positive=True) or amount <= opened_to:
+        return None
+    if not (
+        limits.valid_amount(low, positive=True)
+        and limits.valid_amount(high, positive=True)
+        and low <= amount <= high
+    ):
+        return None
+    if event.get("action") == "contribution" or (
+        event.get("action") == "raise"
+        and event.get("certainty") in ("observed", "inferred")
+    ):
+        return amount
+    return None
+
+
+def _direct_response(tail, opener, opened_to, delivery):
+    price = None
+    for event in history_events.ordered_wagers(tail):
+        kind, seat, action = event.get("type"), event.get("seat"), event.get("action")
+        if event.get("street") != PREFLOP or kind == "input_sent":
+            return None
+        if history_events.is_observation_gap(event):
+            reason = event.get("reason")
+            if reason == "cards_disappeared" and seat not in (None, "ME"):
+                continue
+            if (
+                price is None
+                and seat == "ME"
+                and reason in ("unread_bet", "unknown_action")
+            ):
+                continue
+            return None
+        if kind != "action":
+            continue
+        if seat == "ME" and price is None:
+            price = _sent_raise_amount(event, opened_to, delivery)
+            if price is not None:
+                continue
+        if (
+            price is None
+            or seat in (None, "ME")
+            or event.get("certainty") not in ("observed", "inferred")
+        ):
+            return None
+        if action == "fold":
+            if seat == opener:
+                return action
+        elif action == "call" and (
+            event.get("to") == price
+            or event.get("allin") is True
+            and limits.valid_amount(event.get("to"))
+            and opened_to < event["to"] < price
+        ):
+            if seat == opener:
+                return action
+        elif (
+            action == "raise"
+            and seat == opener
+            and (limits.valid_amount(event.get("to")) and event["to"] > price)
+        ):
+            return action
+        else:
+            return None
+    return None
 
 
 def _stats(hands, results):
@@ -407,6 +532,20 @@ def render(summary):
             f"{label} | {stats['hands']} | {stats['known']} | {stats['total_bb']:+.1f} | "
             f"{mean} | {won} | {stats['first']} – {stats['last']}"
         )
+        if key == BIG_THREE_BET:
+            confirmed, folds = stats["opener_confirmed"], stats["opener_folds"]
+            proportion = (
+                f"{folds / confirmed:.1%}".replace(".", ",") if confirmed else None
+            )
+            rate = (
+                f"{folds} из {confirmed} ({proportion})"
+                if confirmed
+                else "нет подтверждённых ответов"
+            )
+            lines.append(
+                f"  Фолды исходного рейзера — {rate}, "
+                f"неполных наблюдений — {stats['hands'] - confirmed}."
+            )
     lines.append(
         "Без поправки на везение олл-инов; одна раздача может входить в несколько правил. "
         f"Вывод — только по интервалу от {MIN_HANDS} раздач."

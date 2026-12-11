@@ -16,6 +16,7 @@ from pokerbot.poker import (
     history_events,
     limits,
     opponent_responses,
+    preflop,
     regular_lines,
     river_block_bet,
     strategy,
@@ -141,10 +142,12 @@ def _regular_line_choice(session, history_hand, hole, board, current, ctx):
 
 
 def _limit_bet(session, hole, board, call, bb, info, table_context, ctx, selection):
-    """Apply the short-stack check and final one-pair limits after policy selection."""
+    """Apply the short-stack check and hard raise limits after policy selection."""
     _, seat_info, in_hand, eff = table_context
     opp = len(in_hand)
     action, why, raise_to, policy_max_amount, capped_pair_bet = selection
+    if not board and action == "raise" and why.endswith(preflop.BIG_THREE_BET):
+        policy_max_amount = preflop.bigger_three_bet_limit(ctx)
     short_check = strategy.sub_bb_check(action, call, eff, bb) if board else None
     if short_check is not None:
         action, why, raise_to = short_check

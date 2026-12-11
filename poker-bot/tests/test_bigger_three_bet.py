@@ -5,15 +5,24 @@ pool folds to 14% of its own 3-bets of about four sizes. A regular at the table 
 
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
-from pokerbot.engine import decision_context, tracking
+from pokerbot.engine import (
+    actions,
+    decision_context,
+    tracking,
+    turn_execution,
+    turn_policies,
+)
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import preflop, rule_report
 from pokerbot.poker import strategy as st
+from pokerbot.settings import Settings
 
 
 def three_bet(hole, call, pot, bb, low, pos="BTN", opponents=3, **ctx):
     ctx.setdefault("eff_low", low)
+    ctx.setdefault("single_raise", True)
     return st.decide(hole, [], call, pot, bb, pos, 5, False, opponents, ctx)
 
 
@@ -79,7 +88,19 @@ class TestBiggerThreeBet(unittest.TestCase):
     def test_five_blinds_is_the_border(self):
         hole = ["Ks", "Kd"]
         self.assertEqual(three_bet(hole, 2500, 3245, 500, 99000)[2], 10000)
-        self.assertEqual(three_bet(hole, 2600, 3345, 500, 99000)[2], 7800)
+        self.assertEqual(three_bet(hole, 2505, 3250, 500, 99000)[2], 7515)
+
+    def test_cold_reraise_with_missing_open_in_history_keeps_the_old_size(self):
+        self.assertEqual(
+            three_bet(["Ks", "Kd"], 1750, 3495, 500, 99000, single_raise=False),
+            ("raise", "KK BTN 3bet", 7000),
+        )
+
+    def test_unproven_raise_level_keeps_the_old_size(self):
+        self.assertEqual(
+            three_bet(["Ks", "Kd"], 1750, 2495, 500, 99000, single_raise=None),
+            ("raise", "KK BTN 3bet", 5250),
+        )
 
     def test_half_the_known_stack_caps_the_size(self):
         for depth, target in ((12000, 6000), (10000, 5250)):
@@ -92,6 +113,68 @@ class TestBiggerThreeBet(unittest.TestCase):
 
     def test_an_unread_stack_keeps_four_sizes(self):
         self.assertEqual(three_bet(["Ks", "Kd"], 1750, 2495, 500, None)[2], 7000)
+
+    def test_our_read_stack_caps_the_increase_when_the_opponents_stack_is_hidden(self):
+        for own, expected in ((6500, 5250), (12000, 6000)):
+            with self.subTest(own=own):
+                result = three_bet(
+                    ["Ks", "Kd"], 1750, 2495, 500, None, hero_stack_low=own
+                )
+                self.assertEqual(result[::2], ("raise", expected))
+
+    def test_executor_receives_the_cap_for_the_bigger_squeeze(self):
+        hole, info = ["Ah", "Kh"], {"pot": 4245, "call": 1750}
+        session, args = SessionState(), Settings()
+        in_hand = ["TL", "TR", "BL", "BR"]
+        for eff, low in ((15000, None), (None, 15000), (None, None)):
+            with self.subTest(eff=eff, low=low):
+                ctx = dict(
+                    eff=eff,
+                    eff_low=low,
+                    hero_stack_low=15000,
+                    single_raise=True,
+                    four_bet_current=False,
+                )
+                decision = turn_policies.decide(
+                    session,
+                    args,
+                    SimpleNamespace(),
+                    hole,
+                    [],
+                    1750,
+                    500,
+                    info,
+                    displayed=(),
+                    pos="BTN",
+                    size=5,
+                    table_context=([], {}, in_hand, eff),
+                    history_hand=None,
+                    ctx=ctx,
+                    villain_info={},
+                    call_unread=False,
+                    pot_unread=False,
+                )
+                self.assertEqual(decision.amount, 7500)
+                with mock.patch.object(
+                    actions, "do_raise", return_value="raise state changed; waiting;"
+                ) as do_raise:
+                    turn_execution.execute(
+                        session,
+                        args,
+                        (),
+                        hole,
+                        [],
+                        info,
+                        decision,
+                        button="mid",
+                        final="call",
+                        call=1750,
+                        bb=500,
+                        eff=eff,
+                        raise_checks_freshness=True,
+                        float_applied=False,
+                    )
+                self.assertEqual(do_raise.call_args.kwargs.get("max_amount"), 7500)
 
     def test_a_regular_keeps_three_sizes(self):
         for ctx in (dict(regular_seated=True), dict(villain="reg")):

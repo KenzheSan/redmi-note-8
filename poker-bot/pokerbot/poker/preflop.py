@@ -527,6 +527,15 @@ def bb_pair_check(code, pot, bb):
     return code in ranges.BB_CHECK_PAIRS and not one_entrant
 
 
+def bigger_three_bet_limit(ctx):
+    """The hard ceiling on an increased 3-bet, also used by the raise executor."""
+    stacks = (known_depth(ctx), ctx.get("hero_stack_low"))
+    return min(
+        (stack // 2 for stack in stacks if limits.valid_amount(stack, positive=True)),
+        default=None,
+    )
+
+
 def bigger_three_bet(three_bet, raise_size, ctx):
     """One raise size more for the premium in-position 3-bet (2026-12-11): the pool hardly folds.
 
@@ -534,9 +543,9 @@ def bigger_three_bet(three_bet, raise_size, ctx):
     if ctx.get("regular_seated") or ctx.get("villain") == "reg":
         return three_bet
     bigger = three_bet + raise_size
-    depth = known_depth(ctx)
-    if depth is not None:
-        bigger = min(bigger, depth // 2)
+    cap = bigger_three_bet_limit(ctx)
+    if cap is not None:
+        bigger = min(bigger, cap)
     return max(three_bet, bigger)
 
 
@@ -600,8 +609,11 @@ def _preflop_5max(
         ):
             target = evidence["last"]["to"] * (22 if in_position else 25) // 10
             return _four_bet_size(tag, target, ctx)
-        if in_position and facing <= (
-            (ranges.BIG_THREE_BET_MAX_RAISE_BB + FACING_ROUND_BB) * bb
+        if (
+            in_position
+            and ctx.get("single_raise") is True
+            and (evidence is None or evidence["level"] <= 1)
+            and raise_size <= ranges.BIG_THREE_BET_MAX_RAISE_BB * bb
         ):
             bigger = bigger_three_bet(three_bet, raise_size, ctx)
             if bigger > three_bet:

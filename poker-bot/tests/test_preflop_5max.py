@@ -75,7 +75,8 @@ class TestOpens(unittest.TestCase):
 class TestVsRaise(unittest.TestCase):
     def test_value_3bets_and_sizes(self):
         self.assertEqual(
-            act(["Qh", "Qd"], 30, "BTN", 45), ("raise", "QQ BTN 3bet big", 120)
+            act(["Qh", "Qd"], 30, "BTN", 45, single_raise=True),
+            ("raise", "QQ BTN 3bet big", 120),
         )
         self.assertEqual(act(["Ah", "Kd"], 25, "SB", 45), ("raise", "AKo SB 3bet", 120))
         self.assertEqual(act(["Jh", "Jd"], 20, "BB", 45), ("call", "JJ BB", 0))
