@@ -384,6 +384,8 @@ BB_SET_MINE = " bb set mine"
 
 BB_PAIR_CHECK = " pair check over limpers"
 
+BIG_THREE_BET = " 3bet big"
+
 LIMP_EDGE = " overlimp edge"
 
 LIMP_COMPLETE = " limp complete"
@@ -525,6 +527,19 @@ def bb_pair_check(code, pot, bb):
     return code in ranges.BB_CHECK_PAIRS and not one_entrant
 
 
+def bigger_three_bet(three_bet, raise_size, ctx):
+    """One raise size more for the premium in-position 3-bet (2026-12-11): the pool hardly folds.
+
+    At most half the known stack, never below the old size; a regular at the table keeps it."""
+    if ctx.get("regular_seated") or ctx.get("villain") == "reg":
+        return three_bet
+    bigger = three_bet + raise_size
+    depth = known_depth(ctx)
+    if depth is not None:
+        bigger = min(bigger, depth // 2)
+    return max(three_bet, bigger)
+
+
 def _preflop_5max(
     code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0, *, call=None
 ):
@@ -585,6 +600,12 @@ def _preflop_5max(
         ):
             target = evidence["last"]["to"] * (22 if in_position else 25) // 10
             return _four_bet_size(tag, target, ctx)
+        if in_position and facing <= (
+            (ranges.BIG_THREE_BET_MAX_RAISE_BB + FACING_ROUND_BB) * bb
+        ):
+            bigger = bigger_three_bet(three_bet, raise_size, ctx)
+            if bigger > three_bet:
+                return "raise", tag + BIG_THREE_BET, bigger
         return "raise", tag + " 3bet", three_bet
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0

@@ -67,6 +67,13 @@ RULES = (
         PREFLOP,
     ),
     (
+        "big_three_bet",
+        "3-бет ×4 с QQ+ и AK на CO/BTN",
+        preflop.BIG_THREE_BET,
+        ("raise",),
+        PREFLOP,
+    ),
+    (
         "sb_late_3bet",
         "3-бет AQo с SB против позднего открытия",
         " 3bet vs late",

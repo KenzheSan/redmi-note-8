@@ -1,0 +1,155 @@
+"""QQ+/AK 3-bet four raise sizes from CO/BTN over a raise of at most 5bb (agreed 2026-12-11).
+
+Every hand is a real 3-bet from the journal 13.11-11.12. Nobody folded to the 23 such 3-bets, and the
+pool folds to 14% of its own 3-bets of about four sizes. A regular at the table keeps the old size."""
+
+import unittest
+from types import SimpleNamespace
+
+from pokerbot.engine import decision_context, tracking
+from pokerbot.engine.state import SessionState
+from pokerbot.poker import preflop, rule_report
+from pokerbot.poker import strategy as st
+
+
+def three_bet(hole, call, pot, bb, low, pos="BTN", opponents=3, **ctx):
+    ctx.setdefault("eff_low", low)
+    return st.decide(hole, [], call, pot, bb, pos, 5, False, opponents, ctx)
+
+
+class TestBiggerThreeBet(unittest.TestCase):
+    def test_real_three_bets_grow(self):
+        for hand_id, pos, hole, call, pot, bb, opponents, low, target in (
+            ("e6669b5f06f6:18", "BTN", ["Ks", "Kd"], 700, 995, 200, 3, 21001, 2800),
+            ("0016e6c3d6b9:8", "BTN", ["Ah", "Ac"], 1750, 2495, 500, 3, 15800, 7000),
+            ("2dbf3fef8488:45", "CO", ["Ks", "Kc"], 1750, 2495, 500, 4, 121500, 7000),
+            (
+                "05663b9380fe:93",
+                "BTN",
+                ["As", "Kh"],
+                4500,
+                6995,
+                1000,
+                4,
+                276001,
+                18000,
+            ),
+            ("84ae0c94e1bb:24", "CO", ["Ac", "Ks"], 3500, 4995, 1000, 4, 47750, 14000),
+            ("e3793a542a09:36", "BTN", ["Qd", "Qc"], 2000, 3495, 1000, 3, 58245, 8000),
+            (
+                "9adec955c1f7:137",
+                "BTN",
+                ["Ah", "Kd"],
+                3500,
+                4995,
+                1000,
+                3,
+                96845,
+                14000,
+            ),
+        ):
+            with self.subTest(hand=hand_id):
+                action, why, amount = three_bet(
+                    hole, call, pot, bb, low, pos, opponents
+                )
+                self.assertEqual((action, amount), ("raise", target))
+                self.assertTrue(why.endswith(preflop.BIG_THREE_BET), why)
+
+    def test_real_squeezes_keep_the_raise_size_per_caller(self):
+        for hole, call, pot, low, target in (
+            (["Ad", "Kh"], 1370, 3495, 26466, 6850),
+            (["Ah", "Kh"], 1750, 4245, 61351, 8750),
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(
+                    three_bet(hole, call, pot, 500, low, opponents=4)[2], target
+                )
+
+    def test_a_raise_above_five_blinds_keeps_three_sizes(self):
+        for hole, call, pot, bb, opponents, low, target in (
+            (["Qs", "Qc"], 1220, 1515, 200, 3, 14950, 3660),
+            (["Ah", "Kh"], 2920, 3215, 200, 3, 50850, 8760),
+            (["Ad", "Ks"], 6740, 14850, 1000, 4, 112000, 26960),
+        ):
+            with self.subTest(call=call):
+                result = three_bet(hole, call, pot, bb, low, opponents=opponents)
+                self.assertEqual(result[::2], ("raise", target))
+                self.assertNotIn(preflop.BIG_THREE_BET, result[1])
+
+    def test_five_blinds_is_the_border(self):
+        hole = ["Ks", "Kd"]
+        self.assertEqual(three_bet(hole, 2500, 3245, 500, 99000)[2], 10000)
+        self.assertEqual(three_bet(hole, 2600, 3345, 500, 99000)[2], 7800)
+
+    def test_half_the_known_stack_caps_the_size(self):
+        for depth, target in ((12000, 6000), (10000, 5250)):
+            for key in ("eff", "eff_low"):
+                with self.subTest(depth=depth, key=key):
+                    result = three_bet(
+                        ["Ks", "Kd"], 1750, 2495, 500, None, **{key: depth}
+                    )
+                    self.assertEqual(result[::2], ("raise", target))
+
+    def test_an_unread_stack_keeps_four_sizes(self):
+        self.assertEqual(three_bet(["Ks", "Kd"], 1750, 2495, 500, None)[2], 7000)
+
+    def test_a_regular_keeps_three_sizes(self):
+        for ctx in (dict(regular_seated=True), dict(villain="reg")):
+            with self.subTest(ctx=ctx):
+                result = three_bet(["Ks", "Kd"], 1750, 2495, 500, 99000, **ctx)
+                self.assertEqual(result, ("raise", "KK BTN 3bet", 5250))
+
+    def test_the_blinds_and_other_hands_keep_their_size(self):
+        self.assertEqual(
+            three_bet(["Ks", "Kd"], 1500, 2495, 500, 99000, "SB")[1:],
+            ("KK SB 3bet", 7000),
+        )
+        self.assertEqual(
+            three_bet(["Ah", "Qh"], 1750, 2495, 500, 99000)[1:], ("AQs BTN 3bet", 5250)
+        )
+
+    def test_a_reraise_of_our_open_is_not_a_bigger_three_bet(self):
+        result = st.decide(
+            ["Qs", "Qd"], [], 1000, 4245, 500, "BTN", 5, True, 1, {"eff_low": 99000}
+        )
+        self.assertNotIn(preflop.BIG_THREE_BET, result[1])
+
+
+class TestRegularSeated(unittest.TestCase):
+    def test_only_the_manual_note_marks_a_regular(self):
+        for label, expected in (
+            ("ufl", True),
+            ("Tochka", True),
+            ("vasya", False),
+            ("xZaur", False),
+            (None, False),
+        ):
+            with self.subTest(label=label):
+                info = {"TL": {"label": label}, "ME": {"stack": 5000}, "TR": None}
+                self.assertIs(tracking.regular_seated(info), expected)
+
+    def test_the_decision_context_carries_the_regular(self):
+        for label, expected in (("ufl", True), ("vasya", False)):
+            with self.subTest(label=label):
+                ctx, _, _ = decision_context.build(
+                    SessionState(),
+                    SimpleNamespace(),
+                    [],
+                    {"call": 1750, "pot": 2495, "bb": 500},
+                    history_hand=None,
+                    seat_info={"TL": {"label": label}},
+                    in_hand=["BL"],
+                    eff=None,
+                    bb=500,
+                )
+                self.assertIs(ctx["regular_seated"], expected)
+
+
+class TestReports(unittest.TestCase):
+    def test_the_bigger_three_bet_has_its_own_rule_row(self):
+        row = next(r for r in rule_report.RULES if r[0] == "big_three_bet")
+        self.assertEqual(row[2:], (preflop.BIG_THREE_BET, ("raise",), "preflop"))
+
+
+if __name__ == "__main__":
+    unittest.main()

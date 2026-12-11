@@ -1299,6 +1299,13 @@ def table_read(session, info, in_hand):
     )
 
 
+def regular_seated(info):
+    """Any seat of the frame carries the user's regular note; no identity is needed to be careful."""
+    return any(
+        players.note_kind((rec or {}).get("label")) == "reg" for rec in info.values()
+    )
+
+
 def seat_kind(session, info, seat, identity):
     """The user's note read of the seat first, else the profile's statistics (villain and table)."""
     return players.note_kind(info.get(seat, {}).get("label")) or players.kind(

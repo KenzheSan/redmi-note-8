@@ -54,6 +54,7 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         "earlier_bet_delivered": earlier_bet_delivered,
         "hero_stack_low": tracking.hero_stack_low(seat_info),
         "table_read": _table_read(session, board, info, seat_info, in_hand),
+        "regular_seated": tracking.regular_seated(seat_info),
     }
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]
