@@ -13,6 +13,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from pokerbot.adapters import journal
@@ -130,6 +131,46 @@ def big_three_bet_rows(hand="23a1047a1aa4:84"):
 
 
 class TestRuleReport(unittest.TestCase):
+    def test_opening_contribution_is_proven_by_the_archived_turn_and_bets(self):
+        fixture = (
+            Path(__file__).parent / "fixtures" / "three-bet-opener-20261203.json.gz"
+        )
+        with gzip.open(fixture, "rt") as file:
+            rows = json.load(file)
+        pick = next(i for i, row in enumerate(rows) if row["type"] == "decision")
+        sent = next(
+            i
+            for i, row in enumerate(rows)
+            if row["type"] == "input_sent" and row.get("action") == "raise"
+        )
+        self.assertEqual(rule_report._opener_response(rows, pick, sent), "fold")
+        before = next(
+            row for row in rows if row["type"] == "snapshot" and row["frame"] == 2
+        )
+        before["actor"] = None
+        self.assertIsNone(rule_report._opener_response(rows, pick, sent))
+
+    def test_short_allin_call_by_another_player_keeps_the_openers_fold(self):
+        rows = big_three_bet_rows()
+        rows.insert(
+            -1,
+            dict(
+                rows[-1],
+                frame=8,
+                seat="BR",
+                action="call",
+                to=1200,
+                certainty="inferred",
+                allin=True,
+            ),
+        )
+        stats = rule_report.summarize(rows)["big_three_bet"]
+        self.assertEqual((stats["opener_confirmed"], stats["opener_folds"]), (1, 1))
+        rows[-2]["allin"] = False
+        self.assertEqual(
+            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 0
+        )
+
     def test_exact_opener_call_matches_the_rounded_hero_raise_interval(self):
         rows = big_three_bet_rows()
         rows.insert(
@@ -229,10 +270,12 @@ class TestRuleReport(unittest.TestCase):
         self.assertEqual(
             rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 1
         )
-        rows[-2]["to"] = 7035
+        rows[-2]["to"] = 7040
+        rows[-1]["seats"] = {"TR": dict(bet=7040, bet_step=1, bet_exact=True)}
         self.assertEqual(
-            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 1
+            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 0
         )
+        rows[-2]["to"] = rows[-1]["seats"]["TR"]["bet"] = 7030
         for index, changes in (
             (-4, dict(seats=["TR", "BR", "BL"])),
             (-3, dict(sequence=False)),

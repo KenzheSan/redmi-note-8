@@ -18,6 +18,7 @@ from pokerbot.poker import (
     amounts,
     call_bounds,
     facing_bet,
+    four_bet,
     history_events,
     limits,
     preflop,
@@ -430,14 +431,8 @@ def _opener_response(events, decision, sent):
     """Find an observed answer to this input before the price changes again."""
     pick, delivery = events[decision], events[sent]
     prefix = [e for e in events[: decision + 1] if e.get("street") == PREFLOP]
-    raises = [
-        e
-        for e in prefix
-        if e.get("type") == "action" and e.get("action") in ("bet", "raise")
-    ]
     if (
-        len(raises) != 1
-        or pick.get("single_raise") is False
+        pick.get("single_raise") is False
         or delivery.get("street") != PREFLOP
         or any(
             e.get("type") == "action" or history_events.is_observation_gap(e)
@@ -445,24 +440,108 @@ def _opener_response(events, decision, sent):
         )
     ):
         return None
-    opening = raises[0]
-    opener = opening.get("seat")
+    opening = _opening_action(prefix, pick.get("bb"))
+    if opening is None:
+        return None
     opened = _wager_bounds(prefix, opening)
     raise_bounds = pick.get("single_raise_bounds")
     shown = pick.get("shown_call", pick.get("call"))
     low, high = raise_bounds if raise_bounds is not None else (shown, shown)
     if (
-        opener is None
-        or opener != _original_raiser(prefix)
-        or not (
-            limits.valid_amount(low, positive=True)
-            and limits.valid_amount(high, positive=True)
-            and opened is not None
-            and max(low, opened[0]) <= min(high, opened[1])
-        )
+        not limits.valid_amount(low, positive=True)
+        or not limits.valid_amount(high, positive=True)
+        or opened is None
+        or max(low, opened[0]) > min(high, opened[1])
     ):
         return None
-    return _direct_response(events[sent + 1 :], opener, min(high, opened[1]), delivery)
+    return _direct_response(
+        events[sent + 1 :], opening["seat"], min(high, opened[1]), delivery
+    )
+
+
+def _opening_action(prefix, bb):
+    raises = [
+        e
+        for e in prefix
+        if e.get("type") == "action" and e.get("action") in ("bet", "raise")
+    ]
+    if not raises:
+        return _opening_contribution(prefix, bb)
+    if len(raises) == 1 and (raiser := _original_raiser(prefix)) is not None:
+        return raises[0] if raiser == raises[0].get("seat") else None
+    return None
+
+
+def _opening_contribution(prefix, bb):
+    """Recover an opener only when one turn and the full prefix prove a single raise."""
+    if not limits.valid_amount(bb, positive=True):
+        return None
+    frames = {
+        e["frame"]: e
+        for e in prefix
+        if e.get("type") == "snapshot" and type(e.get("frame")) is int
+    }
+    for event in prefix:
+        if (
+            event.get("type") != "action"
+            or event.get("action") != "contribution"
+            or event.get("allin") is not False
+            or type(event.get("frame")) is not int
+        ):
+            continue
+        frame = event["frame"]
+        if not _opening_turn(frames.get(frame - 1), frames.get(frame), event, bb):
+            continue
+        proven = [
+            dict(e, action="raise", certainty="inferred") if e is event else e
+            for e in prefix
+        ]
+        proof = four_bet.preflop_context(proven, bb)
+        if (
+            proof
+            and proof["level"] == 1
+            and not proof["closed"]
+            and _original_raiser(proven) == event["seat"]
+        ):
+            return event
+    return None
+
+
+def _opening_turn(before, after, wager, bb):
+    """Attribute the only above-blind wager to the seat whose turn just ended."""
+    if before is None or after is None:
+        return False
+    seat, order = wager.get("seat"), before.get("seat_order")
+    if (
+        seat in (None, "ME")
+        or before.get("actor") != seat
+        or not isinstance(order, list)
+        or not all(isinstance(n, str) for n in order)
+        or len(order) != len(set(order))
+        or seat not in order
+        or after.get("seat_order") != order
+        or len(order) < 2
+        or after.get("actor") != order[(order.index(seat) + 1) % len(order)]
+    ):
+        return False
+    seats = after.get("seats") or {}
+    opening = seats.get(seat, {})
+    if (
+        (before.get("seats") or {}).get(seat, {}).get("cards") is not True
+        or opening.get("cards") is not True
+        or seats.get(after["actor"], {}).get("cards") is not True
+        or opening.get("badge") == "allin"
+        or opening.get("bet") != wager.get("to")
+        or (bound := call_bounds.interval(opening, "bet")) is None
+        or bound[0] <= bb
+    ):
+        return False
+    return all(
+        (other_bound := call_bounds.interval(rec, "bet")) is not None
+        and other_bound[1] <= bb
+        for other, rec in seats.items()
+        if other != seat
+    )
 
 
 def _original_raiser(prefix):
@@ -569,11 +648,12 @@ def _direct_response(tail, opener, opened_to, delivery):
             if matched is not None:
                 price = matched
             elif not (
-                event.get("sequence") is True
-                and event.get("frame") in resolved_frames
-                or event.get("allin") is True
+                event.get("allin") is True
                 and wager is not None
-                and opened_to < wager[0] <= wager[1] < price[0]
+                and (opened_to if seat == opener else 0)
+                < wager[0]
+                <= wager[1]
+                < price[0]
             ):
                 return None
             if seat == opener:
