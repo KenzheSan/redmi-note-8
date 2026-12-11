@@ -41,6 +41,7 @@ class TestBoundedRaise(unittest.TestCase):
         patch(actions.storage, "keep_debug", return_value="debug/bounded.png")
         patch(cards, "hole_unchanged", return_value=False)
         patch(actions, "_hero_total", return_value=None)
+        patch(actions, "_hero_seat", return_value={})
         self.stack.enter_context(raise_frame_patch())
 
     def raise_with(self, presets, target, cap, **kwargs):
@@ -258,6 +259,56 @@ class TestBoundedRaise(unittest.TestCase):
         self.tap.assert_called_once()
         self.assertEqual(self.tap.call_args.args[3], "cancel_raise")
         self.swipe.assert_not_called()
+
+    def test_fresh_short_hero_stack_reverts_before_an_allin_preset_is_considered(self):
+        presets = {
+            "min": (10000, 712, 1910),
+            "pot": (15000, 715, 1371),
+            "allin": (18000, 712, 1190),
+        }
+        with (
+            mock.patch.object(actions, "_current_stack", return_value=(18000, 18000)),
+            mock.patch.object(actions, "_hero_total", return_value=(18000, 18000)),
+        ):
+            self.assertEqual(
+                self.raise_with(
+                    presets, 20000, None, minimum_amount=15000, fallback_to=15000
+                ),
+                "raised via pot=15000",
+            )
+        self.tap.assert_called_once()
+        self.assertEqual(self.tap.call_args.args[3], "raise")
+        self.assertEqual(self.tap.call_args.kwargs["requested_to"], 15000)
+
+    def test_fresh_deeper_stack_caps_the_increased_target(self):
+        presets = {
+            "min": (10000, 712, 1910),
+            "half": (16000, 715, 1551),
+            "pot": (20000, 715, 1371),
+            "allin": (33000, 712, 1190),
+        }
+        with mock.patch.object(actions, "_current_stack", return_value=(33000, 33100)):
+            self.assertEqual(
+                self.raise_with(
+                    presets, 20000, None, minimum_amount=15000, fallback_to=15000
+                ),
+                "raised via half=16000",
+            )
+        self.assertEqual(self.tap.call_args.kwargs["requested_to"], 16500)
+
+    def test_increased_three_bet_checks_other_slider_positions_before_reverting(self):
+        presets = {
+            "min": (3000, 712, 1910),
+            "slider": (3000, 949, 1187),
+            "pot": (9000, 715, 1371),
+            "max": (14600, 712, 1190),
+        }
+        self.raise_with(presets, 7300, 7300, minimum_amount=7000, fallback_to=7000)
+        self.swipe.assert_called_once()
+        sent = self.swipe.call_args.kwargs
+        self.assertEqual(sent["requested_to"], 7300)
+        self.assertGreaterEqual(sent["min_actual_to"], 7000)
+        self.assertLessEqual(sent["max_actual_to"], 7300)
 
     def test_three_bet_fallback_still_checks_the_panel_minimum_with_no_fresh_bb(self):
         presets = {

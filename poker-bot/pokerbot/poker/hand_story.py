@@ -392,7 +392,11 @@ def actions(events):
         elif (
             event["type"] == "raise_size_fallback"
             and decision is not None
-            and decision.get("requested_to") == event.get("requested_to")
+            and event.get("fallback_to") is not None
+            and (
+                decision.get("requested_to") == event.get("requested_to")
+                or decision.get("fallback_raise_to") == event["fallback_to"]
+            )
             and (decision.get("why") or "").endswith(preflop.BIG_THREE_BET)
         ):
             decision = dict(

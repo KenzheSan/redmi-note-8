@@ -1535,8 +1535,22 @@ def _could_hide_short_reraise(raw, bets, bb, price_high):
     above_blind = {
         seat: bound for seat, bound in bets.items() if bound and bound[0] > bb
     }
-    for seat, bound in above_blind.items():
-        if seat == "ME" or raw[seat].get("badge") != "allin":
+    for seat, bound in bets.items():
+        rec = raw[seat]
+        zero_stack = (
+            amounts.bounds(rec.get("stack"), rec.get("stack_step", 1)) == (0, 0)
+            and rec.get("stack_exact", True) is True
+            and not rec.get("stack_conflict")
+        )
+        if (
+            seat == "ME"
+            or bound is None
+            or not (rec.get("badge") == "allin" or zero_stack)
+        ):
+            continue
+        if bound[0] <= bb < bound[1]:
+            return True
+        if bound[0] <= bb:
             continue
         high = min(bound[1], price_high)
         if high >= bound[0] and any(

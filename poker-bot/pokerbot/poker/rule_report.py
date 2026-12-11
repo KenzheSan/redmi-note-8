@@ -14,7 +14,15 @@ results: judge a rule over distance (user's plan 2026-12-02).
 import math
 from itertools import groupby
 
-from pokerbot.poker import facing_bet, history_events, limits, preflop, strategy
+from pokerbot.poker import (
+    amounts,
+    call_bounds,
+    facing_bet,
+    history_events,
+    limits,
+    preflop,
+    strategy,
+)
 
 PREFLOP, POSTFLOP = "preflop", "postflop"
 BIG_THREE_BET = "big_three_bet"
@@ -335,14 +343,17 @@ def rule_of(event):
 def _sent_bigger_three_bet(pick, delivery):
     """Credit the increase only when the dispatched amount lies above the previous target."""
     previous = pick.get("fallback_raise_to")
+    planned, requested = pick.get("requested_to"), delivery.get("requested_to")
     low = (
         delivery.get("actual_to")
         if delivery.get("actual_to_exact") is True
         else delivery.get("min_actual_to")
     )
     return (
-        delivery.get("requested_to") == pick.get("requested_to")
-        and limits.valid_amount(previous, positive=True)
+        limits.valid_amount(previous, positive=True)
+        and limits.valid_amount(planned, positive=True)
+        and limits.valid_amount(requested, positive=True)
+        and previous < requested <= planned
         and limits.valid_amount(low, positive=True)
         and low > previous
     )
@@ -428,14 +439,15 @@ def _opener_response(events, decision, sent):
         len(raises) != 1
         or pick.get("single_raise") is False
         or delivery.get("street") != PREFLOP
-        or delivery.get("requested_to") != pick.get("requested_to")
         or any(
             e.get("type") == "action" or history_events.is_observation_gap(e)
             for e in events[decision + 1 : sent]
         )
     ):
         return None
-    opener, opened_to = raises[0].get("seat"), raises[0].get("to")
+    opening = raises[0]
+    opener = opening.get("seat")
+    opened = _opening_bounds(prefix, opening)
     raise_bounds = pick.get("single_raise_bounds")
     shown = pick.get("shown_call", pick.get("call"))
     low, high = raise_bounds if raise_bounds is not None else (shown, shown)
@@ -445,11 +457,31 @@ def _opener_response(events, decision, sent):
         or not (
             limits.valid_amount(low, positive=True)
             and limits.valid_amount(high, positive=True)
-            and low <= opened_to <= high
+            and opened is not None
+            and max(low, opened[0]) <= min(high, opened[1])
         )
     ):
         return None
-    return _direct_response(events[sent + 1 :], opener, opened_to, delivery)
+    return _direct_response(events[sent + 1 :], opener, min(high, opened[1]), delivery)
+
+
+def _opening_bounds(prefix, opening):
+    """The opener's price interval on the frame that produced the wager event."""
+    frame = opening.get("frame")
+    for event in prefix:
+        if (
+            event.get("type") != "snapshot"
+            or frame is None
+            or event.get("frame") != frame
+        ):
+            continue
+        rec = (event.get("seats") or {}).get(opening.get("seat"), {})
+        if rec.get("bet") != opening.get("to") or (
+            event.get("amount_recovery") or {}
+        ).get("conflicts"):
+            return None
+        return call_bounds.interval(rec, "bet")
+    return None if opening.get("rounded") else amounts.bounds(opening.get("to"), 1)
 
 
 def _sent_raise_amount(event, opened_to, delivery):

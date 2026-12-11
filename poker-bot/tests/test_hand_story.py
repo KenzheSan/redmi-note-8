@@ -45,6 +45,10 @@ class TestReasons(unittest.TestCase):
         ]
         ((pick, _),) = hand_story.actions(rows)
         self.assertEqual((pick["why"], pick["requested_to"]), ("AKs BTN 3bet", 7000))
+        rows[0]["fallback_raise_to"] = 7000
+        rows[1]["requested_to"] = 7050
+        ((pick, _),) = hand_story.actions(rows)
+        self.assertEqual((pick["why"], pick["requested_to"]), ("AKs BTN 3bet", 7000))
 
     def test_reason_words_are_translated(self):
         cases = {

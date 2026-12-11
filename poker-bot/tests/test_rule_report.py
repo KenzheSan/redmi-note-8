@@ -130,6 +130,34 @@ def big_three_bet_rows(hand="23a1047a1aa4:84"):
 
 
 class TestRuleReport(unittest.TestCase):
+    def test_rounded_open_is_matched_by_its_original_snapshot_interval(self):
+        rows = big_three_bet_rows()
+        rows[0].update(to=4500, rounded=True)
+        rows[1].update(to=4505)
+        rows[2].update(call=4505, single_raise_bounds=[4505, 4505])
+        rows[-1].update(to=4505)
+        snapshot = dict(
+            rows[0],
+            type="snapshot",
+            seats={"TR": dict(bet=4500, bet_step=10, bet_exact=False)},
+        )
+        rows.insert(1, snapshot)
+        stats = rule_report.summarize(rows)["big_three_bet"]
+        self.assertEqual((stats["opener_confirmed"], stats["opener_folds"]), (1, 1))
+        snapshot["seats"]["TR"].update(bet_step=1, bet_exact=True)
+        self.assertEqual(
+            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 0
+        )
+
+    def test_new_cap_before_input_keeps_an_increase_in_the_report(self):
+        rows = big_three_bet_rows()
+        rows[4].update(
+            requested_to=6950, actual_to=6900, min_actual_to=6800, max_actual_to=6950
+        )
+        rows[6]["to"] = rows[7]["to"] = 6910
+        stats = rule_report.summarize(rows)["big_three_bet"]
+        self.assertEqual((stats["hands"], stats["opener_folds"]), (1, 1))
+
     def test_opener_call_in_a_proven_same_frame_sequence_counts(self):
         rows = big_three_bet_rows()[:-1]
         scope = dict(schema=1, frame=9, street="preflop", hand_id=rows[0]["hand_id"])

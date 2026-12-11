@@ -198,6 +198,11 @@ class TestBiggerThreeBet(unittest.TestCase):
             three_bet(["Ks", "Kd"], call, pot, bb, None, opponents=4, **ctx),
             ("raise", "KK BTN 3bet", 12000),
         )
+        seats["TR"].pop("badge")
+        ctx = tracking.allin_call_values(
+            seats, call, bb, shown=(call, 10), pot=(pot, 1), preflop=True
+        )
+        self.assertIsNone(ctx["single_raise_bounds"])
         seats["TL"]["bet_step"] = seats["TR"]["bet_step"] = 1
         ctx = tracking.allin_call_values(
             seats, call, bb, shown=(call, 10), pot=(7500, 1), preflop=True

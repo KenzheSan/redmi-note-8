@@ -257,6 +257,22 @@ def do_raise(
         return (
             f"raise state changed; waiting; shot {storage.keep_debug('raise-changed')}"
         )
+    if fallback_to is not None:
+        stack = _current_stack(before, info)
+        if stack is not None:
+            fresh_cap = stack[0] // 2
+            if fresh_cap <= fallback_to:
+                _note_raise_fallback(session, raise_to, fallback_to)
+                raise_to, minimum_amount, fallback_to = (
+                    fallback_to,
+                    info.get("bb") or 0,
+                    None,
+                )
+            else:
+                max_amount = (
+                    fresh_cap if max_amount is None else min(max_amount, fresh_cap)
+                )
+                raise_to = min(raise_to, max_amount)
     label = table.right_button_label(info)
     minimum = info.get("bb") if minimum_amount is None else minimum_amount
     below_minimum = (
@@ -561,6 +577,8 @@ def _send_from_panel(
         if allin or near or preset_only
         else _lowered_slider(raise_to, presets, shove, max_amount, minimum_amount)
     )
+    if lowered is None and fallback_to is not None and not near and not preset_only:
+        lowered = _slider_in_range(raise_to, presets, shove, max_amount, minimum_amount)
     if lowered is not None and not any(
         abs(math.log(v[0] / raise_to)) < abs(math.log(lowered[0] / raise_to))
         for v in sizes.values()
@@ -577,13 +595,7 @@ def _send_from_panel(
         events.emit_history(session, "slider_skipped", **labels)
     if not sizes:
         if fallback_to is not None:
-            logger.safe_log(f"  raise size fallback: {raise_to} -> {fallback_to}")
-            events.emit_history(
-                session,
-                "raise_size_fallback",
-                requested_to=raise_to,
-                fallback_to=fallback_to,
-            )
+            _note_raise_fallback(session, raise_to, fallback_to)
             return _send_from_panel(
                 session,
                 before,
@@ -614,6 +626,16 @@ def _hero_seat(before, info) -> dict:
         info.get("items", []), table.hero_layout(), before, precision=True
     )
     return seats.get("ME", {})
+
+
+def _note_raise_fallback(session, requested_to, fallback_to):
+    logger.safe_log(f"  raise size fallback: {requested_to} -> {fallback_to}")
+    events.emit_history(
+        session,
+        "raise_size_fallback",
+        requested_to=requested_to,
+        fallback_to=fallback_to,
+    )
 
 
 def _current_stack(before, info):
@@ -914,6 +936,31 @@ def _lowered_slider(
     if minimum_amount is not None and plan.lower < minimum_amount:
         return None
     return aim, plan
+
+
+def _slider_in_range(raise_to, presets, shove, max_amount, minimum_amount):
+    """Search the remaining panel pixels for a proven increase before reverting."""
+    low, top = _span(presets.get("min")), _span(shove)
+    if low is None or top is None or _span(presets.get("slider")) != low:
+        return None
+    ceiling = min(raise_to, math.floor(SLIDER_TOP_SHARE * top[0]))
+    if ceiling <= low[1]:
+        return None
+    start = table.slider_finger_y(ceiling, low[0], top[0])
+    last = layout.PANEL_CONFIRM[1] - layout.SLIDER_MIN_TRAVEL
+    floor = max(minimum_amount, math.ceil(raise_to * VALUE_RAISE_MIN_PERCENT / 100))
+    for y in range(start, last + 1):
+        aim = min(ceiling, round(table.slider_amount(y, low[0], top[0])))
+        if aim < floor or aim <= low[1]:
+            break
+        plan = slider_plan(aim, presets, shove)
+        if plan is None:
+            continue
+        if plan.lower < floor:
+            break
+        if max_amount is None or plan.upper <= max_amount:
+            return aim, plan
+    return None
 
 
 def slider_labels(presets, shove) -> dict:
