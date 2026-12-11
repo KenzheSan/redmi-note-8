@@ -233,10 +233,19 @@ def rules_report(path, archive, since, seats):
         for source in sources
         for row in journal.records(source, rule_report.TYPES, problems)
     )
-    text = rule_report.render(
-        rule_report.summarize(rows, since=since, corrections=corrections)
-    )
-    for damaged in problems:
+    summary, responses = rule_report.collect(rows, since=since, corrections=corrections)
+    if responses:
+        hand_ids = set(responses)
+        details = (
+            row
+            for source in sources
+            for row in journal.records(
+                source, rule_report.RESPONSE_TYPES, problems, hand_ids=hand_ids
+            )
+        )
+        _, responses = rule_report.collect(details, since=since)
+    text = rule_report.render(rule_report.with_responses(summary, responses))
+    for damaged in dict.fromkeys(problems):
         text += f"\nВнимание: журнал {damaged} обрезан или повреждён — учтено только начало."
     return text
 

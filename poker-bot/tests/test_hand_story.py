@@ -31,6 +31,21 @@ def hand(events, number):
 
 
 class TestReasons(unittest.TestCase):
+    def test_panel_fallback_uses_the_previous_three_bet_reason(self):
+        rows = [
+            dict(
+                type="decision",
+                street="preflop",
+                action="raise",
+                why="AKs BTN" + preflop.BIG_THREE_BET,
+                requested_to=7100,
+            ),
+            dict(type="raise_size_fallback", requested_to=7100, fallback_to=7000),
+            dict(type="input_sent", action="raise", requested_to=7000, actual_to=7000),
+        ]
+        ((pick, _),) = hand_story.actions(rows)
+        self.assertEqual((pick["why"], pick["requested_to"]), ("AKs BTN 3bet", 7000))
+
     def test_reason_words_are_translated(self):
         cases = {
             "pair_top river wet vs1 thin value": "топ-пара, мокрая доска, один на один, тонкое вэлью",

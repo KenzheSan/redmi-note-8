@@ -129,6 +129,56 @@ def big_three_bet_rows(hand="23a1047a1aa4:84"):
 
 
 class TestRuleReport(unittest.TestCase):
+    def test_opener_call_in_a_proven_same_frame_sequence_counts(self):
+        rows = big_three_bet_rows()[:-1]
+        scope = dict(schema=1, frame=9, street="preflop", hand_id=rows[0]["hand_id"])
+        rows += [
+            dict(scope, type="gap", reason="ambiguous_actions", seats=["TR", "BR"]),
+            dict(
+                scope,
+                type="action",
+                action="call",
+                seat="BR",
+                to=7030,
+                certainty="inferred",
+                sequence=True,
+            ),
+            dict(
+                scope,
+                type="action",
+                action="call",
+                seat="TR",
+                to=7030,
+                certainty="inferred",
+                sequence=True,
+            ),
+            dict(scope, type="snapshot", actor="ME", seat_order=["TR", "BR", "ME"]),
+        ]
+        self.assertEqual(
+            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 1
+        )
+        rows[-2]["to"] = 7035
+        self.assertEqual(
+            rule_report.summarize(rows)["big_three_bet"]["opener_confirmed"], 1
+        )
+        for index, changes in (
+            (-4, dict(seats=["TR", "BR", "BL"])),
+            (-3, dict(sequence=False)),
+            (-1, dict(actor=None)),
+        ):
+            with self.subTest(changes=changes):
+                variant = list(rows)
+                variant[index] = dict(rows[index], **changes)
+                self.assertEqual(
+                    rule_report.summarize(variant)["big_three_bet"]["opener_confirmed"],
+                    0,
+                )
+
+    def test_previous_size_sent_instead_of_increased_decision_is_not_counted(self):
+        rows = big_three_bet_rows()
+        rows[4]["requested_to"] = 5250
+        self.assertNotIn("big_three_bet", rule_report.summarize(rows))
+
     def test_opener_fold_rate_uses_only_confirmed_responses(self):
         fold = big_three_bet_rows()
         call = big_three_bet_rows("a:call")
@@ -367,6 +417,21 @@ class TestJournalStreaming(unittest.TestCase):
                     [row["type"] for row in got], ["decision", "input_sent"]
                 )
 
+    def test_records_skips_unselected_hands_before_decoding(self):
+        picked = {"schema": 1, "type": "snapshot", "hand_id": "a:1"}
+        rows = [dict(picked, hand_id="a:10"), picked]
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("history.jsonl", "history-x.jsonl.gz"):
+                path = self.write(folder, name, rows)
+                with mock.patch.object(
+                    journal, "_record", wraps=journal._record
+                ) as decode:
+                    self.assertEqual(
+                        list(journal.records(path, ("snapshot",), hand_ids={"a:1"})),
+                        [picked],
+                    )
+                    decode.assert_called_once()
+
     def test_a_cut_archive_is_reported_not_raised(self):
         rows = [decision(f"a:{i}", BARREL + str(i)) for i in range(3000)]
         with tempfile.TemporaryDirectory() as folder:
@@ -402,8 +467,11 @@ class TestRulesCli(unittest.TestCase):
             mock.patch.object(
                 history.journal,
                 "records",
-                side_effect=lambda path, types, problems: (
-                    row for row in rows if row["type"] in types
+                side_effect=lambda path, types, problems, hand_ids=None: (
+                    row
+                    for row in rows
+                    if row["type"] in types
+                    and (hand_ids is None or row["hand_id"] in hand_ids)
                 ),
             ),
             mock.patch.object(history.journal, "archive_paths", return_value=[]),
@@ -440,6 +508,41 @@ class TestRulesCli(unittest.TestCase):
         out, code = self.run_cli("--rules", rows=big_three_bet_rows())
         self.assertEqual(code, 0)
         self.assertIn("1 из 1 (100,0%)", out)
+
+    def test_rules_reads_details_only_for_sent_big_three_bets(self):
+        finished = big_three_bet_rows()
+        cancelled = big_three_bet_rows("a:cancelled")
+        cancelled[4]["action"] = "cancel_raise"
+        rows = cancelled + finished
+
+        def records(path, types, problems, *, hand_ids=None):
+            return (
+                row
+                for row in rows
+                if row["type"] in types
+                and (hand_ids is None or row["hand_id"] in hand_ids)
+            )
+
+        with (
+            mock.patch.object(history.journal, "records", side_effect=records) as read,
+            mock.patch.object(history.storage, "load_hands", return_value=[]),
+        ):
+            first = (
+                "decision",
+                "input_sent",
+                "hand_result",
+                "unattributed_balance_change",
+            )
+            summary = history.rules_report("journal", False, None, 5)
+            self.assertIn("1 из 1 (100,0%)", summary)
+            self.assertEqual(read.call_args_list[0].args[1], first)
+            self.assertEqual(
+                read.call_args_list[1].kwargs["hand_ids"], {finished[0]["hand_id"]}
+            )
+            rows = cancelled
+            read.reset_mock()
+            history.rules_report("journal", False, None, 5)
+            read.assert_called_once_with("journal", first, [])
 
     def test_bad_since_and_conflicting_flags_are_errors(self):
         for argv in (

@@ -298,8 +298,12 @@ def execute(
                     if decision.max_amount is not None
                     else {}
                 ),
-                minimum_amount=raise_minimum(
-                    action, raise_to, bb, why, decision.capped_pair_bet
+                minimum_amount=decision.fallback_raise_to
+                or raise_minimum(action, raise_to, bb, why, decision.capped_pair_bet),
+                **(
+                    {"fallback_to": decision.fallback_raise_to}
+                    if decision.fallback_raise_to is not None
+                    else {}
                 ),
                 **({"preset_only": True} if decision.preset_only else {}),
                 **(

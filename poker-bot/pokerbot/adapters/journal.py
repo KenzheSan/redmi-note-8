@@ -3,6 +3,7 @@
 import gzip
 import json
 import os
+import re
 import uuid
 import zlib
 
@@ -11,6 +12,7 @@ from pokerbot.settings import HISTORY_DRY_PATH, HISTORY_PATH
 
 PATH = HISTORY_PATH
 DRY_PATH = HISTORY_DRY_PATH
+HAND_ID_FIELD = re.compile(rb'"hand_id"\s*:\s*("(?:[^"\\]|\\.)*")')
 
 
 class Journal:
@@ -96,21 +98,38 @@ def load(path=PATH):
     return rows
 
 
-def records(path, types, problems=None):
+def records(path, types, problems=None, *, hand_ids=None):
     """Stream the complete records of the given types, without keeping the rest in memory.
 
     Only lines that name one of the types are parsed (snapshots are most of the journal). A cut or
-    corrupt file ends the stream where the damage starts and its path goes to `problems`."""
+    corrupt file ends the stream where the damage starts and its path goes to `problems`.
+    When hand IDs are supplied, skip other hands before decoding the row."""
     wanted = set(types)
     names = [name.encode() for name in types]
+    if hand_ids is not None and not hand_ids:
+        return
+    encoded_ids = (
+        {json.dumps(hand, ensure_ascii=False).encode() for hand in hand_ids}
+        if hand_ids is not None
+        else None
+    )
     opener = gzip.open if str(path).endswith(".gz") else open
     try:
         with opener(path, "rb") as f:
             for line in f:
+                if encoded_ids is not None and not any(
+                    match.group(1) in encoded_ids
+                    for match in HAND_ID_FIELD.finditer(line)
+                ):
+                    continue
                 if not any(name in line for name in names):
                     continue
                 row = _record(line)
-                if row is not None and row["type"] in wanted:
+                if (
+                    row is not None
+                    and row["type"] in wanted
+                    and (hand_ids is None or row["hand_id"] in hand_ids)
+                ):
                     yield row
     except FileNotFoundError:
         return

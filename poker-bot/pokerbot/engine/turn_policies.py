@@ -49,6 +49,7 @@ class TurnDecision:
     float_policy: Optional[dict] = None
     preset_only: bool = False
     block_bet_pot_bounds: Optional[Tuple[int, int]] = None
+    fallback_raise_to: Optional[int] = None
 
     @property
     def aggressive(self):
@@ -597,6 +598,20 @@ def decide(
         )
         if (action, why, raise_to) != limited:
             policy_max_amount, capped_pair_bet = None, False
+    fallback_raise_to = None
+    if not board and action == "raise" and why.endswith(preflop.BIG_THREE_BET):
+        _, _, fallback_raise_to = strategy.decide(
+            hole,
+            board,
+            call,
+            info["pot"],
+            bb,
+            pos,
+            size,
+            session.hand.aggressor,
+            opp,
+            dict(ctx, allow_bigger_three_bet=False),
+        )
     policy_events = []
     if bet_policy is not None:
         policy_events.append(("bet_policy", dict(bet_policy, evidence=bet_evidence)))
@@ -626,4 +641,5 @@ def decide(
         block_bet_pot_bounds=block_bet.pot_bounds
         if block_bet is not None and action == "raise"
         else None,
+        fallback_raise_to=fallback_raise_to,
     )

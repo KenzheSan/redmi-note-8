@@ -7,6 +7,8 @@ stays in `history.py`, and `bot.log` keeps its machine-parsed English lines."""
 import re
 from datetime import datetime, timedelta
 
+from pokerbot.poker import preflop
+
 GAME_ACTIONS = ("fold", "check", "call", "raise", "allin")
 STREETS = {"preflop": "префлоп", "flop": "флоп", "turn": "тёрн", "river": "ривер"}
 SUITS = {"s": "♠", "h": "♥", "d": "♦", "c": "♣"}
@@ -387,6 +389,17 @@ def actions(events):
             if event.get("dry_run"):
                 sent.append((event, None))
                 decision = None
+        elif (
+            event["type"] == "raise_size_fallback"
+            and decision is not None
+            and decision.get("requested_to") == event.get("requested_to")
+            and (decision.get("why") or "").endswith(preflop.BIG_THREE_BET)
+        ):
+            decision = dict(
+                decision,
+                requested_to=event["fallback_to"],
+                why=decision["why"].removesuffix(" big"),
+            )
         elif (
             event["type"] == "input_sent"
             and event.get("action") in GAME_ACTIONS

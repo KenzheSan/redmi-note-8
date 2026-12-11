@@ -322,6 +322,47 @@ def _unordered_wager_frames(events, street):
     return unknown
 
 
+def resolved_wager_gap_frames(events, street):
+    """Frames whose ambiguous-actions diagnostic is resolved for every changed seat."""
+    unordered = _unordered_wager_frames(events, street)
+    wagers = {}
+    for event in events:
+        frame = event.get("frame")
+        if (
+            type(frame) is int
+            and event.get("street") == street
+            and event.get("type") == "action"
+            and event.get("action") in ("bet", "call", "raise", "contribution")
+        ):
+            wagers.setdefault(frame, []).append(event)
+    resolved = set()
+    for gap in events:
+        frame, seats = gap.get("frame"), gap.get("seats")
+        if (
+            gap.get("type") != "gap"
+            or gap.get("reason") != "ambiguous_actions"
+            or gap.get("street") != street
+            or frame in unordered
+            or not isinstance(seats, list)
+            or len(seats) < 2
+            or not all(isinstance(seat, str) for seat in seats)
+        ):
+            continue
+        batch = wagers.get(frame, ())
+        if (
+            len(batch) == len(seats) == len(set(seats))
+            and {action.get("seat") for action in batch} == set(seats)
+            and all(
+                action.get("sequence") is True
+                and action.get("certainty") in ("observed", "inferred")
+                and action.get("action") != "contribution"
+                for action in batch
+            )
+        ):
+            resolved.add(frame)
+    return resolved
+
+
 def bet_call_before_hero(events, street):
     """Return the current opponent bettor/caller pair; lost evidence stays unknown.
 

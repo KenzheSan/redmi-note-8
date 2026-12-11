@@ -1554,6 +1554,8 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         behind_unpaid=False,
         pot_floor=None,
     )
+    if preflop:
+        result["single_raise_bounds"] = None
     result["owed_from_label"] = from_label
     if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
         bb, positive=True
@@ -1605,6 +1607,18 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             and raw[seat].get("badge") != "fold"
         )
         result["top_bet_high"] = top
+        if preflop and result["single_raise"]:
+            label = amounts.bounds(*shown) if shown is not None else None
+            low, high = top_low, top
+            if (
+                label
+                and interval
+                and not me.get("stack_conflict")
+                and (interval[0] + bets["ME"][0] > label[1])
+            ):
+                low, high = max(low, label[0]), min(high, label[1])
+            if low <= high:
+                result["single_raise_bounds"] = (low, high)
         top_seat = max(
             (seat for seat in bets if bets[seat] is not None),
             key=lambda seat: bets[seat][1],
@@ -1746,6 +1760,8 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             behind_unpaid=False,
             pot_floor=None,
         )
+        if preflop:
+            result["single_raise_bounds"] = None
     return result
 
 

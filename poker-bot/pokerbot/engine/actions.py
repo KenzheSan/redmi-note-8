@@ -169,6 +169,7 @@ def do_raise(
     lower_bound_push: bool = False,
     block_bet_pot_bounds: Optional[Tuple[int, int]] = None,
     call_fallback: bool = False,
+    fallback_to: Optional[int] = None,
 ) -> str:
     """Select a proven size; an optional hard cap includes all amount uncertainty.
 
@@ -177,7 +178,9 @@ def do_raise(
     1% tolerance and the cover raise).
     A block bet needs a fresh free Check and a pot compatible with its accepted proof.
     call_fallback: the decision's own alternative is a Call (river nuts after a raise of our bet,
-    agreed 2026-12-05): a redirect never folds; it taps the middle Call, as that Call decision would."""
+    agreed 2026-12-05): a redirect never folds; it taps the middle Call, as that Call decision would.
+    fallback_to: the previous raise target and floor of the increase. If the confirmed panel cannot
+    prove an amount within both limits, select the previous raise on that same panel."""
     if (
         not limits.valid_amount(raise_to, positive=True)
         or (
@@ -190,6 +193,15 @@ def do_raise(
                 not limits.valid_amount(max_amount, positive=True)
                 or allin
                 or raise_to > max_amount
+            )
+        )
+        or (
+            fallback_to is not None
+            and (
+                allin
+                or not limits.valid_amount(fallback_to, positive=True)
+                or fallback_to != minimum_amount
+                or fallback_to >= raise_to
             )
         )
         or expected_cards is None
@@ -267,6 +279,7 @@ def do_raise(
             preset_only=preset_only,
             below_minimum=below_minimum,
             call_fallback=call_fallback,
+            minimum_amount=fallback_to,
         )
     opened_input = tap(session, "right", action="open_raise_panel")
     if getattr(opened_input, "returncode", None) != 0:
@@ -285,6 +298,7 @@ def do_raise(
             minimum_amount,
             lower_bound_push,
             info=info,
+            fallback_to=fallback_to,
         )
         raise_watch.start(session, result, raise_to, expected_cards[1])
         return result
@@ -333,6 +347,7 @@ def _raise_from_open_panel(
     minimum_amount,
     lower_bound_push=False,
     info=None,
+    fallback_to=None,
 ):
     """After the opening input, every I/O failure is an uncertain delivered action.
 
@@ -401,6 +416,39 @@ def _raise_from_open_panel(
             + f"; read={hole}{board} differ={changed}/{compared} max={largest}"
             + f"; shot {shot}; before {before_shot}"
         )
+    return _send_from_panel(
+        session,
+        before,
+        opened,
+        label,
+        info,
+        presets,
+        raise_to,
+        allin,
+        max_amount,
+        minimum_amount,
+        preset_only,
+        lower_bound_push,
+        fallback_to,
+    )
+
+
+def _send_from_panel(
+    session,
+    before,
+    opened,
+    label,
+    info,
+    presets,
+    raise_to,
+    allin,
+    max_amount,
+    minimum_amount,
+    preset_only,
+    lower_bound_push,
+    fallback_to=None,
+):
+    """Select one input on an already confirmed panel."""
     minimum_preset = presets.get("min")
     if (
         minimum_amount is not None
@@ -474,6 +522,7 @@ def _raise_from_open_panel(
         and top_max is not None
         and _coherent_top(top_max, presets)
         and raise_to >= top_max[0]
+        and (fallback_to is None or top_max[0] >= fallback_to)
         and (
             max_amount is None
             or getattr(top_max, "max_amount", top_max[0]) <= max_amount
@@ -485,7 +534,9 @@ def _raise_from_open_panel(
         if allin or top_unread
         else _allin_covers_target(presets, raise_to, before, info, max_amount)
     )
-    if hero_total is not None:
+    if hero_total is not None and (
+        fallback_to is None or presets["allin"][0] >= fallback_to
+    ):
         _keep_panel_allin(
             session, before, opened, raise_to, presets["allin"], hero_total
         )
@@ -525,6 +576,28 @@ def _raise_from_open_panel(
                 pass
         events.emit_history(session, "slider_skipped", **labels)
     if not sizes:
+        if fallback_to is not None:
+            logger.safe_log(f"  raise size fallback: {raise_to} -> {fallback_to}")
+            events.emit_history(
+                session,
+                "raise_size_fallback",
+                requested_to=raise_to,
+                fallback_to=fallback_to,
+            )
+            return _send_from_panel(
+                session,
+                before,
+                opened,
+                label,
+                info,
+                presets,
+                fallback_to,
+                False,
+                None,
+                info.get("bb") or 0,
+                False,
+                False,
+            )
         return cancel_raise_panel(session, opened, "no safe preset", presets=presets)
     key, selected = min(
         sizes.items(),
@@ -658,6 +731,7 @@ def redirect_raise(
     preset_only,
     below_minimum,
     call_fallback=False,
+    minimum_amount=None,
 ):
     """Diagnose a changed control before exactly one separately authorized input.
 
@@ -679,6 +753,8 @@ def redirect_raise(
             direct = direct and _matching_direct_allin(info, raise_to, stack)
         if max_amount is not None:
             direct = direct and stack is not None and stack[1] <= max_amount
+        if minimum_amount is not None:
+            direct = direct and stack is not None and stack[0] >= minimum_amount
         if direct:
             action, reason = "allin", "direct_allin_authorized"
         else:

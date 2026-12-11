@@ -82,6 +82,7 @@ def record(
         villain_allin=ctx.get("villain_allin"),
         all_in_signal=ctx.get("all_in_signal"),
         single_raise=ctx.get("single_raise"),
+        single_raise_bounds=ctx.get("single_raise_bounds"),
         allin_badge_max=ctx.get("allin_badge_max"),
         hero_stack_conflict=ctx.get("hero_stack_conflict"),
         reraise_gate=(

@@ -301,7 +301,8 @@ SENT = {
     "check": ("check",),
 }
 RESULT_TYPES = ("hand_result", "unattributed_balance_change")
-TYPES = ("decision", "input_sent", "action", "gap", "street", "snapshot") + RESULT_TYPES
+TYPES = ("decision", "input_sent") + RESULT_TYPES
+RESPONSE_TYPES = ("decision", "input_sent", "action", "gap", "street", "snapshot")
 MIN_HANDS = 20
 T95 = {
     19: 2.093,
@@ -355,16 +356,27 @@ def _sent_rules(events, start, results, corrections):
                 continue
             key, inputs, day, decision = pending
             pending = None
-            if row.get("action") in inputs:
+            fallback = (
+                key == BIG_THREE_BET
+                and row.get("requested_to") is not None
+                and events[decision].get("requested_to") is not None
+                and row["requested_to"] != events[decision]["requested_to"]
+            )
+            if row.get("action") in inputs and not fallback:
                 sent.setdefault(key, (day, decision, index))
     return sent
 
 
 def summarize(rows, since=None, corrections=None):
-    """Summarize sent rules over the chronological journal, one hand at a time.
+    """Summarize a stream containing both sent rules and their observations."""
+    return with_responses(*collect(rows, since=since, corrections=corrections))
+
+
+def collect(rows, since=None, corrections=None):
+    """Return financial summaries and per-hand responses, if present in the stream.
 
     `since` filters acting decisions by date. `corrections` replaces deltas by hands.csv time.
-    The bigger 3-bet also tracks confirmed direct responses from the original raiser.
+    Every sent bigger 3-bet appears in the response map, including missing observations.
     """
     corrections = corrections or {}
     start = since.isoformat() if since else None
@@ -378,6 +390,11 @@ def summarize(rows, since=None, corrections=None):
             if key == BIG_THREE_BET and hand not in responses:
                 responses[hand] = _opener_response(events, decision, sent)
     summary = {key: _stats(hands, results) for key, hands in acted.items()}
+    return summary, responses
+
+
+def with_responses(summary, responses):
+    """Attach the response counts to the financial summary."""
     if BIG_THREE_BET in summary:
         summary[BIG_THREE_BET].update(
             opener_folds=sum(action == "fold" for action in responses.values()),
@@ -407,10 +424,17 @@ def _opener_response(events, decision, sent):
     ):
         return None
     opener, opened_to = raises[0].get("seat"), raises[0].get("to")
+    raise_bounds = pick.get("single_raise_bounds")
+    shown = pick.get("shown_call", pick.get("call"))
+    low, high = raise_bounds if raise_bounds is not None else (shown, shown)
     if (
         opener is None
         or opener != history_events.last_preflop_raiser(prefix)
-        or opened_to != pick.get("shown_call", pick.get("call"))
+        or not (
+            limits.valid_amount(low, positive=True)
+            and limits.valid_amount(high, positive=True)
+            and low <= opened_to <= high
+        )
     ):
         return None
     return _direct_response(events[sent + 1 :], opener, opened_to, delivery)
@@ -439,12 +463,15 @@ def _sent_raise_amount(event, opened_to, delivery):
 
 def _direct_response(tail, opener, opened_to, delivery):
     price = None
+    resolved_frames = history_events.resolved_wager_gap_frames(tail, PREFLOP)
     for event in history_events.ordered_wagers(tail):
         kind, seat, action = event.get("type"), event.get("seat"), event.get("action")
         if event.get("street") != PREFLOP or kind == "input_sent":
             return None
         if history_events.is_observation_gap(event):
             reason = event.get("reason")
+            if reason == "ambiguous_actions" and event.get("frame") in resolved_frames:
+                continue
             if reason == "cards_disappeared" and seat not in (None, "ME"):
                 continue
             if (
@@ -471,6 +498,8 @@ def _direct_response(tail, opener, opened_to, delivery):
                 return action
         elif action == "call" and (
             event.get("to") == price
+            or event.get("sequence") is True
+            and event.get("frame") in resolved_frames
             or event.get("allin") is True
             and limits.valid_amount(event.get("to"))
             and opened_to < event["to"] < price

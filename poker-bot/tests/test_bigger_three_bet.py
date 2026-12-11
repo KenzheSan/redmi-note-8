@@ -10,6 +10,7 @@ from unittest import mock
 from pokerbot.engine import (
     actions,
     decision_context,
+    observations,
     tracking,
     turn_execution,
     turn_policies,
@@ -89,6 +90,52 @@ class TestBiggerThreeBet(unittest.TestCase):
         hole = ["Ks", "Kd"]
         self.assertEqual(three_bet(hole, 2500, 3245, 500, 99000)[2], 10000)
         self.assertEqual(three_bet(hole, 2505, 3250, 500, 99000)[2], 7515)
+
+    def test_rounded_call_button_uses_the_full_raise_proven_by_the_frame(self):
+        for bet, step, label_step, target in (
+            (5005, 1, 10, 15000),
+            (5000, 10, 10, 15000),
+            (5000, 10, 1, 20000),
+            (5000, 1, 10, 20000),
+        ):
+            with self.subTest(bet=bet, step=step, label_step=label_step):
+                session = SessionState()
+                seats = {
+                    seat: dict(bet=amount, bet_step=precision, stack=60000, cards=True)
+                    for seat, amount, precision in (
+                        ("ME", 0, 1),
+                        ("TL", bet, step),
+                        ("BL", 500, 1),
+                        ("BR", 1000, 1),
+                    )
+                }
+                frame = SimpleNamespace(_bot_call_seats=seats)
+                info = observations.decision_table(
+                    session,
+                    frame,
+                    dict(
+                        call=5000,
+                        call_step=label_step,
+                        call_known=True,
+                        pot=6505,
+                        bb=1000,
+                    ),
+                )
+                ctx, _, call = decision_context.build(
+                    session,
+                    frame,
+                    [],
+                    info,
+                    history_hand=None,
+                    seat_info=seats,
+                    in_hand=["TL", "BL", "BR"],
+                    eff=None,
+                    bb=1000,
+                )
+                self.assertTrue(ctx["single_raise"])
+                self.assertEqual(
+                    three_bet(["Ks", "Kd"], call, 6505, 1000, None, **ctx)[2], target
+                )
 
     def test_cold_reraise_with_missing_open_in_history_keeps_the_old_size(self):
         self.assertEqual(
@@ -175,6 +222,7 @@ class TestBiggerThreeBet(unittest.TestCase):
                         float_applied=False,
                     )
                 self.assertEqual(do_raise.call_args.kwargs.get("max_amount"), 7500)
+                self.assertEqual(do_raise.call_args.kwargs["minimum_amount"], 7000)
 
     def test_a_regular_keeps_three_sizes(self):
         for ctx in (dict(regular_seated=True), dict(villain="reg")):

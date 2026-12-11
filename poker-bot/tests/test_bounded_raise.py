@@ -222,6 +222,42 @@ class TestBoundedRaise(unittest.TestCase):
         self.assertLessEqual(self.swipe.call_args.kwargs["max_actual_to"], 20000)
         self.assertGreaterEqual(self.swipe.call_args.kwargs["min_actual_to"], 18000)
 
+    def test_three_bet_uses_the_previous_target_on_the_confirmed_panel(self):
+        presets = {
+            "min": (3000, 712, 1910),
+            "slider": (3000, 949, 1187),
+            "pot": (9000, 715, 1371),
+            "max": (14200, 712, 1190),
+        }
+        self.assertEqual(
+            self.raise_with(presets, 7100, 7100, minimum_amount=7000, fallback_to=7000),
+            "raised via slider=7000",
+        )
+        self.open.assert_called_once()
+        self.tap.assert_not_called()
+        self.swipe.assert_called_once()
+        self.assertEqual(self.swipe.call_args.kwargs["requested_to"], 7000)
+        self.assertEqual(
+            (
+                self.swipe.call_args.kwargs["min_actual_to"],
+                self.swipe.call_args.kwargs["max_actual_to"],
+            ),
+            (6887, 7111),
+        )
+
+    def test_three_bet_fallback_still_checks_the_panel_minimum_with_no_fresh_bb(self):
+        presets = {
+            "min": table.PanelPreset(7050, 712, 1910, 7130),
+            "pot": (9000, 715, 1371),
+            "max": (14200, 712, 1190),
+        }
+        self.assertEqual(
+            self.raise_with(presets, 7100, 7100, minimum_amount=7000, fallback_to=7000),
+            "panel below minimum; cancelled",
+        )
+        self.assertEqual(self.tap.call_args.args[3], "cancel_raise")
+        self.swipe.assert_not_called()
+
     def test_none_keeps_legacy_preset_overshoot_and_max_shortcut(self):
         self.assertEqual(
             self.raise_with(

@@ -609,11 +609,14 @@ def _preflop_5max(
         ):
             target = evidence["last"]["to"] * (22 if in_position else 25) // 10
             return _four_bet_size(tag, target, ctx)
+        raise_bounds = ctx.get("single_raise_bounds", (raise_size, raise_size))
         if (
             in_position
             and ctx.get("single_raise") is True
             and (evidence is None or evidence["level"] <= 1)
-            and raise_size <= ranges.BIG_THREE_BET_MAX_RAISE_BB * bb
+            and ctx.get("allow_bigger_three_bet", True)
+            and raise_bounds is not None
+            and raise_bounds[1] <= ranges.BIG_THREE_BET_MAX_RAISE_BB * bb
         ):
             bigger = bigger_three_bet(three_bet, raise_size, ctx)
             if bigger > three_bet:
