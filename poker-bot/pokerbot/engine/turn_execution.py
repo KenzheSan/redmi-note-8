@@ -77,8 +77,9 @@ def felt_wait(session):
 def think_pause(session, templates, hole, board, info, *, wait=True):
     """Wait a random time unless wait is false, then confirm on a fresh frame our turn, cards and
     the same middle button: a turn that timed out and came back after a bet shows the same cards
-    but turns Check into Call or raises the price (review 2026-11-18). COVERED: the fresh frame is
-    covered."""
+    but turns Check into Call or raises the price (review 2026-11-18). The panel must be active on
+    that frame even with the ring seen: a pre-action Check has the same label (review
+    2026-12-11). COVERED: the fresh frame is covered."""
     if wait:
         seconds = think_pause_seconds(session.pause_rng)
         timings.call(session, "think_pause", time.sleep, seconds)
@@ -95,8 +96,9 @@ def think_pause(session, templates, hole, board, info, *, wait=True):
         return COVERED
     if fresh is None:
         return False
-    return table.mid_button_text(
-        observations.read_frame_buttons(fresh)
+    buttons = observations.read_frame_buttons(fresh)
+    return table.button_state(buttons) == "active" and table.mid_button_text(
+        buttons
     ) == table.mid_button_text(info)
 
 

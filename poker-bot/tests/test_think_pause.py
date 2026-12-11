@@ -241,9 +241,13 @@ class TestThinkPause(unittest.TestCase):
         session = SimpleNamespace(
             pause_rng=random.Random(9), timings=None, table_size=5
         )
-        for ring, frame, expected in ((False, pre, False), (True, active, True)):
+        for ring, frame, expected in (
+            (False, pre, False),
+            (True, pre, False),
+            (True, active, True),
+        ):
             with (
-                self.subTest(turn=ring),
+                self.subTest(turn=ring, panel=frame is pre),
                 mock.patch.object(loop.time, "sleep") as sleep,
                 mock.patch.object(loop.android, "grab", return_value=SimpleNamespace()),
                 mock.patch.object(loop.table, "our_turn", return_value=ring),
