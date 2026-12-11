@@ -384,6 +384,8 @@ BB_SET_MINE = " bb set mine"
 
 LIMP_EDGE = " overlimp edge"
 
+LIMP_COMPLETE = " limp complete"
+
 
 def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
     """A lower bound permits only the new cheap call, never a short-stack All-in."""
@@ -412,7 +414,7 @@ def limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx):
     if (small_pair or suited) and depth < ranges.LIMP_SET_MINE_DEPTH_MULTIPLE * call:
         return None
     if pos == "SB" and code in ranges.LIMP_COMPLETE_SB:
-        return " limp complete"
+        return LIMP_COMPLETE
     if pos in ("CO", "BTN") and small_pair:
         return " overlimp small pair"
     if edge:

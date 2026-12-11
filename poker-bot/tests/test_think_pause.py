@@ -141,7 +141,14 @@ class TestThinkPause(unittest.TestCase):
             self.assertTrue(turn_execution.think_pause(session, [], [], [], old))
 
     def run_preflop(
-        self, hole, decision, *, facing_bet, pot, captures, fresh=None, acted=True
+        self,
+        hole,
+        decision,
+        *,
+        facing_bet,
+        pot,
+        captures,
+        call=None,
     ):
         with (
             mock.patch.object(loop.time, "sleep") as sleep,
@@ -150,11 +157,7 @@ class TestThinkPause(unittest.TestCase):
             mock.patch.object(
                 turn_execution,
                 "_fresh_decision_frame",
-                **(
-                    dict(side_effect=fresh)
-                    if fresh is not None
-                    else dict(wraps=turn_execution._fresh_decision_frame)
-                ),
+                wraps=turn_execution._fresh_decision_frame,
             ) as current,
         ):
             _, _, tap, _ = scenes.TestCbetRuntime().run_turn(
@@ -164,23 +167,23 @@ class TestThinkPause(unittest.TestCase):
                 aggressor=False,
                 bb=1000,
                 pot=pot,
+                displayed_amounts=None if call is None else {"call": call},
                 baseline_decision=decision,
                 pause_rng=random.Random(8),
                 expected_captures=captures,
-                expected_acted=acted,
                 analysis_result=None,
             )
         return sleep, tap, current
 
     def test_limped_preflop_check_and_limp_calls_skip_only_the_random_wait(self):
-        for hole, decision, facing, pot in (
-            (["6c", "4d"], ("check", "64o BB", 0), False, 2995),
-            (["4d", "4c"], ("call", "44 SB limp complete", 0), True, 4495),
-            (["8h", "6h"], ("call", "86s CO overlimp suited", 0), True, 2495),
+        for hole, decision, facing, pot, call in (
+            (["6c", "4d"], ("check", "64o BB", 0), False, 2995, None),
+            (["4d", "4c"], ("call", "44 SB limp complete", 0), True, 4495, 500),
+            (["8h", "6h"], ("call", "86s CO overlimp suited", 0), True, 2495, 1000),
         ):
             with self.subTest(why=decision[1]):
                 sleep, tap, current = self.run_preflop(
-                    hole, decision, facing_bet=facing, pot=pot, captures=2
+                    hole, decision, facing_bet=facing, pot=pot, call=call, captures=2
                 )
                 sleep.assert_not_called()
                 current.assert_called_once()
@@ -198,19 +201,55 @@ class TestThinkPause(unittest.TestCase):
         sleep.assert_called_once()
         self.assertEqual(tap.call_args.kwargs["action"], "call")
 
-    def test_a_limped_check_on_a_stale_frame_sends_no_input(self):
-        sleep, tap, current = self.run_preflop(
-            ["6c", "4d"],
-            ("check", "64o BB", 0),
-            facing_bet=False,
-            pot=2995,
-            captures=1,
-            fresh=[None],
-            acted=False,
+    def test_a_sb_call_of_a_short_all_in_keeps_the_pause(self):
+        sleep, tap, _ = self.run_preflop(
+            ["4d", "4c"],
+            ("call", "44 SB limp complete", 0),
+            facing_bet=True,
+            pot=3000,
+            call=1000,
+            captures=2,
         )
-        sleep.assert_not_called()
-        current.assert_called_once()
-        tap.assert_not_called()
+        sleep.assert_called_once()
+        self.assertEqual(tap.call_args.kwargs["action"], "call")
+
+    def test_without_the_wait_a_pre_action_panel_still_blocks_the_tap(self):
+        active = {"buttons": [("Fold", 140, 2150), ("Check", 500, 2140)]}
+        pre = {
+            "buttons": [
+                ("Check", 100, 2150),
+                ("Fold", 230, 2150),
+                ("Check", 500, 2140),
+                ("Call Any", 835, 2150),
+            ]
+        }
+        session = SimpleNamespace(
+            pause_rng=random.Random(9), timings=None, table_size=5
+        )
+        for ring, frame, expected in ((False, pre, False), (True, active, True)):
+            with (
+                self.subTest(turn=ring),
+                mock.patch.object(loop.time, "sleep") as sleep,
+                mock.patch.object(loop.android, "grab", return_value=SimpleNamespace()),
+                mock.patch.object(loop.table, "our_turn", return_value=ring),
+                mock.patch.object(loop.table, "screen_kind", return_value="table"),
+                mock.patch.object(
+                    loop.observations, "felt_covered", return_value=False
+                ),
+                mock.patch.object(
+                    loop.observations, "read_frame_buttons", return_value=frame
+                ),
+                mock.patch.object(
+                    loop.cards, "read_cards", return_value=(["6c", "4d"], [], [])
+                ),
+            ):
+                self.assertIs(
+                    turn_execution.think_pause(
+                        session, [], ["6c", "4d"], [], active, wait=False
+                    ),
+                    expected,
+                )
+                sleep.assert_not_called()
 
     def test_unsure_safe_check_is_not_paused(self):
         with (

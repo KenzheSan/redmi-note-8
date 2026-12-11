@@ -58,7 +58,7 @@ def sized_open(why, raise_to, bb):
 
 
 LIMP_CALL_REASONS = (
-    " limp complete",
+    preflop.LIMP_COMPLETE,
     " overlimp small pair",
     " overlimp suited",
     preflop.LIMP_EDGE,

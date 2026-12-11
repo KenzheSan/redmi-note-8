@@ -438,7 +438,16 @@ def _turn_step(session, args, templates):
     )
     timings.decision(session, decision.action, hole, board)
     fresh, raise_checks_freshness = turn_execution.check_freshness(
-        session, args, templates, hole, board, info, decision, equity_result
+        session,
+        args,
+        templates,
+        hole,
+        board,
+        info,
+        decision,
+        equity_result,
+        call=call,
+        bb=bb,
     )
     if not fresh:
         return False
