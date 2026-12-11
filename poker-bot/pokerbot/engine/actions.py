@@ -593,7 +593,7 @@ def _send_from_panel(
                 presets,
                 fallback_to,
                 False,
-                None,
+                max_amount,
                 info.get("bb") or 0,
                 False,
                 False,
@@ -603,23 +603,9 @@ def _send_from_panel(
         sizes.items(),
         key=lambda kv: (abs(math.log(kv[1][0] / raise_to)), -kv[1][0]),
     )
-    amount, x, y = selected[:3]
-    upper = getattr(selected, "max_amount", amount)
-    result = tap_at(
-        session,
-        x,
-        y,
-        "allin" if allin else "raise",
-        requested_to=raise_to,
-        actual_to=amount,
-        actual_to_exact=upper == amount,
-        max_actual_to=upper,
-        preset=key,
+    return press_preset(
+        session, key, selected, raise_to, action="allin" if allin else "raise"
     )
-    if getattr(result, "returncode", None) != 0:
-        return "raise input unconfirmed; waiting"
-    session.hand.raise_panel_pending = False
-    return f"raised via {key}={amount}"
 
 
 def _hero_seat(before, info) -> dict:
@@ -1001,6 +987,7 @@ def press_preset(
         requested_to=raise_to,
         actual_to=amount,
         actual_to_exact=upper == amount,
+        min_actual_to=max(1, 2 * amount - upper),
         max_actual_to=upper,
         preset=key,
     )

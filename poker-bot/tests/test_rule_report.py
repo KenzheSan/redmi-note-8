@@ -87,6 +87,7 @@ def big_three_bet_rows(hand="23a1047a1aa4:84"):
             call=1750,
             single_raise=True,
             requested_to=7000,
+            fallback_raise_to=5250,
         ),
         dict(type="input_sent", frame=5, action="open_raise_panel"),
         dict(
@@ -177,6 +178,34 @@ class TestRuleReport(unittest.TestCase):
     def test_previous_size_sent_instead_of_increased_decision_is_not_counted(self):
         rows = big_three_bet_rows()
         rows[4]["requested_to"] = 5250
+        self.assertNotIn("big_three_bet", rule_report.summarize(rows))
+
+    def test_matching_target_without_a_proven_increase_is_not_counted(self):
+        for amount, low, exact in (
+            (5250, None, True),
+            (5700, 5250, False),
+            (5700, None, False),
+        ):
+            with self.subTest(amount=amount, low=low, exact=exact):
+                rows = big_three_bet_rows()
+                rows[4].update(
+                    actual_to=amount, actual_to_exact=exact, max_actual_to=amount
+                )
+                if low is None:
+                    rows[4].pop("min_actual_to")
+                else:
+                    rows[4]["min_actual_to"] = low
+                self.assertNotIn("big_three_bet", rule_report.summarize(rows))
+
+    def test_exact_size_above_the_previous_target_counts_without_a_lower_bound_field(
+        self,
+    ):
+        rows = big_three_bet_rows()
+        rows[4].update(actual_to=7030, max_actual_to=7030, actual_to_exact=True)
+        rows[4].pop("min_actual_to")
+        stats = rule_report.summarize(rows)["big_three_bet"]
+        self.assertEqual((stats["hands"], stats["opener_folds"]), (1, 1))
+        rows[2].pop("fallback_raise_to")
         self.assertNotIn("big_three_bet", rule_report.summarize(rows))
 
     def test_opener_fold_rate_uses_only_confirmed_responses(self):

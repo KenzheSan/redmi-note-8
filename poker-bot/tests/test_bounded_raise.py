@@ -231,7 +231,7 @@ class TestBoundedRaise(unittest.TestCase):
         }
         self.assertEqual(
             self.raise_with(presets, 7100, 7100, minimum_amount=7000, fallback_to=7000),
-            "raised via slider=7000",
+            "raised via slider=6761",
         )
         self.open.assert_called_once()
         self.tap.assert_not_called()
@@ -242,8 +242,22 @@ class TestBoundedRaise(unittest.TestCase):
                 self.swipe.call_args.kwargs["min_actual_to"],
                 self.swipe.call_args.kwargs["max_actual_to"],
             ),
-            (6887, 7111),
+            (6648, 6864),
         )
+
+    def test_three_bet_fallback_cancels_if_the_only_usable_preset_exceeds_the_cap(self):
+        presets = {
+            "min": (3000, 712, 1910),
+            "pot": (9000, 715, 1371),
+            "max": (14200, 712, 1190),
+        }
+        self.assertEqual(
+            self.raise_with(presets, 7100, 7100, minimum_amount=7000, fallback_to=7000),
+            "panel no safe preset; cancelled",
+        )
+        self.tap.assert_called_once()
+        self.assertEqual(self.tap.call_args.args[3], "cancel_raise")
+        self.swipe.assert_not_called()
 
     def test_three_bet_fallback_still_checks_the_panel_minimum_with_no_fresh_bb(self):
         presets = {
@@ -322,3 +336,4 @@ class TestBoundedRaise(unittest.TestCase):
             "raised via half=50000",
         )
         self.assertEqual(self.tap.call_args.kwargs["max_actual_to"], 50499)
+        self.assertEqual(self.tap.call_args.kwargs["min_actual_to"], 49501)

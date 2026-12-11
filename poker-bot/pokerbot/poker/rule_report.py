@@ -332,6 +332,22 @@ def rule_of(event):
     return None
 
 
+def _sent_bigger_three_bet(pick, delivery):
+    """Credit the increase only when the dispatched amount lies above the previous target."""
+    previous = pick.get("fallback_raise_to")
+    low = (
+        delivery.get("actual_to")
+        if delivery.get("actual_to_exact") is True
+        else delivery.get("min_actual_to")
+    )
+    return (
+        delivery.get("requested_to") == pick.get("requested_to")
+        and limits.valid_amount(previous, positive=True)
+        and limits.valid_amount(low, positive=True)
+        and low > previous
+    )
+
+
 def _sent_rules(events, start, results, corrections):
     pending, sent = None, {}
     for index, row in enumerate(events):
@@ -356,13 +372,9 @@ def _sent_rules(events, start, results, corrections):
                 continue
             key, inputs, day, decision = pending
             pending = None
-            fallback = (
-                key == BIG_THREE_BET
-                and row.get("requested_to") is not None
-                and events[decision].get("requested_to") is not None
-                and row["requested_to"] != events[decision]["requested_to"]
-            )
-            if row.get("action") in inputs and not fallback:
+            if row.get("action") not in inputs:
+                continue
+            if key != BIG_THREE_BET or _sent_bigger_three_bet(events[decision], row):
                 sent.setdefault(key, (day, decision, index))
     return sent
 

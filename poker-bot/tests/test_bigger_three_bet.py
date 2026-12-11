@@ -143,6 +143,67 @@ class TestBiggerThreeBet(unittest.TestCase):
             ("raise", "KK BTN 3bet", 7000),
         )
 
+    def test_call_above_visible_bets_blocks_the_increase_with_an_unread_hero_stack(
+        self,
+    ):
+        seats = {
+            "ME": dict(bet=0, stack=None, cards=True),
+            "TL": dict(bet=5000, stack=60000, cards=True),
+            "BR": dict(bet=1000, stack=60000, cards=True),
+            "BL": dict(bet=500, stack=60000, cards=True),
+        }
+        call, bb, pot = 5500, 1000, 6500
+        ctx = tracking.allin_call_values(
+            seats, call, bb, shown=(call, 10), pot=(pot, 1), preflop=True
+        )
+        self.assertIsNone(ctx["single_raise_bounds"])
+        self.assertEqual(
+            three_bet(["Ks", "Kd"], call, pot, bb, None, **ctx),
+            ("raise", "KK BTN 3bet", 16500),
+        )
+        ctx = tracking.allin_call_values(
+            seats, 4500, bb, shown=(4500, 10), pot=(pot, 1), preflop=True
+        )
+        self.assertEqual(ctx["single_raise_bounds"], (5000, 5000))
+        seats["ME"]["stack"] = 60000
+        frame = SimpleNamespace(
+            _bot_call_seats=seats, _bot_call_conflicts=["ME:stack:display_mismatch"]
+        )
+        ctx = tracking.allin_call_context(
+            SessionState(),
+            frame,
+            call,
+            bb,
+            shown=(call, 10),
+            pot=(pot, 1),
+            preflop=True,
+        )
+        self.assertTrue(ctx["hero_stack_conflict"])
+        self.assertIsNone(ctx["single_raise_bounds"])
+
+    def test_rounded_allin_can_hide_a_second_level_above_the_original_raise(self):
+        seats = {
+            "ME": dict(bet=0, stack=50000, cards=True),
+            "TL": dict(bet=3000, bet_step=10, stack=50000, cards=True),
+            "TR": dict(bet=3000, bet_step=10, stack=0, cards=True, badge="allin"),
+            "BR": dict(bet=1000, stack=60000, cards=True),
+            "BL": dict(bet=500, stack=60000, cards=True),
+        }
+        call, bb, pot = 3000, 1000, 7505
+        ctx = tracking.allin_call_values(
+            seats, call, bb, shown=(call, 10), pot=(pot, 1), preflop=True
+        )
+        self.assertIsNone(ctx["single_raise_bounds"])
+        self.assertEqual(
+            three_bet(["Ks", "Kd"], call, pot, bb, None, opponents=4, **ctx),
+            ("raise", "KK BTN 3bet", 12000),
+        )
+        seats["TL"]["bet_step"] = seats["TR"]["bet_step"] = 1
+        ctx = tracking.allin_call_values(
+            seats, call, bb, shown=(call, 10), pot=(7500, 1), preflop=True
+        )
+        self.assertEqual(ctx["single_raise_bounds"], (3000, 3000))
+
     def test_unproven_raise_level_keeps_the_old_size(self):
         self.assertEqual(
             three_bet(["Ks", "Kd"], 1750, 2495, 500, 99000, single_raise=None),

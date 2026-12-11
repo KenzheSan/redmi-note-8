@@ -1530,6 +1530,40 @@ def label_proven_seats(raw, shown, pot=None, preflop=False):
     return result
 
 
+def _could_hide_short_reraise(raw, bets, bb, price_high):
+    """An overlapping All-in might sit above another voluntary wager."""
+    above_blind = {
+        seat: bound for seat, bound in bets.items() if bound and bound[0] > bb
+    }
+    for seat, bound in above_blind.items():
+        if seat == "ME" or raw[seat].get("badge") != "allin":
+            continue
+        high = min(bound[1], price_high)
+        if high >= bound[0] and any(
+            other != seat and other_bound[0] < high
+            for other, other_bound in above_blind.items()
+        ):
+            return True
+    return False
+
+
+def _single_raise_bounds(raw, bets, bb, shown, price, stack):
+    """Prove a compatible full price without treating a capped Call as the table bet."""
+    low, high = price
+    label = amounts.bounds(*shown) if shown is not None else None
+    if label is not None:
+        low = max(low, label[0])
+        if (
+            stack is not None
+            and not raw["ME"].get("stack_conflict")
+            and stack[0] + bets["ME"][0] > label[1]
+        ):
+            high = min(high, label[1])
+    if low > high or _could_hide_short_reraise(raw, bets, bb, high):
+        return None
+    return low, high
+
+
 def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
     """Current-frame badge evidence only; never borrow effective or cached stacks. `shown` is the
     Call label (value, step) that may prove an unread all-in bet (label_proven_seats)."""
@@ -1608,17 +1642,9 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         )
         result["top_bet_high"] = top
         if preflop and result["single_raise"]:
-            label = amounts.bounds(*shown) if shown is not None else None
-            low, high = top_low, top
-            if (
-                label
-                and interval
-                and not me.get("stack_conflict")
-                and (interval[0] + bets["ME"][0] > label[1])
-            ):
-                low, high = max(low, label[0]), min(high, label[1])
-            if low <= high:
-                result["single_raise_bounds"] = (low, high)
+            result["single_raise_bounds"] = _single_raise_bounds(
+                raw, bets, bb, shown, (top_low, top), interval
+            )
         top_seat = max(
             (seat for seat in bets if bets[seat] is not None),
             key=lambda seat: bets[seat][1],
@@ -1705,9 +1731,15 @@ def _behind_unpaid(behind, bets, price_known):
 def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False):
     """Use raw seats captured by observations on this exact Screen, never history snapshots."""
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
-    if any("bet" in str(r) or str(r).startswith("ME:stack") for r in conflicts):
-        shown = None
+    bet_conflict = any("bet" in str(reason) for reason in conflicts)
+    hero_stack_conflict = any(
+        str(reason).startswith("ME:stack") for reason in conflicts
+    )
     raw = getattr(s, "__dict__", {}).get("_bot_call_seats", {})
+    if bet_conflict:
+        shown = None
+    if hero_stack_conflict and "ME" in raw:
+        raw = dict(raw, ME=dict(raw["ME"], stack_conflict=True))
     result = allin_call_values(raw, call, bb, shown=shown, pot=pot, preflop=preflop)
     raw = label_proven_seats(raw, shown, pot, preflop)
     if result["villain_allin"] or result["allin_badge_max"]:
@@ -1742,12 +1774,10 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
     conflicts = getattr(s, "__dict__", {}).get("_bot_call_conflicts", [])
     result["amount_conflict"] = bool(conflicts)
     result["pot_conflict"] = bool(getattr(s, "__dict__", {}).get("_bot_pot_conflict"))
-    result["hero_stack_conflict"] = any(
-        str(reason).startswith("ME:stack") for reason in conflicts
-    )
-    if result["hero_stack_conflict"]:
+    result["hero_stack_conflict"] = hero_stack_conflict
+    if hero_stack_conflict:
         result["hero_covers"] = False
-    if any("bet" in str(reason) for reason in conflicts):
+    if bet_conflict:
         result.update(
             allin_badge_max=False,
             single_raise=False,
