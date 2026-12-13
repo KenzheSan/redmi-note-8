@@ -156,29 +156,32 @@ def raise_minimum(action, raise_to, bb, why, capped_pair_bet):
 
 
 def _sent_bounds(session, sent):
-    """(low, high) chips of our last sent raise in this hand's journal, else the sent target."""
+    """(low, high) chips of our last sent raise in this hand's journal, else the sent target; None
+    when the panel fell back to the planned size after the decision (raise_size_fallback)."""
     history = session.history
     hand = (
         history.hand
         if history is not None and history.key == session.hand.history_id
         else None
     )
+    bounds = None
     for event in reversed(hand.events if hand is not None else ()):
-        action = event.get("action") or ""
-        if event.get("type") != "input_sent" or action in SENT_BOUNDS_SKIPPED:
-            continue
-        if action.startswith("note_"):
-            continue
-        if action != "raise":
+        kind, action = event.get("type"), event.get("action") or ""
+        if kind == "decision":
             break
+        if kind == "raise_size_fallback":
+            return None
+        if kind != "input_sent" or action in SENT_BOUNDS_SKIPPED:
+            continue
+        if bounds is not None or action.startswith("note_"):
+            continue
         low = event.get("min_actual_to") or event.get("actual_to")
         high = event.get("max_actual_to") or event.get("actual_to")
-        if limits.valid_amount(low, positive=True) and limits.valid_amount(
-            high, positive=True
-        ):
-            return low, high
-        break
-    return sent, sent
+        valid = action == "raise" and all(
+            limits.valid_amount(v, positive=True) for v in (low, high)
+        )
+        bounds = (low, high) if valid else (sent, sent)
+    return bounds or (sent, sent)
 
 
 def _timed_out_raise_result(action):
@@ -393,10 +396,9 @@ def execute(
                 if call <= (bb or 0) and strategy.sized_open(why, planned, bb)
                 else None
             )
+            bounds = _sent_bounds(session, raise_to) if decision.base_amount else None
             session.hand.open_varied = (
-                (planned, *_sent_bounds(session, raise_to))
-                if decision.base_amount
-                else None
+                (planned, *bounds) if bounds is not None else None
             )
         if result in SIZE_CANCELS:
             session.hand.size_cancel_board = tuple(board)

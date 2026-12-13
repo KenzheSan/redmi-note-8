@@ -78,16 +78,17 @@ class TestVariedOpenTo(unittest.TestCase):
             with self.subTest(share=share):
                 self.assertEqual(varied(3000, share), 3000)
 
-    def test_the_grown_size_never_passes_half_the_stack_or_depth(self):
+    def test_the_grown_size_keeps_four_times_its_room_in_stack_and_depth(self):
         self.assertEqual(varied(2500, 0.5, depth=2976), 2500)
-        self.assertEqual(varied(3000, 0.999, stack=7000), 3000)
-        self.assertEqual(varied(3000, 0.5, stack=7000), 3300)
-        self.assertEqual(varied(3000, 0.999, depth=7000), 3000)
-        self.assertEqual(varied(8300, 0.0, 1000, 1000, 99000, 16600), 8300)
+        self.assertEqual(varied(3000, 0.5, stack=13199), 3000)
+        self.assertEqual(varied(3000, 0.5, stack=13200), 3300)
+        self.assertEqual(varied(3000, 0.5, depth=13199), 3000)
+        self.assertEqual(varied(3000, 0.5, depth=13200), 3300)
 
-    def test_the_delivery_error_fits_under_half_the_depth(self):
+    def test_any_panel_choice_stays_under_half_a_short_depth(self):
+        self.assertEqual(varied(3000, 0.5, 1000, 1000, 99000, 6950), 3000)
         self.assertEqual(varied(7000, 0.93, 1000, 1000, 99000, 16600), 7000)
-        self.assertEqual(varied(7000, 0.93, 1000, 1000, 99000, 17430), 8300)
+        self.assertEqual(varied(7000, 0.93, 1000, 1000, 99000, 33200), 8300)
 
     def test_an_unread_depth_keeps_the_planned_size(self):
         self.assertEqual(varied(3000, 0.999, depth=None), 3000)
@@ -116,6 +117,20 @@ class TestOpenScaleReadsThePlannedOpen(unittest.TestCase):
         self.assertAlmostEqual(preflop.open_scale(10255, 6755, 1000), 3500 / 3000)
         self.assertEqual(
             preflop.open_scale(10255, 6755, 1000, None, (3000, 3500, 3500)), 1.0
+        )
+
+    def test_an_allin_capped_by_our_stack_is_not_rescaled(self):
+        grown = (5000, 5713, 6090)
+        capped = dict(pots=dict(known=True, call_cost=6900, street_call=7300))
+        self.assertAlmostEqual(
+            preflop.open_scale(13100, 6900, 1000, 5000, grown), 5000 / 3000
+        )
+        self.assertEqual(
+            preflop.open_scale(13100, 6900, 1000, 5000, grown, capped), 1.0
+        )
+        paid = dict(pots=dict(known=True, call_cost=7300, street_call=7300))
+        self.assertAlmostEqual(
+            preflop.open_scale(13100, 7300, 1000, 5000, grown, paid), 5000 / 3000
         )
 
     def test_a_bet_far_from_the_sent_size_is_not_rescaled(self):
@@ -314,6 +329,26 @@ class TestExecutionKeepsThePlannedOpen(unittest.TestCase):
         session, _ = self.run_open("KJs CO", 1650, 1500, events)
         self.assertEqual(session.hand.open_varied, (1500, 1750, 1750))
 
+    def test_a_panel_fallback_to_the_planned_size_records_no_variation(self):
+        events = [
+            dict(type="decision", action="raise", requested_to=1900),
+            dict(type="input_sent", action="open_raise_panel"),
+            dict(type="raise_size_fallback", requested_to=1900, fallback_to=1750),
+            sent(1750, 1500, 1500, "plus2"),
+        ]
+        session, _ = self.run_open("AQs CO loose table", 1900, 1750, events)
+        self.assertEqual(session.hand.open_to, 1750)
+        self.assertIsNone(session.hand.open_varied)
+
+    def test_a_fallback_of_an_earlier_decision_does_not_count(self):
+        events = [
+            dict(type="raise_size_fallback", requested_to=3800, fallback_to=3500),
+            dict(type="decision", action="raise", requested_to=2750),
+            sent(2750, 2713, 2888),
+        ]
+        session, _ = self.run_open("ATs CO loose callers", 2750, 2500, events)
+        self.assertEqual(session.hand.open_varied, (2500, 2713, 2888))
+
     def test_a_grown_open_falls_back_to_the_planned_size_on_the_panel(self):
         _, do_raise = self.run_open("ATs CO loose callers", 2750, 2500)
         self.assertEqual(do_raise.call_args.kwargs["fallback_to"], 2500)
@@ -342,7 +377,7 @@ class TestExecutionKeepsThePlannedOpen(unittest.TestCase):
             preflop.preflop(
                 ["Qs", "Ts"], 10275, 1000, "CO", 5, 26350, dict(ctx, aggressor=True)
             )
-        self.assertEqual(scale.call_args.args[3:], (5000, (5000, 5800, 5800)))
+        self.assertEqual(scale.call_args.args[3:5], (5000, (5000, 5800, 5800)))
 
 
 if __name__ == "__main__":

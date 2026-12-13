@@ -75,6 +75,8 @@ OPEN_VARIATION_MAX = 0.2
 
 OPEN_VARIATION_STEPS_PER_BB = 10
 
+OPEN_VARIATION_ROOM = 4
+
 
 OPEN_VARIATION_KEEP = (" 3bet", " 4bet")
 
@@ -87,10 +89,11 @@ def varied_open_to(
     shown is the Call label (the whole bet to match) and street_call the journal's level when read:
     either above one big blind means a raised pot, and a 3-bet or 4-bet reason (a 3-bet over a
     limp, 66127a33e409:80) keeps its size too; the planned size stays. The growth is rounded down
-    to a tenth of a big blind, so the size is never below the plan. The grown size plus the panel's delivery error (OPEN_SLIDER_ERROR) stays
-    within half our read stack and half the read depth, so neither the panel's Max nor the All-in
-    and depth rules see a different size; an unread stack or depth (2 of 617 opens 07-13.12) or a
-    share outside [0, 1) keeps the plan (review 2026-12-13)."""
+    to a tenth of a big blind, so the size is never below the plan. The grown size fits OPEN_VARIATION_ROOM times in our read stack and the
+    read depth: any preset or slider amount the panel picks near it stays under half of both, so
+    neither the panel's Max nor the All-in and depth rules see it (27 of 614 opens 07-13.12 keep the
+    plan). An unread stack or depth (2 of 617) or a share outside [0, 1) keeps the plan too
+    (reviews 2026-12-13)."""
     if (
         not limits.valid_amount(raise_to, positive=True)
         or not limits.valid_amount(bb, positive=True)
@@ -106,12 +109,12 @@ def varied_open_to(
         return raise_to
     step = max(1, bb // OPEN_VARIATION_STEPS_PER_BB)
     grown = raise_to + int(raise_to * OPEN_VARIATION_MAX * share) // step * step
-    if 2 * grown * (1 + OPEN_SLIDER_ERROR) > min(stack_low, depth):
+    if OPEN_VARIATION_ROOM * grown > min(stack_low, depth):
         return raise_to
     return grown
 
 
-def open_scale(facing, call, bb, open_to=None, varied=None):
+def open_scale(facing, call, bb, open_to=None, varied=None, ctx=None):
     """How much bigger our loose-table open was than 3bb, to keep the 3-bet answer unchanged.
 
     The 3-bet call limits were set against a 3bb open. Our 3.5bb loose-table open scales them; since
@@ -121,8 +124,10 @@ def open_scale(facing, call, bb, open_to=None, varied=None):
     cost (facing - call is then not our bet), the limits stay as before (reviews 2026-11-16).
     varied = (planned, low, high) of a grown open (varied_open_to; low/high bound the amount the
     panel delivered): our bet within the slider error of those bounds reads as the planned open, so
-    the answer stays the planned open's whether a preset or the slider sent it (2026-12-13)."""
-    ours = _planned_bet(facing - call, varied)
+    the answer stays the planned open's whether a preset or the slider sent it (2026-12-13). A
+    call the ledger caps below the debt (ctx["pots"]) leaves facing - call above our bet, so it is
+    never read as the planned open."""
+    ours = _planned_bet(facing - call, None if _call_capped(ctx) else varied)
     base, loose = 3 * bb, 3 * bb + bb // 2
     top = loose + FACING_ROUND_BB * bb
     if limits.valid_amount(open_to, positive=True):
@@ -130,6 +135,18 @@ def open_scale(facing, call, bb, open_to=None, varied=None):
     if base < ours <= top:
         return ours / base
     return 1.0
+
+
+def _call_capped(ctx):
+    """The ledger proves our call costs less than the debt (our stack caps an all-in)."""
+    money = (ctx or {}).get("pots") or {}
+    cost, owed = money.get("call_cost"), money.get("street_call")
+    return bool(
+        money.get("known")
+        and limits.valid_amount(cost)
+        and limits.valid_amount(owed)
+        and cost < owed
+    )
 
 
 def _planned_bet(ours, varied):
@@ -706,6 +723,7 @@ def _preflop_5max(
                 bb,
                 ctx.get("hero_open_to"),
                 ctx.get("hero_open_varied"),
+                ctx,
             )
             if aggressor
             else 1.0
