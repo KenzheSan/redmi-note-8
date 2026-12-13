@@ -639,6 +639,7 @@ def decide(
         and fallback_raise_to is None
         and not preset_only
     ):
+        ledger = ctx.get("pots") or {}
         raise_to = preflop.varied_open_to(
             planned,
             session.size_rng.random(),
@@ -647,7 +648,7 @@ def decide(
             ctx.get("hero_stack_low"),
             eff if limits.valid_amount(eff, positive=True) else session.hand.depth_low,
             why=why,
-            street_call=ctx.get("street_call"),
+            street_call=ledger.get("street_call") if ledger.get("known") else None,
         )
     return TurnDecision(
         action=action,

@@ -186,6 +186,19 @@ class TestDecisionVariation(unittest.TestCase):
         self.assertEqual((decision.action, decision.why), ("raise", "ATs SB"))
         self.assertEqual((decision.amount, decision.base_amount), (3300, 3000))
 
+    def test_a_raised_level_in_the_pot_ledger_keeps_the_planned_size(self):
+        for owed, expected in ((1500, (3000, None)), (250, (3300, 3000))):
+            with self.subTest(owed=owed):
+                session = SessionState()
+                session.size_rng = FixedShare(0.5)
+                session.hand.depth_low = 73701
+                ctx = dict(sb_open_context(), pots=dict(known=True, street_call=owed))
+                decision = decide(
+                    session, ["As", "Ts"], 250, self.info, 500, "SB", ctx, None
+                )
+                self.assertEqual(decision.action, "raise")
+                self.assertEqual((decision.amount, decision.base_amount), expected)
+
     def test_without_a_size_generator_the_decision_is_unchanged(self):
         decision = decide(
             SessionState(),
