@@ -86,10 +86,11 @@ def varied_open_to(
 
     shown is the Call label (the whole bet to match) and street_call the journal's level when read:
     either above one big blind means a raised pot, and a 3-bet or 4-bet reason (a 3-bet over a
-    limp, 66127a33e409:80) keeps its size too; the planned size stays. The growth is rounded down to a tenth of a big blind, so the size is
-    never below the plan. Half our read stack and half a known depth bound the grown size, so it
-    never reaches a size that the All-in or depth rules treat differently; any unread amount or a
-    share outside [0, 1) keeps the plan."""
+    limp, 66127a33e409:80) keeps its size too; the planned size stays. The growth is rounded down
+    to a tenth of a big blind, so the size is never below the plan. The grown size plus the panel's delivery error (OPEN_SLIDER_ERROR) stays
+    within half our read stack and half the read depth, so neither the panel's Max nor the All-in
+    and depth rules see a different size; an unread stack or depth (2 of 617 opens 07-13.12) or a
+    share outside [0, 1) keeps the plan (review 2026-12-13)."""
     if (
         not limits.valid_amount(raise_to, positive=True)
         or not limits.valid_amount(bb, positive=True)
@@ -98,15 +99,14 @@ def varied_open_to(
         or (limits.valid_amount(street_call) and street_call > bb)
         or any(marker in why for marker in OPEN_VARIATION_KEEP)
         or not limits.valid_amount(stack_low, positive=True)
+        or not limits.valid_amount(depth, positive=True)
         or not isinstance(share, float)
         or not 0.0 <= share < 1.0
     ):
         return raise_to
     step = max(1, bb // OPEN_VARIATION_STEPS_PER_BB)
     grown = raise_to + int(raise_to * OPEN_VARIATION_MAX * share) // step * step
-    if 2 * grown > stack_low:
-        return raise_to
-    if limits.valid_amount(depth, positive=True) and 2 * grown > depth:
+    if 2 * grown * (1 + OPEN_SLIDER_ERROR) > min(stack_low, depth):
         return raise_to
     return grown
 

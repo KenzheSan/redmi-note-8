@@ -19,6 +19,7 @@ from pokerbot.engine import (
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import preflop
 from pokerbot.settings import Settings
+from tests.io_isolation import load_tests as load_tests
 
 
 class FixedShare:
@@ -82,7 +83,15 @@ class TestVariedOpenTo(unittest.TestCase):
         self.assertEqual(varied(3000, 0.999, stack=7000), 3000)
         self.assertEqual(varied(3000, 0.5, stack=7000), 3300)
         self.assertEqual(varied(3000, 0.999, depth=7000), 3000)
-        self.assertEqual(varied(3000, 0.999, depth=None), 3550)
+        self.assertEqual(varied(8300, 0.0, 1000, 1000, 99000, 16600), 8300)
+
+    def test_the_delivery_error_fits_under_half_the_depth(self):
+        self.assertEqual(varied(7000, 0.93, 1000, 1000, 99000, 16600), 7000)
+        self.assertEqual(varied(7000, 0.93, 1000, 1000, 99000, 17430), 8300)
+
+    def test_an_unread_depth_keeps_the_planned_size(self):
+        self.assertEqual(varied(3000, 0.999, depth=None), 3000)
+        self.assertEqual(varied(6000, 0.5, 1000, 1000, 99000, None), 6000)
 
 
 class TestOpenScaleReadsThePlannedOpen(unittest.TestCase):
@@ -155,6 +164,7 @@ class TestDecisionVariation(unittest.TestCase):
     def test_real_sb_open_sends_the_grown_size_and_keeps_the_planned_one(self):
         session = SessionState()
         session.size_rng = FixedShare(0.5)
+        session.hand.depth_low = 73701
         decision = decide(
             session, ["As", "Ts"], 250, self.info, 500, "SB", sb_open_context(), None
         )
@@ -201,6 +211,7 @@ class TestDecisionVariation(unittest.TestCase):
     def test_the_journal_records_both_sizes(self):
         session = SessionState()
         session.size_rng = FixedShare(0.5)
+        session.hand.depth_low = 73701
         decision = decide(
             session, ["As", "Ts"], 250, self.info, 500, "SB", sb_open_context(), None
         )
@@ -264,9 +275,12 @@ class TestExecutionKeepsThePlannedOpen(unittest.TestCase):
         if events is not None:
             session.history = History(events)
         decision = turn_policies.TurnDecision("raise", why, amount, base_amount=base)
-        with mock.patch.object(
-            actions, "do_raise", return_value=f"raised via slider to {amount}"
-        ) as do_raise:
+        with (
+            mock.patch.object(
+                actions, "do_raise", return_value=f"raised via slider to {amount}"
+            ) as do_raise,
+            mock.patch.object(turn_execution.time, "sleep") as sleep,
+        ):
             turn_execution.execute(
                 session,
                 Settings(),
@@ -283,6 +297,7 @@ class TestExecutionKeepsThePlannedOpen(unittest.TestCase):
                 raise_checks_freshness=False,
                 float_applied=False,
             )
+        self.assertLessEqual(sleep.call_count, 1)
         return session, do_raise
 
     def test_real_loose_callers_open_sends_the_grown_size(self):
