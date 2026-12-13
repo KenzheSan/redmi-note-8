@@ -24,6 +24,8 @@ def _run(args) -> int:
     pause_seed = random.SystemRandom().randrange(2**32)
     session = SessionState(table_size=args.seats)
     session.pause_rng = random.Random(pause_seed)
+    size_seed = random.SystemRandom().randrange(2**32)
+    session.size_rng = random.Random(size_seed)
     saved_settings = []
     mutations_started = False
     exit_code = 0
@@ -63,6 +65,7 @@ def _run(args) -> int:
             )
         if not args.collect and not args.dry_run:
             logger.safe_log(f"think pause seed={pause_seed}")
+            logger.safe_log(f"open size seed={size_seed}")
         if not args.collect:
             session.history = journal.Journal(
                 settings.table_path(

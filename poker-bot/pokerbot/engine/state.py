@@ -51,6 +51,7 @@ class HandState:
     multiway_draw_board: Optional[Tuple[str, ...]] = None
     size_cancel_board: Optional[Tuple[str, ...]] = None
     open_to: Optional[int] = None
+    open_varied: Optional[Tuple[int, int]] = None
     called_to: Optional[Tuple[Tuple[str, ...], int]] = None
     shown: dict = field(default_factory=dict)
     prev_dealer: Optional[str] = None
@@ -72,6 +73,7 @@ class SessionState:
     action_ready_at: float = 0.0
     timings: Optional[object] = None
     pause_rng: Optional[object] = None
+    size_rng: Optional[object] = None
     players: dict = field(default_factory=dict)
     opponent_seats: dict = field(default_factory=dict)
     opponent_visits: dict = field(default_factory=dict)

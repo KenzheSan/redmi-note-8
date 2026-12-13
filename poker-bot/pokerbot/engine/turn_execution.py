@@ -11,6 +11,7 @@ from pokerbot.poker import facing_bet, hand_codes, hand_eval, limits, preflop, s
 THINK_PAUSE_MIN = 0.0
 THINK_PAUSE_MAX = 1.0
 THINK_PAUSE_ACTIONS = ("check", "call")
+SENT_BOUNDS_SKIPPED = ("open_raise_panel", "cancel_raise_panel")
 
 
 def think_pause_seconds(rng) -> float:
@@ -152,6 +153,32 @@ def raise_minimum(action, raise_to, bb, why, capped_pair_bet):
     if action == "raise" and protected:
         return max(bb or 0, raise_to * actions.VALUE_RAISE_MIN_PERCENT // 100)
     return bb
+
+
+def _sent_bounds(session, sent):
+    """(low, high) chips of our last sent raise in this hand's journal, else the sent target."""
+    history = session.history
+    hand = (
+        history.hand
+        if history is not None and history.key == session.hand.history_id
+        else None
+    )
+    for event in reversed(hand.events if hand is not None else ()):
+        action = event.get("action") or ""
+        if event.get("type") != "input_sent" or action in SENT_BOUNDS_SKIPPED:
+            continue
+        if action.startswith("note_"):
+            continue
+        if action != "raise":
+            break
+        low = event.get("min_actual_to") or event.get("actual_to")
+        high = event.get("max_actual_to") or event.get("actual_to")
+        if limits.valid_amount(low, positive=True) and limits.valid_amount(
+            high, positive=True
+        ):
+            return low, high
+        break
+    return sent, sent
 
 
 def _timed_out_raise_result(action):
@@ -299,10 +326,12 @@ def execute(
                     else {}
                 ),
                 minimum_amount=decision.fallback_raise_to
+                or decision.base_amount
                 or raise_minimum(action, raise_to, bb, why, decision.capped_pair_bet),
                 **(
-                    {"fallback_to": decision.fallback_raise_to}
+                    {"fallback_to": decision.fallback_raise_to or decision.base_amount}
                     if decision.fallback_raise_to is not None
+                    or decision.base_amount is not None
                     else {}
                 ),
                 **({"preset_only": True} if decision.preset_only else {}),
@@ -357,10 +386,16 @@ def execute(
                 if redirected == "call" and not board:
                     session.hand.aggressor = False
         if not board and result.startswith("raised"):
+            planned = decision.base_amount or raise_to
             session.hand.aggressor = True
             session.hand.open_to = (
-                raise_to
-                if call <= (bb or 0) and strategy.sized_open(why, raise_to, bb)
+                planned
+                if call <= (bb or 0) and strategy.sized_open(why, planned, bb)
+                else None
+            )
+            session.hand.open_varied = (
+                (planned, *_sent_bounds(session, raise_to))
+                if decision.base_amount
                 else None
             )
         if result in SIZE_CANCELS:

@@ -41,6 +41,7 @@ def record(
         "decision",
         action=action,
         requested_to=raise_to or None,
+        base_to=decision.base_amount,
         fallback_raise_to=decision.fallback_raise_to,
         why=why,
         call=call,

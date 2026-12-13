@@ -50,6 +50,7 @@ class TurnDecision:
     preset_only: bool = False
     block_bet_pot_bounds: Optional[Tuple[int, int]] = None
     fallback_raise_to: Optional[int] = None
+    base_amount: Optional[int] = None
 
     @property
     def aggressive(self):
@@ -625,6 +626,29 @@ def decide(
         policy_events.append(("value_fallback", value_policy))
     if bluff_policy is not None:
         policy_events.append(("bluff_fallback", bluff_policy))
+    preset_only = (
+        varied_policy is not None
+        and "below_minimum_value_allin" in varied_policy["reasons"]
+    )
+    planned = raise_to
+    if (
+        not board
+        and action == "raise"
+        and session.size_rng is not None
+        and policy_max_amount is None
+        and fallback_raise_to is None
+        and not preset_only
+    ):
+        raise_to = preflop.varied_open_to(
+            planned,
+            session.size_rng.random(),
+            bb,
+            info.get("call"),
+            ctx.get("hero_stack_low"),
+            eff if limits.valid_amount(eff, positive=True) else session.hand.depth_low,
+            why=why,
+            street_call=ctx.get("street_call"),
+        )
     return TurnDecision(
         action=action,
         why=why,
@@ -634,12 +658,10 @@ def decide(
         dealer=policy_dealer,
         policy_events=tuple(policy_events),
         float_policy=float_policy,
-        preset_only=(
-            varied_policy is not None
-            and "below_minimum_value_allin" in varied_policy["reasons"]
-        ),
+        preset_only=preset_only,
         block_bet_pot_bounds=block_bet.pot_bounds
         if block_bet is not None and action == "raise"
         else None,
         fallback_raise_to=fallback_raise_to,
+        base_amount=planned if raise_to != planned else None,
     )

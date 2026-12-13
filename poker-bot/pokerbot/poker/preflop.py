@@ -71,15 +71,58 @@ def table_raise_size(iso_to, bb, pos, pot, limpers, ctx):
     return iso_to, ""
 
 
-def open_scale(facing, call, bb, open_to=None):
+OPEN_VARIATION_MAX = 0.2
+
+OPEN_VARIATION_STEPS_PER_BB = 10
+
+
+OPEN_VARIATION_KEEP = (" 3bet", " 4bet")
+
+
+def varied_open_to(
+    raise_to, share, bb, shown, stack_low, depth, *, why="", street_call=None
+):
+    """Our raise into an unraised preflop pot grown by share * OPEN_VARIATION_MAX (agreed 2026-12-13).
+
+    shown is the Call label (the whole bet to match) and street_call the journal's level when read:
+    either above one big blind means a raised pot, and a 3-bet or 4-bet reason (a 3-bet over a
+    limp, 66127a33e409:80) keeps its size too; the planned size stays. The growth is rounded down to a tenth of a big blind, so the size is
+    never below the plan. Half our read stack and half a known depth bound the grown size, so it
+    never reaches a size that the All-in or depth rules treat differently; any unread amount or a
+    share outside [0, 1) keeps the plan."""
+    if (
+        not limits.valid_amount(raise_to, positive=True)
+        or not limits.valid_amount(bb, positive=True)
+        or not limits.valid_amount(shown)
+        or shown > bb
+        or (limits.valid_amount(street_call) and street_call > bb)
+        or any(marker in why for marker in OPEN_VARIATION_KEEP)
+        or not limits.valid_amount(stack_low, positive=True)
+        or not isinstance(share, float)
+        or not 0.0 <= share < 1.0
+    ):
+        return raise_to
+    step = max(1, bb // OPEN_VARIATION_STEPS_PER_BB)
+    grown = raise_to + int(raise_to * OPEN_VARIATION_MAX * share) // step * step
+    if 2 * grown > stack_low:
+        return raise_to
+    if limits.valid_amount(depth, positive=True) and 2 * grown > depth:
+        return raise_to
+    return grown
+
+
+def open_scale(facing, call, bb, open_to=None, varied=None):
     """How much bigger our loose-table open was than 3bb, to keep the 3-bet answer unchanged.
 
     The 3-bet call limits were set against a 3bb open. Our 3.5bb loose-table open scales them; since
     2026-11-18 the delivered open target open_to (HandState.open_to: 3.5bb or the 5bb loose-callers
     open) does too, with room for the slider's overshoot. An isolation is never an open_to, so its
     answer stays as before. After our own 3-bet (a 4-bet to answer) or when an all-in caps our call
-    cost (facing - call is then not our bet), the limits stay as before (reviews 2026-11-16)."""
-    ours = facing - call
+    cost (facing - call is then not our bet), the limits stay as before (reviews 2026-11-16).
+    varied = (planned, low, high) of a grown open (varied_open_to; low/high bound the amount the
+    panel delivered): our bet within the slider error of those bounds reads as the planned open, so
+    the answer stays the planned open's whether a preset or the slider sent it (2026-12-13)."""
+    ours = _planned_bet(facing - call, varied)
     base, loose = 3 * bb, 3 * bb + bb // 2
     top = loose + FACING_ROUND_BB * bb
     if limits.valid_amount(open_to, positive=True):
@@ -87,6 +130,19 @@ def open_scale(facing, call, bb, open_to=None):
     if base < ours <= top:
         return ours / base
     return 1.0
+
+
+def _planned_bet(ours, varied):
+    """Our bet read as the planned open when it is the grown one the panel delivered."""
+    if not isinstance(varied, tuple) or len(varied) != 3:
+        return ours
+    planned, low, high = varied
+    if not (
+        all(limits.valid_amount(v, positive=True) for v in varied)
+        and low * (1 - OPEN_SLIDER_ERROR) <= ours <= high * (1 + OPEN_SLIDER_ERROR)
+    ):
+        return ours
+    return planned
 
 
 def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
@@ -644,7 +700,15 @@ def _preflop_5max(
             return "call", tag + reason, 0
     if facing > (4 + FACING_ROUND_BB) * bb:
         scale = (
-            open_scale(facing, call, bb, ctx.get("hero_open_to")) if aggressor else 1.0
+            open_scale(
+                facing,
+                call,
+                bb,
+                ctx.get("hero_open_to"),
+                ctx.get("hero_open_varied"),
+            )
+            if aggressor
+            else 1.0
         )
         if (
             aggressor
