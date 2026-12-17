@@ -34,17 +34,13 @@ class TestCommittedReraise(unittest.TestCase):
         self.assertEqual((action, size), ("call", 0))
         self.assertNotIn("committed spr", why)
 
-    def test_aa_raised_on_a_king_keeps_the_existing_price_limit(self):
+    def test_aa_raised_on_a_king_calls_within_the_overpair_pot_tolerance(self):
         hand = (["Ah", "Ad"], ["2d", "4c", "Kh"])
-        action, _, size = postflop(
-            *hand,
-            pot=30150,
-            call=15275,
-            opponents=1,
-            eff_low=18726,
-            stack_bound=bound(*hand, 19099),
-            **RAISED,
-        )
+        stack = dict(eff_low=18726, stack_bound=bound(*hand, 19099), **RAISED)
+        action, why, size = postflop(*hand, pot=30150, call=15275, opponents=1, **stack)
+        self.assertEqual((action, size), ("call", 0))
+        self.assertNotIn("committed spr", why)
+        action, _, size = postflop(*hand, pot=30150, call=16000, opponents=1, **stack)
         self.assertEqual((action, size), ("fold", 0))
 
     def test_top_pair_good_kicker_keeps_the_call(self):

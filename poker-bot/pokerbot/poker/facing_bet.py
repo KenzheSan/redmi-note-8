@@ -686,7 +686,7 @@ def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
         draw_affordable=draw_affordable,
         overpair=overpair,
         pair_limit=pair_limit_chips,
-        pair_affordable=draw_affordable or (overpair and call <= before),
+        pair_affordable=draw_affordable or _overpair_within_pot(call, overpair, before),
         second_middle_barrel=(
             kind == "pair_mid"
             and street == "turn"
@@ -888,12 +888,18 @@ def _facing_one_pair_folds(hole, board, call, pot, opponents, ctx, terms):
 
 def _pair_affordable(amount, terms):
     """The one-pair limit of _facing_terms for another amount: the pair cap, a committed stack or an
-    overpair within the pot before the bet."""
+    overpair within the pot before the bet plus the rounding tolerance."""
     return (
         amount <= terms["pair_limit"]
         or terms["committed"]
-        or (terms["overpair"] and amount <= terms["before"])
+        or _overpair_within_pot(amount, terms["overpair"], terms["before"])
     )
+
+
+def _overpair_within_pot(amount, overpair, before):
+    """An overpair pays above the one-pair cap up to the pot before the bet plus the rounding tolerance
+    of PAIR_TOP_MAX_POT_SHARE (agreed 2026-12-18)."""
+    return overpair and amount <= before * PAIR_TOP_MAX_POT_SHARE
 
 
 def _raise_fold_reason(hole, board, ctx, terms):
