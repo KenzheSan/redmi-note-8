@@ -69,6 +69,27 @@ class TestAvatarVision(unittest.TestCase):
         self.assertIsNone(note_vision.seat_avatar(screen, "BR", layout.SEATS_5))
         self.assertFalse(note_vision.same_avatar(None, None))
 
+    def test_another_seat_picture_is_a_different_avatar(self):
+        screen = recorded_note_frame(MUHAMMAD)
+        profile = note_vision.profile_avatar(screen)
+        own = note_vision.seat_avatar(screen, "TL", layout.SEATS_5)
+        self.assertFalse(note_vision.different_avatar(own, profile))
+        folded = note_vision.seat_avatar(dimmed(screen), "TL", layout.SEATS_5)
+        self.assertFalse(note_vision.different_avatar(folded, profile))
+        other = note_vision.seat_avatar(screen, "TR", layout.SEATS_5)
+        self.assertIsNotNone(other)
+        self.assertTrue(note_vision.different_avatar(other, profile))
+
+    def test_unmeasurable_pictures_prove_no_difference(self):
+        screen = recorded_note_frame(MUHAMMAD)
+        own = note_vision.seat_avatar(screen, "TL", layout.SEATS_5)
+        flat = tuple((120.0, 120.0, 120.0) for _ in own)
+        self.assertFalse(note_vision.different_avatar(own, None))
+        self.assertFalse(note_vision.different_avatar(None, own))
+        self.assertFalse(note_vision.different_avatar(own, own[:-1]))
+        self.assertFalse(note_vision.different_avatar(own, flat))
+        self.assertFalse(note_vision.same_avatar(own, flat))
+
     def test_symbol_name_profile_keeps_note_state_apart(self):
         view = note_vision.read(profile_items(name="..."), profile_screen(), 5)
         self.assertEqual(view["kind"], "profile_loading")

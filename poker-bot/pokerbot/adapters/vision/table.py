@@ -399,12 +399,8 @@ def hero_layout():
     return [seat for seat in layout.SEATS_5 if seat[0] == "ME"]
 
 
-def _seat_shown(s, cx, cy):
-    if (
-        non_table_share(s, cx, cy, layout.OCCUPIED_PROBE_HALF)
-        > layout.SEAT_AVATAR_MIN_SHARE
-    ):
-        return True
+def _box_outlined(s, cx, cy):
+    """The dashed white box of a free seat: a few percent of white around the seat point."""
     half, step = layout.SEAT_BOX_HALF, layout.SEAT_BOX_STEP
     pts = [
         (int(x * layout.K), int(y * layout.K))
@@ -413,6 +409,27 @@ def _seat_shown(s, cx, cy):
     ]
     white = sum(cards.is_white(s.px(x, y)) for x, y in pts) / len(pts)
     return white >= layout.SEAT_BOX_MIN_WHITE
+
+
+def _seat_shown(s, cx, cy):
+    if (
+        non_table_share(s, cx, cy, layout.OCCUPIED_PROBE_HALF)
+        > layout.SEAT_AVATAR_MIN_SHARE
+    ):
+        return True
+    return _box_outlined(s, cx, cy)
+
+
+def empty_seat(s, cx, cy):
+    """A free seat proven on this frame: clean felt, no avatar over the seat point and the dashed
+    box around it. Measured 14.12 on this phone: free seats 0.00-0.01 avatar share and 4.5-6.3%
+    white; seated players 0.99-1.00, a felt-coloured letter avatar 0.17."""
+    return (
+        not felt_covered(s)
+        and non_table_share(s, cx, cy, layout.OCCUPIED_PROBE_HALF)
+        <= layout.EMPTY_SEAT_MAX_AVATAR_SHARE
+        and _box_outlined(s, cx, cy)
+    )
 
 
 def seats_seen(s):

@@ -13,6 +13,10 @@ from pokerbot.settings import IO_TIMEOUT
 BUDGET_SECONDS = 10.0
 CLEANUP_SECONDS = 4.0
 NAME_PREFIX_MIN = 4
+SHOWN_PREFIX_MIN = 4
+SHOWN_TAIL = ".… "
+IDENTITY_REFUSALS_MAX = 2
+SEAT_NAME_HANDS = 4
 DEALER_CHIP_LETTERS = ("d", "д")
 STRAY_CLOSE_LIMIT = 3
 STRAY_SEEN_FRAMES = 2
@@ -46,6 +50,11 @@ def _pending(session, snapshot):
         elif _positive_stack(rec):
             current[seat] = ""
     pictures = state.setdefault("visited_pictures", {})
+    refusals = state.get("identity_refusals", {})
+    for seat in list(refusals):
+        known = refusals[seat].get("names")
+        if current.get(seat) and known and not _known_name(current[seat], known):
+            _forget_seat(session, seat)
     for records in (visits, pending):
         for seat in list(records):
             if records[seat] != current.get(seat):
@@ -54,7 +63,11 @@ def _pending(session, snapshot):
         if seat not in visits:
             pictures.pop(seat)
     for seat, name in current.items():
-        if snapshot["seats"][seat].get("label") or (name and visits.get(seat) == name):
+        if (
+            snapshot["seats"][seat].get("label")
+            or (name and visits.get(seat) == name)
+            or refusals.get(seat, {}).get("count", 0) >= IDENTITY_REFUSALS_MAX
+        ):
             pending.pop(seat, None)
         else:
             pending.setdefault(seat, name)
@@ -93,6 +106,7 @@ def _candidate(session, s, board, info):
         )
     ):
         return None
+    _release_replaced(session, s)
     pending = _pending(session, snapshot)
     excluded = hand.folded | hand.pot_ledger.folded | hand.pot_ledger.all_in
     can_act = sum(
@@ -121,6 +135,8 @@ def _candidate(session, s, board, info):
             "name": name,
             "picture": picture,
             "seat_picture": seat_picture,
+            "shown_name": snapshot["seats"][seat].get("name"),
+            "seat_names": _seat_readings(session, seat),
             "dealer": seat == snapshot.get("dealer"),
             "avatar": (round(x * layout.K), round(y * layout.K)),
             "visible_labels": [
@@ -128,6 +144,134 @@ def _candidate(session, s, board, info):
             ],
         }
     return None
+
+
+def _forget_seat(session, seat):
+    state = session.player_notes
+    state.get("identity_refusals", {}).pop(seat, None)
+    state.get("seat_names", {}).get("seats", {}).pop(seat, None)
+
+
+def _release_replaced(session, s):
+    """A refused seat whose picture now differs from the refused one holds another player."""
+    refusals = session.player_notes.get("identity_refusals", {})
+    seats = table.table_layout(session.table_size)
+    for seat in list(refusals):
+        picture = refusals[seat]["picture"]
+        if picture is not None and note_vision.different_avatar(
+            picture, note_vision.seat_avatar(s, seat, seats)
+        ):
+            _forget_seat(session, seat)
+
+
+def _frame_snapshot(session, s):
+    """The journal snapshot recorded from this very frame of the launch table size, else None."""
+    hand = getattr(session.history, "hand", None)
+    if hand is None or getattr(session.history, "disabled", True):
+        return None
+    snapshot = hand.previous or {}
+    if (
+        not getattr(s, "_history_time", None)
+        or snapshot.get("time") != s._history_time
+        or snapshot.get("table_size") != session.table_size
+        or "ME" not in snapshot.get("seats", {})
+    ):
+        return None
+    return snapshot
+
+
+def release_vacated(session, s):
+    """Forget refusals and readings of a seat this frame shows empty: absent from the frame's
+    snapshot and proven free by its dashed box; an absent record alone proves nothing."""
+    state = session.player_notes
+    tracked = set(state.get("identity_refusals", {}))
+    tracked |= set(state.get("seat_names", {}).get("seats", {}))
+    if not tracked:
+        return
+    snapshot = _frame_snapshot(session, s)
+    if snapshot is None:
+        return
+    for seat, cx, cy in table.table_layout(session.table_size):
+        if (
+            seat in tracked
+            and seat not in snapshot["seats"]
+            and table.empty_seat(s, cx, cy)
+        ):
+            _forget_seat(session, seat)
+
+
+def remember_names(session, s):
+    """Keep each seat's distinct nickname readings of the last SEAT_NAME_HANDS hands: between
+    hands the name reads clean ('Tenezzy'), over the card backs it does not ('Hlenezzy')."""
+    hand_id = session.hand.history_id
+    if not hand_id or getattr(session.history, "key", None) != hand_id:
+        return
+    snapshot = _frame_snapshot(session, s)
+    if snapshot is None:
+        return
+    memory = session.player_notes.setdefault("seat_names", {"hands": [], "seats": {}})
+    hands = memory["hands"]
+    if hand_id not in hands:
+        hands.append(hand_id)
+        del hands[:-SEAT_NAME_HANDS]
+        for seat, readings in list(memory["seats"].items()):
+            kept = [reading for reading in readings if reading[0] in hands]
+            if kept:
+                memory["seats"][seat] = kept
+            else:
+                memory["seats"].pop(seat)
+    for seat, rec in snapshot["seats"].items():
+        name = rec.get("name")
+        if seat == "ME" or not name:
+            continue
+        reading = (name, snapshot.get("dealer") == seat)
+        readings = memory["seats"].setdefault(seat, [])
+        readings[:] = [old for old in readings if old[1:] != reading]
+        readings.append((hand_id,) + reading)
+
+
+def forget_table(session):
+    """Leaving the table ends every seat's refusals and readings."""
+    session.player_notes.pop("identity_refusals", None)
+    session.player_notes.pop("seat_names", None)
+
+
+def _seat_readings(session, seat):
+    readings = session.player_notes.get("seat_names", {}).get("seats", {}).get(seat, [])
+    return [(name, dealer) for _, name, dealer in readings]
+
+
+def _dealer_variants(name):
+    return [name, name[1:]] if name[:1] in DEALER_CHIP_LETTERS else [name]
+
+
+def _known_name(name, known):
+    """The seat's name is one of the refused player's readings, give or take one misread letter
+    or the dealer chip's letter; another name means another player sat down."""
+    return any(
+        players.same_player(variant, other_variant)
+        for variant in _dealer_variants(name)
+        for other in known
+        for other_variant in _dealer_variants(other)
+    )
+
+
+def _count_refusal(session, attempt):
+    """Count a refused seat with its picture and the names it was refused under: a pictureless
+    seat taken over unseen by a player with another name is released in _pending."""
+    picture = attempt.get("picture")
+    if picture is None:
+        picture = attempt.get("seat_picture")
+    refusals = session.player_notes.setdefault("identity_refusals", {})
+    previous = refusals.get(attempt["seat"], {})
+    names = set(previous.get("names", []))
+    names.update(players.skeleton(shown) for shown, _ in attempt.get("seat_names", []))
+    names.add(attempt["name"])
+    refusals[attempt["seat"]] = {
+        "count": previous.get("count", 0) + 1,
+        "picture": picture,
+        "names": sorted(name for name in names if name),
+    }
 
 
 def _same_player(profile_name, table_name):
@@ -171,15 +315,40 @@ def _identified_note(attempt, view, s):
     return dict(unnamed, close=view["close"]) if unnamed else None
 
 
-def _named_match(attempt, view, s):
-    """A named seat's profile: by name, at the dealer seat also without the chip's letter, or by
-    the seat's own picture taken before the tap (the agreed 13.11 avatar proof; 29.11: 105 of 135
-    cancels were the right player under a misread nickname)."""
-    name = attempt["name"]
+def _shown_start(profile_name, shown, dealer):
+    """The seat's raw text without its cut tail ('KG.O....') is the exact start of the profile
+    name ('KG.OSH.'), case and punctuation included; at the dealer seat also without D/Д."""
+    profile = profile_name or ""
+    texts = [shown]
+    if dealer and shown[:1].casefold() in DEALER_CHIP_LETTERS:
+        texts.append(shown[1:])
+    for text in texts:
+        start = text.rstrip(SHOWN_TAIL)
+        if len(start) >= SHOWN_PREFIX_MIN and profile.startswith(start):
+            return True
+    return False
+
+
+def _reading_matches(profile_name, shown, dealer):
+    name = players.skeleton(shown)
     names = [name]
-    if attempt.get("dealer") and name[:1] in DEALER_CHIP_LETTERS:
+    if dealer and name[:1] in DEALER_CHIP_LETTERS:
         names.append(name[1:])
-    if any(_same_player(view.get("name"), candidate) for candidate in names):
+    return any(
+        _same_player(profile_name, candidate) for candidate in names
+    ) or _shown_start(profile_name, shown, dealer)
+
+
+def _named_match(attempt, view, s):
+    """A named seat's profile: by its name or by a reading of the seat in the last hands, at the
+    dealer seat also without the chip's letter, or by the seat's own picture taken before the tap
+    (the agreed 13.11 avatar proof; 29.11: 105 of 135 cancels were the right player under a
+    misread nickname)."""
+    readings = [(attempt.get("shown_name") or attempt["name"], attempt.get("dealer"))]
+    readings += attempt.get("seat_names", [])
+    if any(
+        _reading_matches(view.get("name"), shown, dealer) for shown, dealer in readings
+    ):
         return True
     return note_vision.same_avatar(
         attempt.get("seat_picture"), note_vision.profile_avatar(s)
@@ -301,6 +470,8 @@ def _finish(session, attempt, status, **diagnosis):
             )
     elif name == attempt["name"]:
         pending[attempt["seat"]] = name
+    if attempt.get("reason") == "profile_identity_changed":
+        _count_refusal(session, attempt)
     elapsed = round(time.monotonic() - attempt["started"], 3)
     timings = {
         key: round(value, 3) for key, value in attempt.get("timings", {}).items()

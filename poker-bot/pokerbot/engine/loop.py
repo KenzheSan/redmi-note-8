@@ -221,6 +221,7 @@ def _turn_step(session, args, templates):
             )
         if screen == "other" and session.screen_kind != "other":
             tracking.finish_results(session, "table_left")
+            player_notes.forget_table(session)
             session.hand.between_hands = True
             session.hand.aggressor = False
             session.hand.stacks.clear()
@@ -270,6 +271,8 @@ def _turn_step(session, args, templates):
         info=info,
         force=table.button_state(info) == "active",
     )
+    player_notes.release_vacated(session, s)
+    player_notes.remember_names(session, s)
     if not covered:
         tracking.observe_depth(session, s)
     observations.observe_shown(session, s, templates, board)

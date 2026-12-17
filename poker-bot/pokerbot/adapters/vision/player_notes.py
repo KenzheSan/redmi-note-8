@@ -179,19 +179,28 @@ def _correlation(a, b):
         sx = math.sqrt(sum((v - mx) ** 2 for v in xs))
         sy = math.sqrt(sum((v - my) ** 2 for v in ys))
         if sx < 1e-6 or sy < 1e-6:
-            return 0.0
+            return None
         total += sum((u - mx) * (v - my) for u, v in zip(xs, ys)) / (sx * sy)
     return total / 3
 
 
+def _comparable_correlation(a, b):
+    """The pictures' correlation, or None when either is missing, of another size or flat."""
+    if a is None or b is None or len(a) != len(b):
+        return None
+    return _correlation(a, b)
+
+
 def same_avatar(a, b):
     """Both pictures usable and alike; a missing or plain picture never matches."""
-    return (
-        a is not None
-        and b is not None
-        and len(a) == len(b)
-        and _correlation(a, b) >= layout.AVATAR_MATCH_MIN
-    )
+    correlation = _comparable_correlation(a, b)
+    return correlation is not None and correlation >= layout.AVATAR_MATCH_MIN
+
+
+def different_avatar(a, b):
+    """Both pictures measurable and unlike; an unmeasurable pair proves nothing."""
+    correlation = _comparable_correlation(a, b)
+    return correlation is not None and correlation < layout.AVATAR_MATCH_MIN
 
 
 def _profile_note(items):

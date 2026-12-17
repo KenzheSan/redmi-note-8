@@ -1285,5 +1285,416 @@ class TestPlayerNotes(unittest.TestCase):
         self.assertTrue(any(r.get("status") == "saved" for r in self.rows))
 
 
+SEAT_PICTURE = tuple(
+    (float(i), float(2 * i % 97), float(3 * i % 89)) for i in range(64)
+)
+OTHER_PICTURE = tuple(reversed(SEAT_PICTURE))
+PROFILE_VIEW = {
+    "kind": "profile",
+    "occluded": True,
+    "empty": True,
+    "add": (335, 1197),
+    "close": (184, 735),
+}
+
+
+class TestIdentityRecovery(unittest.TestCase):
+    """15.12: five profile_identity_changed cancels in the journal were all the right player
+    under a misread nickname ('Hlenezzy' for 'Tenezzy', 'D+799-' for '+7 996*****32')."""
+
+    setUp = TestPlayerNotes.setUp
+    io = TestPlayerNotes.io
+    start = TestPlayerNotes.start
+
+    def hand_no(self, number):
+        self.session.hand.history_id = self.journal.key = number
+
+    def seat(self, name, dealer=False):
+        self.hand.previous["seats"]["BR"]["name"] = name
+        self.hand.previous["dealer"] = "BR" if dealer else None
+
+    def remember(self, notes, number, name, dealer=False):
+        self.hand_no(number)
+        self.seat(name, dealer)
+        notes.remember_names(self.session, self.frame)
+
+    def open_profile(self, notes, view, profile_name):
+        self.assertTrue(self.start(notes))
+        view.return_value = dict(PROFILE_VIEW, name=profile_name)
+        notes.step(self.session, self.args, [])
+        return self.session.player_notes.get("attempt")
+
+    def refuse(self, notes, view, number):
+        self.hand_no(number)
+        attempt = self.open_profile(notes, view, "replacement")
+        self.assertEqual(attempt["reason"], "profile_identity_changed")
+        view.return_value = {"kind": "unknown", "occluded": False}
+        notes.step(self.session, self.args, [])
+        self.assertFalse(notes.active(self.session))
+
+    def test_cut_seat_text_is_the_exact_start_of_the_profile_name(self):
+        notes = note_module(self)
+        for shown, dealer, profile, expected in (
+            ("KG.O", False, "KG.OSH.", True),
+            ("KG.O....", False, "KG.OSH.", True),
+            ("KG.O… ", False, "KG.OSH.", True),
+            ("DKG.O...", True, "KG.OSH.", True),
+            ("ДKG.O...", True, "KG.OSH.", True),
+            ("DKG.O...", False, "KG.OSH.", False),
+            ("kg.o...", False, "KG.OSH.", False),
+            ("KG,O...", False, "KG.OSH.", False),
+            ("KG....", False, "KG.OSH.", False),
+            ("+7 99...", False, "+7 996*****32", True),
+            ("+7 98...", False, "+7 996*****32", False),
+        ):
+            with self.subTest(shown=shown, dealer=dealer):
+                attempt = {
+                    "name": players.skeleton(shown),
+                    "shown_name": shown,
+                    "dealer": dealer,
+                    "seat_picture": None,
+                }
+                self.assertIs(
+                    notes._named_match(attempt, {"name": profile}, self.frame),
+                    expected,
+                )
+
+    def test_attempt_keeps_the_raw_seat_text(self):
+        notes = note_module(self)
+        self.io(notes)
+        self.seat("KG.O....")
+        self.assertTrue(self.start(notes))
+        attempt = self.session.player_notes["attempt"]
+        self.assertEqual(attempt["shown_name"], "KG.O....")
+        self.assertEqual(attempt["name"], players.skeleton("KG.O...."))
+
+    def test_cut_seat_text_opens_the_editor_of_the_longer_profile(self):
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.seat("KG.O....")
+        self.open_profile(notes, view, "KG.OSH.")
+        self.assertEqual(tap.call_args.args[:2], (335, 1197))
+
+    def test_second_identity_refusal_blocks_the_seat(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        with mock.patch.object(
+            notes.note_vision, "seat_avatar", return_value=SEAT_PICTURE
+        ):
+            self.refuse(notes, view, 1)
+            self.assertEqual(
+                self.session.player_notes["identity_refusals"],
+                {
+                    "BR": {
+                        "count": 1,
+                        "picture": SEAT_PICTURE,
+                        "names": [players.skeleton("zyre03")],
+                    }
+                },
+            )
+            self.refuse(notes, view, 2)
+            self.hand_no(3)
+            self.assertFalse(self.start(notes))
+        self.assertEqual(
+            self.session.player_notes["identity_refusals"]["BR"]["count"], 2
+        )
+
+    def test_letterless_attempt_counts_its_own_picture(self):
+        notes = note_module(self)
+        attempt = {
+            "seat": "BR",
+            "name": "",
+            "reason": "profile_identity_changed",
+            "picture": OTHER_PICTURE,
+            "seat_picture": None,
+            "started": 0.0,
+        }
+        with mock.patch.object(notes.logger, "safe_log"):
+            notes._finish(self.session, attempt, "cancelled")
+        self.assertEqual(
+            self.session.player_notes["identity_refusals"],
+            {"BR": {"count": 1, "picture": OTHER_PICTURE, "names": []}},
+        )
+
+    def test_other_cancels_are_not_identity_refusals(self):
+        notes = note_module(self)
+        attempt = {"seat": "BR", "name": "zyre03", "reason": "deadline", "started": 0.0}
+        with mock.patch.object(notes.logger, "safe_log"):
+            notes._finish(self.session, attempt, "cancelled")
+        self.assertNotIn("identity_refusals", self.session.player_notes)
+
+    def blocked(self):
+        self.session.player_notes["identity_refusals"] = {
+            "BR": {"count": 2, "picture": SEAT_PICTURE}
+        }
+        self.session.player_notes["seat_names"] = {
+            "hands": [1],
+            "seats": {"BR": [(1, "Tenezzy", False)], "TL": [(1, "other", False)]},
+        }
+
+    def vacate(self, notes, empty=True):
+        self.hand.previous["seats"].pop("BR", None)
+        with mock.patch.object(notes.table, "empty_seat", return_value=empty) as probe:
+            notes.release_vacated(self.session, self.frame)
+        return probe
+
+    def test_seen_empty_seat_releases_the_block_and_forgets_its_readings(self):
+        notes = note_module(self)
+        self.blocked()
+        probe = self.vacate(notes)
+        self.assertEqual(self.session.player_notes["identity_refusals"], {})
+        self.assertEqual(
+            self.session.player_notes["seat_names"]["seats"],
+            {"TL": [(1, "other", False)]},
+        )
+        x, y = next((x, y) for s, x, y in notes.table.table_layout(5) if s == "BR")
+        probe.assert_called_once_with(self.frame, x, y)
+
+    def test_absent_seat_without_a_seen_empty_box_keeps_the_block(self):
+        notes = note_module(self)
+        self.blocked()
+        self.vacate(notes, empty=False)
+        self.assertIn("BR", self.session.player_notes["identity_refusals"])
+        self.assertIn("BR", self.session.player_notes["seat_names"]["seats"])
+
+    def test_snapshot_of_another_frame_or_table_proves_no_empty_seat(self):
+        notes = note_module(self)
+        for change in (
+            {"time": "earlier"},
+            {"table_size": 9},
+            {"seats": {"TL": {"name": "other"}}},
+        ):
+            with self.subTest(change=change):
+                self.setUp()
+                self.blocked()
+                self.hand.previous.update(change)
+                self.vacate(notes)
+                self.assertIn("BR", self.session.player_notes["identity_refusals"])
+
+    def test_present_seat_is_never_released_by_the_box_probe(self):
+        notes = note_module(self)
+        self.blocked()
+        with mock.patch.object(notes.table, "empty_seat", return_value=True):
+            notes.release_vacated(self.session, self.frame)
+        self.assertIn("BR", self.session.player_notes["identity_refusals"])
+
+    def test_proven_new_avatar_releases_the_block_and_its_readings(self):
+        notes = note_module(self)
+        self.io(notes)
+        self.blocked()
+        with mock.patch.object(
+            notes.note_vision, "seat_avatar", return_value=OTHER_PICTURE
+        ):
+            self.assertTrue(self.start(notes))
+        self.assertEqual(self.session.player_notes["identity_refusals"], {})
+        self.assertNotIn("BR", self.session.player_notes["seat_names"]["seats"])
+
+    def test_same_or_unmeasurable_avatar_keeps_the_block(self):
+        notes = note_module(self)
+        self.io(notes)
+        for picture in (SEAT_PICTURE, None):
+            with self.subTest(picture=picture):
+                self.blocked()
+                with mock.patch.object(
+                    notes.note_vision, "seat_avatar", return_value=picture
+                ):
+                    self.assertFalse(self.start(notes))
+                self.assertIn("BR", self.session.player_notes["identity_refusals"])
+
+    def test_refusal_keeps_the_names_it_was_made_under(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.remember(notes, 1, "Tenezzy")
+        self.remember(notes, 2, "Hlenezzy")
+        self.refuse(notes, view, 2)
+        self.refuse(notes, view, 3)
+        self.assertEqual(
+            self.session.player_notes["identity_refusals"]["BR"],
+            {
+                "count": 2,
+                "picture": None,
+                "names": sorted({players.skeleton(n) for n in ("Tenezzy", "Hlenezzy")}),
+            },
+        )
+
+    def renamed(self, name, dealer=False):
+        self.blocked()
+        self.session.player_notes["identity_refusals"]["BR"].update(
+            picture=None, names=[players.skeleton("Tenezzy")]
+        )
+        self.seat(name, dealer)
+
+    def test_another_name_in_a_refused_seat_releases_a_pictureless_block(self):
+        notes = note_module(self)
+        self.io(notes)
+        self.renamed("Газопровод")
+        self.assertTrue(self.start(notes))
+        self.assertEqual(self.session.player_notes["identity_refusals"], {})
+        self.assertNotIn("BR", self.session.player_notes["seat_names"]["seats"])
+
+    def test_misread_or_dealer_variant_of_the_refused_name_keeps_the_block(self):
+        notes = note_module(self)
+        self.io(notes)
+        for name, dealer in (("Henezzy", False), ("DTenezzy", True), ("Tenezzy", True)):
+            with self.subTest(name=name):
+                self.renamed(name, dealer)
+                self.assertFalse(self.start(notes))
+                self.assertIn("BR", self.session.player_notes["identity_refusals"])
+
+    def test_leaving_the_table_forgets_blocks_and_readings(self):
+        notes = note_module(self)
+        self.blocked()
+        notes.forget_table(self.session)
+        self.assertNotIn("identity_refusals", self.session.player_notes)
+        self.assertNotIn("seat_names", self.session.player_notes)
+
+    def test_readings_of_this_frame_are_kept_per_hand_without_duplicates(self):
+        notes = note_module(self)
+        self.hand.previous["seats"]["ME"]["name"] = "KAIRO"
+        self.remember(notes, 1, "Tenezzy")
+        self.remember(notes, 1, "Tenezzy")
+        self.remember(notes, 1, "Hlenezzy")
+        self.remember(notes, 2, "Tenezzy", dealer=True)
+        state = self.session.player_notes["seat_names"]
+        self.assertEqual(state["hands"], [1, 2])
+        self.assertEqual(
+            state["seats"]["BR"],
+            [(1, "Tenezzy", False), (1, "Hlenezzy", False), (2, "Tenezzy", True)],
+        )
+        self.assertNotIn("ME", state["seats"])
+
+    def test_readings_need_a_snapshot_of_this_frame_and_a_hand(self):
+        notes = note_module(self)
+        for change in ({"time": "earlier"}, {"table_size": 9}):
+            with self.subTest(change=change):
+                self.setUp()
+                self.hand.previous.update(change)
+                self.remember(notes, 1, "Tenezzy")
+                self.assertNotIn("seat_names", self.session.player_notes)
+        self.setUp()
+        self.hand.previous["seats"].pop("ME")
+        self.remember(notes, 1, "Tenezzy")
+        self.assertNotIn("seat_names", self.session.player_notes)
+        self.setUp()
+        self.remember(notes, None, "Tenezzy")
+        self.assertNotIn("seat_names", self.session.player_notes)
+
+    def test_clean_reading_of_the_last_hand_confirms_a_misread_seat(self):
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.remember(notes, 1, "Tenezzy")
+        self.remember(notes, 2, "Hlenezzy")
+        attempt = self.open_profile(notes, view, "Tenezzy")
+        self.assertEqual(
+            attempt["seat_names"], [("Tenezzy", False), ("Hlenezzy", False)]
+        )
+        self.assertEqual(tap.call_args.args[:2], (335, 1197))
+        self.assertNotIn("reason", attempt)
+
+    def test_readings_never_confirm_another_players_profile(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.remember(notes, 1, "Tenezzy")
+        self.remember(notes, 2, "Hlenezzy")
+        attempt = self.open_profile(notes, view, "Газопровод")
+        self.assertEqual(attempt["reason"], "profile_identity_changed")
+
+    def test_dealer_and_cut_readings_confirm_the_phone_number_profile(self):
+        notes = note_module(self)
+        tap, _, _, view = self.io(notes)
+        self.remember(notes, 25, "+7 99...")
+        self.remember(notes, 26, "D+799-", dealer=True)
+        self.open_profile(notes, view, "+7 996*****32")
+        self.assertEqual(tap.call_args.args[:2], (335, 1197))
+
+    def test_dealer_letter_is_dropped_only_at_the_dealer_seat(self):
+        notes = note_module(self)
+        attempt = {
+            "name": players.skeleton("D+799-"),
+            "shown_name": "D+799-",
+            "dealer": True,
+            "seat_picture": None,
+            "seat_names": [("D+7 99", False)],
+        }
+        view = {"name": "+7 996*****32"}
+        self.assertFalse(notes._named_match(attempt, view, self.frame))
+        attempt["seat_names"] = [("D+7 99", True)]
+        self.assertTrue(notes._named_match(attempt, view, self.frame))
+
+    def test_readings_older_than_three_hands_do_not_confirm(self):
+        notes = note_module(self)
+        _, _, _, view = self.io(notes)
+        self.remember(notes, 1, "Tenezzy")
+        for number in (2, 3, 4):
+            self.remember(notes, number, "Hlenezzy")
+        attempt = self.open_profile(notes, view, "Tenezzy")
+        self.assertNotIn("reason", attempt)
+        self.setUp()
+        _, _, _, view = self.io(notes)
+        self.remember(notes, 1, "Tenezzy")
+        for number in (2, 3, 4, 5):
+            self.remember(notes, number, "Hlenezzy")
+        self.assertEqual(self.session.player_notes["seat_names"]["hands"], [2, 3, 4, 5])
+        attempt = self.open_profile(notes, view, "Tenezzy")
+        self.assertEqual(attempt["reason"], "profile_identity_changed")
+
+    def loop_patches(self, stack, loop, manager, info, screen):
+        for owner, name, value in (
+            (loop.android, "grab", self.frame),
+            (loop.cards, "read_cards", ([], self.board, [])),
+            (loop.observations, "read_frame_table", info),
+            (loop.table, "screen_kind", screen),
+            (loop.actions, "handle_open_panel", False),
+            (loop.tracking, "track_hand", False),
+            (loop.tracking, "finish_results", None),
+            (loop.observations, "observe_shown", None),
+            (loop, "pre_step", None),
+            (loop, "check_table_size", True),
+            (loop.events, "timestamp", "now"),
+            (loop.logger, "safe_log", None),
+            (loop.player_notes, "maybe_start", False),
+            (loop.player_notes, "close_stray", False),
+        ):
+            stack.enter_context(mock.patch.object(owner, name, return_value=value))
+        for owner, name in (
+            (loop.observations, "observe_history"),
+            (loop.player_notes, "release_vacated"),
+            (loop.player_notes, "remember_names"),
+            (loop.player_notes, "forget_table"),
+        ):
+            manager.attach_mock(
+                stack.enter_context(mock.patch.object(owner, name)), name
+            )
+
+    def test_loop_reads_seats_right_after_recording_the_frame(self):
+        from pokerbot.engine import loop
+
+        manager = mock.Mock()
+        with ExitStack() as stack:
+            self.loop_patches(stack, loop, manager, self.info, "table")
+            loop.turn_step(self.session, self.args, [])
+        names = [call[0] for call in manager.mock_calls]
+        self.assertEqual(
+            names, ["observe_history", "release_vacated", "remember_names"]
+        )
+        self.assertEqual(
+            manager.release_vacated.call_args.args, (self.session, self.frame)
+        )
+        self.assertEqual(
+            manager.remember_names.call_args.args, (self.session, self.frame)
+        )
+
+    def test_loop_forgets_seats_when_the_table_is_left(self):
+        from pokerbot.engine import loop
+
+        manager = mock.Mock()
+        self.session.screen_kind = "table"
+        with ExitStack() as stack:
+            self.loop_patches(stack, loop, manager, self.info, "other")
+            loop.turn_step(self.session, self.args, [])
+        manager.forget_table.assert_called_once_with(self.session)
+        manager.remember_names.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
