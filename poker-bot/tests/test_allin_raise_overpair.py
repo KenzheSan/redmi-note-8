@@ -1,0 +1,184 @@
+"""An overpair calls a proven heads-up all-in raise of our bet priced 33-45% when the range model that saw
+the raise gives at least the price plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18).
+
+Two real folds of the Note 9 Pro copy (same code, fixture from its history.jsonl): K♥K♦ 16.12 13:49 on
+5h2s5d (price 35%, model 74%) and Q♦Q♣ 18.12 09:03 on 2c5c7d8h against a maniac (price 40%, model 74%)
+were folded as "too big" because the all-in raise call stopped at a third.
+"""
+
+import gzip
+import json
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from pokerbot.poker import facing_bet, strategy
+from tests.test_allin_raise_call import all_kinds, coverage, proof, recorded
+
+FIXTURE = Path(__file__).parent / "fixtures" / "allin-raise-overpair-20261218.json.gz"
+KK, QQ = "ef7f7512b67e:77", "ad8aa4bb69bc:370"
+
+
+def rows(hand_id):
+    return deepcopy(json.loads(gzip.decompress(FIXTURE.read_bytes()))[hand_id])
+
+
+def model(hand_id):
+    """The range model's result the loop passed to the decision (the last equity_context before it)."""
+    return next(e for e in reversed(rows(hand_id)) if e["type"] == "equity_context")
+
+
+def context(hand_id, **changes):
+    events = rows(hand_id)
+    hand, decision = recorded(hand_id, events)
+    ctx = {
+        **coverage(hand),
+        "raise_allin_kinds": all_kinds(hand, decision["villain"]),
+        "eff": decision["eff"],
+        "eff_low": decision["eff_low"],
+        "villain": decision["villain"],
+        "shown_call": decision["shown_call"],
+        "stack_bound": decision["stack_bound"],
+        "bet_delivered_this_street": True,
+        "hero_covers": True,
+        "equity": model(hand_id),
+        "raise_allin_proof": proof(hand_id, events),
+    }
+    ctx.update(changes)
+    return hand, decision, ctx
+
+
+def decide(hand_id, call=None, pot=None, **changes):
+    hand, decision, ctx = context(hand_id, **changes)
+    return strategy.decide(
+        hand.hole,
+        decision["board"],
+        decision["call"] if call is None else call,
+        decision["pot"] if pot is None else pot,
+        decision["bb"],
+        opponents=decision["opponents"],
+        ctx=ctx,
+    )
+
+
+def price(hand_id):
+    _, decision, ctx = context(hand_id)
+    debt = max(decision["call"], ctx["owed_high"])
+    return debt / (decision["pot"] + debt)
+
+
+class TestOverpairAllinRaiseCall(unittest.TestCase):
+    def test_the_two_real_folds_are_priced_above_a_third(self):
+        for hand_id, expected in ((KK, 0.35), (QQ, 0.40)):
+            with self.subTest(hand_id):
+                self.assertAlmostEqual(price(hand_id), expected, delta=0.01)
+                self.assertIsNotNone(context(hand_id)[2]["raise_allin_proof"])
+
+    def test_the_two_real_folds_call(self):
+        for hand_id in (KK, QQ):
+            with self.subTest(hand_id):
+                action, why, _ = decide(hand_id)
+                self.assertEqual(action, "call", why)
+                self.assertIn("allin raise call", why)
+                self.assertIn("overpair eq", why)
+
+    def test_unknown_model_keeps_the_fold(self):
+        for hand_id in (KK, QQ):
+            with self.subTest(hand_id):
+                action, why, _ = decide(hand_id, equity={"known": False})
+                self.assertEqual(action, "fold", why)
+
+    def test_model_that_missed_the_raise_keeps_the_fold(self):
+        stale = model(QQ)
+        stale["assumptions"] = {
+            "BL": {"actions": [{"street": "preflop", "action": "call"}]}
+        }
+        self.assertEqual(decide(QQ, equity=stale)[0], "fold")
+
+    def test_model_for_other_cards_keeps_the_fold(self):
+        other = model(QQ)
+        other["board"] = ["2c", "5c", "7d", "9h"]
+        self.assertEqual(decide(QQ, equity=other)[0], "fold")
+
+    def test_model_below_price_plus_margin_keeps_the_fold(self):
+        weak = model(QQ)
+        weak["equity"] = price(QQ) + facing_bet.RANGE_CALL_MARGIN - 0.01
+        self.assertEqual(decide(QQ, equity=weak)[0], "fold")
+        enough = model(QQ)
+        enough["equity"] = price(QQ) + facing_bet.RANGE_CALL_MARGIN + 0.02
+        self.assertEqual(decide(QQ, equity=enough)[0], "call")
+
+    def test_price_above_the_overpair_limit_keeps_the_fold(self):
+        _, decision, ctx = context(QQ)
+        debt = max(decision["call"], ctx["owed_high"])
+        pot = int(debt * 1.1)
+        self.assertGreater(
+            debt / (pot + debt), facing_bet.ALLIN_RAISE_OVERPAIR_MAX_PRICE
+        )
+        self.assertEqual(decide(QQ, pot=pot)[0], "fold")
+
+    def test_nit_regular_or_unconfirmed_keeps_the_fold(self):
+        for kind in ("nit", "reg", "unconfirmed"):
+            with self.subTest(kind):
+                self.assertEqual(
+                    decide(QQ, villain=kind, raise_allin_kinds={"BL": kind})[0], "fold"
+                )
+
+    def test_coverage_and_money_conflicts_keep_the_fold(self):
+        self.assertEqual(decide(QQ, hero_covers=False)[0], "fold")
+        self.assertEqual(decide(QQ, amount_conflict=True)[0], "fold")
+        self.assertEqual(decide(QQ, raise_allin_proof=None)[0], "fold")
+
+    def test_top_pair_that_is_not_an_overpair_keeps_the_third(self):
+        hand, decision, ctx = context(QQ)
+        hole = ["As", "8s"]
+        ctx["raise_allin_proof"] = dict(ctx["raise_allin_proof"], hole=hole)
+        ctx["equity"] = dict(ctx["equity"], hole=hole)
+        result = facing_bet.allin_raise_pair_call(
+            hole,
+            decision["board"],
+            decision["call"],
+            decision["pot"],
+            "pair_top",
+            "maniac",
+            1,
+            ctx,
+        )
+        self.assertIsNone(result)
+
+    def test_multiway_keeps_twenty_percent(self):
+        hand, decision, ctx = context(QQ)
+        ctx["raise_allin_kinds"] = {"BL": "maniac", "TR": None}
+        ctx["raise_allin_proof"] = dict(
+            ctx["raise_allin_proof"], opponents=["BL", "TR"]
+        )
+        ctx["equity"] = dict(
+            ctx["equity"],
+            assumptions={
+                "BL": {"actions": [{"street": "turn", "action": "raise"}]},
+                "TR": {"actions": [{"street": "turn", "action": "call"}]},
+            },
+        )
+        result = facing_bet.allin_raise_pair_call(
+            hand.hole,
+            decision["board"],
+            decision["call"],
+            decision["pot"],
+            "pair_top",
+            "maniac",
+            2,
+            ctx,
+        )
+        self.assertIsNone(result)
+
+    def test_up_to_a_third_without_a_model_still_calls(self):
+        _, decision, ctx = context(QQ)
+        debt = max(decision["call"], ctx["owed_high"])
+        pot = debt * 3
+        action, why, _ = decide(QQ, pot=pot, equity={"known": False})
+        self.assertEqual(action, "call", why)
+        self.assertNotIn("overpair eq", why)
+
+
+if __name__ == "__main__":
+    unittest.main()

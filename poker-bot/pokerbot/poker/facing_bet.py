@@ -276,6 +276,8 @@ ALLIN_RAISE_PAIR_MAX_PRICE = 0.33
 
 ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE = 0.20
 
+ALLIN_RAISE_OVERPAIR_MAX_PRICE = 0.45
+
 
 def _raised_our_bet(proof):
     """Our bet stands on the journal's decision frame and the shove is above it (review 2026-11-26:
@@ -297,7 +299,9 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     Only per-seat evidence counts (call_bounds.raise_allin_proof): a cached or rounded eff, a lone
     badge or the Call label alone do not (review 2026-11-26). Every opponent's own profile is checked,
     our stack must cover the uncapped debt, and the price uses the larger of the label and the debt
-    the seats' bets prove."""
+    the seats' bets prove. Heads-up an overpair also calls above a third up to
+    ALLIN_RAISE_OVERPAIR_MAX_PRICE, only when the range model saw the raise and gives at least the price
+    plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18)."""
     kinds = ctx.get("raise_allin_kinds")
     proof = ctx.get("raise_allin_proof")
     owed = ctx.get("owed_high")
@@ -325,12 +329,19 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
         if opponents == 1
         else ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE
     )
-    if price > limit:
-        return None
     win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
     if win is not None and win < price + RANGE_CALL_MARGIN:
         return None
-    return f" allin raise call price{price:.0%}"
+    if price <= limit:
+        return f" allin raise call price{price:.0%}"
+    if (
+        opponents == 1
+        and win is not None
+        and price <= ALLIN_RAISE_OVERPAIR_MAX_PRICE
+        and hand_eval.is_overpair(hole, board)
+    ):
+        return f" allin raise call price{price:.0%} overpair eq{win:.0%}"
+    return None
 
 
 COMMITTED_RAISE_ALLIN = " committed raise allin"
