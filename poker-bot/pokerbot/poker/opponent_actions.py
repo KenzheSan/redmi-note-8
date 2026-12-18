@@ -6,7 +6,13 @@ their own count and never authorize a response rate, a bluff read or a payment.
 
 from itertools import groupby
 
-from pokerbot.poker import hand_codes, players
+from pokerbot.poker import (
+    hand_codes,
+    history_events,
+    limits,
+    opponent_responses,
+    players,
+)
 
 COUNTERS = ("fold", "check", "call", "bet", "raise", "unknown", "rounded")
 BOARD_LENGTHS = {"preflop": 0, "flop": 3, "turn": 4, "river": 5}
@@ -29,6 +35,11 @@ def _same_board(before, after):
         and before.get("street") == street
         and before.get("board") == board
     )
+
+
+def _street_counts(profiles, identity, street):
+    profile = profiles.setdefault(identity, {"hands": 1, "streets": {}})
+    return profile["streets"].setdefault(street, dict.fromkeys(COUNTERS, 0))
 
 
 def _count_frame(profiles, before, after, actions, shared, blocked, hero, details=None):
@@ -85,8 +96,7 @@ def _count_frame(profiles, before, after, actions, shared, blocked, hero, detail
             or previous.get(seat) != identity
         ):
             continue
-        profile = profiles.setdefault(identity, {"hands": 1, "streets": {}})
-        row = profile["streets"].setdefault(after["street"], dict.fromkeys(COUNTERS, 0))
+        row = _street_counts(profiles, identity, after["street"])
         row[action if trusted else "unknown"] += 1
         if trusted:
             evidence[event["seq"]] = identity
@@ -199,9 +209,138 @@ def merge(previous, sample):
     return result
 
 
+def _unbet_frame(snapshot, before, active):
+    seats = snapshot.get("seats", {})
+    return (
+        not snapshot.get("interrupted_before")
+        and snapshot.get("seat_order") == before["seat_order"]
+        and snapshot.get("dealer") == before["dealer"]
+        and seats.keys() == before["seats"].keys()
+        and snapshot.get("pot") == before["pot"]
+        and limits.valid_amount(snapshot.get("pot_step"), positive=True)
+        and not snapshot.get("pot_conflict")
+        and not snapshot.get("all_in")
+        and all(
+            rec.get("cards") is (seat in active)
+            and rec.get("bet") == 0
+            and rec.get("bet_exact") is True
+            and rec.get("bet_step") == 1
+            and not rec.get("bet_conflict")
+            and rec.get("badge") != "allin"
+            for seat, rec in seats.items()
+        )
+        and all(
+            seats[seat].get("badge") != "fold"
+            and snapshot.get("all_in_states", {}).get(seat) not in ("all_in", "folded")
+            and limits.valid_amount(seats[seat].get("stack"), positive=True)
+            and seats[seat]["stack"] == before["seats"][seat].get("stack")
+            for seat in active
+        )
+    )
+
+
+def _unbet_street(events, before, seat, hero):
+    """Reject any earlier response by this seat, even a tick that later faded."""
+    for event in events:
+        kind = event.get("type")
+        if event.get("street") != before["street"] or kind in ("gap", "deferred_cards"):
+            return False
+        if kind == "action" and (
+            event.get("action") != "check"
+            or event.get("seat") in (hero, seat)
+            or event["seq"] >= before["seq"]
+        ):
+            return False
+        if kind == "snapshot":
+            seats = event.get("seats", {})
+            if (
+                not _same_board(event, before)
+                or seats.get(seat, {}).get("badge") is not None
+                or any(rec.get("bet") != 0 for rec in seats.values())
+            ):
+                return False
+    return True
+
+
+def _closing_identity(prefix, window, pair, hero):
+    before, tick = pair["before"], pair["after"]
+    following = window[-1]
+    seats = before["seats"]
+    active = {n for n, rec in seats.items() if rec.get("cards") is True}
+    folded = {history_events.observed_fold_seat(e) for e in prefix}
+    folded.update(n for n, rec in seats.items() if rec.get("badge") == "fold")
+    possible = active | (history_events.held_seats(prefix) - folded)
+    order = opponent_responses.after_hero(
+        before.get("seat_order"), before.get("dealer"), possible, hero
+    )
+    if active & folded or not order or len(order) != 1 or order[0] not in active:
+        return None
+    seat = order[0]
+    identity = pair["identities"].get(seat)
+    if (
+        not identity
+        or tick["seats"][seat].get("badge") != "check_call"
+        or players.identities(following.get("seats", {})).get(seat) != identity
+        or not limits.valid_amount(before.get("pot"), positive=True)
+        or not _unbet_street(window[:-3], before, seat, hero)
+        or not all(_unbet_frame(s, before, active) for s in (before, tick, following))
+    ):
+        return None
+    return identity
+
+
+def _closing_pair(window, frames, hero):
+    """Bind hero's check to adjacent frames immediately before the next street."""
+    sent = [e for e in window if e.get("type") == "input_sent"]
+    if len(sent) != 1 or sent[0].get("action") != "check":
+        return None
+    check = sent[0]
+    tick, marker, following = window[-3:]
+    pair = frames.get(tick["seq"])
+    if not pair or following.get("type") != "snapshot":
+        return None
+    before = pair["before"]
+    frame = before.get("frame")
+    if (
+        type(frame) is not int
+        or not window[0]["seq"] < before["seq"] < check["seq"] < tick["seq"]
+        or check.get("frame") != frame
+        or before.get("actor") != hero
+        or tick.get("actor") is not None
+        or tick.get("frame") != frame + 1
+        or marker.get("frame") != frame + 2
+        or following.get("frame") != frame + 2
+        or not _same_board(window[0], before)
+        or not _same_board(marker, following)
+        or following["board"][:-1] != before["board"]
+        or following["seq"] - window[0]["seq"] != len(window) - 1
+    ):
+        return None
+    return pair
+
+
+def _closing_checks(details, hero):
+    events = details.get("events", [])
+    markers = [i for i, e in enumerate(events) if e.get("type") == "street"]
+    for start, end in zip(markers, markers[1:]):
+        street = events[start].get("street")
+        if street not in ("flop", "turn") or end + 1 >= len(events):
+            continue
+        window = events[start : end + 2]
+        pair = _closing_pair(window, details["frames"], hero)
+        if pair:
+            identity = _closing_identity(events[:end], window, pair, hero)
+            if identity:
+                yield identity, street
+
+
 def collect(events, hero="ME"):
     """Collect action totals from one finished hand with adjacent identity proofs."""
-    return _collect(events, hero)[0]
+    details = {}
+    profiles, _ = _collect(events, hero, details)
+    for identity, street in _closing_checks(details, hero):
+        _street_counts(profiles, identity, street)["check"] += 1
+    return profiles
 
 
 def _response_order(snapshot, pending, hero):
@@ -258,13 +397,14 @@ def collect_after_check(events, hero="ME"):
     Reuse the same finished-hand, duplicate, ordering and identity proofs as action
     totals. An unknown first response consumes its opportunity rather than a check.
     """
-    _, evidence = _collect(events, hero)
+    details = {}
+    _, evidence = _collect(events, hero, details)
+    result = {}
+    for identity, _ in _closing_checks(details, hero):
+        result.setdefault(identity, {"bet": 0, "check": 0})["check"] += 1
     if not evidence:
-        return {}
-    ordered = sorted({e["seq"]: e for e in events}.values(), key=lambda e: e["seq"])
-    start = next(e["seq"] for e in ordered if e.get("type") == "hand_start")
-    end = next(e["seq"] for e in ordered if e.get("type") == "hand_end")
-    ordered = [e for e in ordered if start <= e["seq"] <= end]
+        return result
+    ordered = details["events"]
     known_checks, sequenced = {}, {}
     for event in ordered:
         key = event.get("frame"), event.get("street")
@@ -277,7 +417,7 @@ def collect_after_check(events, hero="ME"):
             and event.get("action") in ("bet", "raise", "call")
         ):
             sequenced.setdefault(key, set()).add(event.get("seat"))
-    result, pending, snapshot = {}, set(), None
+    pending, snapshot = set(), None
     street, wagered, response_order = None, False, []
     for event in _response_events(ordered):
         kind = event.get("type")
