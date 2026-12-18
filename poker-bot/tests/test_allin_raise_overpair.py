@@ -153,6 +153,26 @@ class TestOverpairAllinRaiseCall(unittest.TestCase):
         events = inserted(events, again, ours, shove)
         self.assertEqual(decide(QQ, events=events)[0], "fold")
 
+    def test_our_raise_over_an_unrecorded_bet_keeps_the_fold(self):
+        events = rows(QQ)
+        street_event(events, 56)["call"] = 3000
+        self.assertEqual(decide(QQ, events=events)[0], "fold")
+
+    def test_shove_over_a_third_players_raise_keeps_the_fold(self):
+        events = rows(QQ)
+        raise_ = dict(street_event(events, 66), seq=61, seat="TR", to=20000)
+        call_input = dict(
+            street_event(events, 58), seq=62, action="call", actual_to=20000
+        )
+        fold = dict(street_event(events, 66), seq=67, seat="TR", action="fold", to=0)
+        events = inserted(events, raise_, call_input, fold)
+        self.assertEqual(decide(QQ, events=events)[0], "fold")
+
+    def test_third_players_raise_without_our_input_keeps_the_fold(self):
+        events = rows(QQ)
+        raise_ = dict(street_event(events, 66), seq=61, seat="TR", to=20000)
+        self.assertEqual(decide(QQ, events=inserted(events, raise_))[0], "fold")
+
     def test_without_the_hand_journal_keeps_the_fold(self):
         self.assertEqual(decide(QQ, history_events=())[0], "fold")
 

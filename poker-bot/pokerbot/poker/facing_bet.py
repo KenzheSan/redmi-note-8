@@ -352,9 +352,11 @@ AGGRESSIVE_ACTIONS = ("bet", "raise", "allin")
 
 def _model_saw_the_shove(ctx, board, proof):
     """The range model applied the proven shover's raise, and that raise is the shove itself: on this
-    street our one aggressive input with no opponent bet or raise before it, then that seat's only
-    raise, recorded at the proven top bet (review 2026-12-18: a raise the model applied earlier on
-    the street or a shove recorded only as a contribution must not price a call above a third)."""
+    street our only input is one aggressive input decided with nothing to call, no opponent bets or
+    raises before it, and after it only that seat raises, once, recorded at the proven top bet, so our
+    bet was still the highest when he shoved (review 2026-12-18: a raise the model applied earlier on
+    the street, a shove recorded only as a contribution, a bet shown on the street's first frame or a
+    third player's raise must not price a call above a third)."""
     street = {3: "flop", 4: "turn", 5: "river"}.get(len(board))
     seats = proof.get("opponents") or ()
     top = proof.get("top_bet")
@@ -367,18 +369,23 @@ def _model_saw_the_shove(ctx, board, proof):
         for e in assumption.get("actions") or ()
     ):
         return False
-    inputs, raises = 0, []
+    inputs, raises, decided_free = 0, [], None
     for event in ctx.get("history_events") or ():
         if event.get("street") != street:
             continue
         kind, action = event.get("type"), event.get("action")
-        if kind == "input_sent" and action in AGGRESSIVE_INPUTS:
-            inputs += 1
-        elif kind == "action" and event.get("seat") not in (None, "ME"):
-            if action in AGGRESSIVE_ACTIONS and not inputs:
+        if kind == "decision" and not inputs:
+            decided_free = event.get("call") == 0
+        elif kind == "input_sent" and action != "open_raise_panel":
+            if action not in AGGRESSIVE_INPUTS or not decided_free:
                 return False
-            if action in AGGRESSIVE_ACTIONS and event.get("seat") == seat:
-                raises.append(event.get("to"))
+            inputs += 1
+        elif kind == "action" and action in AGGRESSIVE_ACTIONS:
+            if event.get("seat") in (None, "ME"):
+                continue
+            if not inputs or event.get("seat") != seat:
+                return False
+            raises.append(event.get("to"))
     return (
         inputs == 1
         and len(raises) == 1
