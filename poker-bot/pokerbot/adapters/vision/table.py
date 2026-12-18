@@ -179,7 +179,7 @@ def read_table(png):
     pots_seen = []
     for i in items:
         t, x, y = i["t"], i["x"], i["y"]
-        if t.lower().startswith("pot"):
+        if t.lstrip().lower().startswith("pot"):
             token = re.sub(r"(?i)^pot\s*:?\s*", "", t.strip())
             pots_seen.append((parse_amount(t), amount_step(token)))
         elif y > layout.BUTTONS_Y:

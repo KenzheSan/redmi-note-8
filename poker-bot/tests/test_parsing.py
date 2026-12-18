@@ -270,6 +270,9 @@ class TestParseAmount(unittest.TestCase):
         for labels, issue in (
             (("Pot: 100", "Pot: 1000"), "conflict"),
             (("Pot: 100", "Pot: .87K"), "malformed"),
+            (("  Pot: .87K",), "malformed"),
+            (("Pot: 750", "  Pot: 1000"), "conflict"),
+            (("  Pot: 750",), None),
             (("Pot:",), "malformed"),
             (("Pot: 750", "Pot: 750"), None),
         ):

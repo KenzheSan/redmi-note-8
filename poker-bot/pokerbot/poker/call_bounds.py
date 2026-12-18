@@ -23,6 +23,20 @@ def interval(record, field, recoveries=(), seat=None):
     return bounds(record.get(field), step)
 
 
+def _breaks_frame_pair(event):
+    return (
+        history_events.is_observation_gap(event)
+        or event.get("type")
+        in (
+            "identity_unavailable",
+            "player_changed",
+            "observation_restored",
+            "hand_end",
+        )
+        or event.get("source") == "raw_deferred_frame"
+    )
+
+
 def _adjacent_frames(hand, hole, board, observed_at):
     """Bind the last two accepted frames to the live decision, rejecting intervening gaps."""
     current = getattr(hand, "previous", None)
@@ -39,17 +53,7 @@ def _adjacent_frames(hand, hole, board, observed_at):
         return None
     frames = []
     for event in reversed(getattr(hand, "events", [])):
-        if (
-            history_events.is_observation_gap(event)
-            or event.get("type")
-            in (
-                "identity_unavailable",
-                "player_changed",
-                "observation_restored",
-                "hand_end",
-            )
-            or event.get("source") == "raw_deferred_frame"
-        ):
+        if _breaks_frame_pair(event):
             return None
         if event.get("type") == "snapshot":
             frames.append(event)
@@ -108,12 +112,67 @@ def _clean_preflop_frame(frame, order, dealer, bb):
     )
 
 
-def _stack_covers_opening(prior, row, owed):
+def _matches_posted_pot(frame):
+    total = sum(row["bet"] for row in frame["seats"].values())
+    shown = interval(
+        frame, "pot", frame.get("amount_recovery", {}).get("recoveries", ())
+    )
+    return (
+        frame.get("pot") == total
+        and shown is not None
+        and shown[0] <= total <= shown[1]
+    )
+
+
+def _opening_source(hand, before, ids, clockwise):
+    """Only the immediately preceding uninterrupted frame can prove a hidden limper's balance."""
+    if before.get("interrupted_before"):
+        return {}
+    earlier = reversed(hand.events)
+    for event in earlier:
+        if event is before:
+            break
+    for event in earlier:
+        if _breaks_frame_pair(event):
+            return {}
+        if event.get("type") != "snapshot":
+            continue
+        if (
+            event.get("hand_id") != hand.hand_id
+            or event.get("board") != []
+            or event.get("frame") != before["frame"] - 1
+            or event.get("amount_recovery", {}).get("conflicts")
+            or not _clean_preflop_frame(
+                event, before["seat_order"], before["dealer"], before["bb"]
+            )
+            or not _matches_posted_pot(event)
+            or not _opening_turn_matches(event, clockwise)
+            or any(
+                row["bet"] > before["seats"][seat]["bet"]
+                for seat, row in event["seats"].items()
+            )
+            or players.identities(event["seats"], hand.ambiguous_labels) != ids
+        ):
+            return {}
+        return event["seats"]
+    return {}
+
+
+def _stack_covers_opening(prior, row, owed, source):
     """A hidden stack behind a call badge needs a prior balance above the payment."""
     spent = row["bet"] - prior["bet"]
     old, now = interval(prior, "stack"), interval(row, "stack")
     if not spent and not owed and (old is None or now is None):
-        return row.get("stack") != 0 and prior.get("stack") != 0
+        if row.get("stack") == 0 or prior.get("stack") == 0:
+            return False
+        if old or now:
+            return (old or now)[0] > 0
+        balance = interval(source, "stack")
+        return bool(
+            balance
+            and source.get("cards") is True
+            and source["bet"] <= row["bet"] < source["bet"] + balance[0]
+        )
     if old is None or old[0] <= spent + owed:
         return False
     if now is None:
@@ -123,11 +182,25 @@ def _stack_covers_opening(prior, row, owed):
     return now[0] > owed and old[0] <= now[1] + spent and now[0] + spent <= old[1]
 
 
-def _opening_bets(before, current, order, bb):
+def _opening_turn_matches(before, order):
+    """After the big blind, seats yet to act must form a suffix up to the button."""
+    actor = before.get("actor")
+    if actor is None:
+        return True
+    pending = False
+    for seat in order[2:]:
+        row = before["seats"][seat]
+        pending = pending or seat == actor
+        if pending != (row.get("cards") is True and row["bet"] == 0):
+            return False
+    return pending or actor == order[0]
+
+
+def _opening_bets(before, current, order, bb, source):
     """From SB clockwise, only forced blinds, folds and completed limps are possible."""
     old, seats = before["seats"], current["seats"]
     hero = order.index("ME")
-    if hero == 1:
+    if hero == 1 or not _opening_turn_matches(before, order):
         return None
     for i, seat in enumerate(order):
         row, prior = seats[seat], old[seat]
@@ -145,7 +218,10 @@ def _opening_bets(before, current, order, bb):
             or (
                 row["cards"]
                 and not _stack_covers_opening(
-                    prior, row, bb - expected if seat == "ME" else 0
+                    prior,
+                    row,
+                    bb - expected if seat == "ME" else 0,
+                    source.get(seat, {}),
                 )
             )
         ):
@@ -161,7 +237,8 @@ def preflop_pot(hand, hole, observed_at, bb, position):
     before, current = frames
     order, dealer = current.get("seat_order"), current.get("dealer")
     if (
-        not isinstance(order, list)
+        current.get("interrupted_before")
+        or not isinstance(order, list)
         or len(order) != 5
         or len(set(order)) != 5
         or "ME" not in order
@@ -187,13 +264,10 @@ def preflop_pot(hand, hole, observed_at, bb, position):
         before["seats"], hand.ambiguous_labels
     ):
         return None
-    total = sum(row["bet"] for row in before["seats"].values())
-    prior = interval(
-        before, "pot", before.get("amount_recovery", {}).get("recoveries", ())
-    )
-    if not prior or not prior[0] <= total <= prior[1] or before["pot"] != total:
+    if not _matches_posted_pot(before):
         return None
-    return _opening_bets(before, current, clockwise, bb)
+    source = _opening_source(hand, before, ids, clockwise)
+    return _opening_bets(before, current, clockwise, bb, source)
 
 
 def _total_interval(snapshot, seat):

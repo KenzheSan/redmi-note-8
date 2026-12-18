@@ -146,6 +146,129 @@ class TestPreflopPot(unittest.TestCase):
             strategy.decide(["Kd", "Td"], [], 500, view["pot"], 500, "MP")[2], 1500
         )
 
+    def assert_base_raise(self):
+        view = self.view()
+        self.assertIsNone(view["pot"])
+        self.assertIsNone(view["pot_upper"])
+        self.assertEqual(view["pot_step"], 0)
+        self.assertEqual(
+            strategy.decide(["Ah", "Jh"], [], 250, view["pot"], 500, "SB")[2], 1500
+        )
+        self.assertFalse(
+            any(e["type"] == "amount_resolution" for e in self.hand.events)
+        )
+
+    def test_interruption_survives_the_next_accepted_frame(self):
+        for kind in ("covered", "covered_duplicate", "pot_ahead", "stack_animation"):
+
+            def interrupt(rows):
+                middle = deepcopy(rows[1])
+                middle["time"] = "2a"
+                if kind.startswith("covered"):
+                    middle["felt_covered"] = True
+                else:
+                    middle.update(pot=1750, pot_step=1)
+                    middle["seats"]["BR"].update(
+                        bet=100, stack=31900 if kind == "stack_animation" else None
+                    )
+                if kind == "covered_duplicate":
+                    rows.insert(2, dict(deepcopy(rows[1]), time="2b"))
+                rows.insert(2, middle)
+
+            with self.subTest(kind=kind):
+                self.prepare(change=interrupt)
+                self.assertEqual(self.hand.frame, 3)
+                self.assertFalse(self.hand.covered)
+                self.assertIsNone(self.hand.pending_pot_snapshot)
+                self.assert_base_raise()
+                self.assertTrue(self.hand.events[-1]["interrupted_before"])
+
+    def test_break_before_a_self_sufficient_pair_does_not_poison_the_pair(self):
+        def fresh_pair(rows):
+            rows.insert(1, dict(deepcopy(rows[0]), time="1a", felt_covered=True))
+            rows[2]["seats"]["TL"]["stack_step"] = 100
+
+        self.prepare(change=fresh_pair)
+        self.assertEqual(self.view()["pot"], 1750)
+        snapshots = [e for e in self.hand.events if e["type"] == "snapshot"]
+        self.assertTrue(snapshots[-2]["interrupted_before"])
+        self.assertNotIn("interrupted_before", snapshots[-1])
+
+    def test_unread_limper_cannot_rule_out_his_last_blind(self):
+        for stack, step, shown, expected in (
+            (500, 1, None, None),
+            (500, 100, None, None),
+            (8000, 0, 7500, None),
+            (None, 0, None, None),
+            (8000, 100, None, 1750),
+        ):
+
+            def limper(rows):
+                rows[0]["seats"]["TL"].update(
+                    stack=stack, stack_step=step, stack_exact=step == 1
+                )
+                for row in rows[1:]:
+                    row["seats"]["TL"]["stack"] = shown
+
+            with self.subTest(stack=stack, step=step):
+                self.prepare(change=limper)
+                if expected is None:
+                    self.assert_base_raise()
+                else:
+                    self.assertEqual(self.view()["pot"], expected)
+
+    def test_earlier_stack_needs_continuity_and_identity(self):
+        for change in (
+            lambda rows: rows[0]["seats"]["TL"].update(label="other"),
+            lambda rows: rows[0].update(dealer="TL"),
+            lambda rows: rows.insert(
+                1, dict(deepcopy(rows[0]), time="1a", felt_covered=True)
+            ),
+        ):
+            with self.subTest(line=change.__code__.co_firstlineno):
+                self.prepare(change=change)
+                self.assert_base_raise()
+
+    def test_conflicting_source_cannot_establish_remaining_chips(self):
+        for changes in (dict(pot=1000), dict(actor="BL"), dict(pot=None, pot_step=0)):
+            with self.subTest(changes=changes):
+                self.prepare(change=lambda rows: rows[0].update(changes))
+                self.assert_base_raise()
+
+    def test_known_actor_must_be_next_to_act_before_our_turn(self):
+        for actor in ("BL", "TL", "TR", "ME", "other", "BR", None):
+            with self.subTest(actor=actor):
+                self.prepare(change=lambda rows: rows[1].update(actor=actor))
+                if actor in ("BR", None):
+                    self.assertEqual(self.view()["pot"], 1750)
+                else:
+                    self.assert_base_raise()
+
+    def test_later_limp_cannot_precede_the_first_players_turn(self):
+        def reversed_order(rows):
+            rows[1].update(actor="TL")
+            rows[1]["seats"]["TL"] = deepcopy(rows[0]["seats"]["TL"])
+            rows[1]["seats"]["BR"] = seat("c", 500, 31900, "check_call")
+            rows[2]["seats"]["TL"]["stack_step"] = 100
+
+        self.prepare(change=reversed_order)
+        self.assert_base_raise()
+
+    def test_indented_pot_is_never_missing(self):
+        for label, issue, pot in (
+            ("   Pot: .87K", "malformed", None),
+            ("  pOt: 1250", None, 1250),
+        ):
+            items = self.info["items"][:3] + [dict(t=label, x=450, y=800)]
+            with (
+                self.subTest(label=label),
+                mock.patch.object(table.android, "ocr", return_value=items),
+            ):
+                self.screen._bot_table = self.info = table.read_table("unused")
+                view = self.view()
+                self.assertEqual(view.get("pot_read_issue"), issue)
+                self.assertEqual(view["pot"], pot)
+
     def test_decision_loop_uses_only_the_proven_pot(self):
         for kt, expected in ((False, (1750, 250, 3000)), (True, (None, 500, 1500))):
             self.prepare(kt)
