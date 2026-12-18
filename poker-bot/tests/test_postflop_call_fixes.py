@@ -57,8 +57,13 @@ class TestRepeatedMiddlePairCalls(unittest.TestCase):
         self.assertEqual(action, "fold")
         self.assertIn("after flop call", why)
 
-    def test_station_first_turn_call_and_confirmed_maniac_remain_available(self):
-        for villain, previous in (("station", "check"), ("maniac", "call")):
+    def test_first_turn_call_remains_and_a_maniac_repay_folds(self):
+        cases = (
+            ("station", "check", "call"),
+            ("maniac", "check", "call"),
+            ("maniac", "call", "fold"),
+        )
+        for villain, previous, expected in cases:
             with self.subTest(villain=villain, previous=previous):
                 self.assertEqual(
                     play(
@@ -69,7 +74,7 @@ class TestRepeatedMiddlePairCalls(unittest.TestCase):
                         prev_street_action=previous,
                         villain=villain,
                     )[0],
-                    "call",
+                    expected,
                 )
 
     def test_station_guard_keeps_a_free_check_improvement_and_sufficient_draw(self):
@@ -99,7 +104,7 @@ class TestRepeatedMiddlePairCalls(unittest.TestCase):
             "call",
         )
 
-    def test_known_maniac_keeps_the_existing_rule(self):
+    def test_known_maniac_no_longer_gets_the_second_barrel_paid(self):
         self.assertEqual(
             play(
                 self.hole,
@@ -109,7 +114,7 @@ class TestRepeatedMiddlePairCalls(unittest.TestCase):
                 prev_street_action="call",
                 villain="maniac",
             )[0],
-            "call",
+            "fold",
         )
 
     def test_improving_to_a_set_uses_the_strong_hand_rule(self):
