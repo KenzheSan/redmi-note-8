@@ -387,6 +387,46 @@ def _proven_fraction(captured, s, info):
     )
 
 
+def _missing_preflop_pot(session, s, info, captured):
+    """Use only an absent pot label and an exact live Call for one big blind."""
+    bb = info.get("bb")
+    if (
+        captured is None
+        or session.table_size != 5
+        or info.get("pot_read_issue") != "missing"
+        or info.get("pot") is not None
+        or info.get("pot_step") != 0
+        or not limits.valid_amount(bb, positive=True)
+        or info.get("call_known") is not True
+        or info.get("call_step") != 1
+        or info.get("call") != bb
+        or getattr(s, "_bot_table", None) is not info
+        or table.button_state(info) != "active"
+        or table.mid_button_text(info).strip().lower().split() != ["call", str(bb)]
+        or any(item["t"].lstrip().lower().startswith("pot") for item in info["items"])
+        or session.hand.aggressor
+        or session.hand.street_actions
+    ):
+        return None
+    hand = captured["hand"]
+    if (
+        hand.pot_ledger.permanent
+        or hand.pot_ledger.errors != {"pot_unread"}
+        or not hand.previous
+        or hand.previous.get("seats") != getattr(s, "_bot_call_seats", None)
+        or session.hand.dealer != hand.previous.get("dealer")
+        or not session.hand.dealer_confirmed
+    ):
+        return None
+    return call_bounds.preflop_pot(
+        hand,
+        session.hand.hole or (),
+        getattr(s, "_history_time", None),
+        bb,
+        session.hand.position,
+    )
+
+
 def decision_table(session, s, info):
     """Use proven current amounts; unread labels never become inferred permission to call."""
     view, recoveries = dict(info), []
@@ -440,9 +480,15 @@ def decision_table(session, s, info):
         exact_pot = (
             sum(money.get("contributions", {}).values()) if money.get("known") else None
         )
-        if exact_pot is not None and _fits_display(
+        reason = "exact_contribution_sum"
+        if info.get("pot") is None:
+            exact_pot = _missing_preflop_pot(session, s, info, captured)
+            reason = "preflop_exact_bets"
+        elif exact_pot is not None and not _fits_display(
             info.get("pot"), pot_step, exact_pot
         ):
+            exact_pot = None
+        if exact_pot is not None:
             recoveries.append(
                 dict(
                     seat=None,
@@ -450,7 +496,7 @@ def decision_table(session, s, info):
                     before=info["pot"],
                     value=exact_pot,
                     step=pot_step,
-                    reason="exact_contribution_sum",
+                    reason=reason,
                 )
             )
             view.update(pot=exact_pot, pot_step=1, pot_upper=exact_pot)

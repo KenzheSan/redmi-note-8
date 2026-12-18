@@ -29,7 +29,7 @@ def _adjacent_frames(hand, hole, board, observed_at):
     if (
         not isinstance(current, dict)
         or not hand_eval.valid_cards(hole, board)
-        or len(board) not in (3, 4, 5)
+        or len(board) not in (0, 3, 4, 5)
         or getattr(hand, "hole", None) != list(hole)
         or observed_at is None
         or current.get("time") != observed_at
@@ -58,7 +58,7 @@ def _adjacent_frames(hand, hole, board, observed_at):
     if len(frames) != 2:
         return None
     latest, before = frames
-    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
+    street = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}[len(board)]
     if (
         type(before.get("frame")) is not int
         or type(latest.get("frame")) is not int
@@ -78,6 +78,122 @@ def _adjacent_frames(hand, hole, board, observed_at):
     ):
         return None
     return before, latest
+
+
+def _clean_preflop_frame(frame, order, dealer, bb):
+    seats = frame.get("seats", {})
+    return (
+        frame.get("table_size") == 5
+        and frame.get("seat_order") == order
+        and frame.get("dealer") == dealer
+        and frame.get("bb") == bb
+        and seats.keys() == set(order)
+        and not frame.get("pot_conflict")
+        and not frame.get("all_in")
+        and all(
+            item.get("field") == "pot"
+            and item.get("reason") == "exact_contribution_sum"
+            for item in frame.get("amount_recovery", {}).get("recoveries", ())
+        )
+        and all(
+            limits.valid_amount(row.get("bet"))
+            and row.get("bet_exact") is True
+            and row.get("bet_step") == 1
+            and not row.get("bet_conflict")
+            and row.get("badge") in (None, "fold", "check_call")
+            and frame.get("all_in_states", {}).get(seat)
+            == ("active" if row.get("cards") else "folded")
+            for seat, row in seats.items()
+        )
+    )
+
+
+def _stack_covers_opening(prior, row, owed):
+    """A hidden stack behind a call badge needs a prior balance above the payment."""
+    spent = row["bet"] - prior["bet"]
+    old, now = interval(prior, "stack"), interval(row, "stack")
+    if not spent and not owed and (old is None or now is None):
+        return row.get("stack") != 0 and prior.get("stack") != 0
+    if old is None or old[0] <= spent + owed:
+        return False
+    if now is None:
+        return (
+            row.get("stack") is None and row.get("badge") == "check_call" and not owed
+        )
+    return now[0] > owed and old[0] <= now[1] + spent and now[0] + spent <= old[1]
+
+
+def _opening_bets(before, current, order, bb):
+    """From SB clockwise, only forced blinds, folds and completed limps are possible."""
+    old, seats = before["seats"], current["seats"]
+    hero = order.index("ME")
+    if hero == 1:
+        return None
+    for i, seat in enumerate(order):
+        row, prior = seats[seat], old[seat]
+        acted = i >= 2 and (hero == 0 or i < hero)
+        expected = bb if i == 1 or (acted and row.get("cards")) else 0
+        if i == 0:
+            expected = bb // 2
+        if (
+            row["bet"] != expected
+            or prior["bet"] not in ((0, bb) if acted and expected else (expected,))
+            or row.get("cards") is not (not acted or expected > 0)
+            or prior.get("cards") is not row["cards"]
+            or (row.get("badge") == "fold") != (not row["cards"])
+            or (row.get("badge") == "check_call" and not acted)
+            or (
+                row["cards"]
+                and not _stack_covers_opening(
+                    prior, row, bb - expected if seat == "ME" else 0
+                )
+            )
+        ):
+            return None
+    return sum(row["bet"] for row in seats.values())
+
+
+def preflop_pot(hand, hole, observed_at, bb, position):
+    """Prove a first-round five-handed pot from raw bets and a reconciled preceding frame."""
+    frames = _adjacent_frames(hand, hole, [], observed_at)
+    if not frames or hand.pending_pot_snapshot is not None or hand.covered:
+        return None
+    before, current = frames
+    order, dealer = current.get("seat_order"), current.get("dealer")
+    if (
+        not isinstance(order, list)
+        or len(order) != 5
+        or len(set(order)) != 5
+        or "ME" not in order
+        or dealer not in order
+        or current.get("pot") is not None
+        or current.get("pot_step") != 0
+        or not limits.valid_amount(bb, positive=True)
+        or bb % 2
+        or not all(_clean_preflop_frame(frame, order, dealer, bb) for frame in frames)
+        or any(
+            e["type"] in ("input_sent", "uncalled_return", "player_changed")
+            or (e["type"] == "action" and e.get("action") in ("raise", "bet"))
+            for e in hand.events
+        )
+    ):
+        return None
+    start = order.index(dealer) + 1
+    clockwise = order[start:] + order[:start]
+    if position != (("SB", "BB", "MP", "CO", "BTN")[clockwise.index("ME")], 5, 5):
+        return None
+    ids = players.identities(current["seats"], hand.ambiguous_labels)
+    if len(ids) != 4 or ids != players.identities(
+        before["seats"], hand.ambiguous_labels
+    ):
+        return None
+    total = sum(row["bet"] for row in before["seats"].values())
+    prior = interval(
+        before, "pot", before.get("amount_recovery", {}).get("recoveries", ())
+    )
+    if not prior or not prior[0] <= total <= prior[1] or before["pot"] != total:
+        return None
+    return _opening_bets(before, current, clockwise, bb)
 
 
 def _total_interval(snapshot, seat):
@@ -123,6 +239,8 @@ def effective_stack_upper(hand, hole, board, opponents, observed_at):
     current stack may use the previous total's upper bound; every opponent must
     be covered. This is call-limit evidence, never an observed stack or All-in.
     """
+    if not board:
+        return None
     frames = _adjacent_frames(hand, hole, board, observed_at)
     if (
         frames is None
