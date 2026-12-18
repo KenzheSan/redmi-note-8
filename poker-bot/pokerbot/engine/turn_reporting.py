@@ -46,6 +46,11 @@ def record(
         why=why,
         call=call,
         pot=info["pot"],
+        **(
+            {"pot_read_issue": info["pot_read_issue"]}
+            if "pot_read_issue" in info
+            else {}
+        ),
         bb=bb,
         board=board,
         fallback=fallback,
