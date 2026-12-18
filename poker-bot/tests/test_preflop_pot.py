@@ -229,6 +229,44 @@ class TestPreflopPot(unittest.TestCase):
                 self.prepare(change=change)
                 self.assert_base_raise()
 
+    def test_limp_must_reconcile_with_the_stack_before_payment(self):
+        for start, step, after, last, expected in (
+            (500, 1, 500, None, None),
+            (500, 1, None, 500, None),
+            (500, 1, 500, 500, None),
+            (500, 100, 500, None, None),
+            (1000, 1, 1000, None, None),
+            (1000, 1, 500, None, 1750),
+            (1000, 100, 500, 500, 1750),
+        ):
+
+            def stacks(rows):
+                for frame, value in zip(rows, (start, after, last)):
+                    frame["seats"]["TL"].update(
+                        stack=value,
+                        stack_step=step if value is not None else 0,
+                        stack_exact=value is not None and step == 1,
+                    )
+
+            with self.subTest(start=start, step=step, after=after, last=last):
+                self.prepare(change=stacks)
+                if expected is None:
+                    self.assert_base_raise()
+                else:
+                    self.assertEqual(self.view()["pot"], expected)
+
+    def test_partial_limp_cannot_anchor_two_hidden_stacks(self):
+        def partial_limp(rows):
+            rows[0].update(pot=1050, at_start=False)
+            rows[0]["seats"]["TL"].update(
+                bet=300, stack=500, stack_step=1, stack_exact=True
+            )
+            for row in rows[1:]:
+                row["seats"]["TL"].update(stack=None, stack_step=0)
+
+        self.prepare(change=partial_limp)
+        self.assert_base_raise()
+
     def test_conflicting_source_cannot_establish_remaining_chips(self):
         for changes in (dict(pot=1000), dict(actor="BL"), dict(pot=None, pot_step=0)):
             with self.subTest(changes=changes):
@@ -246,13 +284,41 @@ class TestPreflopPot(unittest.TestCase):
 
     def test_later_limp_cannot_precede_the_first_players_turn(self):
         def reversed_order(rows):
-            rows[1].update(actor="TL")
+            rows[1].update(actor=actor)
             rows[1]["seats"]["TL"] = deepcopy(rows[0]["seats"]["TL"])
             rows[1]["seats"]["BR"] = seat("c", 500, 31900, "check_call")
             rows[2]["seats"]["TL"]["stack_step"] = 100
 
-        self.prepare(change=reversed_order)
-        self.assert_base_raise()
+        for actor in ("TL", None):
+            with self.subTest(actor=actor):
+                self.prepare(change=reversed_order)
+                self.assert_base_raise()
+
+    def test_normalized_exact_call_needs_an_unambiguous_middle_label(self):
+        for labels, expected in (
+            (("Call 5O0",), 1750),
+            (("Call: 500",), 1750),
+            (("Call", "5O0"), 1750),
+            (("500",), None),
+            (("Call Any", "500"), None),
+            (("All-in", "500"), None),
+            (("Call", "500", "All-in"), None),
+            (("Call 500", "600"), None),
+        ):
+            items = table_header(500) + [
+                dict(t=label, x=514, y=2131) for label in labels
+            ]
+            items.append(dict(t="Raise", x=835, y=2150))
+            with (
+                self.subTest(labels=labels),
+                mock.patch.object(table.android, "ocr", return_value=items),
+            ):
+                self.screen._bot_table = self.info = table.read_table("unused")
+                if expected:
+                    self.assertEqual(
+                        (self.info["call"], self.info["call_step"]), (500, 1)
+                    )
+                self.assertEqual(self.view()["pot"], expected)
 
     def test_indented_pot_is_never_missing(self):
         for label, issue, pot in (

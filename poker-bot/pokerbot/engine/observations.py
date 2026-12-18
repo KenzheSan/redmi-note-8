@@ -402,7 +402,7 @@ def _missing_preflop_pot(session, s, info, captured):
         or info.get("call") != bb
         or getattr(s, "_bot_table", None) is not info
         or table.button_state(info) != "active"
-        or table.mid_button_text(info).strip().lower().split() != ["call", str(bb)]
+        or not table.has_middle_call_label(info)
         or session.hand.aggressor
         or session.hand.street_actions
     ):

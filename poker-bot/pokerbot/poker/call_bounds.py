@@ -159,20 +159,23 @@ def _opening_source(hand, before, ids, clockwise):
 
 
 def _stack_covers_opening(prior, row, owed, source):
-    """A hidden stack behind a call badge needs a prior balance above the payment."""
+    """Reconcile visible balances with the chips held before the limp, even if the bet has settled."""
     spent = row["bet"] - prior["bet"]
     old, now = interval(prior, "stack"), interval(row, "stack")
+    balance = interval(source, "stack")
+    if balance:
+        low, high = (value + source["bet"] for value in balance)
+        if source.get("cards") is not True or low <= row["bet"] + owed:
+            return False
+        for reading, bet in ((old, prior["bet"]), (now, row["bet"])):
+            if reading and (reading[1] + bet < low or reading[0] + bet > high):
+                return False
     if not spent and not owed and (old is None or now is None):
         if row.get("stack") == 0 or prior.get("stack") == 0:
             return False
         if old or now:
             return (old or now)[0] > 0
-        balance = interval(source, "stack")
-        return bool(
-            balance
-            and source.get("cards") is True
-            and source["bet"] <= row["bet"] < source["bet"] + balance[0]
-        )
+        return balance is not None
     if old is None or old[0] <= spent + owed:
         return False
     if now is None:
@@ -182,18 +185,22 @@ def _stack_covers_opening(prior, row, owed, source):
     return now[0] > owed and old[0] <= now[1] + spent and now[0] + spent <= old[1]
 
 
-def _opening_turn_matches(before, order):
-    """After the big blind, seats yet to act must form a suffix up to the button."""
-    actor = before.get("actor")
-    if actor is None:
-        return True
-    pending = False
+def _opening_turn_matches(frame, order):
+    """Check posted blinds and a prefix of completed folds and limps, even without a turn marker."""
+    seats, bb = frame["seats"], frame["bb"]
+    if seats[order[0]]["bet"] != bb // 2 or seats[order[1]]["bet"] != bb:
+        return False
+    pending = None
     for seat in order[2:]:
-        row = before["seats"][seat]
-        pending = pending or seat == actor
-        if pending != (row.get("cards") is True and row["bet"] == 0):
+        row = seats[seat]
+        if row.get("cards") is True and row["bet"] == 0:
+            if row.get("badge") is not None:
+                return False
+            if pending is None:
+                pending = seat
+        elif pending is not None or row["bet"] != (bb if row.get("cards") else 0):
             return False
-    return pending or actor == order[0]
+    return frame.get("actor") in (None, pending or order[0])
 
 
 def _opening_bets(before, current, order, bb, source):

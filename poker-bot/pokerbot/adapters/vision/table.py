@@ -291,6 +291,18 @@ def mid_button_text(info):
     )
 
 
+def has_middle_call_label(info):
+    """Check the button identity only. The amount and its precision come from read_table."""
+    return (
+        re.fullmatch(
+            r"call\s*:?\s*[\dO][\d.,O ]*[KM]?",
+            mid_button_text(info).strip(),
+            re.IGNORECASE,
+        )
+        is not None
+    )
+
+
 def read_table_bb(items):
     """Big blind from the '5 / 10' header in OCR items, or None."""
     for i in items:
