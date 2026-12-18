@@ -244,6 +244,23 @@ class TestKjContinuity(unittest.TestCase):
         self.assertTrue(session.hand.start_pending)
         self.assertEqual(session.hand.street_actions, {})
 
+    def test_unread_dealer_cannot_reuse_the_position_after_a_fold(self):
+        hole = recorded_event(15, 1)["hole"]
+        with mock.patch.object(tracking.table, "dealer_seat", return_value=None):
+            for action in ("fold", "call", "raise", "check"):
+                with self.subTest(action=action):
+                    session = self._playing_hand(action)
+                    token = object()
+                    position = session.hand.position
+                    self.assertFalse(
+                        tracking.track_hand(session, hole, [], observation=token)
+                    )
+                    self.assertEqual(session.hand.history_id, 14)
+                    self.assertEqual(
+                        tracking.hand_position(session, token, [], observation=token),
+                        None if action == "fold" else position,
+                    )
+
     def test_fold_keeps_confirmed_dealer_change_as_a_real_boundary(self):
         for elapsed in (1, 2 * tracking.DEALER_INITIAL_SECONDS):
             for seats in (["TL", "TR", "BR", "ME", "BL"], ["TL", "TR", "ME", "BL"]):

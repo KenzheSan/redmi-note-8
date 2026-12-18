@@ -216,6 +216,78 @@ class TestHandHistory(unittest.TestCase):
         self.assertFalse(opponent_responses.complete(hand.events))
         self.assertEqual(opponent_responses.collect(hand.events)["profiles"], {})
 
+    def test_first_cards_and_fold_on_successive_deferred_frames(self):
+        for label, bet in (("moon", 0), (None, None), ("zeta", 0)):
+            with self.subTest(label=label, bet=bet):
+                hand = history.HandHistory("e141a4e48185:18", ["Ah", "Ks"])
+                board = ["7c", "9d", "7h"]
+                players = {"TR": seat(10000), "BR": seat(11000), "ME": seat(5000)}
+                hand.observe(frame(players, board, 10000, "TR"))
+                players.update(TR=seat(5000, 2000), TL=dict(seat(30000), label="moon"))
+                first = hand.observe(frame(players, board, 15000, None))
+                players.update(
+                    TR=dict(seat(5000, 5000), label="zeta"),
+                    BR=seat(6000, 2000),
+                    TL=dict(seat(30000, bet, cards=False, badge="fold"), label=label),
+                )
+                second = hand.observe(frame(players, board, 20000, None))
+                self.assertFalse(any(e["type"] == "snapshot" for e in first + second))
+                self.assertNotIn("TL", hand.previous["seats"])
+                self.assertNotIn("TL", hand.pot_ledger.bets)
+                if label == "zeta":
+                    self.assertIn("player_changed", hand.pot_ledger.permanent)
+                    self.assertNotIn("TL", hand.folded | hand.pot_ledger.folded)
+                    self.assertEqual(actions(second), [])
+                    continue
+                players.update(BR=seat(6000, 5000), TL=seat(30000, cards=False))
+                hand.observe(frame(players, board, 20000, "ME"))
+                result = analysis.context(hand, hand.hole, board, 5000)
+                self.assertTrue(result["known"], result["reasons"])
+                self.assertEqual(set(result["assumptions"]), {"BR", "TR"})
+                self.assertIsNone(result["call_ev"])
+                self.assertIn("TL", hand.folded & hand.pot_ledger.folded)
+                folds = [e for e in actions(hand.events) if e["action"] == "fold"]
+                self.assertEqual(len(folds), 1)
+                self.assertEqual(folds[0]["seat"], "TL")
+                self.assertEqual(folds[0]["source"], "fold_badge")
+                self.assertEqual(folds[0]["certainty"], "observed")
+
+    def test_first_accepted_bet_after_deferred_fold_is_not_another_join(self):
+        board = ["7c", "9d", "7h"]
+        prefix = history.HandHistory("e141a4e48185:18", ["Ah", "Ks"])
+        players = {"TR": seat(10000), "BR": seat(11000), "ME": seat(5000)}
+        prefix.observe(frame(players, board, 10000, "TR"))
+        players.update(TR=seat(5000, 2000), TL=dict(seat(30000), label="moon"))
+        prefix.observe(frame(players, board, 15000, None))
+        players.update(
+            TR=seat(5000, 5000),
+            BR=seat(6000, 2000),
+            TL=dict(seat(30000, cards=False, badge="fold"), label="moon"),
+        )
+        prefix.observe(frame(players, board, 20000, None))
+        self.assertIn("TL", prefix.folded)
+        self.assertNotIn("TL", prefix.previous["seats"])
+        players["BR"] = seat(6000, 5000)
+        for bet, badge in ((None, "fold"), (500, "fold"), (500, None), (0, "fold")):
+            with self.subTest(bet=bet, badge=badge):
+                hand = deepcopy(prefix)
+                players["TL"] = dict(
+                    seat(29500, bet, cards=False, badge=badge), label="moon"
+                )
+                events = hand.observe(frame(players, board, 20500, "ME"))
+                result = analysis.context(hand, hand.hole, board, 5000)
+                self.assertTrue(result["known"], result["reasons"])
+                self.assertEqual(set(result["assumptions"]), {"TR", "BR"})
+                self.assertIn("late_card_read", result["money_reasons"])
+                self.assertNotIn("seat_changed", hand.pot_ledger.permanent)
+                self.assertIsNone(result["call_ev"])
+                self.assertFalse(any(e.get("reason") == "seat_joined" for e in events))
+                self.assertFalse(any(e["seat"] == "TL" for e in actions(events)))
+        players["TL"]["label"] = "zeta"
+        prefix.observe(frame(players, board, 20000, "ME"))
+        self.assertIn("player_changed", prefix.pot_ledger.permanent)
+        self.assertFalse(analysis.context(prefix, prefix.hole, board, 5000)["known"])
+
     def test_deferred_status_does_not_fold_replaced_player(self):
         hand = history.HandHistory("s:1", ["Ac", "Js"])
         s = frame(

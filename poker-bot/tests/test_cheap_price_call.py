@@ -85,6 +85,22 @@ class TestCheapPriceCall(unittest.TestCase):
                 self.assertEqual(action, "call")
                 self.assertIn("cheap equity", why)
 
+    def test_late_read_cannot_authorize_a_cheap_equity_call(self):
+        hole, board, opponents, pot, call, value, aggressor, low = NOW_CALLS[0]
+        result = model(hole, board, value, opponents, money_reasons=["late_card_read"])
+        action = decide(
+            hole,
+            board,
+            pot,
+            call,
+            opponents,
+            value,
+            aggressor,
+            eff_low=low,
+            equity=result,
+        )
+        self.assertEqual(action[0], "fold", action)
+
     def test_known_money_converts_the_chip_error(self):
         known = model(KJ, KJ_BOARD, 0.268, scope="pot")
         self.assertNotIn("stderr_equity", known)

@@ -402,6 +402,7 @@ class SitOutReviewThreeTests(unittest.TestCase):
             "sitting_out_contradicted", [e.get("reason") for e in kinds(hand, "gap")]
         )
         self.assertEqual(history_events.sitting_out_seats(hand.events), set())
+        self.assertIn("BR", history_events.dealt_seats(hand.events))
         self.assertIn("BR", analysis._positions(hand, ORDER))
 
     def test_entry_survives_a_disputed_raiser(self):

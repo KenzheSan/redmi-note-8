@@ -8,6 +8,7 @@ from pokerbot.poker import (
     history_events,
     limits,
     postflop_history,
+    pots,
     ranges,
 )
 
@@ -293,6 +294,18 @@ def _raised_our_bet(proof):
     )
 
 
+def participants_unknown(equity):
+    """An incomplete roster invalidates fallbacks that rely on the visible opponents."""
+    return "participants_unknown" in (equity.get("reasons") or ())
+
+
+def equity_can_authorize_call(ctx):
+    """Late card backs prove participation but leave the hero's eligible pot unknown."""
+    reasons = (ctx.get("equity") or {}).get("money_reasons") or ()
+    pot_reasons = (ctx.get("pots") or {}).get("reasons") or ()
+    return pots.LATE_CARD_READ not in reasons and pots.LATE_CARD_READ not in pot_reasons
+
+
 def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx):
     """The reason suffix of a top-pair call against an all-in raise of our bet, or None.
 
@@ -337,6 +350,7 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     if (
         opponents == 1
         and win is not None
+        and equity_can_authorize_call(ctx)
         and price <= ALLIN_RAISE_OVERPAIR_MAX_PRICE
         and hand_eval.is_overpair(hole, board)
         and _model_saw_the_shove(ctx, board, proof)
@@ -532,6 +546,7 @@ def cheap_equity_call(hole, board, price, opponents, ctx):
         len(board) not in (3, 4, 5)
         or opponents < (2 if len(board) < 5 else 1)
         or price > CHEAP_EQUITY_MAX_PRICE
+        or not equity_can_authorize_call(ctx)
         or ctx.get("live_behind") != 0
         or ctx.get("villain") == "nit"
         or ctx.get("bet_delivered_this_street")
@@ -1169,7 +1184,12 @@ def _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms):
     """Top pair and a scary-board pair call within their pot limits; a straight folds above them."""
     kind, villain, why = terms["kind"], terms["villain"], terms["why"]
     before, price = terms["before"], terms["price"]
-    if kind == "pair_top" and opponents == 1 and terms["affordable"]:
+    if (
+        kind == "pair_top"
+        and opponents == 1
+        and terms["affordable"]
+        and equity_can_authorize_call(ctx)
+    ):
         win = range_equity(ctx.get("equity"), hole, board)
         if win is not None and win >= price + RANGE_CALL_MARGIN:
             return "call", why + f" range eq{win:.0%} price{price:.0%}", 0
@@ -1284,6 +1304,7 @@ def _facing_cheap_calls(hole, board, call, pot, opponents, ctx, terms):
     )
     if cheap_equity is not None:
         return "call", why + cheap_equity, 0
+    model = ctx.get("equity") or {}
     if (
         price <= CHEAP_CALL_WIDE_PRICE
         and affordable
@@ -1291,7 +1312,8 @@ def _facing_cheap_calls(hole, board, call, pot, opponents, ctx, terms):
         and hand_eval.has_cheap_call_hand(hole, board)
         and not ctx.get("bet_delivered_this_street")
         and villain != "nit"
-        and not (ctx.get("equity") or {}).get("known")
+        and not model.get("known")
+        and not participants_unknown(model)
     ):
         return "call", why + f" cheap wide price{price:.1%}", 0
     if (

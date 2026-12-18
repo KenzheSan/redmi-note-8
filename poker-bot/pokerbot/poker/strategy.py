@@ -450,6 +450,7 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
         or not limits.valid_amount(bb, positive=True)
+        or not facing_bet.equity_can_authorize_call(ctx)
     ):
         return None
     price = call / (pot + call)
@@ -474,6 +475,7 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
     if (
         len(board) == 3
         and opponents <= ALLIN_OVERCARDS_MAX_OPPONENTS
+        and not facing_bet.participants_unknown(equity)
         and price <= ALLIN_OVERCARDS_MAX_PRICE
         and all(hand_codes.RV[c[0]] > top for c in hole)
     ):

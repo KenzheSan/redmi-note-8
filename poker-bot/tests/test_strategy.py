@@ -698,6 +698,12 @@ class TestLiveHands20261026(unittest.TestCase):
             ["Kh", "Kc"], ["Tc", "3h", "4s"], call, 109500, 2000, "MP", 5, True, 1, ctx
         )
 
+    def test_late_read_cannot_authorize_an_overbet_call(self):
+        result = dict(
+            self.KK_EQUITY, scope="showdown", money_reasons=["late_card_read"]
+        )
+        self.assertEqual(self.kk(result)[0], "fold")
+
     def test_overpair_calls_an_overbet_raise_the_range_model_beats(self):
         self.assertEqual(
             self.kk(self.KK_EQUITY),

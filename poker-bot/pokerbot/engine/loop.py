@@ -372,7 +372,7 @@ def _turn_step(session, args, templates):
         bb=bb,
     )
     equity_result, profiles, money_note = decision_context.record_equity(
-        session, s, hole, board, call, seats, displayed, ctx
+        session, s, hole, board, call, seats, displayed, ctx, in_hand=in_hand
     )
     if unknown:
         storage.save_unknown(unknown)

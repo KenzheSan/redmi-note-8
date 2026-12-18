@@ -1330,10 +1330,11 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
     """Raw history observations, without stack cache. Unread printed bets stay None rather than zero."""
     cache = cache if cache is not None else VisionCache()
     info = read_seats(items, seats, s)
-    occ, in_hand = set(occupied(s, seats)), set(in_hand_seats(s, seats))
+    in_hand = set(in_hand_seats(s, seats))
+    present = set(occupied(s, seats)) | in_hand
     out = {}
     for name, dx, dy in seats:
-        if name not in occ or name not in info:
+        if name not in present or name not in info:
             continue
         rec = dict(info[name])
         if (

@@ -69,7 +69,126 @@ def prefix(pot=300, stack=1000):
     return entries
 
 
+def deferred_prefix():
+    rows = prefix()
+    rows[0]["hole"] = ["Kc", "Tc"]
+    for row in rows:
+        if row.get("board"):
+            row["board"] = ["2d", "Jh", "Qc"]
+        if row["type"] == "snapshot":
+            row["seat_order"] = ["TL", "TR", "ME"]
+    rows.insert(
+        3,
+        {
+            "type": "deferred_cards",
+            "time": "t3",
+            "frame": 1,
+            "street": "preflop",
+            "session_id": "s",
+            "hand_id": "s:1",
+            "schema": 1,
+            "seats": {"TR": {"cards": True}},
+        },
+    )
+    for seq, row in enumerate(rows, 1):
+        row["seq"] = seq
+    return rows
+
+
 class TestBluffAudit(unittest.TestCase):
+    def test_only_an_observed_fold_badge_resolves_deferred_cards_before_a_check(self):
+        for source, certainty, candidate in (
+            ("fold_badge", "observed", True),
+            ("fold_badge", "inferred", False),
+            ("other", "observed", False),
+        ):
+            with self.subTest(source=source, certainty=certainty):
+                rows = deferred_prefix()
+                rows[3]["seats"]["TR"].update(stack=0, bet=500, badge="fold")
+                fold = dict(
+                    rows[2],
+                    type="action",
+                    seat="TR",
+                    action="fold",
+                    source=source,
+                    certainty=certainty,
+                    amount=0,
+                    to=None,
+                )
+                rows.insert(4, fold)
+                for seq, row in enumerate(rows, 1):
+                    row["seq"] = seq
+                rows.append(
+                    dict(
+                        fold,
+                        seq=10,
+                        frame=2,
+                        street="flop",
+                        source="fold_badge",
+                        certainty="observed",
+                    )
+                )
+                before = deepcopy(rows)
+                row = bluff_audit.audit(rows)[0]
+                self.assertEqual(row["candidate"], candidate, row["reasons"])
+                if candidate:
+                    self.assertEqual(row["opponents"], ["TL"])
+                    self.assertEqual(row["amount"], 100)
+                else:
+                    self.assertIn("opponents_unknown", row["reasons"])
+                self.assertEqual(rows, before)
+
+    def test_deferred_cards_cannot_turn_an_unresolved_roster_into_heads_up(self):
+        for seated in (True, False):
+            with self.subTest(seated=seated):
+                rows = deferred_prefix()
+                if seated:
+                    for seats in (
+                        rows[0]["players"],
+                        rows[1]["seats"],
+                        rows[5]["seats"],
+                    ):
+                        seats["TR"] = {"stack": 1000, "bet": 0, "cards": False}
+                before = deepcopy(rows)
+                row = bluff_audit.audit(rows)[0]
+                self.assertFalse(row["candidate"])
+                self.assertIn("opponents_unknown", row["reasons"])
+                self.assertIsNone(row["opponents"])
+                self.assertEqual(rows, before)
+
+    def test_deferred_cards_count_for_position_even_when_the_seat_disappears(self):
+        rows = deferred_prefix()
+        for event in (rows[0], rows[1], rows[5]):
+            event["dealer"] = "TL"
+            event["seat_order"] = ["TL", "ME", "TR"]
+        self.assertEqual(bluff_audit.audit(rows)[0]["position"], "SB")
+
+    def test_deferred_cards_never_restore_money_or_affect_earlier_decisions(self):
+        rows = deferred_prefix()
+        rows[3]["seats"]["TR"].update(stack=0, bet=500, badge="allin")
+        rows[5]["seats"]["TR"] = {
+            "stack": 1000,
+            "bet": 0,
+            "cards": False,
+            "badge": "fold",
+        }
+        rows.append(
+            dict(rows[3], seq=9, frame=2, street="flop", seats={"BR": {"cards": True}})
+        )
+        row = bluff_audit.audit(rows)[0]
+        self.assertTrue(row["candidate"], row["reasons"])
+        self.assertEqual(row["opponents"], ["TL"])
+        self.assertEqual(row["amount"], 100)
+
+    def test_invalid_deferred_cards_cannot_authorize_a_candidate(self):
+        for seats in (None, [], {}, {"TR": None}, {"TR": {"cards": 1}}):
+            with self.subTest(seats=seats):
+                rows = deferred_prefix()
+                rows[3]["seats"] = seats
+                row = bluff_audit.audit(rows)[0]
+                self.assertFalse(row["candidate"])
+                self.assertIn("invalid_prefix", row["reasons"])
+
     def test_recorded_gutshot_and_multiway_draw_are_not_new_candidates(self):
         with gzip.open(
             Path(__file__).parent / "fixtures" / "bluff-audit-prefixes.json.gz", "rt"

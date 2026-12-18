@@ -85,17 +85,15 @@ def _position(prefix, snapshot):
     order, dealer = snapshot.get("seat_order"), snapshot.get("dealer")
     if not _valid_order(order) or dealer not in order or "ME" not in order:
         return None
-    dealt = {"ME", dealer}
+    dealt = {"ME", dealer} | history_events.held_seats(prefix)
     for event in prefix:
         if event.get("type") not in ("hand_start", "snapshot"):
             continue
         if event.get("dealer") != dealer:
             return None
         for seat, record in (event.get("seats") or event.get("players") or {}).items():
-            if (
-                record.get("cards") is True
-                or record.get("badge") == "fold"
-                or (type(record.get("bet")) is int and record["bet"] > 0)
+            if record.get("badge") == "fold" or (
+                type(record.get("bet")) is int and record["bet"] > 0
             ):
                 dealt.add(seat)
     seats = [seat for seat in order if seat in dealt]
@@ -151,6 +149,19 @@ def _aggressor(prefix):
     ):
         return None
     return last["action"] in {"raise", "allin"}
+
+
+def _deferred_cards(event):
+    """Replay only explicit card backs, never the animated amounts or badges."""
+    seats = event.get("seats")
+    if not isinstance(seats, dict) or not seats:
+        return None
+    for seat, record in seats.items():
+        if not isinstance(seat, str) or not seat:
+            return None
+        if not isinstance(record, dict) or record.get("cards") is not True:
+            return None
+    return {seat: {"cards": True} for seat in seats}
 
 
 def _context(prefix, decision):
@@ -228,6 +239,15 @@ def _context(prefix, decision):
     for event in prefix:
         if event.get("type") == "snapshot":
             hand.observe(event)
+        elif event.get("type") == "deferred_cards":
+            cards = _deferred_cards(event)
+            if cards is None:
+                return {}, ["invalid_prefix"]
+            hand.record("deferred_cards", event.get("time", ""), seats=cards)
+        elif event.get("type") == "action":
+            folded = history_events.observed_fold_seat(event)
+            if folded is not None and folded in history_events.held_seats(hand.events):
+                hand.folded.add(folded)
         elif event.get("type") == "gap" and event.get("reason") in {
             "screen_not_table",
             "capture_error",
