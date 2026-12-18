@@ -339,6 +339,7 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
         and win is not None
         and price <= ALLIN_RAISE_OVERPAIR_MAX_PRICE
         and hand_eval.is_overpair(hole, board)
+        and _model_saw_raise(ctx.get("equity"), board)
     ):
         return f" allin raise call price{price:.0%} overpair eq{win:.0%}"
     return None

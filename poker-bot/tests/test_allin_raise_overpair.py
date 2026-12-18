@@ -95,6 +95,28 @@ class TestOverpairAllinRaiseCall(unittest.TestCase):
         }
         self.assertEqual(decide(QQ, equity=stale)[0], "fold")
 
+    def test_model_that_saw_only_a_call_on_this_street_keeps_the_fold(self):
+        stale = model(QQ)
+        stale["assumptions"] = {
+            "BL": {
+                "actions": [
+                    {"street": "preflop", "action": "call"},
+                    {"street": "turn", "action": "call"},
+                ]
+            }
+        }
+        self.assertEqual(decide(QQ, equity=stale)[0], "fold")
+
+    def test_model_that_saw_the_raise_still_calls(self):
+        seen = model(QQ)
+        self.assertTrue(
+            any(
+                e.get("street") == "turn" and e.get("action") == "raise"
+                for e in seen["assumptions"]["BL"]["actions"]
+            )
+        )
+        self.assertEqual(decide(QQ, equity=seen)[0], "call")
+
     def test_model_for_other_cards_keeps_the_fold(self):
         other = model(QQ)
         other["board"] = ["2c", "5c", "7d", "9h"]
