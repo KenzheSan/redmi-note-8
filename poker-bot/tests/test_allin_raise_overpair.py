@@ -173,6 +173,21 @@ class TestOverpairAllinRaiseCall(unittest.TestCase):
         raise_ = dict(street_event(events, 66), seq=61, seat="TR", to=20000)
         self.assertEqual(decide(QQ, events=inserted(events, raise_))[0], "fold")
 
+    def test_street_started_before_capture_keeps_the_fold(self):
+        events = rows(QQ)
+        gap = {
+            "type": "gap",
+            "reason": "street_started_before_capture",
+            "street": "turn",
+            "seq": 55.5,
+        }
+        self.assertEqual(decide(QQ, events=inserted(events, gap))[0], "fold")
+
+    def test_our_action_recorded_as_a_raise_keeps_the_fold(self):
+        events = rows(QQ)
+        street_event(events, 60)["action"] = "raise"
+        self.assertEqual(decide(QQ, events=events)[0], "fold")
+
     def test_without_the_hand_journal_keeps_the_fold(self):
         self.assertEqual(decide(QQ, history_events=())[0], "fold")
 

@@ -349,6 +349,8 @@ AGGRESSIVE_INPUTS = ("raise", "allin")
 
 AGGRESSIVE_ACTIONS = ("bet", "raise", "allin")
 
+STREET_START_MISSED = "street_started_before_capture"
+
 
 def _model_saw_the_shove(ctx, board, proof):
     """The range model applied the proven shover's raise, and that raise is the shove itself: on this
@@ -356,7 +358,8 @@ def _model_saw_the_shove(ctx, board, proof):
     raises before it, and after it only that seat raises, once, recorded at the proven top bet, so our
     bet was still the highest when he shoved (review 2026-12-18: a raise the model applied earlier on
     the street, a shove recorded only as a contribution, a bet shown on the street's first frame or a
-    third player's raise must not price a call above a third)."""
+    third player's raise must not price a call above a third). A street whose start the journal missed
+    or our aggression recorded as a raise, not a bet, refuses too."""
     street = {3: "flop", 4: "turn", 5: "river"}.get(len(board))
     seats = proof.get("opponents") or ()
     top = proof.get("top_bet")
@@ -374,6 +377,8 @@ def _model_saw_the_shove(ctx, board, proof):
         if event.get("street") != street:
             continue
         kind, action = event.get("type"), event.get("action")
+        if kind == "gap" and event.get("reason") == STREET_START_MISSED:
+            return False
         if kind == "decision" and not inputs:
             decided_free = event.get("call") == 0
         elif kind == "input_sent" and action != "open_raise_panel":
@@ -381,6 +386,8 @@ def _model_saw_the_shove(ctx, board, proof):
                 return False
             inputs += 1
         elif kind == "action" and action in AGGRESSIVE_ACTIONS:
+            if event.get("seat") == "ME" and action != "bet":
+                return False
             if event.get("seat") in (None, "ME"):
                 continue
             if not inputs or event.get("seat") != seat:
