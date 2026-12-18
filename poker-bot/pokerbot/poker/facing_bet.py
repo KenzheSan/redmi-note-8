@@ -773,7 +773,6 @@ def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
         second_middle_barrel=(
             kind == "pair_mid"
             and street == "turn"
-            and villain != "maniac"
             and ctx.get("prev_street_action") == "call"
         ),
     )
@@ -1206,7 +1205,7 @@ def _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms):
 
 
 def _facing_middle_pair(hole, board, call, pot, opponents, ctx, terms):
-    """Middle pair calls within its pot share; against a maniac it catches bluffs and floats."""
+    """Middle pair calls within its pot share; against a maniac it catches river bluffs."""
     kind, street, why = terms["kind"], terms["street"], terms["why"]
     before, draw_affordable = terms["before"], terms["draw_affordable"]
     pair_mid_share = (
@@ -1228,21 +1227,15 @@ def _facing_middle_pair(hole, board, call, pot, opponents, ctx, terms):
         and draw_affordable
     ):
         return "call", why + " small river bet", 0
-    bluff_catch = (
+    if (
         terms["villain"] == "maniac"
         and opponents == 1
         and call <= before * PAIR_MID_MAX_POT_SHARE
-    )
-    if bluff_catch and draw_affordable and kind == "pair_mid" and street == "river":
-        return "call", why + " bluff-catch", 0
-    if (
-        bluff_catch
-        and terms["affordable"]
-        and kind == "weak"
-        and street == "flop"
-        and "A" in (hole[0][0], hole[1][0])
+        and draw_affordable
+        and kind == "pair_mid"
+        and street == "river"
     ):
-        return "call", why + " ace-high float", 0
+        return "call", why + " bluff-catch", 0
     return None
 
 
@@ -1294,7 +1287,6 @@ def _facing_cheap_calls(hole, board, call, pot, opponents, ctx, terms):
     second_middle_pair = terms["second_middle_barrel"] or (
         hand_eval.classify(hole, board) == "pair_mid"
         and terms["street"] == "turn"
-        and villain != "maniac"
         and ctx.get("prev_street_action") == "call"
     )
     cheap_equity = (

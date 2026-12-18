@@ -117,6 +117,115 @@ def hand_with_joining_label(label, deferred, clear_label=True):
     return hand, intermediate
 
 
+class TestClosingCheck(unittest.TestCase):
+    def setUp(self):
+        path = (
+            Path(__file__).parent / "fixtures" / "closing-check-003c7d6919fd-18.json.gz"
+        )
+        self.events = json.loads(gzip.decompress(path.read_bytes()))
+        self.rows = {event["seq"]: event for event in self.events}
+
+    def assert_one_check(self, street="flop"):
+        self.assertEqual(
+            opponent_actions.collect_after_check(self.events),
+            {"label:dev196": {"bet": 0, "check": 1}},
+        )
+        profile = opponent_actions.collect(self.events)["label:dev196"]
+        self.assertEqual(profile["hands"], 1)
+        self.assertEqual(profile["streets"][street]["check"], 1)
+
+    def assert_no_flop_check(self, events):
+        self.assertEqual(opponent_actions.collect_after_check(events), {})
+        for profile in opponent_actions.collect(events).values():
+            self.assertEqual(profile["streets"].get("flop", {}).get("check", 0), 0)
+
+    def test_last_opponent_checks_before_turn_in_003c7d6919fd_18(self):
+        self.events += [self.rows[46], self.rows[48]]
+        original = deepcopy(self.events)
+        self.assert_one_check()
+        actions = opponent_actions.adjacent_evidence(self.events)["actions"]
+        self.assertFalse(any(seq >= 39 for seq in actions))
+        self.assertEqual(self.events, original)
+
+    def test_last_turn_check_in_multiway_pot(self):
+        for event in self.events:
+            if event["street"] in ("flop", "turn"):
+                event["street"] = "turn" if event["street"] == "flop" else "river"
+                if "board" in event:
+                    event["board"].insert(3, "Ks")
+                if event["type"] == "snapshot":
+                    event["seats"]["BR"]["cards"] = True
+        self.assert_one_check("turn")
+
+    def test_recorded_check_is_counted_once(self):
+        self.rows[47].update(
+            type="action", frame=10, action="check", seat="TR", certainty="observed"
+        )
+        self.assert_one_check()
+
+    def test_do_not_guess_a_check_without_continuous_evidence(self):
+        for seq, seat_name, change in (
+            (67, None, {"finished": False}),
+            (46, None, {"type": "decision"}),
+            (46, None, {"frame": 8}),
+            (47, None, {"type": "gap", "reason": "screen_not_table"}),
+            (47, None, {"type": "deferred_cards"}),
+            (47, None, {"type": "input_sent", "action": "check"}),
+            (47, None, {"type": "action", "action": "call", "seat": "TR"}),
+            (40, None, {"actor": None}),
+            (40, "TR", {"badge": "check_call"}),
+            (48, "TR", {"badge": None}),
+            (48, "TR", {"label": "changed"}),
+            (48, "TR", {"bet": None}),
+            (48, "TR", {"bet_step": 100}),
+            (48, "TR", {"stack": 0}),
+            (48, None, {"all_in": ["TR"]}),
+            (48, None, {"frame": 11}),
+            (48, None, {"actor": "TR"}),
+            (48, None, {"board": ["4s", "7d", "9h"]}),
+            (50, None, {"pot": 24000}),
+            (50, None, {"pot_conflict": True}),
+            (50, "TR", {"stack": 55000}),
+            (50, "TR", {"cards": False}),
+            (50, "BR", {"label": "dev196"}),
+            (50, None, {"board": ["4s", "7d", "9s", "4s"]}),
+            (50, None, {"interrupted_before": True}),
+        ):
+            with self.subTest(seq=seq, seat=seat_name, change=change):
+                events = deepcopy(self.rows)
+                target = events[seq]
+                if seat_name:
+                    target = target["seats"][seat_name]
+                target.update(change)
+                self.assert_no_flop_check(events.values())
+
+    def test_unresolved_cards_behind_hero_prevent_credit(self):
+        for seq in (40, 48, 50):
+            self.rows[seq]["seat_order"] = ["TL", "TR", "ME", "BR", "BL"]
+        self.assert_no_flop_check(self.events)
+
+    def test_another_opponent_behind_prevents_credit(self):
+        self.rows[16].update(type="decision")
+        for seq in (40, 48, 50):
+            self.rows[seq]["seats"]["BL"].update(cards=True, badge=None, stack=10000)
+        self.assert_no_flop_check(self.events)
+
+    def test_missing_event_prevents_credit(self):
+        self.events.remove(self.rows[47])
+        self.assert_no_flop_check(self.events)
+
+    def test_previous_action_by_the_same_opponent_prevents_credit(self):
+        self.rows[38].update(type="street", board=self.rows[40]["board"])
+        self.rows[39].update(type="action", seat="TR", action="check")
+        self.assert_no_flop_check(self.events)
+
+    def test_tick_reappearing_on_the_same_street_is_not_a_first_response(self):
+        self.rows[38].update(type="street", board=self.rows[40]["board"], frame=8)
+        self.rows[39].update(deepcopy(self.rows[40]), seq=39, frame=8, actor=None)
+        self.rows[39]["seats"]["TR"]["badge"] = "check_call"
+        self.assert_no_flop_check(self.events)
+
+
 class TestCollectObservedActions(unittest.TestCase):
     def test_duplicate_label_from_seat_joined_stays_ambiguous_without_snapshot(self):
         for deferred in (False, True):

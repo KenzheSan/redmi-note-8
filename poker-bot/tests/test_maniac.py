@@ -161,8 +161,66 @@ class TestNoteReads(unittest.TestCase):
         )
 
 
+class TestManiacCallsAgreed20261218(unittest.TestCase):
+    """P4 step 4 (2026-12-18): no ace-high flop float and no second-pair turn repay vs a maniac."""
+
+    FLOATS = {
+        "6ea7c6ee6872:75": (["As", "2s"], ["Td", "Qc", "9d"], 2630, 7905, 500),
+        "200ab4fc8282:240": (["As", "Th"], ["Js", "Qh", "Jd"], 7810, 23350, 1000),
+        "42d98b3240d4:26": (["Ad", "Qd"], ["3h", "5c", "2s"], 7100, 30550, 2000),
+    }
+    TURN_REPAYS = {
+        "cb167c1410ce:134": (["Ah", "6h"], ["6c", "5d", "9h", "3s"], 5760, 17150, 500),
+        "1aaa1d392100:3": (["Th", "Td"], ["Ad", "8d", "8c", "Ac"], 10000, 79950, 5000),
+        "b2a658c665c4:231": (["Kc", "Jh"], ["4d", "9s", "Jc", "Qs"], 2100, 6305, 200),
+        "17f378fbb815:271": (["8s", "8c"], ["4c", "2d", "3s", "9c"], 7800, 23350, 500),
+    }
+
+    def test_ace_high_folds_a_flop_bet_from_a_maniac(self):
+        for hand_id, (hole, board, call, pot, bb) in self.FLOATS.items():
+            with self.subTest(hand_id):
+                action, why, _ = st.postflop(
+                    hole, board, call, pot, False, 1, {"villain": "maniac", "bb": bb}
+                )
+                self.assertEqual(action, "fold", why)
+                self.assertNotIn("ace-high float", why)
+
+    def test_second_pair_folds_a_turn_barrel_after_a_flop_call(self):
+        for hand_id, (hole, board, call, pot, bb) in self.TURN_REPAYS.items():
+            with self.subTest(hand_id):
+                ctx = {"villain": "maniac", "bb": bb, "prev_street_action": "call"}
+                action, why, _ = st.postflop(hole, board, call, pot, False, 1, ctx)
+                self.assertEqual(action, "fold", why)
+                self.assertIn("second barrel after flop call", why)
+
+    def test_second_pair_without_a_flop_call_still_calls_the_turn(self):
+        hole, board, call, pot, bb = self.TURN_REPAYS["cb167c1410ce:134"]
+        for previous in ("check", "bet", None):
+            with self.subTest(previous):
+                ctx = {"villain": "maniac", "bb": bb, "prev_street_action": previous}
+                self.assertEqual(
+                    st.postflop(hole, board, call, pot, False, 1, ctx)[0], "call"
+                )
+
+    def test_kept_maniac_exceptions(self):
+        top_pair = st.postflop(
+            ["Ad", "Td"],
+            ["Ac", "Qc", "3s", "9h"],
+            4870,
+            14550,
+            False,
+            1,
+            {"villain": "maniac", "bb": 500, "prev_street_action": "call"},
+        )
+        self.assertEqual(top_pair[0], "call", top_pair[1])
+        river = ["Jc", "9d", "2s", "Qd", "6c"]
+        ctx = {"villain": "maniac", "bb": BB, "eff": 2000000}
+        catch = st.postflop(["Kc", "Js"], river, 200000, 600000, False, 1, ctx)
+        self.assertEqual(catch[0], "call", catch[1])
+
+
 class TestPostflopVsManiac(unittest.TestCase):
-    def test_ace_high_floats_a_half_pot_flop_bet(self):
+    def test_ace_high_folds_a_half_pot_flop_bet(self):
         action, why, _ = st.postflop(
             ["As", "Jh"],
             ["6c", "3h", "5s"],
@@ -172,7 +230,7 @@ class TestPostflopVsManiac(unittest.TestCase):
             1,
             {"villain": "maniac", "bb": BB, "eff": 2475000},
         )
-        self.assertEqual((action, why.endswith("ace-high float")), ("call", True))
+        self.assertEqual(action, "fold", why)
 
     def test_ace_high_folds_a_pot_bet_and_the_turn(self):
         ctx = {"villain": "maniac", "bb": BB, "eff": 2475000}
