@@ -300,8 +300,8 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     badge or the Call label alone do not (review 2026-11-26). Every opponent's own profile is checked,
     our stack must cover the uncapped debt, and the price uses the larger of the label and the debt
     the seats' bets prove. Heads-up an overpair also calls above a third up to
-    ALLIN_RAISE_OVERPAIR_MAX_PRICE, only when the range model saw the raise and gives at least the price
-    plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18)."""
+    ALLIN_RAISE_OVERPAIR_MAX_PRICE, only when the range model saw this shove (_model_saw_the_shove) and
+    gives at least the price plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18)."""
     kinds = ctx.get("raise_allin_kinds")
     proof = ctx.get("raise_allin_proof")
     owed = ctx.get("owed_high")
@@ -339,10 +339,52 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
         and win is not None
         and price <= ALLIN_RAISE_OVERPAIR_MAX_PRICE
         and hand_eval.is_overpair(hole, board)
-        and _model_saw_raise(ctx.get("equity"), board)
+        and _model_saw_the_shove(ctx, board, proof)
     ):
         return f" allin raise call price{price:.0%} overpair eq{win:.0%}"
     return None
+
+
+AGGRESSIVE_INPUTS = ("raise", "allin")
+
+AGGRESSIVE_ACTIONS = ("bet", "raise", "allin")
+
+
+def _model_saw_the_shove(ctx, board, proof):
+    """The range model applied the proven shover's raise, and that raise is the shove itself: on this
+    street our one aggressive input with no opponent bet or raise before it, then that seat's only
+    raise, recorded at the proven top bet (review 2026-12-18: a raise the model applied earlier on
+    the street or a shove recorded only as a contribution must not price a call above a third)."""
+    street = {3: "flop", 4: "turn", 5: "river"}.get(len(board))
+    seats = proof.get("opponents") or ()
+    top = proof.get("top_bet")
+    if len(seats) != 1 or not isinstance(top, (list, tuple)) or len(top) != 2:
+        return False
+    seat = seats[0]
+    assumption = ((ctx.get("equity") or {}).get("assumptions") or {}).get(seat)
+    if not isinstance(assumption, dict) or not any(
+        e.get("street") == street and e.get("action") in AGGRESSIVE_INPUTS
+        for e in assumption.get("actions") or ()
+    ):
+        return False
+    inputs, raises = 0, []
+    for event in ctx.get("history_events") or ():
+        if event.get("street") != street:
+            continue
+        kind, action = event.get("type"), event.get("action")
+        if kind == "input_sent" and action in AGGRESSIVE_INPUTS:
+            inputs += 1
+        elif kind == "action" and event.get("seat") not in (None, "ME"):
+            if action in AGGRESSIVE_ACTIONS and not inputs:
+                return False
+            if action in AGGRESSIVE_ACTIONS and event.get("seat") == seat:
+                raises.append(event.get("to"))
+    return (
+        inputs == 1
+        and len(raises) == 1
+        and limits.valid_amount(raises[0])
+        and top[0] <= raises[0] <= top[1]
+    )
 
 
 COMMITTED_RAISE_ALLIN = " committed raise allin"

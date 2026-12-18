@@ -28,8 +28,8 @@ def model(hand_id):
     return next(e for e in reversed(rows(hand_id)) if e["type"] == "equity_context")
 
 
-def context(hand_id, **changes):
-    events = rows(hand_id)
+def context(hand_id, events=None, **changes):
+    events = rows(hand_id) if events is None else events
     hand, decision = recorded(hand_id, events)
     ctx = {
         **coverage(hand),
@@ -43,13 +43,14 @@ def context(hand_id, **changes):
         "hero_covers": True,
         "equity": model(hand_id),
         "raise_allin_proof": proof(hand_id, events),
+        "history_events": hand.events,
     }
     ctx.update(changes)
     return hand, decision, ctx
 
 
-def decide(hand_id, call=None, pot=None, **changes):
-    hand, decision, ctx = context(hand_id, **changes)
+def decide(hand_id, call=None, pot=None, events=None, **changes):
+    hand, decision, ctx = context(hand_id, events, **changes)
     return strategy.decide(
         hand.hole,
         decision["board"],
@@ -59,6 +60,15 @@ def decide(hand_id, call=None, pot=None, **changes):
         opponents=decision["opponents"],
         ctx=ctx,
     )
+
+
+def street_event(events, seq):
+    return next(e for e in events if e["seq"] == seq)
+
+
+def inserted(events, *extra):
+    """The hand's events with extra journal records placed by their seq."""
+    return sorted(events + list(extra), key=lambda e: e["seq"])
 
 
 def price(hand_id):
@@ -116,6 +126,35 @@ class TestOverpairAllinRaiseCall(unittest.TestCase):
             )
         )
         self.assertEqual(decide(QQ, equity=seen)[0], "call")
+
+    def test_model_raise_of_another_seat_keeps_the_fold(self):
+        other = model(QQ)
+        other["assumptions"] = {"TR": other["assumptions"]["BL"]}
+        self.assertEqual(decide(QQ, equity=other)[0], "fold")
+
+    def test_shove_recorded_only_as_a_contribution_keeps_the_fold(self):
+        events = rows(QQ)
+        street_event(events, 66)["to"] = 20000
+        shove = dict(street_event(events, 66), seq=67, action="contribution", to=58300)
+        self.assertEqual(decide(QQ, events=inserted(events, shove))[0], "fold")
+
+    def test_opponent_bet_before_our_aggression_keeps_the_fold(self):
+        events = rows(QQ)
+        lead = dict(street_event(events, 66), seq=57.5, action="bet", to=3000)
+        self.assertEqual(decide(QQ, events=inserted(events, lead))[0], "fold")
+
+    def test_our_second_aggressive_input_keeps_the_fold(self):
+        events = rows(QQ)
+        street_event(events, 66)["seq"] = 61
+        street_event(events, 61)["to"] = 20000
+        again = dict(street_event(events, 58), seq=62, actual_to=30000)
+        ours = dict(street_event(events, 60), seq=63, action="raise", to=30000)
+        shove = dict(street_event(events, 61), seq=66, to=58300)
+        events = inserted(events, again, ours, shove)
+        self.assertEqual(decide(QQ, events=events)[0], "fold")
+
+    def test_without_the_hand_journal_keeps_the_fold(self):
+        self.assertEqual(decide(QQ, history_events=())[0], "fold")
 
     def test_model_for_other_cards_keeps_the_fold(self):
         other = model(QQ)
