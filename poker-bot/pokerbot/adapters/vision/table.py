@@ -179,16 +179,18 @@ def read_table(png):
     pots_seen = []
     for i in items:
         t, x, y = i["t"], i["x"], i["y"]
-        if t.lower().startswith("pot"):
+        if t.lstrip().lower().startswith("pot"):
             token = re.sub(r"(?i)^pot\s*:?\s*", "", t.strip())
             pots_seen.append((parse_amount(t), amount_step(token)))
         elif y > layout.BUTTONS_Y:
             info["buttons"].append((t, x, y))
-    if (
-        pots_seen
-        and all(v is not None and step > 0 for v, step in pots_seen)
-        and len({v for v, _ in pots_seen}) == 1
-    ):
+    if not pots_seen:
+        info["pot_read_issue"] = "missing"
+    elif any(v is None or step <= 0 for v, step in pots_seen):
+        info["pot_read_issue"] = "malformed"
+    elif len({v for v, _ in pots_seen}) != 1:
+        info["pot_read_issue"] = "conflict"
+    else:
         info["pot"] = pots_seen[0][0]
         info["pot_step"] = max(step for _, step in pots_seen)
     amounts = []
@@ -286,6 +288,18 @@ def mid_button_text(info):
         t
         for t, x, _ in info["buttons"]
         if layout.MID_BUTTON_X[0] < x < layout.MID_BUTTON_X[1]
+    )
+
+
+def has_middle_call_label(info):
+    """Check the button identity only. The amount and its precision come from read_table."""
+    return (
+        re.fullmatch(
+            r"call\s*:?\s*[\dO][\d.,O ]*[KM]?",
+            mid_button_text(info).strip(),
+            re.IGNORECASE,
+        )
+        is not None
     )
 
 

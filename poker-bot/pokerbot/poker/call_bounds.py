@@ -23,13 +23,27 @@ def interval(record, field, recoveries=(), seat=None):
     return bounds(record.get(field), step)
 
 
+def _breaks_frame_pair(event):
+    return (
+        history_events.is_observation_gap(event)
+        or event.get("type")
+        in (
+            "identity_unavailable",
+            "player_changed",
+            "observation_restored",
+            "hand_end",
+        )
+        or event.get("source") == "raw_deferred_frame"
+    )
+
+
 def _adjacent_frames(hand, hole, board, observed_at):
     """Bind the last two accepted frames to the live decision, rejecting intervening gaps."""
     current = getattr(hand, "previous", None)
     if (
         not isinstance(current, dict)
         or not hand_eval.valid_cards(hole, board)
-        or len(board) not in (3, 4, 5)
+        or len(board) not in (0, 3, 4, 5)
         or getattr(hand, "hole", None) != list(hole)
         or observed_at is None
         or current.get("time") != observed_at
@@ -39,17 +53,7 @@ def _adjacent_frames(hand, hole, board, observed_at):
         return None
     frames = []
     for event in reversed(getattr(hand, "events", [])):
-        if (
-            history_events.is_observation_gap(event)
-            or event.get("type")
-            in (
-                "identity_unavailable",
-                "player_changed",
-                "observation_restored",
-                "hand_end",
-            )
-            or event.get("source") == "raw_deferred_frame"
-        ):
+        if _breaks_frame_pair(event):
             return None
         if event.get("type") == "snapshot":
             frames.append(event)
@@ -58,7 +62,7 @@ def _adjacent_frames(hand, hole, board, observed_at):
     if len(frames) != 2:
         return None
     latest, before = frames
-    street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
+    street = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}[len(board)]
     if (
         type(before.get("frame")) is not int
         or type(latest.get("frame")) is not int
@@ -78,6 +82,199 @@ def _adjacent_frames(hand, hole, board, observed_at):
     ):
         return None
     return before, latest
+
+
+def _clean_preflop_frame(frame, order, dealer, bb):
+    seats = frame.get("seats", {})
+    return (
+        frame.get("table_size") == 5
+        and frame.get("seat_order") == order
+        and frame.get("dealer") == dealer
+        and frame.get("bb") == bb
+        and seats.keys() == set(order)
+        and not frame.get("pot_conflict")
+        and not frame.get("all_in")
+        and all(
+            item.get("field") == "pot"
+            and item.get("reason") == "exact_contribution_sum"
+            for item in frame.get("amount_recovery", {}).get("recoveries", ())
+        )
+        and all(
+            limits.valid_amount(row.get("bet"))
+            and row.get("bet_exact") is True
+            and row.get("bet_step") == 1
+            and not row.get("bet_conflict")
+            and row.get("badge") in (None, "fold", "check_call")
+            and frame.get("all_in_states", {}).get(seat)
+            == ("active" if row.get("cards") else "folded")
+            for seat, row in seats.items()
+        )
+    )
+
+
+def _matches_posted_pot(frame):
+    total = sum(row["bet"] for row in frame["seats"].values())
+    shown = interval(
+        frame, "pot", frame.get("amount_recovery", {}).get("recoveries", ())
+    )
+    return (
+        frame.get("pot") == total
+        and shown is not None
+        and shown[0] <= total <= shown[1]
+    )
+
+
+def _opening_source(hand, before, ids, clockwise):
+    """Only the immediately preceding uninterrupted frame can prove a hidden limper's balance."""
+    if before.get("interrupted_before"):
+        return {}
+    earlier = reversed(hand.events)
+    for event in earlier:
+        if event is before:
+            break
+    for event in earlier:
+        if _breaks_frame_pair(event):
+            return {}
+        if event.get("type") != "snapshot":
+            continue
+        if (
+            event.get("hand_id") != hand.hand_id
+            or event.get("board") != []
+            or event.get("frame") != before["frame"] - 1
+            or event.get("amount_recovery", {}).get("conflicts")
+            or not _clean_preflop_frame(
+                event, before["seat_order"], before["dealer"], before["bb"]
+            )
+            or not _matches_posted_pot(event)
+            or not _opening_turn_matches(event, clockwise)
+            or any(
+                row["bet"] > before["seats"][seat]["bet"]
+                for seat, row in event["seats"].items()
+            )
+            or players.identities(event["seats"], hand.ambiguous_labels) != ids
+        ):
+            return {}
+        return event["seats"]
+    return {}
+
+
+def _stack_covers_opening(prior, row, owed, source):
+    """Reconcile visible balances with the chips held before the limp, even if the bet has settled."""
+    spent = row["bet"] - prior["bet"]
+    old, now = interval(prior, "stack"), interval(row, "stack")
+    balance = interval(source, "stack")
+    if balance:
+        low, high = (value + source["bet"] for value in balance)
+        if source.get("cards") is not True or low <= row["bet"] + owed:
+            return False
+        for reading, bet in ((old, prior["bet"]), (now, row["bet"])):
+            if reading and (reading[1] + bet < low or reading[0] + bet > high):
+                return False
+    if not spent and not owed and (old is None or now is None):
+        if row.get("stack") == 0 or prior.get("stack") == 0:
+            return False
+        if old or now:
+            return (old or now)[0] > 0
+        return balance is not None
+    if old is None or old[0] <= spent + owed:
+        return False
+    if now is None:
+        return (
+            row.get("stack") is None and row.get("badge") == "check_call" and not owed
+        )
+    return now[0] > owed and old[0] <= now[1] + spent and now[0] + spent <= old[1]
+
+
+def _opening_turn_matches(frame, order):
+    """Check posted blinds and a prefix of completed folds and limps, even without a turn marker."""
+    seats, bb = frame["seats"], frame["bb"]
+    if seats[order[0]]["bet"] != bb // 2 or seats[order[1]]["bet"] != bb:
+        return False
+    pending = None
+    for seat in order[2:]:
+        row = seats[seat]
+        if row.get("cards") is True and row["bet"] == 0:
+            if row.get("badge") is not None:
+                return False
+            if pending is None:
+                pending = seat
+        elif pending is not None or row["bet"] != (bb if row.get("cards") else 0):
+            return False
+    return frame.get("actor") in (None, pending or order[0])
+
+
+def _opening_bets(before, current, order, bb, source):
+    """From SB clockwise, only forced blinds, folds and completed limps are possible."""
+    old, seats = before["seats"], current["seats"]
+    hero = order.index("ME")
+    if hero == 1 or not _opening_turn_matches(before, order):
+        return None
+    for i, seat in enumerate(order):
+        row, prior = seats[seat], old[seat]
+        acted = i >= 2 and (hero == 0 or i < hero)
+        expected = bb if i == 1 or (acted and row.get("cards")) else 0
+        if i == 0:
+            expected = bb // 2
+        if (
+            row["bet"] != expected
+            or prior["bet"] not in ((0, bb) if acted and expected else (expected,))
+            or row.get("cards") is not (not acted or expected > 0)
+            or prior.get("cards") is not row["cards"]
+            or (row.get("badge") == "fold") != (not row["cards"])
+            or (row.get("badge") == "check_call" and not acted)
+            or (
+                row["cards"]
+                and not _stack_covers_opening(
+                    prior,
+                    row,
+                    bb - expected if seat == "ME" else 0,
+                    source.get(seat, {}),
+                )
+            )
+        ):
+            return None
+    return sum(row["bet"] for row in seats.values())
+
+
+def preflop_pot(hand, hole, observed_at, bb, position):
+    """Prove a first-round five-handed pot from raw bets and a reconciled preceding frame."""
+    frames = _adjacent_frames(hand, hole, [], observed_at)
+    if not frames or hand.pending_pot_snapshot is not None or hand.covered:
+        return None
+    before, current = frames
+    order, dealer = current.get("seat_order"), current.get("dealer")
+    if (
+        current.get("interrupted_before")
+        or not isinstance(order, list)
+        or len(order) != 5
+        or len(set(order)) != 5
+        or "ME" not in order
+        or dealer not in order
+        or current.get("pot") is not None
+        or current.get("pot_step") != 0
+        or not limits.valid_amount(bb, positive=True)
+        or bb % 2
+        or not all(_clean_preflop_frame(frame, order, dealer, bb) for frame in frames)
+        or any(
+            e["type"] in ("input_sent", "uncalled_return", "player_changed")
+            or (e["type"] == "action" and e.get("action") in ("raise", "bet"))
+            for e in hand.events
+        )
+    ):
+        return None
+    start = order.index(dealer) + 1
+    clockwise = order[start:] + order[:start]
+    if position != (("SB", "BB", "MP", "CO", "BTN")[clockwise.index("ME")], 5, 5):
+        return None
+    ids = players.identities(current["seats"], hand.ambiguous_labels)
+    if len(ids) != 4 or ids != players.identities(
+        before["seats"], hand.ambiguous_labels
+    ):
+        return None
+    if not _matches_posted_pot(before):
+        return None
+    source = _opening_source(hand, before, ids, clockwise)
+    return _opening_bets(before, current, clockwise, bb, source)
 
 
 def _total_interval(snapshot, seat):
@@ -123,6 +320,8 @@ def effective_stack_upper(hand, hole, board, opponents, observed_at):
     current stack may use the previous total's upper bound; every opponent must
     be covered. This is call-limit evidence, never an observed stack or All-in.
     """
+    if not board:
+        return None
     frames = _adjacent_frames(hand, hole, board, observed_at)
     if (
         frames is None

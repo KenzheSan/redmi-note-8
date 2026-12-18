@@ -285,6 +285,7 @@ class HandHistory:
         self.hand_id, self.hole, self.dry_run = hand_id, list(hole), dry_run
         self.events, self.previous, self.bets = [], None, {}
         self.covered = False
+        self.interrupted_before_snapshot = False
         self.bounds = {}
         self.street, self.frame, self.partial = None, 0, True
         self.folded, self.uncertain = set(), set()
@@ -334,6 +335,7 @@ class HandHistory:
         and a hand ending now missed its last actions (reviews 2026-11-22). Hidden seats are no
         departures."""
         self.covered = True
+        self.interrupted_before_snapshot = True
         self.awaiting_blinds = False
 
     def _gap(self, time, reason, **fields):
@@ -505,6 +507,7 @@ class HandHistory:
         self._record_snapshot(snapshot, s, board)
 
     def _defer_frame(self, snapshot, identity_changes):
+        self.interrupted_before_snapshot = True
         if self.awaiting_blinds:
             out = self.sat_out | sat_out_before_blinds(snapshot)
             if (
@@ -675,6 +678,9 @@ class HandHistory:
             seats=s["seats"],
             all_in=sorted(self.pot_ledger.all_in),
             all_in_states=dict(self.pot_ledger.all_in_status.states),
+            **(
+                {"interrupted_before": True} if self.interrupted_before_snapshot else {}
+            ),
             **({"pot_conflict": True} if s.get("pot_conflict") else {}),
             **(
                 {"amount_recovery": deepcopy(self.pot_ledger.amount_recovery)}
@@ -683,6 +689,7 @@ class HandHistory:
             ),
         )
         self.previous = s
+        self.interrupted_before_snapshot = False
         self.previous_raw = deepcopy(raw)
         self.pot_counting = False
         self.pending_pot_snapshot = None

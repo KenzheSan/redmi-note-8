@@ -131,6 +131,7 @@ class TestRuntimeInputSafety(unittest.TestCase):
             "items": TABLE_HEADER,
             "bb": 500,
             "pot": None,
+            "pot_read_issue": "missing",
             "call": 500,
             "buttons": [
                 ("Fold", 140, 2150),
@@ -167,7 +168,7 @@ class TestRuntimeInputSafety(unittest.TestCase):
                 ),
             ),
             mock.patch.object(tracking, "observe_opponents"),
-            mock.patch.object(engine_events, "emit_history"),
+            mock.patch.object(engine_events, "emit_history") as emit,
             mock.patch.object(logger, "log"),
             mock.patch.object(logger, "safe_log"),
             mock.patch.object(strategy, "decide", wraps=strategy.decide) as decide,
@@ -183,6 +184,10 @@ class TestRuntimeInputSafety(unittest.TestCase):
         self.assertEqual(decide.call_args.args[:5], (["Ad", "Jd"], [], 500, None, 500))
         self.assertEqual(raise_action.call_args.args[1], 1500)
         tap.assert_not_called()
+        decision = next(
+            c.kwargs for c in emit.call_args_list if c.args[1] == "decision"
+        )
+        self.assertEqual(decision.get("pot_read_issue"), "missing")
 
     def test_cancelled_raise_waits_for_a_new_decision(self):
         info = {

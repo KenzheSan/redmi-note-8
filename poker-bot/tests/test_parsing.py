@@ -238,6 +238,18 @@ class TestParseAmount(unittest.TestCase):
         ):
             self.assertIsNone(table_vision.read_table("unused")["bb"])
 
+    def test_kt_suited_preflop_missing_pot_preserves_call_and_reports_reason(self):
+        items = table_header(500) + [
+            {"t": "Call 500", "x": 514, "y": 2131},
+            {"t": "Raise", "x": 835, "y": 2150},
+        ]
+        with mock.patch.object(android, "ocr", return_value=items) as ocr:
+            info = table_vision.read_table("unused")
+        ocr.assert_called_once()
+        self.assertEqual((info["pot"], info["pot_step"]), (None, 0))
+        self.assertEqual((info["call"], info["call_step"], info["bb"]), (500, 1, 500))
+        self.assertEqual(info.get("pot_read_issue"), "missing")
+
     def test_conflicting_or_malformed_pot_cannot_be_salvaged(self):
         for labels in (
             ("Pot: 100", "Pot: 1000"),
@@ -253,6 +265,25 @@ class TestParseAmount(unittest.TestCase):
                 ),
             ):
                 self.assertIsNone(table_vision.read_table("unused")["pot"])
+
+    def test_pot_read_issue_distinguishes_conflict_and_damaged_label(self):
+        for labels, issue in (
+            (("Pot: 100", "Pot: 1000"), "conflict"),
+            (("Pot: 100", "Pot: .87K"), "malformed"),
+            (("  Pot: .87K",), "malformed"),
+            (("Pot: 750", "  Pot: 1000"), "conflict"),
+            (("  Pot: 750",), None),
+            (("Pot:",), "malformed"),
+            (("Pot: 750", "Pot: 750"), None),
+        ):
+            items = [{"t": label, "x": 450, "y": 800} for label in labels]
+            with (
+                self.subTest(labels=labels),
+                mock.patch.object(android, "ocr", return_value=items),
+            ):
+                info = table_vision.read_table("unused")
+                self.assertEqual(info.get("pot_read_issue"), issue)
+                self.assertEqual(info["pot"], None if issue else 750)
 
 
 class TestPanel(unittest.TestCase):
