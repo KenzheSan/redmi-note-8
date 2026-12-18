@@ -68,6 +68,31 @@ def _blind_seats(snapshot, out=frozenset()):
     )
 
 
+def unresolved_sit_out(events, dealt):
+    """A contradicted exclusion needs direct evidence that the seat was dealt in."""
+    return any(
+        e.get("type") == "gap"
+        and e.get("reason") == "sitting_out_contradicted"
+        and not set(e.get("seats") or ()).issubset(dealt)
+        for e in events
+    )
+
+
+def first_blind_button(events, dealt, *, fallback=None):
+    """Prefer preflop blind evidence. A disputed roster invalidates even a confirmed chip."""
+    if unresolved_sit_out(events, dealt):
+        return None
+    for event in events:
+        if event.get("type") != "snapshot":
+            continue
+        if event.get("board") or event.get("street", "preflop") != "preflop":
+            break
+        button = button_from_blinds(event, dealt)
+        if button is not None:
+            return button
+    return fallback
+
+
 def button_from_blinds(snapshot, dealt):
     """The button proven by posted blinds in one raw snapshot, or None.
 

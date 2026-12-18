@@ -95,9 +95,24 @@ def call_context(
     return result
 
 
+LATE_CARD_READ = "late_card_read"
 PARTICIPANT_RESET_REASONS = frozenset(
-    {"seat_changed", "player_changed", "missing_street_action"}
+    {"seat_changed", "player_changed", "missing_street_action", LATE_CARD_READ}
 )
+
+
+def still_folded(record):
+    """A previously observed fold may outlast its badge."""
+    return record.get("cards") is False and record.get("badge") in (None, "fold")
+
+
+def new_seat_reason(record):
+    """Cards identify a participant first seen mid-deal, but cannot recover past contributions."""
+    if record.get("cards") is True and record.get("badge") != "fold":
+        return LATE_CARD_READ
+    if record.get("cards") is False and record.get("bet") == 0:
+        return None
+    return "seat_changed"
 
 
 class PotLedger:
@@ -106,6 +121,7 @@ class PotLedger:
     def __init__(self):
         self.prior, self.bets, self.precise, self.stacks = {}, {}, {}, {}
         self.folded = set()
+        self.folds_before_first_snapshot = set()
         self.all_in_status = AllInTracker()
         self.all_in_closures: set[str] = set()
         self.street_all_in_participants: set[str] = set()
@@ -237,6 +253,13 @@ class PotLedger:
         self.amount_recovery = {"recoveries": [], "conflicts": []}
         self.errors.add("money_frame_deferred")
 
+    def record_deferred_fold(self, seat, record):
+        """Remember an observed fold independently of the seat's first accepted bet."""
+        self.folded.add(seat)
+        self.all_in_status.begin({"seats": {seat: record}})
+        if seat not in self.bets and LATE_CARD_READ in self.permanent:
+            self.folds_before_first_snapshot.add(seat)
+
     def observe(self, snapshot):
         """Publish only accepted recovery values; all-in evidence remains the raw frame."""
         self.resolved = deepcopy(snapshot)
@@ -347,9 +370,14 @@ class PotLedger:
 
     def _track_seat_changes(self, seats):
         for n in seats.keys() - self.bets.keys():
-            if seats[n].get("cards") is not False or (seats[n].get("bet") or 0) > 0:
-                self._mark("seat_changed", {n})
             self.prior[n], self.bets[n], self.precise[n] = 0, 0, True
+            if n in self.folds_before_first_snapshot:
+                self.folds_before_first_snapshot.remove(n)
+                if still_folded(seats[n]):
+                    continue
+            reason = new_seat_reason(seats[n])
+            if reason:
+                self._mark(reason, {n})
         for n in self.bets.keys() - seats.keys():
             if n not in self.folded:
                 self.errors.add("seat_missing")

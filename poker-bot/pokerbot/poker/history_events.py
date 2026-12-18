@@ -470,17 +470,50 @@ def _below(event, price_low, shown):
     )
 
 
+def _participant_records(event):
+    if event.get("type") == "hand_start":
+        return event.get("players") or {}
+    if event.get("type") in ("snapshot", "deferred_cards"):
+        return event.get("seats") or {}
+    return {}
+
+
+def held_seats(events):
+    """Seats with directly observed cards, including during a bet animation."""
+    return {
+        seat
+        for event in events
+        for seat, rec in _participant_records(event).items()
+        if rec.get("cards") is True
+    }
+
+
+def observed_fold_seat(event):
+    """Return the seat only for a directly observed fold badge."""
+    seat = event.get("seat")
+    if (
+        event.get("type") == "action"
+        and event.get("action") == "fold"
+        and event.get("source") == "fold_badge"
+        and event.get("certainty") == "observed"
+        and isinstance(seat, str)
+        and seat
+    ):
+        return seat
+    return None
+
+
 def dealt_seats(events):
     """Seats seen in this deal with cards, an action badge or chips in front, plus ours.
 
-    A folded player shows cards earlier or a fold badge later; a seated player sitting out never
-    shows any of them during the deal. None when no frame shows anyone."""
+    A deferred frame can still record cards or a fold badge without a snapshot.
+    None when no frame shows anyone."""
     seen = set()
     for event in events:
-        seats = event.get("players") if event.get("type") == "hand_start" else None
-        if event.get("type") == "snapshot":
-            seats = event.get("seats")
-        for seat, rec in (seats or {}).items():
+        folded = observed_fold_seat(event)
+        if folded is not None:
+            seen.add(folded)
+        for seat, rec in _participant_records(event).items():
             if rec.get("cards") or rec.get("badge") or (rec.get("bet") or 0) > 0:
                 seen.add(seat)
     return seen | {"ME"} if seen else None

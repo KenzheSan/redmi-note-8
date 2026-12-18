@@ -196,13 +196,7 @@ def blind_button(session):
     hand = session.history.hand if session.history is not None else None
     if hand is None or session.history.key != session.hand.history_id:
         return None
-    dealt = dealt_seats(session) or set()
-    for event in hand.events:
-        if event.get("type") == "snapshot":
-            button = forced_bets.button_from_blinds(event, dealt)
-            if button is not None:
-                return button
-    return None
+    return forced_bets.first_blind_button(hand.events, dealt_seats(session) or set())
 
 
 def hand_position(session, s, board, *, observation=None):
@@ -231,11 +225,11 @@ def hand_position(session, s, board, *, observation=None):
                 s, seats, dealt=dealt_seats(session), dealer=button
             )
         return session.hand.position
-    if (
-        dealer is None
-        or dealer != session.hand.dealer
-        or not session.hand.dealer_confirmed
-    ):
+    if dealer is None:
+        if session.hand.street_actions.get(0) == "fold":
+            return None
+        return session.hand.position
+    if dealer != session.hand.dealer or not session.hand.dealer_confirmed:
         return None
     if session.hand.position is not None:
         return session.hand.position

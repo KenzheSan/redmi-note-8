@@ -93,7 +93,40 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     return ctx, villain_info, call
 
 
-def record_equity(session, frame, hole, board, call, seats, displayed, ctx):
+def range_positions(session, hand, order):
+    """Only use a confirmed chip if the resulting map matches our fixed position and table."""
+    state = session.hand
+    dealer = (
+        state.dealer if state.dealer_confirmed and not state.dealer_uncertain else None
+    )
+    positions = hand_analysis._positions(
+        hand, order, dealer if state.position else None
+    )
+    if state.position and state.position != (
+        positions.get("ME"),
+        len(positions),
+        len(order),
+    ):
+        return {}
+    return positions
+
+
+def _roster_conflict(in_hand, money, showdown):
+    """Compare seat identities, including confirmed all-ins even when the cards disappear."""
+    opponents = money.get("obligations") if money.get("known") else showdown
+    if opponents is None:
+        return None
+    expected = set(in_hand) | (set(money.get("all_in", ())) - {"ME"})
+    model = set(opponents)
+    if model == expected:
+        return None
+    return {
+        "missing_from_model": sorted(expected - model),
+        "only_in_model": sorted(model - expected),
+    }
+
+
+def record_equity(session, frame, hole, board, call, seats, displayed, ctx, *, in_hand):
     """Attach pot and equity evidence, and publish it before the decision."""
     shown_call = ctx["shown_call"]
     money_note = f" shown_call={shown_call}" if call != shown_call else ""
@@ -115,10 +148,13 @@ def record_equity(session, frame, hole, board, call, seats, displayed, ctx):
             if money["known"]
             else f" sidepots=unknown[{','.join(money['reasons'])}]"
         )
+    showdown = hand_analysis.showdown_opponents(hand)
+    conflict = _roster_conflict(in_hand, money, showdown) if board else None
     profiles = {
         n: players.kind(session.players, hand.profile_ids.get(n))
-        for n in (hand_analysis.showdown_opponents(hand) or money["obligations"])
+        for n in (showdown or money["obligations"])
     }
+    order = [n for n, _, _ in seats]
     equity_result = timings.call(
         session,
         "analysis",
@@ -128,11 +164,14 @@ def record_equity(session, frame, hole, board, call, seats, displayed, ctx):
         board,
         call,
         profiles,
-        [n for n, _, _ in seats],
+        order,
+        positions=range_positions(session, hand, order) if board else None,
         displayed=displayed,
         observed_at=getattr(frame, "__dict__", {}).get("_history_time"),
     )
     if equity_result is not None:
+        if conflict:
+            equity_result["roster_conflict"] = conflict
         ctx["equity"] = equity_result
         events.emit_history(session, "equity_context", **equity_result)
         money_note += _equity_note(equity_result)
@@ -148,7 +187,7 @@ def opener_position(history_hand, board):
     if raiser is None:
         return None
     order = (history_hand.previous or {}).get("seat_order") or []
-    return hand_analysis._positions(history_hand, order).get(raiser)
+    return hand_analysis.journal_positions(history_hand, order).get(raiser)
 
 
 def journal_position(history_hand, board):
@@ -157,7 +196,7 @@ def journal_position(history_hand, board):
     if board or history_hand is None:
         return None
     order = (history_hand.previous or {}).get("seat_order") or []
-    return hand_analysis._positions(history_hand, order).get("ME")
+    return hand_analysis.journal_positions(history_hand, order).get("ME")
 
 
 def live_opponents(session, frame, board, seat_info, in_hand):

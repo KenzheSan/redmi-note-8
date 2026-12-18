@@ -173,6 +173,14 @@ class TestPotLedger(unittest.TestCase):
     def setUp(self):
         self.ledger = pots.PotLedger()
 
+    def test_late_cards_at_one_seat_cannot_explain_another_seats_fold(self):
+        self.ledger.observe(snapshot({"ME": 500, "TR": 500}))
+        self.ledger.invalidate("late_card_read", "TL")
+        self.ledger.record_deferred_fold("TL", {"cards": False, "badge": "fold"})
+        self.ledger.observe_status(snapshot({"BR": 0}, folded=["BR"]))
+        self.ledger.observe(snapshot({"ME": 500, "TR": 500, "BR": 500}, folded=["BR"]))
+        self.assertIn("seat_changed", self.ledger.permanent)
+
     def test_full_preflop_can_bootstrap_before_our_first_decision(self):
         self.ledger.observe(
             snapshot(

@@ -74,6 +74,17 @@ class TestAllinEquityCall(unittest.TestCase):
             )
         )
 
+    def test_late_read_does_not_fall_through_to_overcards(self):
+        hole, board = ["Ah", "Ks"], ["7c", "9d", "2h"]
+        ctx = {
+            "eff": 5000,
+            "equity": {"known": False},
+            "pots": {"known": False, "reasons": ["late_card_read"]},
+        }
+        self.assertIsNone(
+            strategy.allin_equity_call(hole, board, 5000, 30000, 200, 2, ctx)
+        )
+
     def test_flop_overcards_heads_up_short_all_in(self):
         hole, board = ["Ah", "Ks"], ["7c", "9d", "2h"]
         ctx = {"eff": 5000, "equity": {"known": False}}

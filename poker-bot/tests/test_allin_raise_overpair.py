@@ -92,6 +92,10 @@ class TestOverpairAllinRaiseCall(unittest.TestCase):
                 self.assertIn("allin raise call", why)
                 self.assertIn("overpair eq", why)
 
+    def test_late_read_cannot_extend_the_overpair_call_limit(self):
+        result = dict(model(QQ), money_reasons=["late_card_read"])
+        self.assertEqual(decide(QQ, equity=result)[0], "fold")
+
     def test_unknown_model_keeps_the_fold(self):
         for hand_id in (KK, QQ):
             with self.subTest(hand_id):

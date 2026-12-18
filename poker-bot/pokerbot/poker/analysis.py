@@ -9,6 +9,7 @@ from pokerbot.poker import (
     call_bounds,
     equity,
     facing_bet,
+    forced_bets,
     hand_eval,
     history_events,
     limits,
@@ -21,6 +22,7 @@ from pokerbot.poker import (
 SEED_VERSION = "semantic-state-v1"
 
 SHOWDOWN_MONEY_REASONS = {
+    pots.LATE_CARD_READ,
     "amount_conflict",
     "bet_regressed",
     "call_mismatch",
@@ -45,14 +47,10 @@ def showdown_opponents(hand):
     if hand.previous is None:
         return None
     seats = hand.previous.get("seats", {})
-    held = {
-        n
-        for e in hand.events
-        if e.get("type") in ("snapshot", "hand_start")
-        for n, rec in (e.get("seats") or e.get("players") or {}).items()
-        if rec.get("cards") is True
-    }
+    held = history_events.held_seats(hand.events)
     folded = hand.folded | hand.pot_ledger.folded
+    if held - folded - seats.keys():
+        return None
     for e in hand.events:
         reason = e.get("reason") if e.get("type") == "gap" else None
         if reason not in {"player_changed", "seat_joined", "seat_left"}:
@@ -131,11 +129,36 @@ def closed_call(board, money, stacks, hero="ME"):
     return all(n in all_in or bets[n] == target for n in opponents)
 
 
-def _positions(hand, seat_order):
+def journal_positions(hand, seat_order):
+    """Keep the opening journal map independent of the position used for play."""
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
-    dealer = start.get("dealer")
-    out = history_events.sitting_out_seats(hand.events)
-    occupied = [n for n in seat_order if n in start.get("players", {}) and n not in out]
+    seats = set(start.get("players", {})) - history_events.sitting_out_seats(
+        hand.events
+    )
+    return _position_labels(
+        seat_order, seats, start.get("dealer"), start.get("table_size")
+    )
+
+
+def _positions(hand, seat_order, confirmed_dealer=None):
+    """Use the same blind proof and dealt seats as play when the button is established."""
+    dealt = history_events.dealt_seats(hand.events)
+    if dealt:
+        dealer = forced_bets.first_blind_button(
+            hand.events, dealt, fallback=confirmed_dealer
+        )
+        if dealer is not None:
+            return _position_labels(
+                seat_order, dealt | {dealer}, dealer, len(seat_order)
+            )
+    if forced_bets.unresolved_sit_out(hand.events, dealt or set()):
+        return {}
+    positions = journal_positions(hand, seat_order)
+    return positions if set(positions) == dealt else {}
+
+
+def _position_labels(seat_order, dealt, dealer, table_size):
+    occupied = [n for n in seat_order if n in dealt]
     if dealer not in occupied or len(occupied) < 2:
         return {}
     order = occupied[occupied.index(dealer) :] + occupied[: occupied.index(dealer)]
@@ -146,7 +169,7 @@ def _positions(hand, seat_order):
         from_end = len(order) - 1 - k
         if from_end == 0:
             labels.append("CO")
-        elif start.get("table_size") == 9 and len(order) >= 7:
+        elif table_size == 9 and len(order) >= 7:
             labels.append("MP" if from_end <= 2 else "EP")
         else:
             labels.append("MP" if from_end == 1 else "UTG")
@@ -162,6 +185,7 @@ def context(
     seat_order=(),
     displayed=None,
     observed_at=None,
+    positions=None,
 ):
     """Analyze the current decision, caching only an identical state of this hand."""
     hand.decision_ranges = None
@@ -204,13 +228,15 @@ def context(
                 result["reasons"].append("participants_unknown")
             return result
         result.update(scope="showdown", required=False)
-        bounded_money = call_bounds.closing_river(hand, opponents, displayed, call)
+        if pots.LATE_CARD_READ not in money["reasons"]:
+            bounded_money = call_bounds.closing_river(hand, opponents, displayed, call)
         layers, cost = [{"amount": 1, "eligible": ["ME"] + opponents}], 0
     else:
         opponents = sorted(money["obligations"])
         layers, cost = money["pots"], money["call_cost"]
     events = decision_events(hand.events)
-    positions = _positions(hand, seat_order)
+    if positions is None:
+        positions = _positions(hand, seat_order)
     start = next((e for e in hand.events if e["type"] == "hand_start"), {})
     table_size = start.get("table_size") or (9 if len(seat_order) == 9 else 5)
     selection = range_policy.evaluate(
@@ -308,6 +334,8 @@ def range_advice(result, hole, board, call, pot):
     street - without it the range is near-random hands. Logged beside the rule decision, never used
     to act (agreed with the user 2026-10-26)."""
     if not result or not result.get("known") or len(board) not in (3, 4, 5):
+        return None
+    if pots.LATE_CARD_READ in (result.get("money_reasons") or ()):
         return None
     if result.get("hole") != list(hole) or result.get("board") != list(board):
         return None
