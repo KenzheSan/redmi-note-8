@@ -43,6 +43,7 @@ class TestHistoryBot(unittest.TestCase):
                 table_vision, "read_seats", side_effect=lambda *a, **k: deepcopy(raw)
             ),
             mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+            mock.patch.object(table_vision, "card_strip_seats", return_value=["TR"]),
         ):
             for label in ("moon", None, "zeta"):
                 raw["TR"]["label"] = label
@@ -125,6 +126,7 @@ class TestHistoryBot(unittest.TestCase):
             mock.patch.object(table_vision, "dealer_seat", return_value="BR"),
             mock.patch.object(table_vision, "read_seats", return_value=deepcopy(raw)),
             mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+            mock.patch.object(table_vision, "card_strip_seats", return_value=["TR"]),
         ):
             observations.observe_history(
                 self.session,

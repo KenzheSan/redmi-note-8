@@ -1313,7 +1313,9 @@ class TestHistoryVision(unittest.TestCase):
                 table_vision, "read_seats", side_effect=lambda *args: deepcopy(clean)
             ),
             mock.patch.object(table_vision, "occupied", return_value=list(clean)),
-            mock.patch.object(table_vision, "in_hand_seats", return_value=["TL", "TR"]),
+            mock.patch.object(
+                table_vision, "card_strip_seats", return_value=["TL", "TR"]
+            ),
             mock.patch.object(table_vision, "action_badge", return_value=None),
         ):
             clear = table_vision.read_history_seats(
@@ -1344,7 +1346,7 @@ class TestHistoryVision(unittest.TestCase):
                 return_value={"ME": {"stack": None, "bet": 0, "name": None}},
             ),
             mock.patch.object(table_vision, "occupied", return_value=["ME"]),
-            mock.patch.object(table_vision, "in_hand_seats", return_value=[]),
+            mock.patch.object(table_vision, "card_strip_seats", return_value=[]),
             mock.patch.object(table_vision, "action_badge", return_value=None),
         ):
             info = table_vision.read_history_seats(
@@ -1366,7 +1368,7 @@ class TestHistoryVision(unittest.TestCase):
                 return_value={"BL": {"stack": None, "bet": 0, "name": "25K."}},
             ),
             mock.patch.object(table_vision, "occupied", return_value=["BL"]),
-            mock.patch.object(table_vision, "in_hand_seats", return_value=[]),
+            mock.patch.object(table_vision, "card_strip_seats", return_value=[]),
             mock.patch.object(table_vision, "action_badge", return_value=None),
         ):
             info = table_vision.read_history_seats(

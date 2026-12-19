@@ -40,7 +40,7 @@ def read_seats(occupied, visible):
     screen = SimpleNamespace(px=lambda x, y: (71, 107, 141))
     with (
         mock.patch.object(table, "occupied", return_value=occupied),
-        mock.patch.object(table, "in_hand_seats", return_value=visible),
+        mock.patch.object(table, "card_strip_seats", return_value=visible),
         mock.patch.object(table, "action_badge", return_value=None),
     ):
         return table.read_history_seats([], layout.SEATS_5, screen, True)

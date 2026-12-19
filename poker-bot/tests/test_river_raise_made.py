@@ -91,8 +91,8 @@ class RiverRaiseMadeFoldTest(unittest.TestCase):
                 action, why, _ = strategy.decide(
                     hole.split(),
                     board.split(),
-                    5000,
-                    15000,
+                    4000,
+                    14000,
                     1000,
                     "BTN",
                     5,
