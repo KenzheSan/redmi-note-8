@@ -7,6 +7,8 @@ from pokerbot.poker import hand_codes
 
 STRONG_KICKER_MIN = hand_codes.RV["K"]
 STRAIGHT_RANK = 4
+TRIPS_RANK = 3
+FULL_HOUSE_RANK = 6
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -324,6 +326,13 @@ def board_beats_made(hole, board):
     4h-5h-4d-3h-7h into two players, was raised and lost 131 BB)."""
     made = best(hole + board)[0]
     return (suits_on(board) >= 4 and made < 5) or (straighty(board, 4) and made < 4)
+
+
+def trips_board_beats_made(hole, board):
+    """Trips on the board without our full house: one card makes quads or a full house (agreed
+    2026-12-19: 11:25 7c6d paid a station's all-in with a straight on 8h-5h-5s-9c-5d, -109 BB)."""
+    made = best(hole + board)[0]
+    return board_category(board) == TRIPS_RANK and made < FULL_HOUSE_RANK
 
 
 def straight_board_below_straight(hole, board):
