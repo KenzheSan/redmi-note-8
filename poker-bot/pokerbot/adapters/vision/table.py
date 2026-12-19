@@ -1330,8 +1330,8 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
     """Raw history observations, without stack cache. Unread printed bets stay None rather than zero."""
     cache = cache if cache is not None else VisionCache()
     info = read_seats(items, seats, s)
-    in_hand = set(in_hand_seats(s, seats))
-    present = set(occupied(s, seats)) | in_hand
+    strip = set(card_strip_seats(s, seats))
+    present = set(occupied(s, seats)) | strip
     out = {}
     for name, dx, dy in seats:
         if name not in present or name not in info:
@@ -1343,8 +1343,10 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
             and any(c.isdigit() for c in rec["name"])
         ):
             rec["name"] = None
-        rec["cards"] = hero_cards if name == "ME" else name in in_hand
         rec["badge"] = action_badge(s, dx, dy, include_allin=True, cache=cache)
+        rec["cards"] = (
+            hero_cards if name == "ME" else name in strip and rec["badge"] != "fold"
+        )
         rec.update(
             _seat_precision(
                 items, dx, dy, s, rec["stack"], allin=rec["badge"] == "allin"
@@ -1354,8 +1356,21 @@ def read_history_seats(items, seats, s, hero_cards, *, cache=None):
     return out
 
 
-def in_hand_seats(s, seats):
-    """Opponent seat names still holding cards under the avatar. Card backs depend on each player's
+def in_hand_seats(s, seats, *, cache=None):
+    """Opponent seats with card backs and no Fold badge on the same frame. Such badged seats never
+    acted again in the journal 13.11-19.12 (333 frames), and Q-Q 2026-12-19 folded to a bet heads-up
+    counted as two."""
+    cache = cache if cache is not None else VisionCache()
+    coords = {name: (cx, cy) for name, cx, cy in seats}
+    return [
+        name
+        for name in card_strip_seats(s, seats)
+        if action_badge(s, *coords[name], include_allin=True, cache=cache) != "fold"
+    ]
+
+
+def card_strip_seats(s, seats):
+    """Opponent seat names with something under the avatar. Card backs depend on each player's
     deck (red, black-and-white skulls, gold), so anything mostly not table felt counts: card strips
     measured 88-100% non-blue, empty ones (blue with a white name) 0-15%. The felt colour is learned per
     frame: on the green theme every folded seat counted as holding cards (2026-10-22, 98-100% vs 2-3%)."""

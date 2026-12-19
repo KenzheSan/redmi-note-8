@@ -480,7 +480,7 @@ def table_context(session, s, items):
     info = _read_table_amounts(session, s, seats, items)
     reject_impossible_own_stack(session, info.get("ME"))
     depth_info = _prepare_depth_reads(session, info)
-    in_hand = table.in_hand_seats(s, seats)
+    in_hand = table.in_hand_seats(s, seats, cache=session.vision)
     session.hand.depth_low = remembered_depth_low(
         session.hand.depth_reads, info, in_hand
     )

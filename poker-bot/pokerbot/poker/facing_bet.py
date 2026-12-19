@@ -1,5 +1,6 @@
 """Postflop answers to a bet: raises with strong hands, all-in calls, one-pair folds and calls, draws and cheap calls."""
 
+from collections import Counter
 from itertools import combinations
 
 from pokerbot.poker import (
@@ -61,6 +62,14 @@ RIVER_FULL_HOUSE_RAISE_POT_SHARE = 0.60
 RIVER_LOW_FULL_HOUSE = " river low full house"
 
 RIVER_LOW_FULL_HOUSE_BEATEN_SHARE = 0.07
+
+RIVER_TRIPS_BOARD_FOLD = " river trips board fold"
+
+RIVER_TRIPS_BOARD_FOLD_BEATEN_SHARE = 0.15
+
+RIVER_TRIPS_BOARD_FOLD_POT_SHARE = 0.5
+
+RIVER_TRIPS_BOARD_KEEP_CALL = ("maniac", "station")
 
 PAIR_MID_RIVER_POT_SHARE = 0.27
 
@@ -247,6 +256,34 @@ def river_low_full_house(hole, board, villain):
     if share < RIVER_LOW_FULL_HOUSE_BEATEN_SHARE:
         return None
     return f"{RIVER_LOW_FULL_HOUSE} beaten{share:.1%}"
+
+
+def river_trips_board_fold(hole, board, call, ctx, terms):
+    """' river trips board fold beaten..' when our river full house is made off trips on the board
+    and an opponent's own bet of at least half the pot meets it (agreed with the user 2026-12-19):
+    without the fourth card the hand beats only bluffs and smaller pairs, and the pool's big river
+    bets there are value (5-5 on J-J-J-A-5 paid 73 BB to A-J). A maniac or a station, a raise of
+    our bet, our raise this street or a committed stack keep the old line."""
+    if (
+        len(board) != 5
+        or terms["villain"] in RIVER_TRIPS_BOARD_KEEP_CALL
+        or terms["committed"]
+        or ctx.get("bet_delivered_this_street")
+        or ctx.get("raised_this_street")
+        or call < terms["before"] * RIVER_TRIPS_BOARD_FOLD_POT_SHARE
+    ):
+        return None
+    counts = Counter(card[0] for card in board)
+    trips = [rank for rank, n in counts.items() if n == 3]
+    if not trips or trips[0] in (hole[0][0], hole[1][0]):
+        return None
+    ours = hand_eval.best(hole + board)
+    if ours[0] != 6 or ours <= hand_eval.best(board):
+        return None
+    share = hand_eval.beaten_share(hole, board)
+    if share < RIVER_TRIPS_BOARD_FOLD_BEATEN_SHARE:
+        return None
+    return f"{RIVER_TRIPS_BOARD_FOLD} beaten{share:.1%}"
 
 
 def _allin_proven(ctx, hole, board, opponents):
@@ -803,6 +840,9 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
             why + " river nuts raise for value",
             max(int(to * 2.5), int(pot * 0.75)),
         )
+    trips_fold = river_trips_board_fold(hole, board, call, ctx, terms)
+    if trips_fold is not None:
+        return "fold", why + trips_fold, 0
     made = hand_eval.best(hole + board)[0]
     if (
         made >= 3
