@@ -224,8 +224,16 @@ def pot_control_share(board, villain):
     return POT_CONTROL_SHARE_UNKNOWN
 
 
+def board_beats_hand(hole, board, villain):
+    """board_beats_made, or trips on the board without our full house except against a maniac,
+    who bets and raises wide (agreed 2026-12-19)."""
+    return hand_eval.board_beats_made(hole, board) or (
+        villain != "maniac" and hand_eval.trips_board_beats_made(hole, board)
+    )
+
+
 def river_raise_board_beats_fold(hole, board, call, ctx):
-    """A strong hand downgraded on a four-flush/four-straight river (board_beats_made) folds to any
+    """A strong hand downgraded on a four-flush/four-straight/trips river (board_beats_hand) folds to any
     raise of our delivered bet, whoever raises and at any price (agreed 2026-11-18). It runs with
     the other river vetoes, before the equity call and the all-in equity fallback (review)."""
     if (
@@ -233,7 +241,7 @@ def river_raise_board_beats_fold(hole, board, call, ctx):
         or call <= 0
         or not ctx.get("bet_delivered_this_street")
         or hand_eval.classify(hole, board) != "strong"
-        or not hand_eval.board_beats_made(hole, board)
+        or not board_beats_hand(hole, board, ctx.get("villain"))
         or hand_eval.unbeatable(hole, board)
     ):
         return None
@@ -565,13 +573,16 @@ def river_bluff(hole, board, kind, opponents, loose, ctx):
     bets, call counted by showdown), and half pot needs 33%. Our earlier bet must have stood: a bet
     the opponent raised and we called is no line to bluff (ctx earlier_bet_delivered, set by the
     loop only when that street ended on our raise). Ace-high keeps its showdown check; stations and
-    maniacs call; one attempt per street. On the river classify() never says "draw"."""
+    maniacs call; one attempt per street. On the river classify() never says "draw". No bluff after
+    the opponent called both our flop and turn bets (agreed 2026-12-19: such bluffs lost all three
+    hands 13.11-19.12, -139.6 BB)."""
     if (
         len(board) != 5
         or opponents != 1
         or loose
         or kind != "weak"
         or ctx.get("raised_this_street")
+        or ctx.get("flop_turn_bets_called")
         or hand_eval.paired_hole(hole, board)
         or "A" in (hole[0][0], hole[1][0])
     ):
@@ -800,7 +811,7 @@ def _assess_postflop(hole, board, opponents, villain):
     board_beats = (
         street == "river"
         and kind == "strong"
-        and hand_eval.board_beats_made(hole, board)
+        and board_beats_hand(hole, board, villain)
         and not hand_eval.unbeatable(hole, board)
     )
     if board_beats:

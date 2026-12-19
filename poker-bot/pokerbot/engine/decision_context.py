@@ -52,6 +52,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         and earlier_bet_delivered
         and hand.bet_delivered_board == tuple(board[:4]),
         "earlier_bet_delivered": earlier_bet_delivered,
+        "flop_turn_bets_called": _flop_turn_bets_called(
+            hand.bet_delivered_board, board, hand.street_actions
+        ),
         "hero_stack_low": tracking.hero_stack_low(seat_info),
         "table_read": _table_read(session, board, info, seat_info, in_hand),
         "regular_seated": tracking.regular_seated(seat_info),
@@ -239,6 +242,18 @@ def _earlier_bet_delivered(delivered_board, board, street_actions):
         and len(delivered_board) < len(board)
         and tuple(board[: len(delivered_board)]) == tuple(delivered_board)
         and street_actions.get(len(delivered_board)) in ("raise", "allin")
+    )
+
+
+def _flop_turn_bets_called(delivered_board, board, street_actions):
+    """True on the river when our flop and turn bets both stood: the opponent called two bets
+    (agreed 2026-12-19, no river bluff after them)."""
+    return bool(
+        len(board) == 5
+        and delivered_board
+        and tuple(delivered_board) == tuple(board[:4])
+        and street_actions.get(3) in ("raise", "allin")
+        and street_actions.get(4) in ("raise", "allin")
     )
 
 
