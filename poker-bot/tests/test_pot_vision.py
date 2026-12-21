@@ -72,7 +72,7 @@ class TestPotVision(unittest.TestCase):
             mock.patch.object(table_vision, "occupied", return_value=list(raw)),
             mock.patch.object(
                 table_vision,
-                "in_hand_seats",
+                "card_strip_seats",
                 return_value=[n for n in raw if n != "ME"],
             ),
             mock.patch.object(table_vision, "action_badge", return_value=badge),
@@ -120,6 +120,51 @@ class TestPotVision(unittest.TestCase):
         self.assertEqual(table_vision.in_hand_seats(skull, seat), ["TL"])
         self.assertEqual(table_vision.in_hand_seats(red, seat), ["TL"])
         self.assertEqual(table_vision.in_hand_seats(name_on_blue, seat), [])
+
+    def ghost_fold_frame(self):
+        """live-badges.json.gz with card backs painted under every avatar."""
+        recorded = history_tests.TestHistoryVision().recorded("live-badges.json.gz")
+        felt = (71, 107, 141)
+
+        def px(x, y):
+            for _, cx, cy in layout.SEATS_5:
+                strip = (cx - layout.IN_HAND_HALF_WIDTH) * layout.K <= x < (
+                    cx + layout.IN_HAND_HALF_WIDTH
+                ) * layout.K and (cy + layout.IN_HAND_Y_OFFSETS[0]) * layout.K <= y < (
+                    cy + layout.IN_HAND_Y_OFFSETS[1]
+                ) * layout.K
+                if strip:
+                    return (210, 40, 40)
+            try:
+                return recorded.px(x, y)
+            except KeyError:
+                return felt
+
+        return SimpleNamespace(px=px)
+
+    def test_fold_badge_over_card_backs_is_not_in_hand(self):
+        """Q♠Q♦ 2026-12-19 15:07: BR folded to our raise, yet its strip read as cards (opp=2)."""
+        self.assertEqual(
+            table_vision.in_hand_seats(self.ghost_fold_frame(), layout.SEATS_5),
+            ["TL", "TR", "BL"],
+        )
+
+    def test_fold_badge_seat_stays_present_without_cards(self):
+        """The strip still keeps a seat whose avatar was missed (vision.md, 18.12)."""
+        with mock.patch.object(table_vision, "occupied", return_value=[]):
+            got = table_vision.read_history_seats(
+                [], layout.SEATS_5, self.ghost_fold_frame(), True
+            )
+        self.assertEqual(set(got), {"TL", "TR", "BR", "BL"})
+        self.assertEqual(
+            {n: (r["cards"], r["badge"]) for n, r in got.items()},
+            {
+                "TL": (True, "allin"),
+                "TR": (True, "allin"),
+                "BR": (False, "fold"),
+                "BL": (True, None),
+            },
+        )
 
     def test_green_table_folded_seat_is_not_in_hand(self):
         seat = [("TL", 100, 300)]
@@ -377,7 +422,7 @@ class TestPotVision(unittest.TestCase):
         with (
             mock.patch.object(table_vision, "badge", return_value=True),
             mock.patch.object(table_vision, "occupied", return_value=["TR"]),
-            mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+            mock.patch.object(table_vision, "card_strip_seats", return_value=["TR"]),
             mock.patch.object(
                 table_vision, "action_badge", side_effect=["allin", "check_call"]
             ),
@@ -463,7 +508,9 @@ class TestPotVision(unittest.TestCase):
                 self.subTest(tokens=tokens),
                 mock.patch.object(table_vision, "badge", return_value=True),
                 mock.patch.object(table_vision, "occupied", return_value=["TR"]),
-                mock.patch.object(table_vision, "in_hand_seats", return_value=["TR"]),
+                mock.patch.object(
+                    table_vision, "card_strip_seats", return_value=["TR"]
+                ),
                 mock.patch.object(table_vision, "action_badge", return_value="allin"),
             ):
                 raw = table_vision.read_seats(items, layout.SEATS_5, screen)
