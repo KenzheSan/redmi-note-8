@@ -3,8 +3,12 @@
 Seven times 13.11-22.12 AK called 15-40 BB with chips behind and folded after the flop: 0 won, -241 BB.
 The pool folds to 1 of 77 clear re-raises above 15 BB, so the shove is for value only."""
 
+import copy
 import unittest
+from types import SimpleNamespace
 
+from pokerbot.engine import decision_context
+from pokerbot.engine.state import SessionState
 from pokerbot.poker import hand_story, preflop, rule_report
 from pokerbot.poker import strategy as st
 
@@ -111,6 +115,28 @@ class TestAkShove(unittest.TestCase):
         result = decide(station_hand(), history_events=frames, **unknown)
         self.assertEqual(result[0], "call")
         self.assertEqual(decide(station_hand())[0], "allin")
+
+    def test_an_unread_first_raise_still_makes_it_a_four_bet(self):
+        """The journal writes an unread bet as None (539 of 542 unread bets)."""
+        unknown = dict(villain=None, villain_reason="unclassified_statistics")
+        frames = station_hand()[9]["history_events"]
+        frames[2]["seats"]["BR"].update(bet=None, bet_step=0)
+        result = decide(station_hand(), history_events=frames, **unknown)
+        self.assertEqual(result[0], "call")
+        result = decide(station_hand(), history_events=frames)
+        self.assertEqual(result[0], "allin")
+
+    def test_a_journal_that_starts_after_our_raise_keeps_the_call(self):
+        """Restarted after our 3-bet: the first frame already shows 7 540 against 18 800."""
+        unknown = dict(villain=None, villain_reason="unclassified_statistics")
+        seats = copy.deepcopy(station_hand()[9]["history_events"][-1]["seats"])
+        seats["BR"]["stack_step"] = 100
+        for aggressor in (True, False):
+            with self.subTest(aggressor=aggressor):
+                hand = list(station_hand())
+                hand[7] = aggressor
+                result = decide(hand, history_events=journal(seats), **unknown)
+                self.assertEqual(result[0], "call")
 
     def test_a_nine_max_table_keeps_the_call(self):
         hand = list(station_hand())
@@ -239,6 +265,11 @@ class TestMultiway(unittest.TestCase):
                 self.assertEqual(decide(station_hand(), **changes)[0], "call")
 
     def test_one_raise_and_a_caller_is_shoved(self):
+        self.changes.update(
+            villain=None,
+            villain_reason="ambiguous_opponent",
+            matched_raiser=dict(kind="station", passive=False),
+        )
         result = decide(station_hand(), single_raise=True, **self.changes)
         self.assertEqual(result[0], "allin")
 
@@ -287,6 +318,78 @@ class TestMultiway(unittest.TestCase):
         self.changes["opponents"] = 4
         result = decide(station_hand(), single_raise=True, **self.changes)
         self.assertEqual(result[0], "call")
+
+
+class TestMatchedRaise(unittest.TestCase):
+    """10aaded22ffd:36, 22.12 10:04: BL raised to 19 500, TR called; our cards are changed to AK."""
+
+    STATION = dict(hands=100, vpip=80, vpip_hands=100, pfr=10, pfr_hands=100)
+    UNKNOWN = dict(hands=5, vpip=2, vpip_hands=5, pfr=0, pfr_hands=5)
+    REGULAR = dict(hands=200, vpip=50, vpip_hands=200, pfr=30, pfr_hands=200)
+    PASSIVE = dict(hands=100, vpip=80, vpip_hands=100, pfr=1, pfr_hands=100)
+
+    def play(self, raiser, caller, raise_certainty="inferred"):
+        start = dict(
+            TR=dict(seat(54800), label="dev497"),
+            ME=seat(178000, 1000, step=1000, bet_step=10),
+            BL=dict(seat(19500 + 30000), label="dev637"),
+        )
+        raised = dict(
+            start, BL=dict(seat(None, 19500, step=0, bet_step=100), label="dev637")
+        )
+        called = dict(
+            raised, TR=dict(seat(35300, 19500, step=0, bet_step=100), label="dev497")
+        )
+        frames = journal(start, raised, called)
+        action = dict(type="action", street="preflop")
+        events = [
+            *frames[:2],
+            dict(type="hand_balance_start", street="preflop", bb=1000),
+            dict(
+                action, seat="BL", action="raise", to=19500, certainty=raise_certainty
+            ),
+            frames[2],
+            dict(action, seat="TR", action="call", to=19500, certainty="inferred"),
+            frames[3],
+        ]
+        session = SessionState()
+        session.players.update(
+            {"label:dev637": dict(raiser), "label:dev497": dict(caller)}
+        )
+        ctx, _, call = decision_context.build(
+            session,
+            SimpleNamespace(),
+            [],
+            {"call": 18505, "pot": 40500, "bb": 1000},
+            history_hand=SimpleNamespace(
+                events=events,
+                previous=frames[3],
+                profile_ids={},
+                pot_ledger=SimpleNamespace(all_in=set()),
+            ),
+            seat_info=called,
+            in_hand=["TR", "BL"],
+            eff=None,
+            bb=1000,
+        )
+        self.assertEqual(ctx["villain_reason"], "ambiguous_opponent")
+        ctx.update(eff_low=49000, four_bet_current=True)
+        return st.decide(["Ah", "Kd"], [], call, 40500, 1000, "BB", 5, False, 2, ctx)[0]
+
+    def test_the_raiser_is_taken_from_the_journal(self):
+        self.assertEqual(self.play(self.STATION, self.STATION), "allin")
+        self.assertEqual(self.play(self.UNKNOWN, self.STATION), "allin")
+
+    def test_a_regular_or_a_passive_raiser_keeps_the_call(self):
+        self.assertEqual(self.play(self.REGULAR, self.STATION), "call")
+        self.assertEqual(self.play(self.STATION, self.REGULAR), "call")
+        self.assertEqual(self.play(self.PASSIVE, self.STATION), "call")
+
+    def test_a_passive_caller_is_not_the_raiser(self):
+        self.assertEqual(self.play(self.STATION, self.PASSIVE), "allin")
+
+    def test_an_unproven_raiser_keeps_the_call(self):
+        self.assertEqual(self.play(self.STATION, self.STATION, "unknown"), "call")
 
 
 class TestRaiseSizeLimits(unittest.TestCase):

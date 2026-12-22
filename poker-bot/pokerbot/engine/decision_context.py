@@ -72,6 +72,11 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     ctx["preflop_kinds"] = (
         None if board else tracking.seat_kinds(session, seat_info, in_hand)
     )
+    ctx["matched_raiser"] = (
+        _matched_raiser(session, history_hand, board, seat_info, ctx["preflop_kinds"])
+        if villain_info.get("seat") is None
+        else None
+    )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
     label = (
         (info["call"], info.get("call_step", 1))
@@ -100,6 +105,22 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         hand.called_to, board, call, info["call"]
     )
     return ctx, villain_info, call
+
+
+def _matched_raiser(session, history_hand, board, seat_info, kinds):
+    """Preflop: the journal's proven last raiser when a caller matched his bet, else None.
+
+    Equal bets name no single leader (tracking.villain_seat), so AK never shoved over a raise and its
+    caller (review 2026-12-22)."""
+    if board or history_hand is None:
+        return None
+    seat = history_events.last_preflop_raiser(history_hand.events)
+    if seat not in kinds:
+        return None
+    identity = tracking.current_identity(session, seat_info, seat)
+    return dict(
+        kind=kinds[seat], passive=players.passive_preflop(session.players, identity)
+    )
 
 
 def range_positions(session, hand, order):

@@ -147,17 +147,16 @@ def _stack_ceiling(snapshots, seat):
 
 
 def _raised_before_us(snapshots, bb):
-    """An opponent had already bet above the big blind before our current bet; an unread bet counts."""
+    """An opponent had already bet above the big blind before our current bet.
+
+    An unread bet counts, and so does a journal that starts after our bet: nothing shows what came first."""
     ours = (snapshots[-1]["seats"].get("ME") or {}).get("bet")
-    for snapshot in snapshots:
+    for index, snapshot in enumerate(snapshots):
         seats = snapshot.get("seats", {})
         if (seats.get("ME") or {}).get("bet") == ours:
-            return False
-        if any(
-            (record or {}).get("bet") is not None and record["bet"] > bb
-            for seat, record in seats.items()
-            if seat != "ME"
-        ):
+            return index == 0
+        bets = [(rec or {}).get("bet") for seat, rec in seats.items() if seat != "ME"]
+        if any(bet is None or bet > bb for bet in bets):
             return True
     return False
 
@@ -167,10 +166,13 @@ def lone_raise(events, bb, opponents, hero_raised):
 
     Every bet above the big blind, a folded player's too, must match the top bet or the raise we made
     ourselves: another level is a second raiser. `ceiling` bounds the effective stack from above, since
-    eff_low is only a lower bound; `four_bet` marks a raise over our own 3-bet. An unread bet, a missing seat or a never read stack gives None."""
+    eff_low is only a lower bound; `four_bet` marks a raise over our own 3-bet. An unread bet, a missing seat, a never read stack or our own bet above
+    the big blind that the bot does not remember raising (a restart) gives None."""
     snapshots = [e for e in events if e.get("type") == "snapshot"]
     bets = _bets(snapshots[-1]) if snapshots else None
     if not bets or "ME" not in bets or snapshots[-1].get("board"):
+        return None
+    if not hero_raised and bets["ME"][0] > bb:
         return None
     seats = snapshots[-1]["seats"]
     live = [seat for seat in bets if seat != "ME" and seats[seat].get("cards")]

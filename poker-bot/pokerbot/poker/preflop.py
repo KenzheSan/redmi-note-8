@@ -1309,13 +1309,15 @@ def _ak_shove_limit(ctx, four_bet_faced):
     """The deepest stack in big blinds AK shoves here, or None: the strictest player in the hand decides.
 
     A regular, a nit or an unconfirmed player anywhere in the hand, a raiser who almost never raises and
-    an unknown raiser's 4-bet over our 3-bet are only called."""
+    an unknown raiser's 4-bet over our 3-bet are only called. A caller who matched the raise leaves no
+    single leader: the raiser is then the journal's (ctx["matched_raiser"])."""
     raiser, opponents = ctx.get("villain"), ctx.get("opponents")
-    if (
-        ctx.get("villain_passive_preflop")
-        or raiser is None
-        and (four_bet_faced or ctx.get("villain_reason") not in UNKNOWN_REASONS)
-    ):
+    passive = ctx.get("villain_passive_preflop")
+    identified = raiser is not None or ctx.get("villain_reason") in UNKNOWN_REASONS
+    matched = ctx.get("matched_raiser")
+    if not identified and matched:
+        raiser, passive, identified = matched["kind"], matched["passive"], True
+    if not identified or passive or (raiser is None and four_bet_faced):
         return None
     kinds = [raiser]
     if opponents != 1:
