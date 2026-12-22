@@ -309,6 +309,62 @@ class TestMultiway(unittest.TestCase):
         )
         self.assertEqual(result[0], "allin")
 
+    START = dict(ME=seat(95000, 1000), TL=seat(90000, 500), TR=seat(90000))
+
+    def matched_reraise(self, *frames, call=27000, shown_call=30000):
+        """The last frame shows TL and TR on one bet, or TR's re-raise; stations, 1 000 big blind."""
+        return decide(
+            limper_hand(),
+            call=call,
+            pot=63000,
+            opponents=2,
+            eff_low=90000,
+            shown_call=shown_call,
+            villain=None,
+            villain_reason="ambiguous_opponent",
+            matched_raiser=dict(kind="station", passive=False),
+            preflop_kinds=dict(TL="station", TR="station"),
+            history_events=journal(self.START, *frames),
+        )[0]
+
+    def reraised_and_called(self, first_raiser, first_bet=10000):
+        """We open to 3 000, one player makes it 10 000, TL 30 000, and TR matches the 30 000."""
+        opened = dict(self.START, ME=seat(93000, 3000))
+        first = dict(opened, **{first_raiser: seat(80000, first_bet)})
+        second = dict(first, TL=seat(60000, 30000))
+        matched = dict(second, TR=seat(60000, 30000))
+        return self.matched_reraise(opened, first, second, matched)
+
+    def test_a_first_raiser_who_matched_the_reraise_is_a_second_raiser(self):
+        self.assertEqual(self.reraised_and_called("TR"), "call")
+
+    def test_an_unread_first_raise_is_a_possible_second_raiser(self):
+        self.assertEqual(self.reraised_and_called("TR", None), "call")
+
+    def test_one_player_raising_twice_is_a_single_raiser(self):
+        for first_bet in (10000, None):
+            with self.subTest(first_bet=first_bet):
+                self.assertEqual(self.reraised_and_called("TL", first_bet), "allin")
+
+    def test_an_unread_call_is_not_a_raise(self):
+        opened = dict(self.START, ME=seat(93000, 3000))
+        raised = dict(opened, TL=seat(60000, 30000))
+        calling = dict(raised, TR=seat(60000, None))
+        matched = dict(raised, TR=seat(60000, 30000))
+        self.assertEqual(
+            self.matched_reraise(opened, raised, calling, matched), "allin"
+        )
+
+    def test_an_opener_first_seen_with_his_caller_is_not_forgotten(self):
+        opened = dict(self.START, TL=seat(87000, 3000), TR=seat(87000, 3000))
+        squeezed = dict(opened, ME=seat(82000, 14000))
+        called = dict(squeezed, TL=seat(76000, 14000))
+        reraised = dict(called, TR=seat(55000, 35000))
+        frames = (opened, squeezed, called, reraised)
+        self.assertEqual(
+            self.matched_reraise(*frames, call=21000, shown_call=35000), "call"
+        )
+
     def test_an_unread_bet_keeps_the_call(self):
         self.changes["history_events"][-1]["seats"]["BL"]["bet_step"] = 0
         result = decide(station_hand(), **self.changes)
