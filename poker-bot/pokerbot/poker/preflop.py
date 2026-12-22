@@ -27,9 +27,7 @@ AK_REG_FOLD = " AK vs deep reg allin"
 
 AK_SHOVE_MAX_RAISE_BB = 40
 
-AK_SHOVE_LOOSE_BB = 150
-
-AK_SHOVE_UNKNOWN_BB = 100
+AK_SHOVE_LIMITS_BB = {"station": 150, "maniac": 150, None: 100}
 
 AK_REG_ALLIN_MAX_BB = 100
 
@@ -370,7 +368,7 @@ def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
         return "fold", tag, 0
     if code in VS_BIG_RAISE:
         if facing > PREMIUM_CALL_ABOVE_BB * bb:
-            return _premium_vs_big_raise(code, tag, call, facing, bb, ctx)
+            return "call", tag + " vs big raise", 0
         return "raise", tag + " 3bet", 3 * (facing + bb)
     if ctx.get("villain") == "nit":
         return "fold", tag + " vs nit", 0
@@ -1307,14 +1305,26 @@ def _reraise_shove(tag, ctx):
     return None if depth is None else ("allin", tag + " vs reraise shove", depth)
 
 
-def _ak_shove_limit(ctx):
-    """The deepest stack in big blinds AK shoves against this raiser, or None."""
-    villain = ctx.get("villain")
-    if villain in ("station", "maniac"):
-        return AK_SHOVE_LOOSE_BB
-    if villain is None and ctx.get("villain_reason") in UNKNOWN_REASONS:
-        return AK_SHOVE_UNKNOWN_BB
-    return None
+def _ak_shove_limit(ctx, four_bet_faced):
+    """The deepest stack in big blinds AK shoves here, or None: the strictest player in the hand decides.
+
+    A regular, a nit or an unconfirmed player anywhere in the hand, a raiser who almost never raises and
+    an unknown raiser's 4-bet over our 3-bet are only called."""
+    raiser, opponents = ctx.get("villain"), ctx.get("opponents")
+    if (
+        ctx.get("villain_passive_preflop")
+        or raiser is None
+        and (four_bet_faced or ctx.get("villain_reason") not in UNKNOWN_REASONS)
+    ):
+        return None
+    kinds = [raiser]
+    if opponents != 1:
+        others = ctx.get("preflop_kinds") or {}
+        if len(others) != opponents:
+            return None
+        kinds += others.values()
+    limits_bb = [AK_SHOVE_LIMITS_BB.get(kind) for kind in kinds]
+    return None if None in limits_bb else min(limits_bb)
 
 
 def _ak_shove(tag, facing, bb, ctx):
@@ -1322,8 +1332,8 @@ def _ak_shove(tag, facing, bb, ctx):
 
     Called AK folded most flops and lost the call; the pool folds to 1 of 77 clear re-raises, so this
     is for value. The proven ceiling, not eff_low alone, keeps a deeper stack out."""
-    limit, depth = _ak_shove_limit(ctx), _shove_depth(ctx)
-    if limit is None or depth is None or ctx.get("all_in_signal"):
+    depth = _shove_depth(ctx)
+    if depth is None or ctx.get("all_in_signal"):
         return None
     proof = four_bet.lone_raise(
         ctx.get("history_events", ()),
@@ -1331,7 +1341,8 @@ def _ak_shove(tag, facing, bb, ctx):
         ctx.get("opponents"),
         bool(ctx.get("aggressor")),
     )
-    if proof is None:
+    limit = proof and _ak_shove_limit(ctx, proof["four_bet"])
+    if limit is None:
         return None
     raise_to = max(facing, ctx.get("shown_call") or 0, proof["raise_to"])
     if (
@@ -1343,7 +1354,7 @@ def _ak_shove(tag, facing, bb, ctx):
 
 
 def _premium_vs_big_raise(code, tag, call, facing, bb, ctx):
-    """QQ+/AK against a raise above PREMIUM_CALL_ABOVE_BB: a call except the two AK rules."""
+    """QQ+/AK against a raise above PREMIUM_CALL_ABOVE_BB: a call except the two 5-max AK rules."""
     if code in AK:
         if (
             ctx.get("villain") in ("nit", "reg")

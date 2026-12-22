@@ -27,6 +27,7 @@ def journal(seats, *later):
 def station_hand():
     """d39a14450d2a:76, 29.11 02:42: BB 500, BR re-raised our 7 540 to 18 800 with 30 700 behind."""
     start = dict(BR=seat(49600), ME=seat(127000, step=1000), TL=seat(59800))
+    opened = dict(start, BR=seat(48100, 1500), ME=seat(127000, 500, step=1000))
     raised = dict(
         BR=seat(30700, 18800, step=0),
         ME=seat(120000, 7540, step=1000),
@@ -41,7 +42,7 @@ def station_hand():
         hero_stack_low=119500,
         shown_call=18800,
         live_behind=0,
-        history_events=journal(start, raised),
+        history_events=journal(start, opened, raised),
     )
     return (["Ah", "Kd"], [], 11265, 27850, 500, "BB", 5, True, 1, ctx)
 
@@ -95,8 +96,26 @@ class TestAkShove(unittest.TestCase):
 
     def test_an_unknown_player_is_shoved_only_up_to_100bb(self):
         unknown = dict(villain=None, villain_reason="unclassified_statistics")
-        self.assertEqual(decide(station_hand(), **unknown)[0], "allin")
+        frames = station_hand()[9]["history_events"]
+        limped = journal(frames[1]["seats"], frames[-1]["seats"])
+        result = decide(station_hand(), history_events=limped, **unknown)
+        self.assertEqual(result[0], "allin")
         self.assertEqual(decide(limper_hand(), **unknown)[0], "call")
+
+    def test_an_unknown_players_four_bet_is_only_called(self):
+        """The real d39a14450d2a:76 line: 1 500, our 7 540, 18 800; a station's is still shoved."""
+        unknown = dict(villain=None, villain_reason="unclassified_statistics")
+        self.assertEqual(decide(station_hand(), **unknown)[0], "call")
+        frames = station_hand()[9]["history_events"]
+        frames[2]["seats"]["BR"]["bet_step"] = 0
+        result = decide(station_hand(), history_events=frames, **unknown)
+        self.assertEqual(result[0], "call")
+        self.assertEqual(decide(station_hand())[0], "allin")
+
+    def test_a_nine_max_table_keeps_the_call(self):
+        hand = list(station_hand())
+        hand[6] = 9
+        self.assertEqual(st.decide(*hand)[0], "call")
 
     def test_an_unidentified_player_is_not_an_unknown_player(self):
         for reason in (
@@ -113,6 +132,17 @@ class TestAkShove(unittest.TestCase):
         for villain in ("reg", "nit"):
             with self.subTest(villain=villain):
                 self.assertEqual(decide(station_hand(), villain=villain)[0], "call")
+
+    def test_a_player_who_never_raises_is_only_called(self):
+        for villain in ("station", None):
+            with self.subTest(villain=villain):
+                result = decide(
+                    station_hand(),
+                    villain=villain,
+                    villain_reason="unclassified_statistics",
+                    villain_passive_preflop=True,
+                )
+                self.assertEqual(result[0], "call")
 
     def test_money_doubts_keep_the_call(self):
         for name, changes in (
@@ -171,7 +201,42 @@ class TestMultiway(unittest.TestCase):
             shown_call=20000,
             live_behind=1,
             history_events=journal(start, raised),
+            preflop_kinds=dict(TR="station", BR="maniac", BL="station"),
         )
+
+    def test_the_strictest_player_in_the_hand_sets_the_limit(self):
+        deep = dict(self.changes, eff_low=60000)
+        start = dict(
+            TR=seat(68000), BR=seat(49600), BL=seat(45000), ME=seat(127000, step=1000)
+        )
+        raised = dict(
+            TR=seat(48000, 20000, step=0),
+            BR=seat(29600, 20000, step=0),
+            BL=seat(45000, 0),
+            ME=seat(127000, 0, step=1000),
+        )
+        deep["history_events"] = journal(start, raised)
+        for kind, shallow_action, deep_action in (
+            ("station", "allin", "allin"),
+            (None, "allin", "call"),
+            ("reg", "call", "call"),
+            ("nit", "call", "call"),
+            ("unconfirmed", "call", "call"),
+        ):
+            with self.subTest(kind=kind):
+                kinds = dict(TR=kind, BR="station", BL="station")
+                for changes, expected in (
+                    (self.changes, shallow_action),
+                    (deep, deep_action),
+                ):
+                    changes = dict(changes, preflop_kinds=kinds)
+                    self.assertEqual(decide(station_hand(), **changes)[0], expected)
+
+    def test_unread_kinds_keep_the_call(self):
+        for kinds in (None, {}, dict(TR="station")):
+            with self.subTest(kinds=kinds):
+                changes = dict(self.changes, preflop_kinds=kinds)
+                self.assertEqual(decide(station_hand(), **changes)[0], "call")
 
     def test_one_raise_and_a_caller_is_shoved(self):
         result = decide(station_hand(), single_raise=True, **self.changes)
@@ -206,7 +271,10 @@ class TestMultiway(unittest.TestCase):
             ME=seat(120000, 7540, step=1000, bet_step=10),
         )
         result = decide(
-            station_hand(), opponents=2, history_events=journal(start, raised)
+            station_hand(),
+            opponents=2,
+            history_events=journal(start, raised),
+            preflop_kinds=dict(TR="station", BR="station"),
         )
         self.assertEqual(result[0], "allin")
 

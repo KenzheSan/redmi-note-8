@@ -66,6 +66,12 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     ctx["villain_aggressive_preflop"] = players.aggressive_preflop(
         session.players, villain_info.get("profile_id")
     )
+    ctx["villain_passive_preflop"] = players.passive_preflop(
+        session.players, villain_info.get("profile_id")
+    )
+    ctx["preflop_kinds"] = (
+        None if board else tracking.seat_kinds(session, seat_info, in_hand)
+    )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
     label = (
         (info["call"], info.get("call_step", 1))

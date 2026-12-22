@@ -146,12 +146,28 @@ def _stack_ceiling(snapshots, seat):
     return max(totals, default=None)
 
 
+def _raised_before_us(snapshots, bb):
+    """An opponent had already bet above the big blind before our current bet; an unread bet counts."""
+    ours = (snapshots[-1]["seats"].get("ME") or {}).get("bet")
+    for snapshot in snapshots:
+        seats = snapshot.get("seats", {})
+        if (seats.get("ME") or {}).get("bet") == ours:
+            return False
+        if any(
+            (record or {}).get("bet") is not None and record["bet"] > bb
+            for seat, record in seats.items()
+            if seat != "ME"
+        ):
+            return True
+    return False
+
+
 def lone_raise(events, bb, opponents, hero_raised):
     """The raise we face when a single opponent raised, with callers at most (agreed 2026-12-22).
 
     Every bet above the big blind, a folded player's too, must match the top bet or the raise we made
     ourselves: another level is a second raiser. `ceiling` bounds the effective stack from above, since
-    eff_low is only a lower bound. An unread bet, a missing seat or a never read stack gives None."""
+    eff_low is only a lower bound; `four_bet` marks a raise over our own 3-bet. An unread bet, a missing seat or a never read stack gives None."""
     snapshots = [e for e in events if e.get("type") == "snapshot"]
     bets = _bets(snapshots[-1]) if snapshots else None
     if not bets or "ME" not in bets or snapshots[-1].get("board"):
@@ -173,4 +189,8 @@ def lone_raise(events, bb, opponents, hero_raised):
     villains = [_stack_ceiling(snapshots, seat) for seat in live]
     if hero is None or None in villains:
         return None
-    return dict(raise_to=top[1], ceiling=min(hero, max(villains)))
+    return dict(
+        raise_to=top[1],
+        ceiling=min(hero, max(villains)),
+        four_bet=bool(hero_raised) and _raised_before_us(snapshots, bb),
+    )

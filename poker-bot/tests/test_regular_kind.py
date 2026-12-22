@@ -1,8 +1,10 @@
 """A regular is recognised by statistics, never by the user's note (user, 2026-12-22)."""
 
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
-from pokerbot.engine import tracking
+from pokerbot.engine import decision_context, tracking
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import players
 
@@ -33,6 +35,55 @@ class TestRegularKind(unittest.TestCase):
         self.assertEqual(kind(vpip=32, vpip_hands=100, pfr=31, pfr_hands=100), "maniac")
         self.assertEqual(kind(vpip=70, vpip_hands=100, pfr=5, pfr_hands=100), "station")
         self.assertEqual(kind(vpip=10, vpip_hands=100, pfr=8, pfr_hands=100), "nit")
+
+
+class TestPassivePreflop(unittest.TestCase):
+    """bot196 / zed0107 (one player) limps AA, KK and QQ: 6 raises in 695 known hands."""
+
+    def passive(self, **profile):
+        return players.passive_preflop({"label:x": dict(hands=0, **profile)}, "label:x")
+
+    def test_real_profiles_and_edges(self):
+        for vpip, known, pfr, expected in (
+            (510, 695, 6, True),
+            (85, 143, 0, True),
+            (178, 891, 107, False),
+            (60, 100, 3, True),
+            (60, 100, 4, False),
+            (60, 99, 0, False),
+        ):
+            with self.subTest(known=known, pfr=pfr):
+                self.assertIs(
+                    self.passive(vpip=vpip, vpip_hands=known, pfr=pfr), expected
+                )
+
+    def test_an_unknown_player_is_not_passive(self):
+        self.assertFalse(players.passive_preflop({}, "label:x"))
+        self.assertFalse(players.passive_preflop({}, None))
+
+    def test_the_decision_context_carries_the_read(self):
+        info = {"BR": {"label": "bot196", "bet": 0}}
+        session = SessionState()
+        session.players["label:bot196"] = dict(
+            hands=695, vpip=510, vpip_hands=695, pfr=6, pfr_hands=392
+        )
+        with mock.patch.object(
+            tracking, "current_identity", return_value="label:bot196"
+        ):
+            ctx, _, _ = decision_context.build(
+                session,
+                SimpleNamespace(),
+                [],
+                {"call": 1750, "pot": 2495, "bb": 500},
+                history_hand=None,
+                seat_info=info,
+                in_hand=["BR"],
+                eff=None,
+                bb=500,
+            )
+        self.assertEqual(ctx["villain"], "station")
+        self.assertIs(ctx["villain_passive_preflop"], True)
+        self.assertEqual(ctx["preflop_kinds"], {"BR": "station"})
 
 
 class TestNotesCarryNoKind(unittest.TestCase):

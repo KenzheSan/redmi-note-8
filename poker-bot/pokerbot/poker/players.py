@@ -22,6 +22,8 @@ REG_MIN_HANDS = 100
 REG_VPIP_MIN = 0.15
 REG_VPIP_MAX = 0.32
 REG_RAISE_SHARE = 0.5
+PASSIVE_MIN_HANDS = 100
+PASSIVE_PFR = 0.03
 
 
 LOOKALIKES = str.maketrans("abcehkmnoprtxyfil1|ı", "авсенкмпоргтхудііііі")
@@ -224,6 +226,16 @@ def aggressive_preflop(db, name):
         return False
     chances = sample_count(p, "vpip")
     return bool(chances) and p.get("pfr", 0) / chances > MANIAC_PFR
+
+
+def passive_preflop(db, name):
+    """A long history with almost no preflop raises: a big raise from this player is a real hand
+    (agreed 2026-12-22; shown first big raisers up to this rate held JJ+/AK in 21 of 40 hands)."""
+    p = db.get(resolve(db, name)) if name else None
+    if not p:
+        return False
+    known = sample_count(p, "vpip")
+    return known >= PASSIVE_MIN_HANDS and p.get("pfr", 0) / known <= PASSIVE_PFR
 
 
 def _is_regular(record):
