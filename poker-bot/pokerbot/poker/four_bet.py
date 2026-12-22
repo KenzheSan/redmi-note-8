@@ -132,3 +132,45 @@ def preflop_context(events, bb):
         closed=closed,
         hero_bet=_bets(previous).get("ME", (0, 0))[0],
     )
+
+
+def _stack_ceiling(snapshots, seat):
+    """The most this seat can hold in the hand: its highest read of stack plus preflop bet."""
+    totals = []
+    for snapshot in snapshots:
+        record = snapshot.get("seats", {}).get(seat) or {}
+        stack = amounts.bounds(record.get("stack"), record.get("stack_step", 1))
+        bet = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+        if stack is not None and bet is not None:
+            totals.append(stack[1] + bet[1])
+    return max(totals, default=None)
+
+
+def lone_raise(events, bb, opponents, hero_raised):
+    """The raise we face when a single opponent raised, with callers at most (agreed 2026-12-22).
+
+    Every bet above the big blind, a folded player's too, must match the top bet or the raise we made
+    ourselves: another level is a second raiser. `ceiling` bounds the effective stack from above, since
+    eff_low is only a lower bound. An unread bet, a missing seat or a never read stack gives None."""
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    bets = _bets(snapshots[-1]) if snapshots else None
+    if not bets or "ME" not in bets or snapshots[-1].get("board"):
+        return None
+    seats = snapshots[-1]["seats"]
+    live = [seat for seat in bets if seat != "ME" and seats[seat].get("cards")]
+    if not live or len(live) != opponents:
+        return None
+    top = max((bets[seat] for seat in live), key=lambda bound: bound[0])
+    levels = [top, bets["ME"]] if hero_raised else [top]
+    if any(
+        bound[0] > bb
+        and not any(bound[0] <= high and low <= bound[1] for low, high in levels)
+        for seat, bound in bets.items()
+        if seat != "ME"
+    ):
+        return None
+    hero = _stack_ceiling(snapshots, "ME")
+    villains = [_stack_ceiling(snapshots, seat) for seat in live]
+    if hero is None or None in villains:
+        return None
+    return dict(raise_to=top[1], ceiling=min(hero, max(villains)))

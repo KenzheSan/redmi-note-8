@@ -139,10 +139,10 @@ class TestVillainReasonReachesStrategy(unittest.TestCase):
 
 
 class TestSeatKinds(unittest.TestCase):
-    """Review 3: every in-hand seat's kind; an unconfirmed identity is not an unknown player, and the
-    user's note still vetoes a regular when the identity is blocked."""
+    """Review 3: every in-hand seat's kind; an unconfirmed identity is not an unknown player, and a
+    regular's label still vetoes when the identity is blocked."""
 
-    def test_unconfirmed_identity_and_regular_note(self):
+    def test_unconfirmed_identity_and_regular_label(self):
         from pokerbot.engine import tracking
 
         hand, _ = recorded(KJ)
@@ -155,7 +155,13 @@ class TestSeatKinds(unittest.TestCase):
         kinds = tracking.seat_kinds(session, info, ["BL", "TR"])
         self.assertEqual(kinds, {"BL": None, "TR": "unconfirmed"})
         hand.profile_ids = {}
-        info["BL"]["label"] = "ufl"
+        info["BL"]["label"] = "fatifs"
+        self.assertEqual(
+            tracking.seat_kinds(session, info, ["BL"]), {"BL": "unconfirmed"}
+        )
+        session.players["label:fatifs"] = dict(
+            hands=891, vpip=178, vpip_hands=891, pfr=107, pfr_hands=860
+        )
         self.assertEqual(tracking.seat_kinds(session, info, ["BL"]), {"BL": "reg"})
 
 

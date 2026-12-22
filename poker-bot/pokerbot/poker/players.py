@@ -18,13 +18,10 @@ MANIAC_MIN_HANDS = 15
 MANIAC_PFR = 0.30
 PUSHER_RATE = 0.10
 POSTFLOP = ("flop", "turn", "river")
-NOTE_KINDS = {
-    "vasya": "maniac",
-    "jit": "maniac",
-    "ufl": "reg",
-    "tochka": "reg",
-    "fiolet": "reg",
-}
+REG_MIN_HANDS = 100
+REG_VPIP_MIN = 0.15
+REG_VPIP_MAX = 0.32
+REG_RAISE_SHARE = 0.5
 
 
 LOOKALIKES = str.maketrans("abcehkmnoprtxyfil1|ı", "авсенкмпоргтхудііііі")
@@ -219,19 +216,6 @@ def rate_bounds(record, metric):
     return positive / total, (positive + unknown) / total
 
 
-def note_kind(label):
-    """The user's read of the player behind this note ('maniac', 'reg', ...), else None."""
-    key_ = label_key(label)
-    return next(
-        (
-            kind_
-            for note, kind_ in NOTE_KINDS.items()
-            if key_ and label_key(note) == key_
-        ),
-        None,
-    )
-
-
 def aggressive_preflop(db, name):
     """Preflop raises above the maniac share of known VPIP chances, at any hand count: a player may be
     labelled a station (10 hands) before the maniac label (15) can apply (air c-bet, 2026-11-27)."""
@@ -242,8 +226,20 @@ def aggressive_preflop(db, name):
     return bool(chances) and p.get("pfr", 0) / chances > MANIAC_PFR
 
 
+def _is_regular(record):
+    """Enough known hands, few of them played and at least half of those raised (agreed 2026-12-22)."""
+    known, played = sample_count(record, "vpip"), record.get("vpip", 0)
+    return (
+        known >= REG_MIN_HANDS
+        and REG_VPIP_MIN <= played / known <= REG_VPIP_MAX
+        and record.get("pfr", 0) >= REG_RAISE_SHARE * played
+    )
+
+
 def kind(db, name):
-    """'maniac', 'station', 'nit' or None (unknown / regular / too few hands)."""
+    """'maniac', 'station', 'nit', 'reg' or None (unknown / too few hands), by statistics only.
+
+    The user's in-app notes only identify a player and never name a kind (user, 2026-12-22)."""
     p = db.get(resolve(db, name))
     if not p:
         return None
@@ -261,7 +257,7 @@ def kind(db, name):
         return "station"
     if upper < NIT_VPIP:
         return "nit"
-    return None
+    return "reg" if _is_regular(p) else None
 
 
 def observe_hand(db, events, names, hero="ME"):

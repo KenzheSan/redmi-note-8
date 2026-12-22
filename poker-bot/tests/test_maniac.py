@@ -139,28 +139,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestNoteReads(unittest.TestCase):
-    """Session 2026-10-26 19:08: the user's reads of the table, by in-app note."""
-
-    def test_notes_name_the_kind(self):
-        self.assertEqual(players.note_kind("Jit"), "maniac")
-        self.assertEqual(players.note_kind("vasya"), "maniac")
-        self.assertEqual(players.note_kind("tochka"), "reg")
-        self.assertEqual(players.note_kind("ufl"), "reg")
-        self.assertEqual(players.note_kind("fiolet"), "reg")
-        self.assertIsNone(players.note_kind("/as"))
-        self.assertIsNone(players.note_kind(None))
-
-    def test_note_wins_over_missing_name(self):
-        from pokerbot.engine import tracking
-        from pokerbot.engine.state import SessionState
-
-        info = {"TL": {"name": None, "label": "tochka", "bet": 0}}
-        self.assertEqual(
-            tracking.villain_kind(SessionState(), ["Tc"], info, ["TL"]), "reg"
-        )
-
-
 class TestManiacCallsAgreed20261218(unittest.TestCase):
     """P4 step 4 (2026-12-18): no ace-high flop float and no second-pair turn repay vs a maniac."""
 

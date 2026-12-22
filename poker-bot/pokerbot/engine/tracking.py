@@ -1278,7 +1278,7 @@ def table_read(session, info, in_hand):
         identity = current_identity(session, info, seat)
         if not identity:
             continue
-        kinds.add(seat_kind(session, info, seat, identity))
+        kinds.add(players.kind(session.players, identity))
         profile = session.players.get(players.resolve(session.players, identity)) or {}
         known = players.sample_count(profile, "vpip")
         if known < players.MIN_HANDS:
@@ -1293,18 +1293,15 @@ def table_read(session, info, in_hand):
     )
 
 
-def regular_seated(info):
-    """Any seat of the frame carries the user's regular note; no identity is needed to be careful."""
-    return any(
-        players.note_kind((rec or {}).get("label")) == "reg" for rec in info.values()
-    )
+def _labelled_regular(session, rec):
+    """The visible label belongs to a regular's profile; caution needs no confirmed identity."""
+    identity = players.profile_id((rec or {}).get("label"))
+    return players.kind(session.players, identity) == "reg"
 
 
-def seat_kind(session, info, seat, identity):
-    """The user's note read of the seat first, else the profile's statistics (villain and table)."""
-    return players.note_kind(info.get(seat, {}).get("label")) or players.kind(
-        session.players, identity
-    )
+def regular_seated(session, info):
+    """Any seat of the frame carries the label of a regular by statistics."""
+    return any(_labelled_regular(session, rec) for rec in info.values())
 
 
 def live_opponents(info, in_hand):
@@ -1328,27 +1325,28 @@ def live_opponents(info, in_hand):
 
 
 def seat_kinds(session, info, seats):
-    """Each seat's own kind for the all-in raise call (facing_bet.allin_raise_pair_call): the user's
-    note first, a confirmed player's statistics next; an unconfirmed identity is "unconfirmed", not an
-    unknown player (review 2026-11-26: a regular whose identity was blocked counted as unknown)."""
+    """Each seat's own kind for the all-in raise call (facing_bet.allin_raise_pair_call): a
+    confirmed player's statistics; an unconfirmed identity is "unconfirmed", not an unknown player, and
+    stays "reg" under a regular's label (review 2026-11-26: a blocked regular counted as unknown)."""
     kinds = {}
     for seat in seats:
         identity = current_identity(session, info, seat)
-        note = players.note_kind((info.get(seat) or {}).get("label"))
         if identity:
-            kinds[seat] = seat_kind(session, info, seat, identity)
+            kinds[seat] = players.kind(session.players, identity)
+        elif _labelled_regular(session, info.get(seat)):
+            kinds[seat] = "reg"
         else:
-            kinds[seat] = note if note in ("nit", "reg") else "unconfirmed"
+            kinds[seat] = "unconfirmed"
     return kinds
 
 
 def villain_kind(session, board, info, in_hand):
-    """Preserve existing note reads and thresholds, gated by confirmed label identity."""
+    """The statistical kind of the opponent we face, gated by confirmed label identity."""
     seat = villain_seat(board, info, in_hand)
     identity = current_identity(session, info, seat)
     if not identity:
         return None
-    return seat_kind(session, info, seat, identity)
+    return players.kind(session.players, identity)
 
 
 def villain_diagnostics(session, board, info, in_hand, kind):
@@ -1806,14 +1804,8 @@ def trap_opponents(session, info, in_hand):
     result = {}
     for seat in in_hand:
         identity = current_identity(session, info, seat)
-        record = info.get(seat, {})
         result[seat] = dict(
-            kind=(
-                players.note_kind(record.get("label"))
-                or players.kind(session.players, identity)
-            )
-            if identity
-            else None,
+            kind=players.kind(session.players, identity) if identity else None,
             after_check=players.after_check_counts(session.players.get(identity, {}))
             if identity
             else None,
