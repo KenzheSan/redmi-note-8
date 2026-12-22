@@ -18,13 +18,13 @@ MANIAC_MIN_HANDS = 15
 MANIAC_PFR = 0.30
 PUSHER_RATE = 0.10
 POSTFLOP = ("flop", "turn", "river")
-NOTE_KINDS = {
-    "vasya": "maniac",
-    "jit": "maniac",
-    "ufl": "reg",
-    "tochka": "reg",
-    "fiolet": "reg",
-}
+REG_MIN_HANDS = 100
+REG_VPIP_MIN = 0.15
+REG_VPIP_MAX = 0.32
+REG_RAISE_SHARE = 0.5
+RARE_MIN_HANDS = 50
+PASSIVE_MIN_HANDS = 100
+PASSIVE_PFR = 0.03
 
 
 LOOKALIKES = str.maketrans("abcehkmnoprtxyfil1|ı", "авсенкмпоргтхудііііі")
@@ -209,6 +209,25 @@ def unknown_count(record, metric):
     return record.get(metric + "_unknown", 0)
 
 
+def _statistics(db, name):
+    """The player's counters, summed over the spellings of a label that differ only in the dot of an i.
+
+    OCR reads annia also as annıa and saves two profiles; the saved ones are not changed here."""
+    own = resolve(db, name) if name else ""
+    dotted = own.replace("ı", "i")
+    if not own.startswith(LABEL_PREFIX) or "i" not in dotted:
+        return db.get(own)
+    records = [db[other] for other in db if other.replace("ı", "i") == dotted]
+    if len(records) < 2:
+        return records[0] if records else None
+    total = dict(hands=sum(record.get("hands", 0) for record in records))
+    for metric in ("vpip", "pfr"):
+        total[metric] = sum(record.get(metric, 0) for record in records)
+        total[metric + "_hands"] = sum(sample_count(r, metric) for r in records)
+        total[metric + "_unknown"] = sum(unknown_count(r, metric) for r in records)
+    return total
+
+
 def rate_bounds(record, metric):
     """Conservative rate if every unknown opportunity were negative or positive."""
     known, unknown = sample_count(record, metric), unknown_count(record, metric)
@@ -219,32 +238,50 @@ def rate_bounds(record, metric):
     return positive / total, (positive + unknown) / total
 
 
-def note_kind(label):
-    """The user's read of the player behind this note ('maniac', 'reg', ...), else None."""
-    key_ = label_key(label)
-    return next(
-        (
-            kind_
-            for note, kind_ in NOTE_KINDS.items()
-            if key_ and label_key(note) == key_
-        ),
-        None,
-    )
-
-
 def aggressive_preflop(db, name):
     """Preflop raises above the maniac share of known VPIP chances, at any hand count: a player may be
     labelled a station (10 hands) before the maniac label (15) can apply (air c-bet, 2026-11-27)."""
-    p = db.get(resolve(db, name)) if name else None
+    p = _statistics(db, name)
     if not p:
         return False
     chances = sample_count(p, "vpip")
     return bool(chances) and p.get("pfr", 0) / chances > MANIAC_PFR
 
 
+def passive_preflop(db, name):
+    """A long history with almost no preflop raises: a big raise from this player is a real hand
+    (agreed 2026-12-22; shown first big raisers up to this rate held JJ+/AK in 21 of 40 hands)."""
+    p = _statistics(db, name)
+    if not p:
+        return False
+    known = sample_count(p, "vpip")
+    return known >= PASSIVE_MIN_HANDS and p.get("pfr", 0) / known <= PASSIVE_PFR
+
+
+def rarely_plays(db, name):
+    """Few of many known hands played, though unknown ones keep the nit label away (agreed 2026-12-22)."""
+    p = _statistics(db, name)
+    if not p:
+        return False
+    known = sample_count(p, "vpip")
+    return known >= RARE_MIN_HANDS and p.get("vpip", 0) / known < NIT_VPIP
+
+
+def _is_regular(record):
+    """Enough known hands, few of them played and at least half of those raised (agreed 2026-12-22)."""
+    known, played = sample_count(record, "vpip"), record.get("vpip", 0)
+    return (
+        known >= REG_MIN_HANDS
+        and REG_VPIP_MIN <= played / known <= REG_VPIP_MAX
+        and record.get("pfr", 0) >= REG_RAISE_SHARE * played
+    )
+
+
 def kind(db, name):
-    """'maniac', 'station', 'nit' or None (unknown / regular / too few hands)."""
-    p = db.get(resolve(db, name))
+    """'maniac', 'station', 'nit', 'reg' or None (unknown / too few hands), by statistics only.
+
+    The user's in-app notes only identify a player and never name a kind (user, 2026-12-22)."""
+    p = _statistics(db, name)
     if not p:
         return None
     chances = sample_count(p, "vpip")
@@ -261,7 +298,7 @@ def kind(db, name):
         return "station"
     if upper < NIT_VPIP:
         return "nit"
-    return None
+    return "reg" if _is_regular(p) else None
 
 
 def observe_hand(db, events, names, hero="ME"):

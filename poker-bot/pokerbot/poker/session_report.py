@@ -446,6 +446,7 @@ def _profile_lines(profiles, selected):
         "station": "часто входит в банк",
         "nit": "редко входит в банк",
         "maniac": "часто повышает до флопа",
+        "reg": "регуляр: играет мало рук и в основном повышает",
     }
     for name in chosen:
         profile = profiles[name]

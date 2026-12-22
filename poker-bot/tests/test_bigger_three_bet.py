@@ -329,23 +329,31 @@ class TestBiggerThreeBet(unittest.TestCase):
 
 
 class TestRegularSeated(unittest.TestCase):
-    def test_only_the_manual_note_marks_a_regular(self):
+    REGULAR = dict(hands=891, vpip=178, vpip_hands=891, pfr=107, pfr_hands=860)
+
+    def session(self):
+        session = SessionState()
+        session.players["label:fatifs"] = dict(self.REGULAR)
+        return session
+
+    def test_only_statistics_mark_a_regular(self):
         for label, expected in (
-            ("ufl", True),
-            ("Tochka", True),
+            ("fatifs", True),
+            ("Fatifs", True),
+            ("ufl", False),
             ("vasya", False),
             ("xZaur", False),
             (None, False),
         ):
             with self.subTest(label=label):
                 info = {"TL": {"label": label}, "ME": {"stack": 5000}, "TR": None}
-                self.assertIs(tracking.regular_seated(info), expected)
+                self.assertIs(tracking.regular_seated(self.session(), info), expected)
 
     def test_the_decision_context_carries_the_regular(self):
-        for label, expected in (("ufl", True), ("vasya", False)):
+        for label, expected in (("fatifs", True), ("ufl", False)):
             with self.subTest(label=label):
                 ctx, _, _ = decision_context.build(
-                    SessionState(),
+                    self.session(),
                     SimpleNamespace(),
                     [],
                     {"call": 1750, "pot": 2495, "bb": 500},

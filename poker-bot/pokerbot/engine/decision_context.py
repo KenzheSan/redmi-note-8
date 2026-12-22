@@ -57,7 +57,7 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         ),
         "hero_stack_low": tracking.hero_stack_low(seat_info),
         "table_read": _table_read(session, board, info, seat_info, in_hand),
-        "regular_seated": tracking.regular_seated(seat_info),
+        "regular_seated": tracking.regular_seated(session, seat_info),
     }
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]
@@ -66,7 +66,21 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     ctx["villain_aggressive_preflop"] = players.aggressive_preflop(
         session.players, villain_info.get("profile_id")
     )
+    ctx["villain_passive_preflop"] = players.passive_preflop(
+        session.players, villain_info.get("profile_id")
+    )
+    ctx["preflop_kinds"] = (
+        None if board else tracking.shove_kinds(session, seat_info, in_hand)
+    )
+    ctx["matched_raiser"] = (
+        _matched_raiser(session, history_hand, board, seat_info, ctx["preflop_kinds"])
+        if villain_info.get("seat") is None
+        else None
+    )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
+    ctx["tight_allin"] = not board and tracking.tight_allin(
+        session, seat_info, in_hand, call
+    )
     label = (
         (info["call"], info.get("call_step", 1))
         if info.get("call_known", True)
@@ -94,6 +108,22 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         hand.called_to, board, call, info["call"]
     )
     return ctx, villain_info, call
+
+
+def _matched_raiser(session, history_hand, board, seat_info, kinds):
+    """Preflop: the journal's proven last raiser when a caller matched his bet, else None.
+
+    Equal bets name no single leader (tracking.villain_seat), so AK never shoved over a raise and its
+    caller (review 2026-12-22)."""
+    if board or history_hand is None:
+        return None
+    seat = history_events.last_preflop_raiser(history_hand.events)
+    if seat not in kinds:
+        return None
+    identity = tracking.current_identity(session, seat_info, seat)
+    return dict(
+        kind=kinds[seat], passive=players.passive_preflop(session.players, identity)
+    )
 
 
 def range_positions(session, hand, order):

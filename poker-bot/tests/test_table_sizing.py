@@ -210,28 +210,19 @@ class TestTableRead(unittest.TestCase):
         self.assertEqual(second["loose"], 2)
         self.assertFalse(second["reg"])
 
-    def test_a_regular_note_counts_with_few_hands(self):
+    def test_a_regular_by_statistics_is_reported(self):
         session = SimpleNamespace(
             players={
                 "label:a": dict(vpip=16, vpip_hands=20),
-                "label:b": dict(vpip=12, vpip_hands=20),
-                "label:c": dict(vpip=5, vpip_hands=5),
+                "label:fatifs": dict(vpip=178, vpip_hands=891, pfr=107, pfr_hands=860),
             }
         )
-        info = {"TL": {"label": "a"}, "TR": {"label": "b"}, "BR": {"label": "c"}}
-        ids = {"TL": "label:a", "TR": "label:b", "BR": "label:c"}
-        kinds = {"TL": None, "TR": None, "BR": "reg"}
-        with (
-            mock.patch.object(
-                tracking, "current_identity", lambda s, i, seat: ids[seat]
-            ),
-            mock.patch.object(
-                tracking, "seat_kind", lambda s, i, seat, identity: kinds[seat]
-            ),
+        info = {"TL": {"label": "a"}, "TR": {"label": "fatifs"}}
+        with mock.patch.object(
+            tracking, "current_identity", lambda s, i, seat: "label:" + i[seat]["label"]
         ):
-            result = tracking.table_read(session, info, ["TL", "TR", "BR"])
-        self.assertTrue(result["reg"])
-        self.assertEqual(result["known"], 2)
+            self.assertTrue(tracking.table_read(session, info, ["TL", "TR"])["reg"])
+            self.assertFalse(tracking.table_read(session, info, ["TL"])["reg"])
 
     def test_loop_reads_the_table_only_where_an_open_may_follow(self):
         with mock.patch.object(tracking, "table_read", return_value="read") as table:

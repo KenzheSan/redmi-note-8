@@ -9,7 +9,6 @@ from pokerbot.poker import (
     history_events,
     limits,
     opponent_responses,
-    players,
 )
 
 
@@ -320,10 +319,6 @@ def _context(prefix, decision):
             return {}, ["invalid_prefix"]
         if current in {"station", "maniac", "nit", "reg"}:
             villain = current
-    if opponent:
-        note = players.note_kind(seats[opponent].get("label"))
-        if note in {"station", "maniac"} or villain is None:
-            villain = note
     pot_inexact = (
         bool(money_conflicts)
         or _recovered(recoveries, "pot")

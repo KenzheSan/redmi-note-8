@@ -726,7 +726,7 @@ class TestBluffAudit(unittest.TestCase):
                         row["seq"] = seq
                 self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
 
-    def test_known_maniac_note_cannot_be_overridden_by_old_reg_profile(self):
+    def test_a_note_does_not_override_the_recorded_profile(self):
         rows = prefix()
         for row in (rows[0]["players"], rows[1]["seats"], rows[4]["seats"]):
             row["TL"]["label"] = "jit"
@@ -738,7 +738,7 @@ class TestBluffAudit(unittest.TestCase):
         )
         for seq, row in enumerate(rows, 1):
             row["seq"] = seq
-        self.assertFalse(bluff_audit.audit(rows)[0]["candidate"])
+        self.assertTrue(bluff_audit.audit(rows)[0]["candidate"])
 
     def test_empty_assumptions_preserve_the_last_confirmed_profile(self):
         for profile in ("station", "maniac", "nit", "reg"):

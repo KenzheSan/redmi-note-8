@@ -119,6 +119,20 @@ RULES = (
         ("call",),
         PREFLOP,
     ),
+    (
+        "ak_shove",
+        "Олл-ин AK против рейза 15–40 ББ",
+        preflop.AK_SHOVE,
+        ("allin",),
+        PREFLOP,
+    ),
+    (
+        "ak_reg_fold",
+        "Фолд AK на олл-ин регуляра глубже 100 ББ",
+        preflop.AK_REG_FOLD,
+        ("fold",),
+        PREFLOP,
+    ),
     ("preflop_cheap", "Префлоп-колл до 8% банка", " cheap price", ("call",), PREFLOP),
     ("limp_complete", "Доплата SB в лимп-банке", " limp complete", ("call",), PREFLOP),
     (

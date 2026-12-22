@@ -132,3 +132,111 @@ def preflop_context(events, bb):
         closed=closed,
         hero_bet=_bets(previous).get("ME", (0, 0))[0],
     )
+
+
+def _stack_ceiling(snapshots, seat):
+    """The most this seat can hold in the hand: its highest read of stack plus preflop bet."""
+    totals = []
+    for snapshot in snapshots:
+        record = snapshot.get("seats", {}).get(seat) or {}
+        stack = amounts.bounds(record.get("stack"), record.get("stack_step", 1))
+        bet = amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+        if stack is not None and bet is not None:
+            totals.append(stack[1] + bet[1])
+    return max(totals, default=None)
+
+
+def _raised_before_us(snapshots, bb):
+    """An opponent had already bet above the big blind before our current bet.
+
+    An unread bet counts, and so does a journal that starts after our bet: nothing shows what came first."""
+    ours = (snapshots[-1]["seats"].get("ME") or {}).get("bet")
+    for index, snapshot in enumerate(snapshots):
+        seats = snapshot.get("seats", {})
+        if (seats.get("ME") or {}).get("bet") == ours:
+            return index == 0
+        bets = [(rec or {}).get("bet") for seat, rec in seats.items() if seat != "ME"]
+        if any(bet is None or bet > bb for bet in bets):
+            return True
+    return False
+
+
+def _bet_bounds(snapshot, seat):
+    record = snapshot.get("seats", {}).get(seat) or {}
+    return amounts.bounds(record.get("bet"), record.get("bet_step", 1))
+
+
+def _hides_a_raise(later, seat, price):
+    """The seat's unread bet may be a raise unless its next read bet is within the price it faced."""
+    reads = (_bet_bounds(snapshot, seat) for snapshot in later)
+    known = next((bound for bound in reads if bound is not None), None)
+    return known is None or known[0] > price
+
+
+def _several_raisers(snapshots, bb):
+    """Two opponents may each have opened a new bet level, even if their bets match now.
+
+    A level belongs to the seats that show it first. One level is one raise; more levels are one player's
+    only when each is proven his alone. An unread bet is a possible level of its seat."""
+    price, owners = bb, []
+    for index, snapshot in enumerate(snapshots):
+        seats = snapshot.get("seats", {})
+        bets = {seat: _bet_bounds(snapshot, seat) for seat in seats if seat != "ME"}
+        ours = _bet_bounds(snapshot, "ME") or (0, 0)
+        price = max(price, ours[1])
+        read = {seat: bound for seat, bound in bets.items() if bound is not None}
+        fresh = [bound for bound in read.values() if bound[0] > price]
+        owners += {
+            frozenset(n for n, b in read.items() if b[0] <= high and low <= b[1])
+            for low, high in fresh
+        }
+        price = max([price, *(high for _, high in fresh)])
+        later = snapshots[index + 1 :]
+        owners += [
+            {seat}
+            for seat in bets.keys() - read.keys()
+            if _hides_a_raise(later, seat, price)
+        ]
+    return len(owners) > 1 and any(
+        len(level) > 1 or level != owners[0] for level in owners
+    )
+
+
+def lone_raise(events, bb, opponents, hero_raised):
+    """The raise we face when a single opponent raised, with callers at most (agreed 2026-12-22).
+
+    Every bet above the big blind, a folded player's too, must match the top bet or the raise we made
+    ourselves: another level is a second raiser, also when he has matched the top bet since. `ceiling`
+    bounds the effective stack from above, since eff_low is only a lower bound; `four_bet` marks a raise
+    over our own 3-bet. An unread bet, a missing seat, a never read stack or our own bet above the big
+    blind that the bot does not remember raising (a restart) gives None."""
+    snapshots = [e for e in events if e.get("type") == "snapshot"]
+    bets = _bets(snapshots[-1]) if snapshots else None
+    if not bets or "ME" not in bets or snapshots[-1].get("board"):
+        return None
+    if not hero_raised and bets["ME"][0] > bb:
+        return None
+    seats = snapshots[-1]["seats"]
+    live = [seat for seat in bets if seat != "ME" and seats[seat].get("cards")]
+    if not live or len(live) != opponents:
+        return None
+    top = max((bets[seat] for seat in live), key=lambda bound: bound[0])
+    levels = [top, bets["ME"]] if hero_raised else [top]
+    if any(
+        bound[0] > bb
+        and not any(bound[0] <= high and low <= bound[1] for low, high in levels)
+        for seat, bound in bets.items()
+        if seat != "ME"
+    ):
+        return None
+    if _several_raisers(snapshots, bb):
+        return None
+    hero = _stack_ceiling(snapshots, "ME")
+    villains = [_stack_ceiling(snapshots, seat) for seat in live]
+    if hero is None or None in villains:
+        return None
+    return dict(
+        raise_to=top[1],
+        ceiling=min(hero, max(villains)),
+        four_bet=bool(hero_raised) and _raised_before_us(snapshots, bb),
+    )
