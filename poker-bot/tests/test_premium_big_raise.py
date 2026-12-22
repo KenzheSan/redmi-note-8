@@ -6,8 +6,9 @@ The pool folds to 1 of 77 clear re-raises above 15 BB, so the shove is for value
 import copy
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
-from pokerbot.engine import decision_context
+from pokerbot.engine import decision_context, tracking
 from pokerbot.engine.state import SessionState
 from pokerbot.poker import hand_story, preflop, rule_report
 from pokerbot.poker import strategy as st
@@ -470,6 +471,7 @@ class TestDeepRegularAllin(unittest.TestCase):
 
     def test_the_engine_hides_a_regulars_badge_from_villain_allin(self):
         ctx = dict(villain="reg", villain_allin=False, all_in_signal=True, eff_low=1)
+        ctx["opponents"] = 1
         result = preflop.preflop(["Ah", "Kd"], 101000, 1000, "BTN", 5, 104000, ctx)
         self.assertEqual(result[0], "fold")
 
@@ -478,6 +480,92 @@ class TestDeepRegularAllin(unittest.TestCase):
             self.assertEqual(self.play(["Ah", "Kd"], villain, 101000), "call")
         for hole in (["Qh", "Qd"], ["Kh", "Kd"], ["Ah", "Ad"]):
             self.assertEqual(self.play(hole, "reg", 101000), "call")
+
+
+class TestTightAllinFromTheFrame(unittest.TestCase):
+    """3b503ec0168f:35, 07.12 17:01: annia made it 240 000 at 1 000 with 36 400 behind; we had 168 500."""
+
+    PROFILES = {
+        "label:annia": dict(hands=266, vpip=50, vpip_hands=266, pfr=29),
+        "label:annıa": dict(hands=310, vpip=46, vpip_hands=310, pfr=21),
+        "label:bot1": dict(hands=100, vpip=70, vpip_hands=100, pfr=5),
+        "label:gucci": dict(
+            hands=85, vpip=10, vpip_hands=85, vpip_unknown=35, pfr=2, pfr_hands=78
+        ),
+    }
+
+    def context(self, villains, *, hero=168500, call=168500, confirmed=True):
+        info = dict(villains, ME=dict(seat(hero, step=1), label=None))
+        session = SessionState()
+        session.players.update(copy.deepcopy(self.PROFILES))
+        identity = {n: "label:" + r["label"] for n, r in villains.items()}
+        with mock.patch.object(
+            tracking,
+            "current_identity",
+            side_effect=lambda _s, _i, n: identity.get(n) if confirmed else None,
+        ):
+            ctx, _, owed = decision_context.build(
+                session,
+                SimpleNamespace(),
+                [],
+                {"call": call, "pot": call + 3500, "bb": 1000},
+                history_hand=None,
+                seat_info=info,
+                in_hand=list(villains),
+                eff=None,
+                bb=1000,
+            )
+        ctx.update(opponents=len(villains))
+        return ctx, owed
+
+    def play(self, villains, hole=("Ah", "Kd"), **changes):
+        ctx, owed = self.context(villains, **changes)
+        return preflop.preflop(list(hole), owed, 1000, "BB", 5, owed + 3500, ctx)[0]
+
+    @staticmethod
+    def rival(label, stack, bet, badge=None):
+        return dict(seat(stack, bet, step=1), label=label, badge=badge)
+
+    def test_a_deeper_regular_who_puts_us_all_in_is_folded(self):
+        for label in ("annia", "annıa"):
+            rivals = dict(TR=self.rival(label, 36400, 240000))
+            with self.subTest(label=label):
+                self.assertEqual(self.play(rivals), "fold")
+                self.assertEqual(self.play(rivals, confirmed=False), "fold")
+                self.assertEqual(self.play(rivals, ("Qh", "Qd")), "call")
+
+    def test_an_unread_bet_leads_only_heads_up(self):
+        rivals = dict(TR=self.rival("annia", 36400, None))
+        self.assertEqual(self.play(rivals), "fold")
+        rivals["BL"] = self.rival("bot1", 90000, 240000)
+        self.assertEqual(self.play(rivals), "call")
+
+    def test_a_matched_regular_all_in_is_folded(self):
+        rivals = dict(
+            TR=self.rival("annia", 0, 149000, "allin"),
+            BL=self.rival("bot1", 90000, 149000),
+        )
+        self.assertEqual(self.play(rivals, hero=300000, call=149000), "fold")
+
+    def test_another_players_all_in_is_not_the_regulars(self):
+        rivals = dict(
+            TR=self.rival("annia", 300000, 104000),
+            BL=self.rival("bot1", 0, 20000, "allin"),
+        )
+        self.assertEqual(self.play(rivals, hero=400000, call=104000), "call")
+
+    def test_a_station_and_a_price_up_to_100bb_are_called(self):
+        station = dict(TR=self.rival("bot1", 36400, 240000))
+        self.assertEqual(self.play(station), "call")
+        regular = dict(TR=self.rival("annia", 36400, 240000))
+        self.assertEqual(self.play(regular, hero=100000, call=100000), "call")
+
+    def test_a_rarely_playing_raiser_is_not_shoved(self):
+        ctx, _ = self.context(
+            dict(TR=self.rival("gucci", 60000, 20000)), hero=90000, call=20000
+        )
+        self.assertIsNone(ctx["villain"])
+        self.assertIsNone(preflop._ak_shove_limit(ctx, False))
 
 
 class TestReports(unittest.TestCase):

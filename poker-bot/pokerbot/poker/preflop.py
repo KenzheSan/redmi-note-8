@@ -1319,12 +1319,10 @@ def _ak_shove_limit(ctx, four_bet_faced):
         raiser, passive, identified = matched["kind"], matched["passive"], True
     if not identified or passive or (raiser is None and four_bet_faced):
         return None
-    kinds = [raiser]
-    if opponents != 1:
-        others = ctx.get("preflop_kinds") or {}
-        if len(others) != opponents:
-            return None
-        kinds += others.values()
+    others = ctx.get("preflop_kinds") or {}
+    if opponents != 1 and len(others) != opponents:
+        return None
+    kinds = [raiser, *others.values()]
     limits_bb = [AK_SHOVE_LIMITS_BB.get(kind) for kind in kinds]
     return None if None in limits_bb else min(limits_bb)
 
@@ -1355,12 +1353,22 @@ def _ak_shove(tag, facing, bb, ctx):
     return "allin", tag + AK_SHOVE, depth
 
 
+def _tight_allin(ctx):
+    """A regular's or a nit's all-in: seen on the frame, or the only opponent under any all-in sign."""
+    return ctx.get("tight_allin") or (
+        ctx.get("villain") in ("nit", "reg")
+        and (
+            ctx.get("villain_allin")
+            or (ctx.get("opponents") == 1 and ctx.get("all_in_signal"))
+        )
+    )
+
+
 def _premium_vs_big_raise(code, tag, call, facing, bb, ctx):
     """QQ+/AK against a raise above PREMIUM_CALL_ABOVE_BB: a call except the two 5-max AK rules."""
     if code in AK:
         if (
-            ctx.get("villain") in ("nit", "reg")
-            and (ctx.get("villain_allin") or ctx.get("all_in_signal"))
+            _tight_allin(ctx)
             and limits.valid_amount(call, positive=True)
             and call > AK_REG_ALLIN_MAX_BB * bb
         ):

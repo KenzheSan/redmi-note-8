@@ -1340,6 +1340,39 @@ def seat_kinds(session, info, seats):
     return kinds
 
 
+def shove_kinds(session, info, seats):
+    """seat_kinds for our AK all-in: a player who rarely enters a pot counts as a nit."""
+    kinds = seat_kinds(session, info, seats)
+    for seat, kind in kinds.items():
+        if kind is None and players.rarely_plays(
+            session.players, current_identity(session, info, seat)
+        ):
+            kinds[seat] = "nit"
+    return kinds
+
+
+def tight_allin(session, info, in_hand, call):
+    """A regular or a nit holds the top bet and is all-in, or his bet takes our whole stack.
+
+    The badge or an exact zero stack must be his own: another player's all-in proves nothing about him.
+    A caller who matched the bet does not hide him; an unread bet leads only when he is alone."""
+    kinds = seat_kinds(session, info, in_hand)
+    bets = {seat: _villain_bet_bounds(info.get(seat)) for seat in in_hand}
+    top = max((bound[0] for bound in bets.values() if bound is not None), default=0)
+    ours = hero_stack_low(info)
+    covered = limits.valid_amount(ours, positive=True) and call >= ours
+    for seat, kind in kinds.items():
+        bound = bets[seat]
+        leads = len(in_hand) == 1 if bound is None else bound[1] >= top
+        if kind not in ("nit", "reg") or not leads:
+            continue
+        record = info.get(seat) or {}
+        broke = record.get("stack") == 0 and record.get("stack_step") == 1
+        if covered or broke or record.get("badge") == "allin":
+            return True
+    return False
+
+
 def villain_kind(session, board, info, in_hand):
     """The statistical kind of the opponent we face, gated by confirmed label identity."""
     seat = villain_seat(board, info, in_hand)

@@ -70,7 +70,7 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         session.players, villain_info.get("profile_id")
     )
     ctx["preflop_kinds"] = (
-        None if board else tracking.seat_kinds(session, seat_info, in_hand)
+        None if board else tracking.shove_kinds(session, seat_info, in_hand)
     )
     ctx["matched_raiser"] = (
         _matched_raiser(session, history_hand, board, seat_info, ctx["preflop_kinds"])
@@ -78,6 +78,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         else None
     )
     call = tracking.call_increment(info["call"], seat_info.get("ME"))
+    ctx["tight_allin"] = not board and tracking.tight_allin(
+        session, seat_info, in_hand, call
+    )
     label = (
         (info["call"], info.get("call_step", 1))
         if info.get("call_known", True)

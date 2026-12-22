@@ -22,6 +22,7 @@ REG_MIN_HANDS = 100
 REG_VPIP_MIN = 0.15
 REG_VPIP_MAX = 0.32
 REG_RAISE_SHARE = 0.5
+RARE_MIN_HANDS = 50
 PASSIVE_MIN_HANDS = 100
 PASSIVE_PFR = 0.03
 
@@ -208,6 +209,25 @@ def unknown_count(record, metric):
     return record.get(metric + "_unknown", 0)
 
 
+def _statistics(db, name):
+    """The player's counters, summed over the spellings of a label that differ only in the dot of an i.
+
+    OCR reads annia also as annıa and saves two profiles; the saved ones are not changed here."""
+    own = resolve(db, name) if name else ""
+    dotted = own.replace("ı", "i")
+    if not own.startswith(LABEL_PREFIX) or "i" not in dotted:
+        return db.get(own)
+    records = [db[other] for other in db if other.replace("ı", "i") == dotted]
+    if len(records) < 2:
+        return records[0] if records else None
+    total = dict(hands=sum(record.get("hands", 0) for record in records))
+    for metric in ("vpip", "pfr"):
+        total[metric] = sum(record.get(metric, 0) for record in records)
+        total[metric + "_hands"] = sum(sample_count(r, metric) for r in records)
+        total[metric + "_unknown"] = sum(unknown_count(r, metric) for r in records)
+    return total
+
+
 def rate_bounds(record, metric):
     """Conservative rate if every unknown opportunity were negative or positive."""
     known, unknown = sample_count(record, metric), unknown_count(record, metric)
@@ -221,7 +241,7 @@ def rate_bounds(record, metric):
 def aggressive_preflop(db, name):
     """Preflop raises above the maniac share of known VPIP chances, at any hand count: a player may be
     labelled a station (10 hands) before the maniac label (15) can apply (air c-bet, 2026-11-27)."""
-    p = db.get(resolve(db, name)) if name else None
+    p = _statistics(db, name)
     if not p:
         return False
     chances = sample_count(p, "vpip")
@@ -231,11 +251,20 @@ def aggressive_preflop(db, name):
 def passive_preflop(db, name):
     """A long history with almost no preflop raises: a big raise from this player is a real hand
     (agreed 2026-12-22; shown first big raisers up to this rate held JJ+/AK in 21 of 40 hands)."""
-    p = db.get(resolve(db, name)) if name else None
+    p = _statistics(db, name)
     if not p:
         return False
     known = sample_count(p, "vpip")
     return known >= PASSIVE_MIN_HANDS and p.get("pfr", 0) / known <= PASSIVE_PFR
+
+
+def rarely_plays(db, name):
+    """Few of many known hands played, though unknown ones keep the nit label away (agreed 2026-12-22)."""
+    p = _statistics(db, name)
+    if not p:
+        return False
+    known = sample_count(p, "vpip")
+    return known >= RARE_MIN_HANDS and p.get("vpip", 0) / known < NIT_VPIP
 
 
 def _is_regular(record):
@@ -252,7 +281,7 @@ def kind(db, name):
     """'maniac', 'station', 'nit', 'reg' or None (unknown / too few hands), by statistics only.
 
     The user's in-app notes only identify a player and never name a kind (user, 2026-12-22)."""
-    p = db.get(resolve(db, name))
+    p = _statistics(db, name)
     if not p:
         return None
     chances = sample_count(p, "vpip")

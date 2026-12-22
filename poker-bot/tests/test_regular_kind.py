@@ -1,5 +1,6 @@
 """A regular is recognised by statistics, never by the user's note (user, 2026-12-22)."""
 
+import copy
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -35,6 +36,40 @@ class TestRegularKind(unittest.TestCase):
         self.assertEqual(kind(vpip=32, vpip_hands=100, pfr=31, pfr_hands=100), "maniac")
         self.assertEqual(kind(vpip=70, vpip_hands=100, pfr=5, pfr_hands=100), "station")
         self.assertEqual(kind(vpip=10, vpip_hands=100, pfr=8, pfr_hands=100), "nit")
+
+
+class TestSplitLabel(unittest.TestCase):
+    """OCR reads the note annia also as annıa; players.json of 22.12 holds both profiles."""
+
+    DOTLESS = dict(vpip=46, vpip_hands=310, vpip_unknown=136, pfr=21, pfr_hands=290)
+
+    def test_both_spellings_share_one_kind(self):
+        db = {"label:annia": dict(ANNIA), "label:annıa": dict(self.DOTLESS)}
+        before = copy.deepcopy(db)
+        for name in db:
+            with self.subTest(name=name):
+                self.assertEqual(players.kind(db, name), "reg")
+        self.assertEqual(db, before)
+
+    def test_an_unseen_spelling_uses_the_known_profile(self):
+        self.assertEqual(
+            players.kind({"label:annia": dict(ANNIA)}, "label:annıa"), "reg"
+        )
+
+    def test_other_letters_stay_different_players(self):
+        self.assertIsNone(players.kind({"label:annia": dict(ANNIA)}, "label:annla"))
+
+
+class TestRarelyPlays(unittest.TestCase):
+    """gucci: 10 of 85 known hands played, 35 unknown; the unknown ones keep the nit label away."""
+
+    def test_the_gap_between_nit_and_regular(self):
+        for vpip, known, expected in ((10, 85, True), (15, 100, False), (5, 49, False)):
+            db = {"label:gucci": dict(vpip=vpip, vpip_hands=known, vpip_unknown=35)}
+            with self.subTest(vpip=vpip, known=known):
+                self.assertIsNone(players.kind(db, "label:gucci"))
+                self.assertIs(players.rarely_plays(db, "label:gucci"), expected)
+        self.assertFalse(players.rarely_plays({}, None))
 
 
 class TestPassivePreflop(unittest.TestCase):
