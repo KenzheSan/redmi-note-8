@@ -419,6 +419,21 @@ def river_raise_made_fold(hole, board, call, pot, ctx):
     )
 
 
+def _river_matched_price(call, pot, ctx):
+    """Our call price against the pot we can win: the part of a raise above our bet plus our stack
+    goes back to the raiser, so it is neither in the pot nor in our call."""
+    risk = call
+    stack = ctx.get("hero_stack_low")
+    if limits.valid_amount(stack, positive=True):
+        risk = min(call, stack)
+    ours, shown = ctx.get("hero_bet_low"), ctx.get("shown_call")
+    excess = 0
+    if limits.valid_amount(ours) and limits.valid_amount(shown, positive=True):
+        excess = max(max(shown, ours + call) - ours - risk, 0)
+    contested = pot - excess
+    return risk / (contested + risk) if contested + risk > 0 else 1.0
+
+
 def _river_stack_committed(hole, board, call, pot, opponents, ctx):
     """The same 'committed' test the facing-bet rules use: the stack behind fits the pot before the bet."""
     eff, shown = ctx.get("eff"), ctx.get("shown_call")
@@ -450,7 +465,7 @@ def river_raise_beaten_fold(hole, board, call, pot, opponents, ctx):
     ours = hand_eval.best(hole + board)
     if ours[0] != 6 or ours <= hand_eval.best(board):
         return None
-    price = call / (pot + call) if pot + call else 1.0
+    price = _river_matched_price(call, pot, ctx)
     if price <= RIVER_RAISE_BEATEN_FOLD_MAX_PRICE:
         return None
     share = hand_eval.beaten_share(hole, board)

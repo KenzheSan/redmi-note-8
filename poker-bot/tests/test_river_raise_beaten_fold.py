@@ -57,10 +57,41 @@ class RiverRaiseBeatenFoldTest(unittest.TestCase):
         self.assertIn("price33%", why)
 
     def test_cheap_raise_keeps_the_call(self):
-        self.assertFalse(folds(LOST_HOLE, LOST_BOARD, 50000, 200000))
-        self.assertTrue(folds(LOST_HOLE, LOST_BOARD, 50100, 200000))
-        action, _, _ = decide(LOST_HOLE, LOST_BOARD, 5000, 219500)
+        def priced(call, pot):
+            return dict(
+                call=call,
+                pot=pot,
+                shown_call=27450 + call,
+                owed_low=call,
+                owed_high=call,
+            )
+
+        self.assertFalse(folds(LOST_HOLE, LOST_BOARD, **priced(50000, 200000)))
+        self.assertTrue(folds(LOST_HOLE, LOST_BOARD, **priced(50100, 200000)))
+        action, _, _ = decide(LOST_HOLE, LOST_BOARD, **priced(5000, 219500))
         self.assertEqual(action, "call")
+
+    def test_raise_above_our_stack_is_priced_on_the_matched_pot(self):
+        stack = 109550
+        for to in (137000, 300000, 527500):
+            for call in (stack, to - 27450):
+                with self.subTest(to=to, call=call):
+                    action, why, _ = decide(
+                        LOST_HOLE,
+                        LOST_BOARD,
+                        call,
+                        55050 + 27450 + to,
+                        shown_call=to,
+                        hero_stack_low=stack,
+                        owed_low=to - 27450,
+                        owed_high=to - 27450,
+                    )
+                    self.assertEqual(action, "fold")
+                    self.assertIn("price33%", why)
+
+    def test_unknown_own_bet_keeps_the_table_price(self):
+        _, why, _ = decide(LOST_HOLE, LOST_BOARD, hero_bet_low=None)
+        self.assertIn("price33%", why)
 
     def test_positive_call_ev_does_not_skip_the_fold(self):
         equity = {
