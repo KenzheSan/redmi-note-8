@@ -33,6 +33,9 @@ RIVER_RAISE_MADE_MIN_BEATERS = 10
 RIVER_RAISE_ONE_PAIR_PAIRED_MAX_PRICE = 0.20
 RIVER_RAISE_ONE_PAIR_UNPAIRED_MAX_PRICE = 0.30
 RIVER_OVERCALL_ONE_PAIR_MAX_PRICE = 0.10
+RIVER_RAISE_BEATEN_FOLD = " river raise beaten fold"
+RIVER_RAISE_BEATEN_FOLD_SHARE = 0.15
+RIVER_RAISE_BEATEN_FOLD_MAX_PRICE = 0.20
 
 
 def open_range(pos, size):
@@ -416,13 +419,75 @@ def river_raise_made_fold(hole, board, call, pot, ctx):
     )
 
 
-def _river_fold_veto(hole, board, call, pot, ctx, *, check_made=True):
+def _river_matched_price(call, pot, ctx):
+    """Our call price against the pot we can win: the part of a raise above our bet plus our stack
+    goes back to the raiser, so it is neither in the pot nor in our call."""
+    risk = call
+    stack = ctx.get("hero_stack_low")
+    if limits.valid_amount(stack, positive=True):
+        risk = min(call, stack)
+    ours, shown = ctx.get("hero_bet_low"), ctx.get("shown_call")
+    excess = 0
+    if limits.valid_amount(ours) and limits.valid_amount(shown, positive=True):
+        excess = max(max(shown, ours + call) - ours - risk, 0)
+    contested = pot - excess
+    return risk / (contested + risk) if contested + risk > 0 else 1.0
+
+
+def _river_stack_committed(hole, board, call, pot, opponents, ctx):
+    """The same 'committed' test the facing-bet rules use: the stack behind fits the pot before the bet."""
+    eff, shown = ctx.get("eff"), ctx.get("shown_call")
+    to = shown if limits.valid_amount(shown, positive=True) and shown > call else call
+    before = max(pot - to, 0)
+    if eff is not None and eff <= before:
+        return True
+    return (
+        limits.short_stack_upper(ctx, hole, board, opponents, before, call) is not None
+    )
+
+
+def river_raise_beaten_fold(hole, board, call, pot, opponents, ctx):
+    """Fold a river full house that at least RIVER_RAISE_BEATEN_FOLD_SHARE of unseen hands already beat
+    to one opponent's raise of our opening bet above RIVER_RAISE_BEATEN_FOLD_MAX_PRICE (agreed with
+    the user 2026-12-23): the pool's river raises are value and are paid mostly by the hands that beat
+    us (2-2 on K-K-Q-2-Q paid 55 BB to K-6). Our opening bet must be seen on the table, so a dry-run or
+    unconfirmed bet and our own raise of their bet keep the old line, as do a maniac, a station and a
+    committed stack."""
+    if (
+        len(board) != 5
+        or call <= 0
+        or opponents != 1
+        or ctx.get("villain") in ("maniac", "station")
+        or not ctx.get("bet_delivered_this_street")
+        or not history_events.hero_opening_bet(ctx.get("history_events", ()), "river")
+    ):
+        return None
+    ours = hand_eval.best(hole + board)
+    if ours[0] != 6 or ours <= hand_eval.best(board):
+        return None
+    price = _river_matched_price(call, pot, ctx)
+    if price <= RIVER_RAISE_BEATEN_FOLD_MAX_PRICE:
+        return None
+    share = hand_eval.beaten_share(hole, board)
+    if share < RIVER_RAISE_BEATEN_FOLD_SHARE:
+        return None
+    if _river_stack_committed(hole, board, call, pot, opponents, ctx):
+        return None
+    return (
+        "fold",
+        f"{RIVER_RAISE_BEATEN_FOLD} price{price:.0%} beaten{share:.1%}",
+        0,
+    )
+
+
+def _river_fold_veto(hole, board, call, pot, ctx, opponents, *, check_made=True):
     """Apply the river vetoes in the same order for decide and postflop."""
     return (
         river_raise_one_pair_fold(hole, board, call, pot, ctx)
         or river_raise_non_nut_fold(hole, board, call, pot, ctx)
         or river_overcall_one_pair_fold(hole, board, call, pot, ctx)
         or river_raise_board_beats_fold(hole, board, call, ctx)
+        or river_raise_beaten_fold(hole, board, call, pot, opponents, ctx)
         or (river_raise_made_fold(hole, board, call, pot, ctx) if check_made else None)
     )
 
@@ -839,7 +904,13 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     if veto is not None:
         return veto
     veto = _river_fold_veto(
-        hole, board, call, pot, ctx, check_made=not ctx.get("river_raise_made_checked")
+        hole,
+        board,
+        call,
+        pot,
+        ctx,
+        opponents,
+        check_made=not ctx.get("river_raise_made_checked"),
     )
     if veto is not None:
         return veto
@@ -1128,7 +1199,7 @@ def decide(
     commit = four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx)
     if commit is not None:
         return sub_bb_check(commit[0], call, ctx.get("eff"), bb) or commit
-    veto = _river_fold_veto(hole, board, call, pot, ctx)
+    veto = _river_fold_veto(hole, board, call, pot, ctx, opponents)
     if veto is not None:
         return veto
     ctx["river_raise_made_checked"] = True

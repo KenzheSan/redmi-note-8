@@ -279,6 +279,41 @@ def hero_wagered(events, street):
     return False
 
 
+OPPONENT_WAGERS = ("bet", "raise", "allin", "contribution")
+PREVIOUS_STREET_GAP = "street_end_unobserved"
+
+
+def hero_opening_bet(events, street):
+    """Our opening bet seen on the table this street (amount above zero): our 'bet', or our chips
+    logged as a 'contribution' with no opponent wager and no observation gap before them that could
+    hide one: gaps about our own seat (why our chips became a 'contribution') and the unobserved end
+    of the previous street do not. A raise or all-in of ours there is a different line (no
+    raise-then-fold), and so is any chip of ours after an opponent's wager."""
+    opened, clean = False, True
+    for event in ordered_wagers(events):
+        if event.get("street") != street:
+            continue
+        if is_observation_gap(event):
+            own = (
+                event.get("seat") == "ME" or event.get("reason") == PREVIOUS_STREET_GAP
+            )
+            clean = clean and own
+            continue
+        if event.get("type") != "action":
+            continue
+        action = event.get("action")
+        if event.get("seat") != "ME":
+            if action in OPPONENT_WAGERS and not opened:
+                return False
+            continue
+        if action in ("raise", "allin"):
+            return False
+        if action == "bet" or (action == "contribution" and clean):
+            value = amounts.bounds(event.get("to"), 1)
+            opened = opened or bool(value and value[0] > 0)
+    return opened
+
+
 def _unordered_wager_frames(events, street):
     """Reject same-frame money actions unless their full rotation is proven."""
     snapshots = {
