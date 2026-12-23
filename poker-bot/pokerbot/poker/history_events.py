@@ -279,6 +279,26 @@ def hero_wagered(events, street):
     return False
 
 
+def hero_opening_bet(events, street):
+    """Our opening bet seen on the table this street (amount above zero) and no raise or all-in of
+    ours there: a raise of an opponent's bet is a different line (no raise-then-fold)."""
+    actions = [
+        event
+        for event in events
+        if event.get("type") == "action"
+        and event.get("street") == street
+        and event.get("seat") == "ME"
+    ]
+    if any(event.get("action") in ("raise", "allin") for event in actions):
+        return False
+    for event in actions:
+        if event.get("action") == "bet":
+            value = amounts.bounds(event.get("to"), 1)
+            if value and value[0] > 0:
+                return True
+    return False
+
+
 def _unordered_wager_frames(events, street):
     """Reject same-frame money actions unless their full rotation is proven."""
     snapshots = {
