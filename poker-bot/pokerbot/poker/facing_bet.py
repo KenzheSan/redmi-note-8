@@ -71,10 +71,6 @@ RIVER_TRIPS_BOARD_FOLD_POT_SHARE = 0.5
 
 RIVER_TRIPS_BOARD_KEEP_CALL = ("maniac", "station")
 
-RIVER_RAISE_BEATEN_FOLD = " river raise beaten fold"
-
-RIVER_RAISE_BEATEN_FOLD_SHARE = 0.15
-
 PAIR_MID_RIVER_POT_SHARE = 0.27
 
 SMALL_BET_RAISE = " small bet raise"
@@ -288,28 +284,6 @@ def river_trips_board_fold(hole, board, call, ctx, terms):
     if share < RIVER_TRIPS_BOARD_FOLD_BEATEN_SHARE:
         return None
     return f"{RIVER_TRIPS_BOARD_FOLD} beaten{share:.1%}"
-
-
-def river_raise_beaten_fold(hole, board, opponents, ctx, terms):
-    """' river raise beaten fold beaten..' when one opponent raises our delivered river bet and at least
-    RIVER_RAISE_BEATEN_FOLD_SHARE of unseen hands already beat our 'strong' hand (agreed with the user
-    2026-12-23): the pool's river raises are value, and such a raise is paid mostly by the hands that
-    beat us (2-2 on K-K-Q-2-Q paid 55 BB to K-6). Our opening bet must be seen on the table, so a
-    dry-run or unconfirmed bet and our own raise of their bet keep the old line, as do a maniac, a
-    station and a committed stack."""
-    if (
-        len(board) != 5
-        or opponents != 1
-        or not ctx.get("bet_delivered_this_street")
-        or not history_events.hero_opening_bet(ctx.get("history_events", ()), "river")
-        or terms["villain"] in RIVER_TRIPS_BOARD_KEEP_CALL
-        or terms["committed"]
-    ):
-        return None
-    share = hand_eval.beaten_share(hole, board)
-    if share < RIVER_RAISE_BEATEN_FOLD_SHARE:
-        return None
-    return f"{RIVER_RAISE_BEATEN_FOLD} beaten{share:.1%}"
 
 
 def _allin_proven(ctx, hole, board, opponents):
@@ -869,9 +843,6 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
     trips_fold = river_trips_board_fold(hole, board, call, ctx, terms)
     if trips_fold is not None:
         return "fold", why + trips_fold, 0
-    raise_fold = river_raise_beaten_fold(hole, board, opponents, ctx, terms)
-    if raise_fold is not None:
-        return "fold", why + raise_fold, 0
     made = hand_eval.best(hole + board)[0]
     if (
         made >= 3
