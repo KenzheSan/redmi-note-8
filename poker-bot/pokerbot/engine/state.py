@@ -52,7 +52,7 @@ class HandState:
     size_cancel_board: Optional[Tuple[str, ...]] = None
     open_to: Optional[int] = None
     open_varied: Optional[Tuple[int, int]] = None
-    called_to: Optional[Tuple[Tuple[str, ...], int]] = None
+    called_to: Optional[Tuple[Tuple[str, ...], int, int]] = None
     shown: dict = field(default_factory=dict)
     prev_dealer: Optional[str] = None
     seen_at: float = 0.0

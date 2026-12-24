@@ -181,6 +181,12 @@ class ShortDepthCallTest(unittest.TestCase):
         self.assert_folds(AK, board="Ad Jc 7d 5h 2s".split())
         self.assert_folds(D98, board="7d 5d 4s Th Ks".split())
 
+    def test_a_label_below_the_proven_debt_folds(self):
+        for case in (D98, AK):
+            low = case["call"] + 1
+            self.assert_folds(case, dict(owed_low=low))
+            self.assertEqual(decide(case, dict(owed_low=low - 1))[0], "call")
+
     def test_a_deeper_own_stack_keeps_the_cap(self):
         deep = dict(eff_low=30000, hero_stack_low=30000)
         self.assert_folds(D98, deep, pot=40000)

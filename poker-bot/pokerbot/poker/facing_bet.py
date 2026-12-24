@@ -795,11 +795,13 @@ def short_depth_limit(kind, street, call, before, ctx):
     23.12) and top pair top kicker against a badge All-in, capped by the rest of a third player
     (AsKc 24.12). Our whole stack at most the pot before the bet caps the call at that stack; a
     badge All-in on the top bet that we cover caps it at ONE_PAIR_MAX_BB. The debt the frame's bets
-    prove (owed_high) must fit the cap, so no side pot lies above our chips. Flop and turn only,
+    prove (owed_high) must fit the cap, so no side pot lies above our chips, and a label below owed_low
+    is a misread price. Flop and turn only,
     with eff unread and no money conflict; the price limits of top pairs and draws stay. A top pair
     keeps the old cap against a raise of our bet (allin_raise_pair_call decides there) or after our
     call on this street."""
     own, bb, owed = ctx.get("hero_stack_low"), ctx.get("bb"), ctx.get("owed_high")
+    owed_low = ctx.get("owed_low")
     if (
         kind not in ("pair_top", "draw")
         or (
@@ -812,6 +814,7 @@ def short_depth_limit(kind, street, call, before, ctx):
         or not limits.valid_amount(bb, positive=True)
         or not limits.valid_amount(owed, positive=True)
         or call > owed
+        or (limits.valid_amount(owed_low) and call < owed_low)
         or ctx.get("amount_conflict")
         or ctx.get("hero_stack_conflict")
         or ctx.get("pot_conflict")

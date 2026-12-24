@@ -255,12 +255,30 @@ class TestAllinRaiseOfOurBet(unittest.TestCase):
         noisy = dict(model(["Qh", "Jh"], QJ_BOARD, 0.31), stderr_equity=0.01)
         self.assertEqual(raised_qj(equity=noisy)[0], "fold")
 
-    def test_a_top_pair_against_two_keeps_the_20_percent_cap(self):
-        """KhQd on Ks7c2d: allin_raise_pair_call refuses above 20% multiway (agreed 2026-11-26)."""
-        hole, board = ["Kh", "Qd"], ["Ks", "7c", "2d"]
+    def test_any_hand_against_two_keeps_the_20_percent_cap(self):
+        """The 26.11 multiway cap: a middle pair or a draw must not pay more than a top pair."""
+        two, one = {"TR": "station", "TL": None}, {"TR": "station"}
+        for hole, board in (
+            (["Kh", "Qd"], ["Ks", "7c", "2d"]),
+            (["9h", "9d"], ["Ks", "7c", "2d"]),
+            (["Kh", "Qd"], ["Ks", "7s", "2s"]),
+            (["Qh", "Jh"], QJ_BOARD),
+        ):
+            with self.subTest(hole=hole, board=board):
+                self.assertEqual(self.raised(hole, board, 71000, two), "fold")
+                self.assertEqual(self.raised(hole, board, 81000, two), "call")
+                self.assertEqual(self.raised(hole, board, 71000, one), "call")
 
-        def raised(pot, opponents, kinds):
-            ctx = dict(
+    def test_one_badge_does_not_prove_the_third_players_stack(self):
+        hole, two = ["Qh", "Jh"], {"TR": "station", "TL": None}
+        self.assertEqual(
+            self.raised(hole, QJ_BOARD, 81000, two, raise_allin_proof=None), "fold"
+        )
+
+    def raised(self, hole, board, pot, kinds, **changes):
+        proof = dict(known=True, hole=hole, board=board, opponents=sorted(kinds))
+        ctx = dict(
+            dict(
                 eff=40000,
                 villain="station",
                 villain_allin=True,
@@ -270,17 +288,15 @@ class TestAllinRaiseOfOurBet(unittest.TestCase):
                 hero_covers=True,
                 hero_bet_low=20000,
                 raise_allin_kinds=kinds,
+                raise_allin_proof=proof,
                 bet_delivered_this_street=True,
                 equity=model(hole, board, 0.60),
-            )
-            return strategy.decide(
-                hole, board, 20000, pot, 2000, opponents=opponents, ctx=ctx
-            )[0]
-
-        two = {"TR": "station", "TL": None}
-        self.assertEqual(raised(71000, 2, two), "fold")
-        self.assertEqual(raised(81000, 2, two), "call")
-        self.assertEqual(raised(71000, 1, {"TR": "station"}), "call")
+            ),
+            **changes,
+        )
+        return strategy.decide(
+            hole, board, 20000, pot, 2000, opponents=len(kinds), ctx=ctx
+        )[0]
 
     def test_unknown_debt_after_our_bet_folds(self):
         self.assertEqual(raised_qj(owed_high=None)[0], "fold")

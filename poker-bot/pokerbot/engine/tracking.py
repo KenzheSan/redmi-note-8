@@ -455,15 +455,17 @@ def call_increment(shown, me):
     return shown - own
 
 
-def called_this_street(called_to, board, call, shown_call):
+def called_this_street(called_to, board, call, shown_call, me=None):
     """Our Call on this street reached the table and someone raised after it.
 
-    called_to = (board, shown total) of the Call we sent. Our chips in front (shown total less the
-    increment) must reach that whole total, so a lost Call that leaves only an earlier bet of ours
-    proves nothing (review 2026-11-18), and the shown total must now be higher."""
+    called_to = (board, shown total, its step) of the Call we sent; me is our seat record. Our chips
+    in front must reach that whole total, so a lost Call that leaves only an earlier bet of ours
+    proves nothing (review 2026-11-18), and the shown total must now be higher. Both checks compare
+    display intervals: call_increment takes our rounded bet at its lowest chips, so 4495 in front of a
+    4500 label hid 8 of 11 delivered calls (review 2026-12-24)."""
     if not called_to or not board or tuple(called_to[0]) != tuple(board):
         return False
-    paid = called_to[1]
+    _, paid, step = called_to
     if not (
         limits.valid_amount(paid, positive=True)
         and limits.valid_amount(call, positive=True)
@@ -471,7 +473,13 @@ def called_this_street(called_to, board, call, shown_call):
         and call < shown_call
     ):
         return False
-    return shown_call - call >= paid and shown_call > paid
+    paid_low, paid_high = amounts.bounds(paid, step) or (paid, paid)
+    front = shown_call - call
+    me = me or {}
+    bet = me.get("bet") if limits.valid_amount(me.get("bet")) else me.get("shown_bet")
+    ours = amounts.bounds(bet, me.get("bet_step", 1))
+    front_high = max(front, ours[1]) if ours else front
+    return front_high >= paid_low and shown_call > paid_high
 
 
 def table_context(session, s, items):

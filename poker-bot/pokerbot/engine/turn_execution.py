@@ -290,7 +290,11 @@ def execute(
         session.hand.raised_board = tuple(board)
     session.hand.street_actions[len(board)] = action if aggressive else final
     if board and final == "call":
-        session.hand.called_to = (tuple(board), info["call"])
+        session.hand.called_to = (
+            tuple(board),
+            info["call"],
+            info.get("call_step", 1),
+        )
     if float_applied and float_policy["line"] == "entry" and final == "call":
         session.hand.flop_float = {
             key: float_policy[key]

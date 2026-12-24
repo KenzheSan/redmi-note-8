@@ -558,14 +558,15 @@ def _our_bet_raised(ctx):
 
 def _raise_call_refused(ctx, hole, board, opponents):
     """An all-in raise of our bet that the odds alone must not call (review 2026-12-24): a nit, a
-    regular or an unconfirmed raiser, an unknown debt, or a read eff that neither the All-in badge nor
-    raise_allin_proof confirms (one misread stack turns an ordinary raise into an all-in)."""
+    regular or an unconfirmed raiser, an unknown debt, or a read eff that raise_allin_proof does
+    not confirm (one misread stack turns an ordinary raise into an all-in). The All-in badge is enough
+    only for a single opponent: it says nothing about a third player's stack."""
     return (
         facing_bet.raiser_refused(ctx, opponents)
         or not limits.valid_amount(ctx.get("owed_high"), positive=True)
         or (
             limits.valid_amount(ctx.get("eff"))
-            and not ctx.get("villain_allin")
+            and not (opponents == 1 and ctx.get("villain_allin"))
             and not facing_bet.allin_proven(ctx, hole, board, opponents)
         )
     )
@@ -575,7 +576,7 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
     """Call an all-in whose price our equity clearly beats; None keeps the normal decision.
 
     Against a raise of our bet the model must have applied that street's action (range_equity) and
-    beat the price by RANGE_CALL_MARGIN; a top pair against several opponents keeps the 26.11 cap."""
+    beat the price by RANGE_CALL_MARGIN; against several opponents every hand keeps the 26.11 cap."""
     if (
         len(board) not in (3, 4, 5)
         or not limits.valid_amount(call, positive=True)
@@ -597,8 +598,6 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
         raised
         and opponents > 1
         and price > facing_bet.ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE
-        and _assess_postflop(hole, board, opponents, ctx.get("villain")).kind
-        == "pair_top"
     ):
         return None
     equity = ctx.get("equity") or {}

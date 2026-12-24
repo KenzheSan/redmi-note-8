@@ -5,8 +5,12 @@ Real hands from history.jsonl 13-18.11; the bot was 3-betting AQo/AJs/KQs agains
 """
 
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
-from pokerbot.engine import tracking
+from pokerbot.engine import decision_context, tracking, turn_execution
+from pokerbot.engine.state import SessionState
+from pokerbot.engine.turn_policies import TurnDecision
 from pokerbot.poker import preflop
 from pokerbot.poker import strategy as st
 
@@ -124,7 +128,7 @@ class TestCalledThisStreetProof(unittest.TestCase):
     BOARD = ("Ks", "4d", "Ac")
 
     def test_requires_our_whole_call_on_the_table(self):
-        called = (self.BOARD, 4000)
+        called = (self.BOARD, 4000, 1)
         self.assertTrue(
             tracking.called_this_street(called, list(self.BOARD), 16305, 20305)
         )
@@ -143,6 +147,67 @@ class TestCalledThisStreetProof(unittest.TestCase):
         self.assertFalse(
             tracking.called_this_street(called, list(self.BOARD), 16305, None)
         )
+
+    def record(self, bet, step):
+        return dict(bet=bet if step == 1 else None, shown_bet=bet, bet_step=step)
+
+    def seen(self, paid, shown, bet):
+        """The flag as decision_context builds it; a rounded bet is kept in shown_bet, bet is None."""
+        me = self.record(*bet)
+        call = tracking.call_increment(shown, me)
+        called = (self.BOARD, *paid)
+        return tracking.called_this_street(called, list(self.BOARD), call, shown, me)
+
+    def test_a_rounded_label_does_not_hide_our_call(self):
+        """9c8c 24.11 20:43, Qc5d 09.12 11:24 and the review's 12.3K: our bet reads as its lower bound."""
+        self.assertTrue(self.seen((4500, 10), 14600, (4500, 10)))
+        self.assertTrue(self.seen((1000, 10), 4250, (1000, 10)))
+        self.assertTrue(self.seen((12300, 100), 36900, (12300, 100)))
+        self.assertTrue(self.seen((12340, 1), 36900, (12300, 100)))
+
+    def test_the_loop_remembers_the_label_step_of_our_call(self):
+        session = SessionState(history=SimpleNamespace(hand=None))
+        board = list(self.BOARD)
+        with (
+            mock.patch.object(turn_execution, "actions"),
+            mock.patch.object(turn_execution.logger, "safe_log"),
+        ):
+            turn_execution.execute(
+                session,
+                SimpleNamespace(dry_run=False),
+                {},
+                ["Kc", "Jc"],
+                board,
+                {"call": 12300, "call_step": 100},
+                TurnDecision("call", "pair_top", 0),
+                button=None,
+                final="call",
+                call=12300,
+                bb=500,
+                eff=None,
+                raise_checks_freshness=False,
+                float_applied=False,
+            )
+        me = self.record(12300, 100)
+        built, _, call = decision_context.build(
+            session,
+            SimpleNamespace(),
+            board,
+            {"call": 36900, "pot": 90000},
+            history_hand=None,
+            seat_info={"ME": me},
+            in_hand=["TR"],
+            eff=None,
+            bb=500,
+        )
+        self.assertEqual(call, 24650)
+        self.assertTrue(built["called_this_street"])
+
+    def test_a_lost_call_or_the_same_price_is_no_raise_after_our_call(self):
+        """7d6c 02.12 21:35: the Call to 7450 never reached the table, our 1820 stayed."""
+        self.assertFalse(self.seen((7450, 10), 7450, (1820, 10)))
+        self.assertFalse(self.seen((7450, 10), 20000, (1820, 10)))
+        self.assertFalse(self.seen((12300, 100), 12340, (12300, 100)))
 
 
 if __name__ == "__main__":
