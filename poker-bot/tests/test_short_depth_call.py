@@ -166,6 +166,15 @@ class ShortDepthCallTest(unittest.TestCase):
         action, why, _ = decide(D98, dict(called_this_street=True))
         self.assertEqual(action, "call", why)
 
+    def test_chips_in_front_keep_the_cap_without_the_session_flags(self):
+        """AsKc on AdJc7d5h, 3000 in front, All-in to 12650: a restart or a raise that became a Call
+        leaves both flags empty."""
+        front = dict(shown_call=12650, hero_bet_low=3000)
+        self.assert_folds(AK, front)
+        self.assertEqual(decide(AK, dict(front, hero_bet_low=0))[0], "call")
+        action, why, _ = decide(D98, dict(hero_bet_low=3000))
+        self.assertEqual(action, "call", why)
+
     def test_a_raise_of_our_bet_lifts_the_cap_for_a_draw(self):
         action, why, _ = decide(D98, dict(bet_delivered_this_street=True))
         self.assertEqual(action, "call", why)

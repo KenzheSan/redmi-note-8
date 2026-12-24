@@ -548,14 +548,6 @@ def _own_stack_doubtful(call, ctx):
     )
 
 
-def _our_bet_raised(ctx):
-    """Our chips already stand on this street, so the bet we face is a raise."""
-    return bool(
-        ctx.get("bet_delivered_this_street")
-        or limits.valid_amount(ctx.get("hero_bet_low"), positive=True)
-    )
-
-
 def _raise_call_refused(ctx, hole, board, opponents):
     """An all-in raise of our bet that the odds alone must not call (review 2026-12-24): a nit, a
     regular or an unconfirmed raiser, an unknown debt, or a read eff that raise_allin_proof does
@@ -586,7 +578,7 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
         or _own_stack_doubtful(call, ctx)
     ):
         return None
-    raised = _our_bet_raised(ctx)
+    raised = facing_bet.our_chips_raised(ctx)
     if raised and _raise_call_refused(ctx, hole, board, opponents):
         return None
     price = _contested_price(call, pot, opponents, ctx)

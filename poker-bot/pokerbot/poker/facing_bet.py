@@ -347,6 +347,15 @@ def equity_can_authorize_call(ctx):
     return pots.LATE_CARD_READ not in reasons and pots.LATE_CARD_READ not in pot_reasons
 
 
+def our_chips_raised(ctx):
+    """Our chips already stand on this street, so the bet we face is a raise. The frame proves it
+    without the session flags, which a restart or a raise that became a Call leaves empty."""
+    return bool(
+        ctx.get("bet_delivered_this_street")
+        or limits.valid_amount(ctx.get("hero_bet_low"), positive=True)
+    )
+
+
 def raiser_refused(ctx, opponents):
     """A nit, a regular or an unconfirmed player in the hand, or an incomplete list of kinds."""
     kinds = ctx.get("raise_allin_kinds")
@@ -796,18 +805,14 @@ def short_depth_limit(kind, street, call, before, ctx):
     (AsKc 24.12). Our whole stack at most the pot before the bet caps the call at that stack; a
     badge All-in on the top bet that we cover caps it at ONE_PAIR_MAX_BB. The debt the frame's bets
     prove (owed_high) must fit the cap, so no side pot lies above our chips, and a label below owed_low
-    is a misread price. Flop and turn only,
-    with eff unread and no money conflict; the price limits of top pairs and draws stay. A top pair
-    keeps the old cap against a raise of our bet (allin_raise_pair_call decides there) or after our
-    call on this street."""
+    is a misread price. Flop and turn only, with eff unread and no money conflict; the price limits of
+    top pairs and draws stay. A top pair with our chips already in front on this street keeps the old
+    cap: a raise of our bet belongs to allin_raise_pair_call."""
     own, bb, owed = ctx.get("hero_stack_low"), ctx.get("bb"), ctx.get("owed_high")
     owed_low = ctx.get("owed_low")
     if (
         kind not in ("pair_top", "draw")
-        or (
-            kind == "pair_top"
-            and (ctx.get("bet_delivered_this_street") or ctx.get("called_this_street"))
-        )
+        or (kind == "pair_top" and our_chips_raised(ctx))
         or street not in ("flop", "turn")
         or ctx.get("eff")
         or not limits.valid_amount(own, positive=True)
