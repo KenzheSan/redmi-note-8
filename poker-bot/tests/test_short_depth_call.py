@@ -58,6 +58,7 @@ KQ = spot(
     shown=40800,
     eff_low=100100,
     hero_stack_low=80750,
+    bet_delivered_this_street=True,
     villain_allin=True,
     all_in_signal=True,
 )
@@ -83,6 +84,7 @@ A2 = spot(
     shown=18500,
     eff_low=2665,
     hero_stack_low=119500,
+    bet_delivered_this_street=True,
     **BADGE,
 )
 AT = spot(
@@ -122,6 +124,8 @@ JT = spot(
     **BADGE,
 )
 
+NO_BET = dict(bet_delivered_this_street=False)
+
 
 def decide(case, ctx=None, **changes):
     case = dict(case, **changes)
@@ -146,13 +150,22 @@ class ShortDepthCallTest(unittest.TestCase):
         self.assertNotIn("short depth", why)
 
     def test_own_stack_below_the_pot_calls(self):
-        for case in (D98, KQ):
+        for case in (D98, dict(KQ, ctx=dict(KQ["ctx"], **NO_BET))):
             action, why, _ = decide(case)
             self.assertEqual(action, "call", why)
             self.assertIn(OWN, why)
 
+    def test_a_raise_of_our_bet_keeps_the_cap_for_a_top_pair(self):
+        for case in (KQ, A2):
+            self.assert_folds(case)
+
+    def test_a_raise_of_our_bet_lifts_the_cap_for_a_draw(self):
+        action, why, _ = decide(D98, dict(bet_delivered_this_street=True))
+        self.assertEqual(action, "call", why)
+        self.assertIn(OWN, why)
+
     def test_a_badge_all_in_ignores_the_third_players_rest(self):
-        for case in (AK, A2, AT, Q5, JT):
+        for case in (AK, AT, Q5, JT):
             action, why, _ = decide(case)
             self.assertEqual(action, "call", why)
             self.assertIn(ALLIN, why)

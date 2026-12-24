@@ -290,7 +290,7 @@ def river_trips_board_fold(hole, board, call, ctx, terms):
     return f"{RIVER_TRIPS_BOARD_FOLD} beaten{share:.1%}"
 
 
-def _allin_proven(ctx, hole, board, opponents):
+def allin_proven(ctx, hole, board, opponents):
     """Every opponent has less than a big blind behind (call_bounds.raise_allin_proof)."""
     proof = ctx.get("raise_allin_proof")
     return (
@@ -347,6 +347,17 @@ def equity_can_authorize_call(ctx):
     return pots.LATE_CARD_READ not in reasons and pots.LATE_CARD_READ not in pot_reasons
 
 
+def raiser_refused(ctx, opponents):
+    """A nit, a regular or an unconfirmed player in the hand, or an incomplete list of kinds."""
+    kinds = ctx.get("raise_allin_kinds")
+    return (
+        ctx.get("villain") in ("nit", "reg")
+        or not isinstance(kinds, dict)
+        or len(kinds) != opponents
+        or any(kind in ("nit", "reg", "unconfirmed") for kind in kinds.values())
+    )
+
+
 def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx):
     """The reason suffix of a top-pair call against an all-in raise of our bet, or None.
 
@@ -356,21 +367,18 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     the seats' bets prove. Heads-up an overpair also calls above a third up to
     ALLIN_RAISE_OVERPAIR_MAX_PRICE, only when the range model saw this shove (_model_saw_the_shove) and
     gives at least the price plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18)."""
-    kinds = ctx.get("raise_allin_kinds")
     proof = ctx.get("raise_allin_proof")
     owed = ctx.get("owed_high")
     if (
         len(board) not in (3, 4)
         or kind != "pair_top"
         or villain in ("nit", "reg")
-        or not isinstance(kinds, dict)
-        or len(kinds) != opponents
-        or any(k in ("nit", "reg", "unconfirmed") for k in kinds.values())
+        or raiser_refused(ctx, opponents)
         or not ctx.get("hero_covers")
         or not _covers_debt(ctx)
         or ctx.get("amount_conflict")
         or not ctx.get("bet_delivered_this_street")
-        or not _allin_proven(ctx, hole, board, opponents)
+        or not allin_proven(ctx, hole, board, opponents)
         or not _raised_our_bet(proof)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
@@ -788,10 +796,12 @@ def short_depth_limit(kind, street, call, before, ctx):
     (AsKc 24.12). Our whole stack at most the pot before the bet caps the call at that stack; a
     badge All-in on the top bet that we cover caps it at ONE_PAIR_MAX_BB. The debt the frame's bets
     prove (owed_high) must fit the cap, so no side pot lies above our chips. Flop and turn only,
-    with eff unread and no money conflict; the price limits of top pairs and draws stay."""
+    with eff unread and no money conflict; the price limits of top pairs and draws stay. A top pair
+    whose bet was raised keeps the old cap: allin_raise_pair_call decides there."""
     own, bb, owed = ctx.get("hero_stack_low"), ctx.get("bb"), ctx.get("owed_high")
     if (
         kind not in ("pair_top", "draw")
+        or (kind == "pair_top" and ctx.get("bet_delivered_this_street"))
         or street not in ("flop", "turn")
         or ctx.get("eff")
         or not limits.valid_amount(own, positive=True)

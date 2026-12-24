@@ -523,6 +523,46 @@ def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
     return depth is not None and depth - own - call < bb
 
 
+def _contested_price(call, pot, opponents, ctx):
+    """Our call price against the pot we can win: what each bettor put in above our stack goes back.
+
+    owed_high is the debt before the cap by our stack; its rounding only raises the price. A known
+    eligible pot is already trimmed."""
+    money = ctx.get("pots") or {}
+    if money.get("required") and money.get("known"):
+        return call / (pot + call)
+    stack, owed = ctx.get("hero_stack_low"), ctx.get("owed_high")
+    risk = min(call, stack) if limits.valid_amount(stack, positive=True) else call
+    excess = max(owed - risk, 0) if limits.valid_amount(owed) else 0
+    bettors = ctx.get("bettors")
+    payers = len(bettors) if bettors else opponents
+    contested = max(pot - excess * payers, 0)
+    return risk / (contested + risk)
+
+
+def _our_bet_raised(ctx):
+    """Our chips already stand on this street, so the bet we face is a raise."""
+    return bool(
+        ctx.get("bet_delivered_this_street")
+        or limits.valid_amount(ctx.get("hero_bet_low"), positive=True)
+    )
+
+
+def _raise_call_refused(ctx, hole, board, opponents):
+    """An all-in raise of our bet that the odds alone must not call (review 2026-12-24): a nit, a
+    regular or an unconfirmed raiser, an unknown debt, or a read eff that neither the All-in badge nor
+    raise_allin_proof confirms (one misread stack turns an ordinary raise into an all-in)."""
+    return (
+        facing_bet.raiser_refused(ctx, opponents)
+        or not limits.valid_amount(ctx.get("owed_high"), positive=True)
+        or (
+            limits.valid_amount(ctx.get("eff"))
+            and not ctx.get("villain_allin")
+            and not facing_bet.allin_proven(ctx, hole, board, opponents)
+        )
+    )
+
+
 def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
     """Call an all-in whose price our equity clearly beats; None keeps the normal decision."""
     if (
@@ -533,7 +573,10 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
         or not facing_bet.equity_can_authorize_call(ctx)
     ):
         return None
-    price = call / (pot + call)
+    raised = _our_bet_raised(ctx)
+    if raised and _raise_call_refused(ctx, hole, board, opponents):
+        return None
+    price = _contested_price(call, pot, opponents, ctx)
     if price > ALLIN_CALL_MAX_PRICE or not _closes_betting(
         ctx, hole, board, opponents, pot, call, bb
     ):
@@ -548,7 +591,8 @@ def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
         and not isinstance(value, bool)
         and math.isfinite(value)
     ):
-        if value >= price + ALLIN_EQUITY_MARGIN:
+        margin = facing_bet.RANGE_CALL_MARGIN if raised else ALLIN_EQUITY_MARGIN
+        if value >= price + margin:
             return "call", f"allin equity{value:.0%} price{price:.0%}", 0
         return None
     top = max(hand_codes.RV[c[0]] for c in board)
