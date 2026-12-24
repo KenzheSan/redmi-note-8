@@ -107,6 +107,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     ctx["called_this_street"] = tracking.called_this_street(
         hand.called_to, board, call, info["call"], seat_info.get("ME")
     )
+    ctx["calls_this_street"] = tracking.count_delivered_calls(
+        hand, board, ctx["called_this_street"]
+    )
     return ctx, villain_info, call
 
 

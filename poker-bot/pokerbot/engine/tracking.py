@@ -482,6 +482,18 @@ def called_this_street(called_to, board, call, shown_call, me=None):
     return front_high >= paid_low and shown_call > paid_high
 
 
+def count_delivered_calls(hand, board, called):
+    """How many Calls of ours on this street reached the table and were raised after.
+
+    called is called_this_street for hand.called_to. Every delivered call has a higher label, so the
+    same one read on several frames counts once; a lost call and another board count nothing."""
+    calls = tuple(c for c in hand.delivered_calls if c[0] == tuple(board))
+    if called and hand.called_to not in calls:
+        calls += (hand.called_to,)
+    hand.delivered_calls = calls
+    return len(calls)
+
+
 def table_context(session, s, items):
     """Seats info, opponent seats in the hand, and our effective stack from one full-screen OCR."""
     seats = table.table_layout(session.table_size)

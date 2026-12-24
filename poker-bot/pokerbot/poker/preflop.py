@@ -190,6 +190,8 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
     if size == 5:
         iso_to, note = table_raise_size(iso_to, bb, pos, pot, limpers, ctx)
     action, why, amount = _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to)
+    if action == "raise" and amount <= (called_level(call, bb, ctx) or 0):
+        action, amount = "call", 0
     if action == "fold" and size == 5:
         reason = preflop_fold_rescue(
             hand_codes.hand_code(*hole), call, bb, pos, pot, ctx
@@ -215,7 +217,9 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     allin_call_values) of at most ranges.SHORT_ALLIN_CALL_MAX_BB is called with
     ranges.CALL_VS_SHORT_ALLIN whoever is behind, except against a nit and only with a known depth
     above the short-stack push/fold. Only folds change: raises and pushes keep priority; 22-66 stay
-    out of paid pots and an unraised pot (an SB complete) keeps its chart (review 2026-11-21)."""
+    out of paid pots and an unraised pot (an SB complete) keeps its chart (review 2026-11-21). A bet
+    raised above the cap after our call is cheap at every step, so there the price needs the All-in
+    badge (agreed 2026-12-25)."""
     if code in EXCLUDED_SMALL_PAIRS or not (
         limits.valid_amount(call, positive=True)
         and limits.valid_amount(pot, positive=True)
@@ -239,7 +243,10 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     ):
         return None
     cheap = cheap_call_price(call, pot, ctx)
-    if cheap is not None and cheap <= PREFLOP_CHEAP_CALL_PRICE:
+    ladder = _over_called_cap(code, called_level(call, bb, ctx), bb) and not (
+        ctx.get("villain_allin") or ctx.get("allin_badge_max")
+    )
+    if cheap is not None and cheap <= PREFLOP_CHEAP_CALL_PRICE and not ladder:
         return f" cheap price{cheap:.0%}"
     depth = known_depth(ctx)
     owed = ctx.get("owed_high")
@@ -305,6 +312,38 @@ def cheap_call_price(call, pot, ctx):
     return call / (pot + call)
 
 
+def called_level(call, bb, ctx):
+    """The whole bet we face when it was raised after our own preflop call, else None.
+
+    More than a blind of ours stands on the frame and we are not the raiser. The price of such a bet
+    is only the increment, so two players raising in turn by 2 BB looked like a cheap raise each time
+    (agreed 2026-12-25). An unread own bet is the Call label less the increment."""
+    shown, ours = ctx.get("shown_call"), ctx.get("hero_bet_low")
+    if (
+        ctx.get("aggressor")
+        or not limits.valid_amount(shown, positive=True)
+        or not limits.valid_amount(call, positive=True)
+        or not limits.valid_amount(bb, positive=True)
+    ):
+        return None
+    if not limits.valid_amount(ours):
+        ours = shown - max(call, ctx.get("street_call") or 0)
+    return shown if ours > bb and shown > ours else None
+
+
+def _over_called_cap(code, level, bb):
+    """A hand below QQ/AK folds a bet raised after its call above CALLED_RERAISE_MAX_BB in total;
+    TT/JJ keep the cap of a direct raise."""
+    if level is None or code in VS_BIG_RAISE:
+        return False
+    cap = (
+        ranges.BIG_RAISE_PAIR_MAX_BB
+        if code in ranges.BIG_RAISE_CALL_PAIRS
+        else ranges.CALLED_RERAISE_MAX_BB
+    )
+    return level > (cap + FACING_ROUND_BB) * bb
+
+
 def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
     """The preflop rules with the open/isolation size already chosen."""
     code = hand_codes.hand_code(*hole)
@@ -316,11 +355,15 @@ def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
             facing = max(facing, ctx["shown_call"])
     if ctx.get("limped_preflop") and call > 0:
         facing = max(facing, bb + call)
+    level = called_level(call, bb, ctx)
+    over_cap = _over_called_cap(code, level, bb)
+    if level is not None and code in VS_BIG_RAISE:
+        facing = max(facing, level - {"BB": bb, "SB": bb // 2}.get(pos, 0))
     if code in EXCLUDED_SMALL_PAIRS:
         reason = limp_call_reason(code, call, facing, bb, pos, size, limpers, ctx)
         if reason is None:
             reason = bb_set_mine_reason(code, call, facing, bb, pos, size, pot, ctx)
-        if reason is not None:
+        if reason is not None and not over_cap:
             return "call", tag + reason, 0
         return ("check" if call == 0 else "fold"), tag + " excluded small pair", 0
     behind = ctx.get("live_behind", 1)
@@ -356,6 +399,8 @@ def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
             ("allin", tag + " reshove", eff) if code in call_range else ("fold", tag, 0)
         )
 
+    if over_cap:
+        return "fold", tag + RERAISED_AFTER_CALL, 0
     if size == 5 and pos in ("MP", "CO", "BTN", "SB", "BB"):
         return _preflop_5max(
             code, tag, facing, bb, pos, limpers, iso_to, ctx, pot, call=call
@@ -1393,6 +1438,8 @@ def _four_bet_size(tag, target, ctx):
         return "allin", tag + " 4bet commit", eff
     return "raise", tag + " 4bet", target
 
+
+RERAISED_AFTER_CALL = " reraised after our call"
 
 LOOSE_TABLE = " loose table"
 

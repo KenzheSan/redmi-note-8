@@ -53,6 +53,7 @@ class HandState:
     open_to: Optional[int] = None
     open_varied: Optional[Tuple[int, int]] = None
     called_to: Optional[Tuple[Tuple[str, ...], int, int]] = None
+    delivered_calls: Tuple[Tuple[Tuple[str, ...], int, int], ...] = ()
     shown: dict = field(default_factory=dict)
     prev_dealer: Optional[str] = None
     seen_at: float = 0.0

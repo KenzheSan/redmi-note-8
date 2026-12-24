@@ -1,0 +1,153 @@
+"""One pair or a draw pays at most two calls on one street (agreed 2026-12-25).
+
+Small raises in turn made a top pair pay 2-4 BB steps up to 120 BB: every price was cheap. The journal
+of 13.11-24.12 holds 13 streets with two calls and none with three."""
+
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from pokerbot.engine import decision_context, turn_execution
+from pokerbot.engine.state import SessionState
+from pokerbot.engine.turn_policies import TurnDecision
+from pokerbot.poker import hand_story, strategy
+
+BB = 1000
+TOP = ("Ah Td", "As 7c 2d")
+
+
+def decide(hole, board, calls, front=6, level=8, opponents=2, **changes):
+    ctx = dict(
+        shown_call=level * BB,
+        hero_bet_low=front * BB,
+        eff=200 * BB,
+        eff_low=200 * BB,
+        hero_stack_low=194 * BB,
+        hero_covers=True,
+        called_this_street=calls > 0,
+        calls_this_street=calls,
+    )
+    ctx.update(changes)
+    return strategy.decide(
+        hole.split(),
+        board.split(),
+        (level - front) * BB,
+        (12 + 2 * level) * BB,
+        BB,
+        opponents=opponents,
+        ctx=ctx,
+    )
+
+
+class StreetCallLimitTest(unittest.TestCase):
+    def test_the_third_call_folds_one_pair_and_draws(self):
+        for hole, board in (
+            TOP,
+            ("9h 8h", "9s 7c 2d"),
+            ("Kh Kd", "9s 7c 2d"),
+            ("Ah Td", "As 7c 2d 9h Jc"),
+            ("Qh Jh", "9h 4h 2c"),
+        ):
+            for opponents in (1, 2):
+                with self.subTest(hole=hole, board=board, opponents=opponents):
+                    action, why, _ = decide(hole, board, 2, opponents=opponents)
+                    self.assertEqual(action, "fold", why)
+                    self.assertIn(strategy.STREET_CALL_LIMIT, why)
+
+    def test_the_second_call_keeps_its_rule(self):
+        for calls in (0, 1):
+            action, why, _ = decide(*TOP, calls)
+            self.assertEqual(action, "call", why)
+
+    def test_two_pair_and_better_are_not_limited(self):
+        for hole, board in (
+            ("Ah 7d", "As 7c 2d"),
+            ("7h 7d", "As 7c 2d"),
+            ("Ah Kh", "Qh 7h 2h"),
+            ("Ah Td", "As Ac 2d"),
+        ):
+            why = decide(hole, board, 3)[1]
+            self.assertNotIn(strategy.STREET_CALL_LIMIT, why)
+
+    def test_an_all_in_a_closing_call_and_a_committed_stack_keep_their_rules(self):
+        for ctx in (
+            dict(villain_allin=True),
+            dict(allin_badge_max=True),
+            dict(eff=8 * BB, eff_low=8 * BB),
+            dict(eff=15 * BB, eff_low=15 * BB),
+        ):
+            why = decide(*TOP, 2, **ctx)[1]
+            self.assertNotIn(strategy.STREET_CALL_LIMIT, why)
+
+    def test_a_free_check_is_never_folded(self):
+        ctx = dict(calls_this_street=2, eff=200 * BB)
+        action = strategy.decide(
+            TOP[0].split(), TOP[1].split(), 0, 40 * BB, BB, ctx=ctx
+        )[0]
+        self.assertNotEqual(action, "fold")
+
+    def test_the_reason_is_russian(self):
+        self.assertIn("третий колл на улице", hand_story.reason(decide(*TOP, 2)[1]))
+
+
+class DeliveredCallsTest(unittest.TestCase):
+    """The loop counts only the calls that reached the table on this board."""
+
+    BOARD = ["As", "7c", "2d"]
+
+    def setUp(self):
+        self.session = SessionState(history=SimpleNamespace(hand=None))
+
+    def call(self, label, board=None):
+        with (
+            mock.patch.object(turn_execution, "actions"),
+            mock.patch.object(turn_execution.logger, "safe_log"),
+        ):
+            turn_execution.execute(
+                self.session,
+                SimpleNamespace(dry_run=False),
+                {},
+                TOP[0].split(),
+                board or self.BOARD,
+                {"call": label, "call_step": 10},
+                TurnDecision("call", "pair_top", 0),
+                button=None,
+                final="call",
+                call=label,
+                bb=BB,
+                eff=None,
+                raise_checks_freshness=False,
+                float_applied=False,
+            )
+
+    def seen(self, label, front, board=None):
+        return decision_context.build(
+            self.session,
+            SimpleNamespace(),
+            board or self.BOARD,
+            {"call": label, "pot": 90000},
+            history_hand=None,
+            seat_info={"ME": dict(bet=None, shown_bet=front, bet_step=10)},
+            in_hand=["TR"],
+            eff=None,
+            bb=BB,
+        )[0]["calls_this_street"]
+
+    def test_each_delivered_call_counts_once(self):
+        self.assertEqual(self.seen(4000, 0), 0)
+        self.call(4000)
+        self.assertEqual(self.seen(8000, 4000), 1)
+        self.assertEqual(self.seen(8000, 4000), 1)
+        self.call(8000)
+        self.assertEqual(self.seen(12000, 8000), 2)
+
+    def test_a_lost_call_and_a_new_street_do_not_count(self):
+        self.call(4000)
+        self.assertEqual(self.seen(8000, 1000), 0)
+        self.call(8000)
+        self.assertEqual(self.seen(12000, 8000), 1)
+        self.assertEqual(self.seen(5000, 0, self.BOARD + ["9h"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
