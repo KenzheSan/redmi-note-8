@@ -239,6 +239,20 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "short_depth_own",
+        "Колл топ-парой или дро: наш стек меньше банка",
+        facing_bet.SHORT_DEPTH_OWN,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
+        "short_depth_allin",
+        "Колл олл-ина топ-парой или дро при коротком третьем игроке",
+        facing_bet.SHORT_DEPTH_ALLIN,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
         "allin_raise_call",
         "Колл олл-ин-рейза топ-парой",
         " allin raise call",

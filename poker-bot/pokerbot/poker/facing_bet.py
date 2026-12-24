@@ -73,6 +73,10 @@ RIVER_TRIPS_BOARD_KEEP_CALL = ("maniac", "station")
 
 PAIR_MID_RIVER_POT_SHARE = 0.27
 
+SHORT_DEPTH_OWN = " short depth own stack"
+
+SHORT_DEPTH_ALLIN = " short depth badge allin"
+
 SMALL_BET_RAISE = " small bet raise"
 
 SMALL_BET_MAX_POT_SHARE = 3
@@ -762,9 +766,54 @@ def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
     ):
         decision = group(hole, board, call, pot, opponents, ctx, terms)
         if decision is not None:
-            return decision
+            return _with_short_depth(decision, terms)
     second = " second barrel after flop call" if terms["second_middle_barrel"] else ""
     return "fold", terms["why"] + second, 0
+
+
+def _with_short_depth(decision, terms):
+    """Name short_depth_limit in the reason of a call above the old cap."""
+    action, why, amount = decision
+    if action != "call" or terms["short_depth"] is None:
+        return decision
+    return action, why + terms["short_depth"], amount
+
+
+def short_depth_limit(kind, street, call, before, ctx):
+    """(call cap, marker) replacing a third of eff_low for a top pair or a draw, else None
+    (agreed 2026-12-24).
+
+    A third of a short stack folded the cheapest calls: our own 9 BB with 15 outs at 16% (9d8d
+    23.12) and top pair top kicker against a badge All-in, capped by the rest of a third player
+    (AsKc 24.12). Our whole stack at most the pot before the bet caps the call at that stack; a
+    badge All-in on the top bet that we cover caps it at ONE_PAIR_MAX_BB. The debt the frame's bets
+    prove (owed_high) must fit the cap, so no side pot lies above our chips. Flop and turn only,
+    with eff unread and no money conflict; the price limits of top pairs and draws stay."""
+    own, bb, owed = ctx.get("hero_stack_low"), ctx.get("bb"), ctx.get("owed_high")
+    if (
+        kind not in ("pair_top", "draw")
+        or street not in ("flop", "turn")
+        or ctx.get("eff")
+        or not limits.valid_amount(own, positive=True)
+        or not limits.valid_amount(bb, positive=True)
+        or not limits.valid_amount(owed, positive=True)
+        or call > owed
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or ctx.get("pot_conflict")
+    ):
+        return None
+    if own <= before and owed <= own:
+        return own, SHORT_DEPTH_OWN
+    cap = ranges.ONE_PAIR_MAX_BB * bb
+    if (
+        ctx.get("villain_allin")
+        and ctx.get("allin_badge_max") is True
+        and ctx.get("hero_covers") is True
+        and owed <= cap
+    ):
+        return cap, SHORT_DEPTH_ALLIN
+    return None
 
 
 def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
@@ -788,6 +837,10 @@ def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
         if not lower_bound_lifts_call(eff, ctx):
             pair_limit_chips = limit_chips
     draw_affordable = call <= pair_limit_chips or committed
+    lifted = short_depth_limit(kind, street, call, before, ctx)
+    short_depth = None
+    if not draw_affordable and lifted is not None and call <= lifted[0]:
+        draw_affordable, short_depth = True, lifted[1]
     board_top = max(hand_codes.RV[c[0]] for c in board)
     overpair = hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > board_top
     return dict(
@@ -806,6 +859,7 @@ def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
         draw_affordable=draw_affordable,
         overpair=overpair,
         pair_limit=pair_limit_chips,
+        short_depth=short_depth,
         pair_affordable=draw_affordable or _overpair_within_pot(call, overpair, before),
         second_middle_barrel=(
             kind == "pair_mid"
