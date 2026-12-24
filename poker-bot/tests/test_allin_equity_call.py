@@ -2,6 +2,7 @@
 
 import unittest
 
+from pokerbot.engine import tracking
 from pokerbot.poker import strategy
 
 AH6H = ["Ah", "6h"]
@@ -122,6 +123,19 @@ QJ_BOARD = ["5s", "7c", "Td"]
 AK_BOARD = ["7s", "Tc", "2h"]
 
 
+def model(hole, board, equity, action="raise"):
+    """A range model that applied the opponent's action on the flop."""
+    seen = dict(actions=[dict(street="flop", action=action)], skipped=[])
+    return dict(
+        known=True,
+        hole=hole,
+        board=board,
+        equity=equity,
+        stderr_equity=0,
+        assumptions={"TR": seen},
+    )
+
+
 def raised_qj(equity=0.40, **changes):
     """QhJh 23.12 13:31: our 23.5K c-bet, the station's All-in to 48.8K; eff counts both bets."""
     ctx = dict(
@@ -136,7 +150,9 @@ def raised_qj(equity=0.40, **changes):
         hero_bet_low=23450,
         bet_delivered_this_street=True,
         raised_this_street=True,
-        equity=dict(known=True, hole=["Qh", "Jh"], board=QJ_BOARD, equity=equity),
+        equity=equity
+        if isinstance(equity, dict)
+        else model(["Qh", "Jh"], QJ_BOARD, equity),
     )
     ctx.update(changes)
     return strategy.decide(["Qh", "Jh"], QJ_BOARD, 25350, 103500, 2000, ctx=ctx)
@@ -227,6 +243,45 @@ class TestAllinRaiseOfOurBet(unittest.TestCase):
         proven = dict(misread, raise_allin_proof=proof)
         self.assertEqual(raised_qj(**proven)[0], "call")
 
+    def test_a_model_that_missed_the_raise_folds(self):
+        blind = model(["Qh", "Jh"], QJ_BOARD, 0.60)
+        blind["assumptions"]["TR"]["actions"] = []
+        self.assertEqual(raised_qj(equity=blind)[0], "fold")
+        skipped = model(["Qh", "Jh"], QJ_BOARD, 0.60)
+        skipped["assumptions"]["TR"]["skipped"] = ["raise"]
+        self.assertEqual(raised_qj(equity=skipped)[0], "fold")
+
+    def test_the_model_error_counts_against_the_margin(self):
+        noisy = dict(model(["Qh", "Jh"], QJ_BOARD, 0.31), stderr_equity=0.01)
+        self.assertEqual(raised_qj(equity=noisy)[0], "fold")
+
+    def test_a_top_pair_against_two_keeps_the_20_percent_cap(self):
+        """KhQd on Ks7c2d: allin_raise_pair_call refuses above 20% multiway (agreed 2026-11-26)."""
+        hole, board = ["Kh", "Qd"], ["Ks", "7c", "2d"]
+
+        def raised(pot, opponents, kinds):
+            ctx = dict(
+                eff=40000,
+                villain="station",
+                villain_allin=True,
+                shown_call=40000,
+                owed_high=20000,
+                hero_stack_low=90000,
+                hero_covers=True,
+                hero_bet_low=20000,
+                raise_allin_kinds=kinds,
+                bet_delivered_this_street=True,
+                equity=model(hole, board, 0.60),
+            )
+            return strategy.decide(
+                hole, board, 20000, pot, 2000, opponents=opponents, ctx=ctx
+            )[0]
+
+        two = {"TR": "station", "TL": None}
+        self.assertEqual(raised(71000, 2, two), "fold")
+        self.assertEqual(raised(81000, 2, two), "call")
+        self.assertEqual(raised(71000, 1, {"TR": "station"}), "call")
+
     def test_unknown_debt_after_our_bet_folds(self):
         self.assertEqual(raised_qj(owed_high=None)[0], "fold")
 
@@ -251,9 +306,7 @@ class TestReturnedExcess(unittest.TestCase):
                 raise_allin_kinds={"TR": "station"},
                 bet_delivered_this_street=True,
                 raised_this_street=True,
-                equity=dict(
-                    known=True, hole=["Qh", "Jh"], board=QJ_BOARD, equity=equity
-                ),
+                equity=model(["Qh", "Jh"], QJ_BOARD, equity),
             ),
             **self.BET,
         )
@@ -291,11 +344,46 @@ class TestReturnedExcess(unittest.TestCase):
         self.assertEqual(action, "call", why)
         self.assertIn("price25%", why)
 
-    def test_every_deeper_bettor_gets_the_excess_back(self):
-        ctx = dict(self.BET, bettors=["BR", "TL"], equity=dict(known=False))
+    def test_every_seat_gets_its_own_excess_back(self):
+        """QhJh, 30K behind, 60K before the bets of 10K and 100K: 30 / (60 + 10 + 30 + 30)."""
+        ctx = dict(owed_high=100000, owed_by_seat={"BR": 100000, "TL": 10000})
+        self.assertEqual(strategy._contested_price(30000, 170000, 2, ctx), 30 / 130)
+        ctx["owed_by_seat"] = {"BR": 100000, "TL": 100000}
+        self.assertEqual(strategy._contested_price(30000, 260000, 2, ctx), 30 / 150)
+
+    def test_unread_seats_all_count_as_the_top_bet(self):
+        ctx = dict(owed_high=80000)
         self.assertEqual(strategy._contested_price(25000, 230000, 2, ctx), 25 / 145)
-        ctx["bettors"] = None
-        self.assertEqual(strategy._contested_price(25000, 230000, 2, ctx), 25 / 145)
+
+    def test_the_frame_gives_the_debt_of_every_seat(self):
+        frame = {
+            "ME": dict(cards=True, bet=2000, bet_step=1, stack=30000, stack_step=1),
+            "BR": dict(cards=True, bet=100000, bet_step=1000, stack=5000),
+            "TL": dict(cards=True, bet=10000, bet_step=1, stack=5000),
+            "BL": dict(cards=False, bet=0, bet_step=1, badge="fold"),
+        }
+        values = tracking.allin_call_values(frame, 30000, 2000)
+        self.assertEqual(values["owed_high"], values["owed_by_seat"]["BR"])
+        self.assertEqual(values["owed_by_seat"]["TL"], 8000)
+        self.assertNotIn("ME", values["owed_by_seat"])
+
+    def test_a_misread_own_stack_never_cheapens_the_call(self):
+        """AhKh: 50K into 100K is 33%, not the 1% of a stack misread as 400."""
+        ctx = dict(
+            eff=400,
+            hero_stack_low=400,
+            owed_high=50000,
+            hero_bet_low=0,
+            equity=dict(known=False),
+        )
+        args = (["Ah", "Kh"], AK_BOARD, 50000, 100000, 2000)
+        self.assertEqual(strategy.decide(*args, ctx=ctx)[0], "fold")
+
+    def test_a_doubtful_own_stack_refuses_the_call(self):
+        self.assertEqual(raised_qj(hero_stack_conflict=True)[0], "fold")
+        self.assertEqual(raised_ak(hero_stack_conflict=True)[0], "fold")
+        self.assertEqual(raised_ak(hero_stack_low=30000)[0], "fold")
+        self.assertEqual(raised_ak(hero_stack_low=41300)[0], "call")
 
     def test_a_bet_above_our_whole_stack_is_not_a_cheap_call(self):
         """Qc8s 23.12 22:29: our 30.3K faced 86.3K, TL had not bet; 23% was really 41%."""
@@ -308,12 +396,12 @@ class TestReturnedExcess(unittest.TestCase):
             hero_stack_low=30250,
             hero_bet_low=0,
             hero_covers=False,
-            bettors=["BR"],
+            owed_by_seat={"BR": 86399},
             raise_allin_kinds={"TL": "maniac", "BR": None},
             equity=dict(known=True, hole=hole, board=board, equity=0.416),
         )
         price = strategy._contested_price(30300, 100500, 2, ctx)
-        self.assertAlmostEqual(price, 0.405, places=3)
+        self.assertAlmostEqual(price, 0.406, places=3)
         action, why, _ = strategy.decide(
             hole, board, 30300, 100500, 5000, opponents=2, ctx=ctx
         )

@@ -159,6 +159,13 @@ class ShortDepthCallTest(unittest.TestCase):
         for case in (KQ, A2):
             self.assert_folds(case)
 
+    def test_a_raise_after_our_call_keeps_the_cap_for_a_top_pair(self):
+        """As9c on AdJc7d5h: we had paid 3000 on the turn, then an All-in to 12650."""
+        paid = dict(shown_call=12650, hero_bet_low=3000, called_this_street=True)
+        self.assert_folds(AK, paid, hole=["As", "9c"])
+        action, why, _ = decide(D98, dict(called_this_street=True))
+        self.assertEqual(action, "call", why)
+
     def test_a_raise_of_our_bet_lifts_the_cap_for_a_draw(self):
         action, why, _ = decide(D98, dict(bet_delivered_this_street=True))
         self.assertEqual(action, "call", why)

@@ -797,11 +797,15 @@ def short_depth_limit(kind, street, call, before, ctx):
     badge All-in on the top bet that we cover caps it at ONE_PAIR_MAX_BB. The debt the frame's bets
     prove (owed_high) must fit the cap, so no side pot lies above our chips. Flop and turn only,
     with eff unread and no money conflict; the price limits of top pairs and draws stay. A top pair
-    whose bet was raised keeps the old cap: allin_raise_pair_call decides there."""
+    keeps the old cap against a raise of our bet (allin_raise_pair_call decides there) or after our
+    call on this street."""
     own, bb, owed = ctx.get("hero_stack_low"), ctx.get("bb"), ctx.get("owed_high")
     if (
         kind not in ("pair_top", "draw")
-        or (kind == "pair_top" and ctx.get("bet_delivered_this_street"))
+        or (
+            kind == "pair_top"
+            and (ctx.get("bet_delivered_this_street") or ctx.get("called_this_street"))
+        )
         or street not in ("flop", "turn")
         or ctx.get("eff")
         or not limits.valid_amount(own, positive=True)

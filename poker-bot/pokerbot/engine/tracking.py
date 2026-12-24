@@ -1622,6 +1622,7 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         bets_below_blind=None,
         hero_bet_low=None,
         bettors=None,
+        owed_by_seat=None,
         behind_unpaid=False,
         pot_floor=None,
     )
@@ -1669,6 +1670,11 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         top_low = max(interval[0] for interval in bets.values() if interval is not None)
         result["owed_low"] = max(0, top_low - bets["ME"][1])
         result["hero_bet_low"] = bets["ME"][0]
+        result["owed_by_seat"] = {
+            seat: max(0, interval[1] - bets["ME"][0])
+            for seat, interval in bets.items()
+            if seat != "ME" and interval is not None and interval[1] > 0
+        }
         result["bettors"] = sorted(
             seat
             for seat, interval in bets.items()
@@ -1824,6 +1830,7 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             other_bets_low=None,
             hero_bet_low=None,
             bettors=None,
+            owed_by_seat=None,
             behind_unpaid=False,
             pot_floor=None,
         )
