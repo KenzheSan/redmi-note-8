@@ -1048,6 +1048,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     pot_kind = (
         _unproven_reraise_pot(events, bb, hero_bet)
         if limits.valid_amount(hero_bet, positive=True)
+        and limits.valid_amount(bb, positive=True)
         else None
     )
     if pot_kind == "heads-up" and _opponents_matching(events, hero_bet) != 1:
