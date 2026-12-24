@@ -118,5 +118,82 @@ class TestAllinEquityCall(unittest.TestCase):
         self.assertNotIn("equity", why)
 
 
+QJ_BOARD = ["5s", "7c", "Td"]
+AK_BOARD = ["7s", "Tc", "2h"]
+
+
+def raised_qj(equity=0.40, **changes):
+    """QhJh 23.12 13:31: our 23.5K c-bet, the station's All-in to 48.8K; eff counts both bets."""
+    ctx = dict(
+        eff=48750,
+        eff_low=48750,
+        villain="station",
+        villain_allin=True,
+        shown_call=48800,
+        hero_bet_low=23450,
+        bet_delivered_this_street=True,
+        raised_this_street=True,
+        equity=dict(known=True, hole=["Qh", "Jh"], board=QJ_BOARD, equity=equity),
+    )
+    ctx.update(changes)
+    return strategy.decide(["Qh", "Jh"], QJ_BOARD, 25350, 103500, 2000, ctx=ctx)
+
+
+def raised_ak(**changes):
+    """AhKh 24.12 15:11: our 36.6K c-bet, an All-in to 77.9K, no range model."""
+    ctx = dict(
+        eff=None,
+        eff_low=None,
+        villain_allin=True,
+        shown_call=77900,
+        hero_bet_low=36550,
+        bet_delivered_this_street=True,
+        raised_this_street=True,
+        stack_bound=dict(
+            known=True,
+            upper=77999,
+            hole=["Ah", "Kh"],
+            board=AK_BOARD,
+            opponents=["TL"],
+        ),
+        equity=dict(known=False),
+    )
+    ctx.update(changes)
+    return strategy.decide(["Ah", "Kh"], AK_BOARD, 41350, 211500, 2000, ctx=ctx)
+
+
+class TestAllinRaiseOfOurBet(unittest.TestCase):
+    """Our own street bet is a part of eff and of stack_bound (agreed 2026-12-24)."""
+
+    def test_read_depth_counts_our_bet(self):
+        action, why, _ = raised_qj()
+        self.assertEqual(action, "call", why)
+        self.assertIn("allin equity40% price20%", why)
+
+    def test_bounded_depth_counts_our_bet(self):
+        action, why, _ = raised_ak()
+        self.assertEqual(action, "call", why)
+        self.assertIn("allin overcards price16%", why)
+
+    def test_chips_left_behind_keep_the_fold(self):
+        self.assertEqual(raised_qj(eff=48750 + 2100)[0], "fold")
+        deeper = dict(
+            known=True,
+            upper=80000,
+            hole=["Ah", "Kh"],
+            board=AK_BOARD,
+            opponents=["TL"],
+        )
+        self.assertEqual(raised_ak(stack_bound=deeper)[0], "fold")
+
+    def test_unread_or_disputed_bet_keeps_the_fold(self):
+        self.assertEqual(raised_qj(hero_bet_low=None)[0], "fold")
+        self.assertEqual(raised_qj(amount_conflict=True)[0], "fold")
+        self.assertEqual(raised_ak(hero_bet_low=None)[0], "fold")
+
+    def test_equity_and_price_limits_stay(self):
+        self.assertEqual(raised_qj(equity=0.24)[0], "fold")
+
+
 if __name__ == "__main__":
     unittest.main()

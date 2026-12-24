@@ -499,7 +499,11 @@ ALLIN_OVERCARDS_MAX_OPPONENTS = 2
 
 
 def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
-    """Our call leaves less than a big blind of effective stack behind: nobody can bet again."""
+    """Our call leaves less than a big blind of effective stack behind: nobody can bet again.
+
+    eff and stack_bound count the chips already bet on this street, so our own bet there goes in
+    with the call (agreed 2026-12-24): AhKh 24.12 folded at 16% to an All-in raise of our c-bet, as
+    our 36.6K bet looked like chips behind. An unread or disputed bet is not subtracted."""
     eff = ctx.get("eff")
     if limits.valid_amount(eff):
         depth = eff
@@ -513,7 +517,10 @@ def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
         depth = limits.short_stack_upper(
             ctx, hole, board, opponents, max(pot - to, 0), call
         )
-    return depth is not None and depth - call < bb
+    own = ctx.get("hero_bet_low")
+    if ctx.get("amount_conflict") or not limits.valid_amount(own):
+        own = 0
+    return depth is not None and depth - own - call < bb
 
 
 def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
