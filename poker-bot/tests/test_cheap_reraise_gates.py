@@ -27,6 +27,16 @@ def reraise(hole, eff=2700, raises=KQ_RAISES, events=None, **ctx):
     return preflop.preflop(hole, 200, 100, "MP", 5, KQ_POT, context)
 
 
+KQO_UNREAD_BLIND_EVENTS = (
+    dict(type="action", street="preflop", seat="TL", action="contribution", to=1000),
+    dict(type="action", street="preflop", seat="ME", action="contribution", to=500),
+    dict(type="action", street="preflop", seat="BL", action="contribution", to=1000),
+    dict(type="action", street="preflop", seat="TR", action="fold", to=None),
+    dict(type="action", street="preflop", seat="BR", action="call", to=1000),
+    dict(type="input_sent", street="preflop", action="raise", actual_to=6200),
+)
+
+
 class CheapReraiseGatesTest(unittest.TestCase):
     def test_kqs_with_13_calls_behind_now_calls(self):
         action, why, _ = reraise(["Kc", "Qc"])
@@ -101,6 +111,25 @@ class CheapReraiseGatesTest(unittest.TestCase):
             None,
         )
         self.assertTrue(KJ_EVENTS)
+
+    def test_diagnosis_survives_an_unread_big_blind(self):
+        """KcQh SB 24.12 10:49: our raise did not land, the blinds went unread and the safe fold
+        crashed the bot while the journal row was being written."""
+        self.assertEqual(
+            preflop.cheap_reraise_diagnosis(
+                ["Kc", "Qh"],
+                500,
+                3495,
+                None,
+                dict(
+                    aggressor=True,
+                    shown_call=1000,
+                    live_behind=3,
+                    history_events=KQO_UNREAD_BLIND_EVENTS,
+                ),
+            ),
+            dict(proven="no_proven_reraise", unproven="amounts"),
+        )
 
 
 class DecisionJournalTest(unittest.TestCase):

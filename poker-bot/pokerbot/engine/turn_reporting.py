@@ -68,6 +68,7 @@ def record(
         owed_low=ctx.get("owed_low"),
         hero_bet_low=ctx.get("hero_bet_low"),
         bettors=ctx.get("bettors"),
+        owed_by_seat=ctx.get("owed_by_seat"),
         hero_covers=ctx.get("hero_covers"),
         behind_unpaid=ctx.get("behind_unpaid"),
         pot_floor=ctx.get("pot_floor"),

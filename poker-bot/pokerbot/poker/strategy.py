@@ -496,10 +496,15 @@ ALLIN_CALL_MAX_PRICE = 0.25
 ALLIN_EQUITY_MARGIN = 0.05
 ALLIN_OVERCARDS_MAX_PRICE = 0.20
 ALLIN_OVERCARDS_MAX_OPPONENTS = 2
+CALL_OVER_STACK_MAX_SHARE = 0.05
 
 
 def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
-    """Our call leaves less than a big blind of effective stack behind: nobody can bet again."""
+    """Our call leaves less than a big blind of effective stack behind: nobody can bet again.
+
+    eff and stack_bound count the chips already bet on this street, so our own bet there goes in
+    with the call (agreed 2026-12-24): AhKh 24.12 folded at 16% to an All-in raise of our c-bet, as
+    our 36.6K bet looked like chips behind. An unread or disputed bet is not subtracted."""
     eff = ctx.get("eff")
     if limits.valid_amount(eff):
         depth = eff
@@ -513,25 +518,86 @@ def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
         depth = limits.short_stack_upper(
             ctx, hole, board, opponents, max(pot - to, 0), call
         )
-    return depth is not None and depth - call < bb
+    own = ctx.get("hero_bet_low")
+    if ctx.get("amount_conflict") or not limits.valid_amount(own):
+        own = 0
+    return depth is not None and depth - own - call < bb
+
+
+def _contested_price(call, pot, opponents, ctx):
+    """Our call price against the pot we can win: what each seat bet above our call goes back.
+
+    owed_by_seat holds each seat's debt before the cap by our stack; its rounding only raises the
+    price. Without it every opponent counts as the top bet. A known eligible pot is already trimmed."""
+    money = ctx.get("pots") or {}
+    if money.get("required") and money.get("known"):
+        return call / (pot + call)
+    debts, top = ctx.get("owed_by_seat"), ctx.get("owed_high")
+    if debts is None:
+        debts = {n: top for n in range(opponents)} if limits.valid_amount(top) else {}
+    returned = sum(max(debt - call, 0) for debt in debts.values())
+    contested = max(pot - returned, 0)
+    return call / (contested + call)
+
+
+def _own_stack_doubtful(call, ctx):
+    """Our stack reads conflict, or the call is above the stack we read: one of them is wrong."""
+    stack = ctx.get("hero_stack_low")
+    return bool(ctx.get("hero_stack_conflict")) or (
+        limits.valid_amount(stack) and call > stack * (1 + CALL_OVER_STACK_MAX_SHARE)
+    )
+
+
+def _raise_call_refused(ctx, hole, board, opponents):
+    """An all-in raise of our bet that the odds alone must not call (review 2026-12-24): a nit, a
+    regular or an unconfirmed raiser, an unknown debt, or a read eff that raise_allin_proof does
+    not confirm (one misread stack turns an ordinary raise into an all-in). The All-in badge is enough
+    only for a single opponent: it says nothing about a third player's stack."""
+    return (
+        facing_bet.raiser_refused(ctx, opponents)
+        or not limits.valid_amount(ctx.get("owed_high"), positive=True)
+        or (
+            limits.valid_amount(ctx.get("eff"))
+            and not (opponents == 1 and ctx.get("villain_allin"))
+            and not facing_bet.allin_proven(ctx, hole, board, opponents)
+        )
+    )
 
 
 def allin_equity_call(hole, board, call, pot, bb, opponents, ctx):
-    """Call an all-in whose price our equity clearly beats; None keeps the normal decision."""
+    """Call an all-in whose price our equity clearly beats; None keeps the normal decision.
+
+    Against a raise of our bet the model must have applied that street's action (range_equity) and
+    beat the price by RANGE_CALL_MARGIN; against several opponents every hand keeps the 26.11 cap."""
     if (
         len(board) not in (3, 4, 5)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
         or not limits.valid_amount(bb, positive=True)
         or not facing_bet.equity_can_authorize_call(ctx)
+        or _own_stack_doubtful(call, ctx)
     ):
         return None
-    price = call / (pot + call)
+    raised = facing_bet.our_chips_raised(ctx)
+    if raised and _raise_call_refused(ctx, hole, board, opponents):
+        return None
+    price = _contested_price(call, pot, opponents, ctx)
     if price > ALLIN_CALL_MAX_PRICE or not _closes_betting(
         ctx, hole, board, opponents, pot, call, bb
     ):
         return None
+    if (
+        raised
+        and opponents > 1
+        and price > facing_bet.ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE
+    ):
+        return None
     equity = ctx.get("equity") or {}
+    if raised and equity.get("known") is True:
+        win = facing_bet.range_equity(equity, hole, board, chip_error=True)
+        if win is not None and win >= price + facing_bet.RANGE_CALL_MARGIN:
+            return "call", f"allin equity{win:.0%} price{price:.0%}", 0
+        return None
     value = equity.get("equity")
     if (
         equity.get("known") is True

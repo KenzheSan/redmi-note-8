@@ -73,6 +73,10 @@ RIVER_TRIPS_BOARD_KEEP_CALL = ("maniac", "station")
 
 PAIR_MID_RIVER_POT_SHARE = 0.27
 
+SHORT_DEPTH_OWN = " short depth own stack"
+
+SHORT_DEPTH_ALLIN = " short depth badge allin"
+
 SMALL_BET_RAISE = " small bet raise"
 
 SMALL_BET_MAX_POT_SHARE = 3
@@ -286,7 +290,7 @@ def river_trips_board_fold(hole, board, call, ctx, terms):
     return f"{RIVER_TRIPS_BOARD_FOLD} beaten{share:.1%}"
 
 
-def _allin_proven(ctx, hole, board, opponents):
+def allin_proven(ctx, hole, board, opponents):
     """Every opponent has less than a big blind behind (call_bounds.raise_allin_proof)."""
     proof = ctx.get("raise_allin_proof")
     return (
@@ -343,6 +347,26 @@ def equity_can_authorize_call(ctx):
     return pots.LATE_CARD_READ not in reasons and pots.LATE_CARD_READ not in pot_reasons
 
 
+def our_chips_raised(ctx):
+    """Our chips already stand on this street, so the bet we face is a raise. The frame proves it
+    without the session flags, which a restart or a raise that became a Call leaves empty."""
+    return bool(
+        ctx.get("bet_delivered_this_street")
+        or limits.valid_amount(ctx.get("hero_bet_low"), positive=True)
+    )
+
+
+def raiser_refused(ctx, opponents):
+    """A nit, a regular or an unconfirmed player in the hand, or an incomplete list of kinds."""
+    kinds = ctx.get("raise_allin_kinds")
+    return (
+        ctx.get("villain") in ("nit", "reg")
+        or not isinstance(kinds, dict)
+        or len(kinds) != opponents
+        or any(kind in ("nit", "reg", "unconfirmed") for kind in kinds.values())
+    )
+
+
 def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx):
     """The reason suffix of a top-pair call against an all-in raise of our bet, or None.
 
@@ -352,21 +376,18 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     the seats' bets prove. Heads-up an overpair also calls above a third up to
     ALLIN_RAISE_OVERPAIR_MAX_PRICE, only when the range model saw this shove (_model_saw_the_shove) and
     gives at least the price plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18)."""
-    kinds = ctx.get("raise_allin_kinds")
     proof = ctx.get("raise_allin_proof")
     owed = ctx.get("owed_high")
     if (
         len(board) not in (3, 4)
         or kind != "pair_top"
         or villain in ("nit", "reg")
-        or not isinstance(kinds, dict)
-        or len(kinds) != opponents
-        or any(k in ("nit", "reg", "unconfirmed") for k in kinds.values())
+        or raiser_refused(ctx, opponents)
         or not ctx.get("hero_covers")
         or not _covers_debt(ctx)
         or ctx.get("amount_conflict")
         or not ctx.get("bet_delivered_this_street")
-        or not _allin_proven(ctx, hole, board, opponents)
+        or not allin_proven(ctx, hole, board, opponents)
         or not _raised_our_bet(proof)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
@@ -762,9 +783,59 @@ def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
     ):
         decision = group(hole, board, call, pot, opponents, ctx, terms)
         if decision is not None:
-            return decision
+            return _with_short_depth(decision, terms)
     second = " second barrel after flop call" if terms["second_middle_barrel"] else ""
     return "fold", terms["why"] + second, 0
+
+
+def _with_short_depth(decision, terms):
+    """Name short_depth_limit in the reason of a call above the old cap."""
+    action, why, amount = decision
+    if action != "call" or terms["short_depth"] is None:
+        return decision
+    return action, why + terms["short_depth"], amount
+
+
+def short_depth_limit(kind, street, call, before, ctx):
+    """(call cap, marker) replacing a third of eff_low for a top pair or a draw, else None
+    (agreed 2026-12-24).
+
+    A third of a short stack folded the cheapest calls: our own 9 BB with 15 outs at 16% (9d8d
+    23.12) and top pair top kicker against a badge All-in, capped by the rest of a third player
+    (AsKc 24.12). Our whole stack at most the pot before the bet caps the call at that stack; a
+    badge All-in on the top bet that we cover caps it at ONE_PAIR_MAX_BB. The debt the frame's bets
+    prove (owed_high) must fit the cap, so no side pot lies above our chips, and a label below owed_low
+    is a misread price. Flop and turn only, with eff unread and no money conflict; the price limits of
+    top pairs and draws stay. A top pair with our chips already in front on this street keeps the old
+    cap: a raise of our bet belongs to allin_raise_pair_call."""
+    own, bb, owed = ctx.get("hero_stack_low"), ctx.get("bb"), ctx.get("owed_high")
+    owed_low = ctx.get("owed_low")
+    if (
+        kind not in ("pair_top", "draw")
+        or (kind == "pair_top" and our_chips_raised(ctx))
+        or street not in ("flop", "turn")
+        or ctx.get("eff")
+        or not limits.valid_amount(own, positive=True)
+        or not limits.valid_amount(bb, positive=True)
+        or not limits.valid_amount(owed, positive=True)
+        or call > owed
+        or (limits.valid_amount(owed_low) and call < owed_low)
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or ctx.get("pot_conflict")
+    ):
+        return None
+    if own <= before and owed <= own:
+        return own, SHORT_DEPTH_OWN
+    cap = ranges.ONE_PAIR_MAX_BB * bb
+    if (
+        ctx.get("villain_allin")
+        and ctx.get("allin_badge_max") is True
+        and ctx.get("hero_covers") is True
+        and owed <= cap
+    ):
+        return cap, SHORT_DEPTH_ALLIN
+    return None
 
 
 def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
@@ -788,6 +859,10 @@ def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
         if not lower_bound_lifts_call(eff, ctx):
             pair_limit_chips = limit_chips
     draw_affordable = call <= pair_limit_chips or committed
+    lifted = short_depth_limit(kind, street, call, before, ctx)
+    short_depth = None
+    if not draw_affordable and lifted is not None and call <= lifted[0]:
+        draw_affordable, short_depth = True, lifted[1]
     board_top = max(hand_codes.RV[c[0]] for c in board)
     overpair = hole[0][0] == hole[1][0] and hand_codes.RV[hole[0][0]] > board_top
     return dict(
@@ -806,6 +881,7 @@ def _facing_terms(hole, board, call, pot, opponents, ctx, assessment):
         draw_affordable=draw_affordable,
         overpair=overpair,
         pair_limit=pair_limit_chips,
+        short_depth=short_depth,
         pair_affordable=draw_affordable or _overpair_within_pot(call, overpair, before),
         second_middle_barrel=(
             kind == "pair_mid"
