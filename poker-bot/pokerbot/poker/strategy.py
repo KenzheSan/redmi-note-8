@@ -496,7 +496,6 @@ ALLIN_CALL_MAX_PRICE = 0.25
 ALLIN_EQUITY_MARGIN = 0.05
 ALLIN_OVERCARDS_MAX_PRICE = 0.20
 ALLIN_OVERCARDS_MAX_OPPONENTS = 2
-CALL_OVER_STACK_MAX_SHARE = 0.05
 
 
 def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
@@ -555,8 +554,13 @@ def street_call_limit_fold(hole, board, call, pot, bb, opponents, ctx):
             hand_eval.own_one_pair(hole, board)
             or hand_eval.classify(hole, board) in ("draw", "weak")
         )
-        or _closes_betting(ctx, hole, board, opponents, pot, call, bb)
-        or _river_stack_committed(hole, board, call, pot, opponents, ctx)
+        or (
+            not limits.call_over_our_stack(ctx, call)
+            and (
+                _closes_betting(ctx, hole, board, opponents, pot, call, bb)
+                or _river_stack_committed(hole, board, call, pot, opponents, ctx)
+            )
+        )
         or hand_eval.unbeatable(hole, board)
     ):
         return None
@@ -581,10 +585,7 @@ def _contested_price(call, pot, opponents, ctx):
 
 def _own_stack_doubtful(call, ctx):
     """Our stack reads conflict, or the call is above the stack we read: one of them is wrong."""
-    stack = ctx.get("hero_stack_low")
-    return bool(ctx.get("hero_stack_conflict")) or (
-        limits.valid_amount(stack) and call > stack * (1 + CALL_OVER_STACK_MAX_SHARE)
-    )
+    return bool(ctx.get("hero_stack_conflict")) or limits.call_over_our_stack(ctx, call)
 
 
 def _raise_call_refused(ctx, hole, board, opponents):

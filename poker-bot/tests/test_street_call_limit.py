@@ -87,6 +87,11 @@ class StreetCallLimitTest(unittest.TestCase):
         rest = dict(eff=None, eff_low=None, hero_stack_low=20 * BB)
         self.assertEqual(decide(*TOP, 2, **rest)[0], "fold")
 
+    def test_a_stack_read_below_the_call_does_not_lift_the_limit(self):
+        for depth in (200 * BB, BB, None):
+            misread = dict(eff=depth, eff_low=depth, hero_stack_low=BB)
+            self.assertEqual(decide(*TOP, 2, **misread)[0], "fold", depth)
+
     def test_a_river_hand_nobody_beats_is_not_folded(self):
         for board in ("As Ks Qs Js Ts", "Ad Kc Qs Jh Ts"):
             self.assertEqual(decide("2h 3d", board, 2)[0], "call")

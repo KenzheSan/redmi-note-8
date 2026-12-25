@@ -350,11 +350,18 @@ def _all_in_lifts_cap(call, pot, ctx):
 def _over_called_cap(code, call, pot, bb, ctx):
     """A hand below QQ/AK folds a bet raised after its call above CALLED_RERAISE_MAX_BB in total;
     TT/JJ keep the cap of a direct raise. An all-in and a call for our last chips keep
-    their own rules (review 2026-12-25)."""
-    level = called_level(call, bb, ctx)
+    their own rules (review 2026-12-25), as does a short effective stack unless
+    our own stack is misread."""
+    level, eff = called_level(call, bb, ctx), ctx.get("eff")
+    short = (
+        limits.valid_amount(eff, positive=True)
+        and eff <= ranges.SHORT_BB * bb
+        and not limits.call_over_our_stack(ctx, call)
+    )
     if (
         level is None
         or code in VS_BIG_RAISE
+        or short
         or limits.call_takes_our_stack(ctx, call, bb)
         or _all_in_lifts_cap(call, pot, ctx)
     ):

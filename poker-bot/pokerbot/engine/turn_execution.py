@@ -317,6 +317,7 @@ def execute(
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
+            session.hand.raise_called_before = session.hand.called_preflop_to
         try:
             result = timings.call(
                 session,

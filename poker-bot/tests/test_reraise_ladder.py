@@ -160,6 +160,21 @@ class ReraiseLadderTest(unittest.TestCase):
         rest["hero_stack_conflict"] = True
         self.assertEqual(decide("Td Ts", "CO", 10, 14, **rest)[0], "fold")
 
+    def test_a_short_effective_stack_keeps_the_cheap_price(self):
+        short = dict(eff=12 * BB, eff_low=12 * BB, hero_stack_low=90 * BB, pot=26000)
+        action, why, _ = decide("8d 7d", "BB", 8, 9, **short)
+        self.assertEqual(action, "call")
+        self.assertIn("cheap price", why)
+        short.update(eff=13 * BB, eff_low=13 * BB)
+        self.assertEqual(decide("8d 7d", "BB", 8, 9, **short)[0], "fold")
+
+    def test_a_stack_read_below_the_call_does_not_lift_the_cap(self):
+        """13 Nov: a 114K stack was read as 4."""
+        for depth in (200 * BB, BB, None):
+            misread = dict(eff=depth, eff_low=depth, hero_stack_low=BB)
+            action = decide("8d 7d", "BB", 19, 21, **misread)[0]
+            self.assertEqual(action, "fold", depth)
+
     def test_a_30_bb_stack_does_not_pay_the_ladder(self):
         for hole, pos in (("8d 7d", "BB"), ("Qh Jh", "BTN"), ("Td Ts", "CO")):
             for step in (2, 4):

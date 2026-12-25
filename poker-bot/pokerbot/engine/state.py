@@ -40,6 +40,7 @@ class HandState:
     eff_bb: Optional[int] = None
     prev_hole: Optional[Tuple[str, ...]] = None
     raise_aggressor_before: Optional[bool] = None
+    raise_called_before: Optional[Tuple[int, int]] = None
     raise_panel_pending: bool = False
     raise_watch: Optional[dict] = None
     street_actions: dict = field(default_factory=dict)
