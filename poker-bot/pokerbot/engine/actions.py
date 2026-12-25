@@ -147,6 +147,7 @@ def cancel_raise_panel(
         return "cancel input failed; waiting"
     if session.hand.raise_aggressor_before is not None:
         session.hand.aggressor = session.hand.raise_aggressor_before
+        session.hand.called_preflop_to = session.hand.raise_called_before
         session.hand.raise_aggressor_before = None
     session.hand.raise_panel_pending = False
     session.panel_status = "cancelled"

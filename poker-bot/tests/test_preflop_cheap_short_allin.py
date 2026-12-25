@@ -316,6 +316,24 @@ class AllinBadgeTests(unittest.TestCase):
         self.assertFalse(ctx["allin_badge_max"])
         self.assertTrue(ctx["villain_allin"])
 
+    def test_a_regular_all_in_stays_the_top_bet(self):
+        """The caps on repeated raises need the fact, the wide charts stay closed (2026-12-25)."""
+        seats = {
+            "ME": dict(stack=200000, stack_step=1000, bet=0),
+            "BR": dict(cards=True, badge="allin", stack=0, bet=4500),
+        }
+        with mock.patch.object(tracking, "villain_kind", return_value="reg"):
+            ctx = tracking.allin_call_context(
+                SessionState(), SimpleNamespace(_bot_call_seats=seats), 4500, 500
+            )
+            self.assertTrue(ctx["top_bet_allin"])
+            self.assertFalse(ctx["allin_badge_max"] or ctx["villain_allin"])
+            frame = SimpleNamespace(
+                _bot_call_seats=seats, _bot_call_conflicts=["BR:bet:display_mismatch"]
+            )
+            ctx = tracking.allin_call_context(SessionState(), frame, 4500, 500)
+            self.assertFalse(ctx["top_bet_allin"])
+
     def test_bet_conflict_voids_the_frame_proofs(self):
         frame = SimpleNamespace(
             _bot_call_seats={

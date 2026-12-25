@@ -120,6 +120,13 @@ RULES = (
         PREFLOP,
     ),
     (
+        "called_reraise_fold",
+        "Фолд на перерейз после нашего колла выше 8 ББ",
+        preflop.RERAISED_AFTER_CALL,
+        ("fold",),
+        PREFLOP,
+    ),
+    (
         "ak_shove",
         "Олл-ин AK против рейза 15–40 ББ",
         preflop.AK_SHOVE,
@@ -236,6 +243,13 @@ RULES = (
         "Рейз топ-парой на маленькую ставку",
         facing_bet.SMALL_BET_RAISE,
         ("raise", "allin"),
+        POSTFLOP,
+    ),
+    (
+        "street_call_limit",
+        "Фолд одной парой или дро: третий колл на улице",
+        strategy.STREET_CALL_LIMIT,
+        ("fold",),
         POSTFLOP,
     ),
     (

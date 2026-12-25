@@ -193,6 +193,15 @@ def _timed_out_raise_result(action):
     return f"{action} input timed out; waiting"
 
 
+def _remember_call(session, board, info):
+    """The Call label we paid: only a higher one later proves a raise after our call."""
+    paid = info["call"], info.get("call_step", 1)
+    if board:
+        session.hand.called_to = (tuple(board), *paid)
+    else:
+        session.hand.called_preflop_to = paid
+
+
 def _restore_unattempted_raise(session, board, raised_board, street_action):
     """A failed pre-input freshness check must not consume a street attempt."""
     session.hand.raised_board = raised_board
@@ -289,12 +298,8 @@ def execute(
     if aggressive and board:
         session.hand.raised_board = tuple(board)
     session.hand.street_actions[len(board)] = action if aggressive else final
-    if board and final == "call":
-        session.hand.called_to = (
-            tuple(board),
-            info["call"],
-            info.get("call_step", 1),
-        )
+    if final == "call":
+        _remember_call(session, board, info)
     if float_applied and float_policy["line"] == "entry" and final == "call":
         session.hand.flop_float = {
             key: float_policy[key]
@@ -312,6 +317,7 @@ def execute(
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
+            session.hand.raise_called_before = session.hand.called_preflop_to
         try:
             result = timings.call(
                 session,
@@ -387,9 +393,13 @@ def execute(
             ("raise state changed;", "invalid raise target;")
         ):
             session.hand.capped_pair_bet_board = tuple(board)
+        if not board and result.startswith(("raised", "raise input unconfirmed")):
+            session.hand.called_preflop_to = None
         for redirected in ("call", "check", "fold"):
             if result == f"raise unavailable -> {redirected}":
                 session.hand.street_actions[len(board)] = redirected
+                if redirected == "call":
+                    _remember_call(session, board, info)
                 if redirected == "call" and not board:
                     session.hand.aggressor = False
         if not board and result.startswith("raised"):

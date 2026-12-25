@@ -60,6 +60,28 @@ def bluff_limit(eff, eff_low, bb=None, own=None):
     return known // 2 if valid_amount(known, positive=True) else None
 
 
+CALL_OVER_STACK_MAX_SHARE = 0.05
+
+
+def call_over_our_stack(ctx, call):
+    """The call is above the stack we read: one of the two is misread (13 Nov: 114K read as 4)."""
+    stack = ctx.get("hero_stack_low")
+    return valid_amount(stack) and call > stack * (1 + CALL_OVER_STACK_MAX_SHARE)
+
+
+def call_takes_our_stack(ctx, call, bb):
+    """The call leaves less than a big blind of our own undisputed chips: nobody can raise us again,
+    so the caps on repeated raises do not fold them (review 2026-12-25: the last 4 BB into 60). A
+    stack merely within the pot is not enough: at 30 BB it let 8d7d pay the whole ladder."""
+    behind = ctx.get("hero_stack_low")
+    return (
+        valid_amount(behind, positive=True)
+        and not ctx.get("hero_stack_conflict")
+        and not call_over_our_stack(ctx, call)
+        and behind - call < bb
+    )
+
+
 def short_stack_upper(ctx, hole, board, opponents, before, call):
     """Only a state-bound upper limit can prove short depth when the observed stack is hidden."""
     upper = _proven_depth_upper(ctx, hole, board, opponents, call)

@@ -22,6 +22,12 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         "eff": eff,
         "eff_low": hand.depth_low,
         "limped_preflop": hand.preflop_limp,
+        "called_preflop": not board
+        and hand.called_preflop_to is not None
+        and tracking.label_grew(
+            *hand.called_preflop_to, info["call"], info.get("call_step", 1)
+        ),
+        "opponent_seats": tuple(in_hand),
         "small_pair_limp": hand.small_pair_limp,
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and hand.raised_board == tuple(board),
@@ -106,6 +112,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     ctx["hero_open_varied"] = hand.open_varied
     ctx["called_this_street"] = tracking.called_this_street(
         hand.called_to, board, call, info["call"], seat_info.get("ME")
+    )
+    ctx["calls_this_street"] = tracking.count_delivered_calls(
+        hand, board, ctx["called_this_street"], call, info
     )
     return ctx, villain_info, call
 

@@ -40,6 +40,7 @@ class HandState:
     eff_bb: Optional[int] = None
     prev_hole: Optional[Tuple[str, ...]] = None
     raise_aggressor_before: Optional[bool] = None
+    raise_called_before: Optional[Tuple[int, int]] = None
     raise_panel_pending: bool = False
     raise_watch: Optional[dict] = None
     street_actions: dict = field(default_factory=dict)
@@ -53,6 +54,8 @@ class HandState:
     open_to: Optional[int] = None
     open_varied: Optional[Tuple[int, int]] = None
     called_to: Optional[Tuple[Tuple[str, ...], int, int]] = None
+    called_preflop_to: Optional[Tuple[int, int]] = None
+    delivered_calls: Tuple[Tuple[Tuple[str, ...], int, int], ...] = ()
     shown: dict = field(default_factory=dict)
     prev_dealer: Optional[str] = None
     seen_at: float = 0.0

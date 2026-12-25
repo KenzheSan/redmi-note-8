@@ -496,7 +496,6 @@ ALLIN_CALL_MAX_PRICE = 0.25
 ALLIN_EQUITY_MARGIN = 0.05
 ALLIN_OVERCARDS_MAX_PRICE = 0.20
 ALLIN_OVERCARDS_MAX_OPPONENTS = 2
-CALL_OVER_STACK_MAX_SHARE = 0.05
 
 
 def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
@@ -524,6 +523,50 @@ def _closes_betting(ctx, hole, board, opponents, pot, call, bb):
     return depth is not None and depth - own - call < bb
 
 
+STREET_CALL_LIMIT = "third call on the street"
+STREET_CALLS_MAX = 2
+
+
+def street_call_limit_fold(hole, board, call, pot, bb, opponents, ctx):
+    """Fold one pair, a draw or nothing to a raise after STREET_CALLS_MAX of our calls on this street
+    (agreed 2026-12-25): raised in turn by small steps, each price is cheap and a top pair paid up to
+    120 BB. A shove as the biggest bet, opponents who are all all-in, a call that closes the betting
+    (on the river with nobody left behind too) or takes our last chips, a committed stack and a river hand nobody beats keep their rules; an old all-in with a live
+    side pot does not (review 2026-12-25)."""
+    all_in = set((ctx.get("pots") or {}).get("all_in") or ())
+    seats = set(ctx.get("opponent_seats") or ())
+    last_call = (
+        len(board) == 5
+        and ctx.get("live_behind") == 0
+        and ctx.get("owed_high") is not None
+    )
+    if (
+        len(board) not in (3, 4, 5)
+        or not limits.valid_amount(call, positive=True)
+        or (ctx.get("calls_this_street") or 0) < STREET_CALLS_MAX
+        or ctx.get("villain_allin")
+        or ctx.get("allin_badge_max")
+        or ctx.get("top_bet_allin")
+        or (seats and seats <= all_in)
+        or last_call
+        or limits.call_takes_our_stack(ctx, call, bb)
+        or not (
+            hand_eval.own_one_pair(hole, board)
+            or hand_eval.classify(hole, board) in ("draw", "weak")
+        )
+        or (
+            not limits.call_over_our_stack(ctx, call)
+            and (
+                _closes_betting(ctx, hole, board, opponents, pot, call, bb)
+                or _river_stack_committed(hole, board, call, pot, opponents, ctx)
+            )
+        )
+        or hand_eval.unbeatable(hole, board)
+    ):
+        return None
+    return "fold", f"{STREET_CALL_LIMIT} price{call / (pot + call):.0%}", 0
+
+
 def _contested_price(call, pot, opponents, ctx):
     """Our call price against the pot we can win: what each seat bet above our call goes back.
 
@@ -542,10 +585,7 @@ def _contested_price(call, pot, opponents, ctx):
 
 def _own_stack_doubtful(call, ctx):
     """Our stack reads conflict, or the call is above the stack we read: one of them is wrong."""
-    stack = ctx.get("hero_stack_low")
-    return bool(ctx.get("hero_stack_conflict")) or (
-        limits.valid_amount(stack) and call > stack * (1 + CALL_OVER_STACK_MAX_SHARE)
-    )
+    return bool(ctx.get("hero_stack_conflict")) or limits.call_over_our_stack(ctx, call)
 
 
 def _raise_call_refused(ctx, hole, board, opponents):
@@ -1269,6 +1309,9 @@ def decide(
     if veto is not None:
         return veto
     ctx["river_raise_made_checked"] = True
+    veto = street_call_limit_fold(hole, board, call, pot, bb, opponents, ctx)
+    if veto is not None:
+        return veto
     veto = river_pressure_one_pair_fold(hole, board, call, pot, bb, opponents, ctx)
     if veto is not None:
         return veto

@@ -75,6 +75,7 @@ def track_hand(
         session.hand.street_actions = {}
         session.hand.preflop_limp = False
         session.hand.small_pair_limp = False
+        session.hand.called_preflop_to = None
         session.hand.flop_float = None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()
@@ -480,6 +481,36 @@ def called_this_street(called_to, board, call, shown_call, me=None):
     ours = amounts.bounds(bet, me.get("bet_step", 1))
     front_high = max(front, ours[1]) if ours else front
     return front_high >= paid_low and shown_call > paid_high
+
+
+def label_grew(paid, step, shown_call, shown_step):
+    """The Call label is proven higher than the one we paid; 12 360 read again as 12.4K is not."""
+    if not limits.valid_amount(paid, positive=True) or not limits.valid_amount(
+        shown_call, positive=True
+    ):
+        return False
+    paid_high = (amounts.bounds(paid, step) or (paid, paid))[1]
+    shown = amounts.bounds(shown_call, shown_step)
+    return shown is not None and shown[0] > paid_high
+
+
+def count_delivered_calls(hand, board, called, call, info):
+    """How many Calls of ours on this street reached the table and were raised after.
+
+    called is called_this_street for hand.called_to. Every delivered call has a higher label, so the
+    same one read on several frames counts once; a lost call and another board count nothing. With
+    our bet unread the Call label is the whole debt; the turn came back to a higher label, so the
+    call was delivered (review 2026-12-25)."""
+    calls = tuple(c for c in hand.delivered_calls if c[0] == tuple(board))
+    if not called and hand.called_to and hand.called_to[0] == tuple(board):
+        _, paid, step = hand.called_to
+        called = label_grew(paid, step, info["call"], info.get("call_step", 1)) and (
+            limits.valid_amount(call, positive=True) and call >= info["call"]
+        )
+    if called and hand.called_to not in calls:
+        calls += (hand.called_to,)
+    hand.delivered_calls = calls
+    return len(calls)
 
 
 def table_context(session, s, items):
@@ -1793,6 +1824,9 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
         raw = dict(raw, ME=dict(raw["ME"], stack_conflict=True))
     result = allin_call_values(raw, call, bb, shown=shown, pot=pot, preflop=preflop)
     raw = label_proven_seats(raw, shown, pot, preflop)
+    result["top_bet_allin"] = not bet_conflict and (
+        result["villain_allin"] or result["allin_badge_max"]
+    )
     if result["villain_allin"] or result["allin_badge_max"]:
         bets = {
             seat: amounts.bounds(rec.get("bet"), rec.get("bet_step", 1))

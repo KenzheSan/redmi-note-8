@@ -10,8 +10,9 @@ from pokerbot.adapters.vision import cards as card_vision
 from pokerbot.adapters.vision import image as screen_image
 from pokerbot.adapters.vision import layout
 from pokerbot.adapters.vision import table as table_vision
-from pokerbot.engine import actions, loop, observations
+from pokerbot.engine import actions, loop, observations, turn_execution
 from pokerbot.engine.state import HandState, SessionState
+from pokerbot.engine.turn_policies import TurnDecision
 from tests.raise_fixtures import patch_raise_frame
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER
 
@@ -66,6 +67,43 @@ class TestRaiseSafety(unittest.TestCase):
                 )
                 self.assertEqual(self.session.hand.aggressor, previous)
                 self.assertIsNone(self.session.hand.raise_aggressor_before)
+
+    def test_cancel_after_a_reported_raise_restores_the_preflop_call(self):
+        for result in ("raised via pot=42000", "raise input unconfirmed; waiting"):
+            session = SessionState()
+            session.hand.called_preflop_to = (11000, 1)
+            with (
+                self.subTest(result=result),
+                mock.patch.object(
+                    turn_execution.actions, "do_raise", return_value=result
+                ),
+                mock.patch.object(table_vision, "panel_open", return_value=True),
+                mock.patch.object(
+                    actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+                ),
+                mock.patch.object(logger, "log"),
+                mock.patch.object(logger, "safe_log"),
+            ):
+                turn_execution.execute(
+                    session,
+                    SimpleNamespace(dry_run=False),
+                    {},
+                    ["Qh", "Qd"],
+                    [],
+                    {"call": 14000, "call_step": 1},
+                    TurnDecision("raise", "QQ BTN 3bet", 42000),
+                    button=None,
+                    final="raise",
+                    call=3000,
+                    bb=1000,
+                    eff=None,
+                    raise_checks_freshness=False,
+                    float_applied=False,
+                )
+                self.assertIsNone(session.hand.called_preflop_to)
+                actions.handle_open_panel(session, SimpleNamespace(), LABELLED_PANEL)
+                self.assertFalse(session.hand.aggressor)
+                self.assertEqual(session.hand.called_preflop_to, (11000, 1))
 
     def test_oversized_preset_and_unknown_all_in_are_not_selected(self):
         cases = [
