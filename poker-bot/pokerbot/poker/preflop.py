@@ -313,10 +313,10 @@ def cheap_call_price(call, pot, ctx):
 def called_level(call, bb, ctx):
     """The whole bet we face when it was raised after our own preflop call, else None.
 
-    The bot sent a preflop Call as its last action, more than a blind of ours stands on the frame and
-    we are not the raiser: an unconfirmed raise of ours or a restart is no proof of a call. The price of such a bet
-    is only the increment, so two players raising in turn by 2 BB looked like a cheap raise each time
-    (agreed 2026-12-25). An unread own bet is the Call label less the increment."""
+    The bot sent a preflop Call and the label grew since (called_preflop), more than a blind of ours
+    stands on the frame and we are not the raiser: a lost tap, an unconfirmed raise of ours or a
+    restart is no proof of a call. The price of such a bet is only the increment, so two players
+    raising in turn by 2 BB looked like a cheap raise each time (agreed 2026-12-25). An unread own bet is the Call label less the increment."""
     shown, ours = ctx.get("shown_call"), ctx.get("hero_bet_low")
     if (
         ctx.get("aggressor")
@@ -334,7 +334,7 @@ def called_level(call, bb, ctx):
 def _all_in_lifts_cap(call, pot, ctx):
     """The biggest bet is an all-in, so its owner cannot raise again. With bets unread on the frame
     any all-in sign counts, for a cheap price only and never against a nit or a regular."""
-    if ctx.get("villain_allin") or ctx.get("allin_badge_max"):
+    if any(ctx.get(k) for k in ("top_bet_allin", "villain_allin", "allin_badge_max")):
         return True
     if (
         not ctx.get("all_in_signal")
@@ -704,6 +704,22 @@ def bigger_three_bet(three_bet, raise_size, ctx):
     return max(three_bet, bigger)
 
 
+def _proven_reraise(evidence, owed, ctx):
+    """The journal proves exactly one re-raise of someone else's raise at the price we owe."""
+    return bool(
+        evidence
+        and evidence["level"] == 2
+        and not evidence["hero_raised"]
+        and not evidence["closed"]
+        and ctx.get("four_bet_current", True)
+        and not four_bet.PREFLOP_CONFLICTS
+        & set((ctx.get("pots") or {}).get("reasons", ()))
+        and evidence["last"]["bounds"][0]
+        <= owed + evidence["hero_bet"]
+        <= evidence["last"]["bounds"][1]
+    )
+
+
 def _preflop_5max(
     code, tag, facing, bb, pos, limpers, iso_to, ctx, pot=0, *, call=None
 ):
@@ -745,28 +761,21 @@ def _preflop_5max(
             shove = _reraise_shove(tag, ctx)
             if shove is not None:
                 return shove
+        evidence = None
+        if not aggressor:
+            evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
+            owed = facing
+            if called_level(call, bb, ctx) is not None:
+                owed = ctx.get("street_call", call)
+            if owed <= PREMIUM_CALL_ABOVE_BB * bb and _proven_reraise(
+                evidence, owed, ctx
+            ):
+                target = evidence["last"]["to"] * (22 if in_position else 25) // 10
+                return _four_bet_size(tag, target, ctx)
         if facing > PREMIUM_CALL_ABOVE_BB * bb:
             return _premium_vs_big_raise(code, tag, call, facing, bb, ctx)
         if aggressor:
             return _four_bet_size(tag, 3 * (facing + bb), ctx)
-        evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
-        owed = facing
-        if called_level(call, bb, ctx) is not None:
-            owed = ctx.get("street_call", call)
-        if (
-            evidence
-            and evidence["level"] == 2
-            and not evidence["hero_raised"]
-            and not evidence["closed"]
-            and ctx.get("four_bet_current", True)
-            and not four_bet.PREFLOP_CONFLICTS
-            & set((ctx.get("pots") or {}).get("reasons", ()))
-            and evidence["last"]["bounds"][0]
-            <= owed + evidence["hero_bet"]
-            <= evidence["last"]["bounds"][1]
-        ):
-            target = evidence["last"]["to"] * (22 if in_position else 25) // 10
-            return _four_bet_size(tag, target, ctx)
         raise_bounds = ctx.get("single_raise_bounds", (raise_size, raise_size))
         if (
             in_position

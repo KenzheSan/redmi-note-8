@@ -93,9 +93,23 @@ class StreetCallLimitTest(unittest.TestCase):
 
     def test_only_a_betting_closed_now_lifts_the_limit(self):
         pots = dict(required=True, known=False, all_in=["BL"])
-        self.assertEqual(decide(*TOP, 2, pots=pots)[0], "fold")
+        both = dict(pots=pots, opponent_seats=("BL", "TR"))
+        self.assertEqual(decide(*TOP, 2, **both)[0], "fold")
+        hidden = dict(pots=pots, opponent_seats=("TR",), opponents=1)
+        self.assertEqual(decide(*TOP, 2, **hidden)[0], "fold")
         pots["all_in"] = ["BL", "TR"]
-        self.assertEqual(decide(*TOP, 2, pots=pots)[0], "call")
+        self.assertEqual(decide(*TOP, 2, **both)[0], "call")
+
+    def test_a_river_call_that_ends_the_hand_is_not_limited(self):
+        river = ("Ah Kd", "As 7c 2d 9h Js", 2)
+        closing = dict(live_behind=0, owed_high=2 * BB)
+        self.assertEqual(decide(*river, **closing)[0], "call")
+        self.assertEqual(decide(*river, live_behind=1, owed_high=2 * BB)[0], "fold")
+        self.assertEqual(decide(*river, live_behind=0, owed_high=None)[0], "fold")
+        self.assertEqual(decide(*TOP, 2, **closing)[0], "fold")
+
+    def test_a_regular_all_in_lifts_the_limit(self):
+        self.assertEqual(decide(*TOP, 2, top_bet_allin=True)[0], "call")
 
     def test_a_free_check_is_never_folded(self):
         ctx = dict(calls_this_street=2, eff=200 * BB)
@@ -138,7 +152,7 @@ class DeliveredCallsTest(unittest.TestCase):
                 float_applied=False,
             )
 
-    def raise_to(self, amount, result):
+    def raise_to(self, amount, result, board=()):
         with (
             mock.patch.object(turn_execution, "actions") as actions,
             mock.patch.object(turn_execution.logger, "safe_log"),
@@ -151,7 +165,7 @@ class DeliveredCallsTest(unittest.TestCase):
                 SimpleNamespace(dry_run=False),
                 {},
                 TOP[0].split(),
-                [],
+                list(board),
                 {"call": 4000, "call_step": 10},
                 TurnDecision("raise", "AA BTN 3bet", amount),
                 button=None,
@@ -164,17 +178,20 @@ class DeliveredCallsTest(unittest.TestCase):
             )
 
     def seen(self, label, front, board=None):
+        return self.context(label, front, board)["calls_this_street"]
+
+    def context(self, label, front, board=None, step=10):
         return decision_context.build(
             self.session,
             SimpleNamespace(),
-            board or self.BOARD,
-            {"call": label, "pot": 90000},
+            self.BOARD if board is None else board,
+            {"call": label, "call_step": step, "pot": 90000},
             history_hand=None,
             seat_info={"ME": dict(bet=None, shown_bet=front, bet_step=10)},
             in_hand=["TR"],
             eff=None,
             bb=BB,
-        )[0]["calls_this_street"]
+        )[0]
 
     def test_each_delivered_call_counts_once(self):
         self.assertEqual(self.seen(4000, 0), 0)
@@ -191,20 +208,42 @@ class DeliveredCallsTest(unittest.TestCase):
         self.assertEqual(self.seen(8000, None), 1)
         self.assertEqual(self.seen(12000, None), 2)
 
-    def test_only_a_sent_preflop_call_marks_the_hand(self):
-        self.assertFalse(self.session.hand.called_preflop)
-        self.call(4000, [])
-        self.assertTrue(self.session.hand.called_preflop)
-        for result, called in (
-            ("raise not confirmed", False),
-            ("raise unavailable -> call", True),
-            ("raised to 9000", False),
-        ):
-            self.raise_to(9000, result)
-            self.assertEqual(self.session.hand.called_preflop, called, result)
-        self.call(4000, [])
+    def after_call(self, label, step=10):
+        return self.context(label, 0, [], step)["called_preflop"]
+
+    def test_a_preflop_call_counts_only_when_the_label_grew(self):
+        self.assertFalse(self.after_call(9000))
+        self.call(4360, [])
+        self.assertFalse(self.after_call(4360))
+        self.assertFalse(self.after_call(4400, 100))
+        self.assertTrue(self.after_call(9000))
         tracking.track_hand(self.session, ["Kh", "Kd"], [], "BL")
-        self.assertFalse(self.session.hand.called_preflop)
+        self.assertFalse(self.after_call(9000))
+
+    def test_only_a_sent_raise_forgets_the_preflop_call(self):
+        for result, called in (
+            ("panel below minimum; cancelled", True),
+            ("open panel input unconfirmed; waiting", True),
+            ("raise unavailable -> call", True),
+            ("raise input unconfirmed; waiting", False),
+            ("raised via slider=9000", False),
+        ):
+            self.call(4000, [])
+            self.raise_to(9000, result)
+            self.session.hand.aggressor = False
+            self.assertEqual(self.after_call(9000), called, result)
+
+    def test_a_call_instead_of_an_unavailable_raise_counts(self):
+        self.raise_to(9000, "raise unavailable -> call", self.BOARD)
+        self.assertEqual(self.seen(8000, 4000), 1)
+
+    def test_a_rounded_repeat_of_the_same_label_does_not_count(self):
+        self.call(12360)
+        self.assertEqual(self.context(12400, None, step=100)["calls_this_street"], 0)
+        self.assertEqual(self.context(12600, None, step=100)["calls_this_street"], 1)
+
+    def test_the_loop_names_the_opponents(self):
+        self.assertEqual(self.context(4000, 0)["opponent_seats"], ("TR",))
 
     def test_a_lost_call_and_a_new_street_do_not_count(self):
         self.call(4000)

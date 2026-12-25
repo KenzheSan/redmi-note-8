@@ -71,6 +71,8 @@ def record(
         owed_by_seat=ctx.get("owed_by_seat"),
         calls_this_street=ctx.get("calls_this_street"),
         called_preflop=ctx.get("called_preflop"),
+        top_bet_allin=ctx.get("top_bet_allin"),
+        opponent_seats=ctx.get("opponent_seats"),
         hero_covers=ctx.get("hero_covers"),
         behind_unpaid=ctx.get("behind_unpaid"),
         pot_floor=ctx.get("pot_floor"),

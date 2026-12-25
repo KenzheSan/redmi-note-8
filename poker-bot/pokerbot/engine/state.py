@@ -53,7 +53,7 @@ class HandState:
     open_to: Optional[int] = None
     open_varied: Optional[Tuple[int, int]] = None
     called_to: Optional[Tuple[Tuple[str, ...], int, int]] = None
-    called_preflop: bool = False
+    called_preflop_to: Optional[Tuple[int, int]] = None
     delivered_calls: Tuple[Tuple[Tuple[str, ...], int, int], ...] = ()
     shown: dict = field(default_factory=dict)
     prev_dealer: Optional[str] = None

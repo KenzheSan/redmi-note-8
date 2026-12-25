@@ -125,6 +125,35 @@ class ReraiseLadderTest(unittest.TestCase):
             )
             self.assertEqual(decide("Ah Ad", "BTN", 3, 9, stack=50)[0], "allin")
 
+    def test_the_four_bet_threshold_is_the_increment(self):
+        def evidence(ours, to):
+            last = dict(bounds=(to * BB, to * BB), to=to * BB)
+            return dict(
+                level=2,
+                hero_raised=False,
+                closed=False,
+                hero_bet=ours * BB,
+                last=last,
+            )
+
+        for ours, to, expected in ((16, 30, "raise"), (10, 30, "call")):
+            with mock.patch.object(
+                four_bet, "preflop_context", return_value=evidence(ours, to)
+            ):
+                for hole in ("Ah Ad", "Qh Qd", "Ah Kd"):
+                    action, why, amount = decide(hole, "BTN", ours, to)
+                    self.assertEqual(action, expected, (hole, why))
+                    if action == "raise":
+                        self.assertEqual(amount, 66000)
+
+    def test_a_regular_all_in_lifts_the_cap(self):
+        shove = dict(pot=40600, owed_high=2500, villain="reg", all_in_signal=True)
+        self.assertEqual(decide("Kh Qd", "BTN", 8, 10.5, **shove)[0], "fold")
+        shove["top_bet_allin"] = True
+        action, why, _ = decide("Kh Qd", "BTN", 8, 10.5, **shove)
+        self.assertEqual(action, "call")
+        self.assertNotIn("vs allin", why)
+
     def test_our_last_chips_are_not_capped(self):
         rest = dict(eff=None, eff_low=None, hero_stack_low=4 * BB, pot=28500)
         self.assertEqual(decide("Td Ts", "CO", 10, 14, **rest)[0], "call")

@@ -147,6 +147,7 @@ class AllinCallTests(unittest.TestCase):
                 hero_covers=True,
                 live_behind=1,
                 allin_badge_max=True,
+                top_bet_allin=True,
                 single_raise=True,
                 owed_high=46900,
                 owed_low=46900,

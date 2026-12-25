@@ -532,16 +532,24 @@ def street_call_limit_fold(hole, board, call, pot, bb, opponents, ctx):
     """Fold one pair, a draw or nothing to a raise after STREET_CALLS_MAX of our calls on this street
     (agreed 2026-12-25): raised in turn by small steps, each price is cheap and a top pair paid up to
     120 BB. A shove as the biggest bet, opponents who are all all-in, a call that closes the betting
-    or takes our last chips, a committed stack and a river hand nobody beats keep their rules; an old all-in with a live
+    (on the river with nobody left behind too) or takes our last chips, a committed stack and a river hand nobody beats keep their rules; an old all-in with a live
     side pot does not (review 2026-12-25)."""
-    all_in = set((ctx.get("pots") or {}).get("all_in") or ()) - {"ME"}
+    all_in = set((ctx.get("pots") or {}).get("all_in") or ())
+    seats = set(ctx.get("opponent_seats") or ())
+    last_call = (
+        len(board) == 5
+        and ctx.get("live_behind") == 0
+        and ctx.get("owed_high") is not None
+    )
     if (
         len(board) not in (3, 4, 5)
         or not limits.valid_amount(call, positive=True)
         or (ctx.get("calls_this_street") or 0) < STREET_CALLS_MAX
         or ctx.get("villain_allin")
         or ctx.get("allin_badge_max")
-        or len(all_in) >= opponents
+        or ctx.get("top_bet_allin")
+        or (seats and seats <= all_in)
+        or last_call
         or limits.call_takes_our_stack(ctx, call, bb)
         or not (
             hand_eval.own_one_pair(hole, board)
