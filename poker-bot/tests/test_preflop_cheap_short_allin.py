@@ -73,7 +73,6 @@ class CheapPriceTests(unittest.TestCase):
             "BB",
             shown_call=10000,
             hero_stack_low=50000,
-            allin_badge_max=True,
         )
         self.assertEqual(result[0], "call")
 
@@ -146,7 +145,6 @@ class CheapPriceTests(unittest.TestCase):
             "BB",
             shown_call=6000,
             amount_conflict=True,
-            allin_badge_max=True,
             pots=pots,
         )
         self.assertEqual(result[0], "call")

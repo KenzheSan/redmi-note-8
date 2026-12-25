@@ -75,6 +75,7 @@ def track_hand(
         session.hand.street_actions = {}
         session.hand.preflop_limp = False
         session.hand.small_pair_limp = False
+        session.hand.called_preflop = False
         session.hand.flop_float = None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()
@@ -482,12 +483,23 @@ def called_this_street(called_to, board, call, shown_call, me=None):
     return front_high >= paid_low and shown_call > paid_high
 
 
-def count_delivered_calls(hand, board, called):
+def count_delivered_calls(hand, board, called, call, shown_call):
     """How many Calls of ours on this street reached the table and were raised after.
 
     called is called_this_street for hand.called_to. Every delivered call has a higher label, so the
-    same one read on several frames counts once; a lost call and another board count nothing."""
+    same one read on several frames counts once; a lost call and another board count nothing. With
+    our bet unread the Call label is the whole debt; the turn came back to a higher label, so the
+    call was delivered (review 2026-12-25)."""
     calls = tuple(c for c in hand.delivered_calls if c[0] == tuple(board))
+    if not called and hand.called_to and hand.called_to[0] == tuple(board):
+        _, paid, step = hand.called_to
+        called = (
+            limits.valid_amount(paid, positive=True)
+            and limits.valid_amount(shown_call, positive=True)
+            and limits.valid_amount(call, positive=True)
+            and call >= shown_call
+            and shown_call > (amounts.bounds(paid, step) or (paid, paid))[1]
+        )
     if called and hand.called_to not in calls:
         calls += (hand.called_to,)
     hand.delivered_calls = calls

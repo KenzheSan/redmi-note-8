@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from pokerbot.engine import decision_context, turn_execution
+from pokerbot.engine import decision_context, tracking, turn_execution
 from pokerbot.engine.state import SessionState
 from pokerbot.engine.turn_policies import TurnDecision
 from pokerbot.poker import hand_story, strategy
@@ -79,6 +79,24 @@ class StreetCallLimitTest(unittest.TestCase):
             why = decide(*TOP, 2, **ctx)[1]
             self.assertNotIn(strategy.STREET_CALL_LIMIT, why)
 
+    def test_our_last_chips_are_not_limited(self):
+        rest = dict(eff=None, eff_low=None, hero_stack_low=4 * BB, level=10)
+        self.assertEqual(decide(*TOP, 2, **rest)[0], "call")
+        rest["hero_stack_conflict"] = True
+        self.assertEqual(decide(*TOP, 2, **rest)[0], "fold")
+        rest = dict(eff=None, eff_low=None, hero_stack_low=20 * BB)
+        self.assertEqual(decide(*TOP, 2, **rest)[0], "fold")
+
+    def test_a_river_hand_nobody_beats_is_not_folded(self):
+        for board in ("As Ks Qs Js Ts", "Ad Kc Qs Jh Ts"):
+            self.assertEqual(decide("2h 3d", board, 2)[0], "call")
+
+    def test_only_a_betting_closed_now_lifts_the_limit(self):
+        pots = dict(required=True, known=False, all_in=["BL"])
+        self.assertEqual(decide(*TOP, 2, pots=pots)[0], "fold")
+        pots["all_in"] = ["BL", "TR"]
+        self.assertEqual(decide(*TOP, 2, pots=pots)[0], "call")
+
     def test_a_free_check_is_never_folded(self):
         ctx = dict(calls_this_street=2, eff=200 * BB)
         action = strategy.decide(
@@ -108,12 +126,37 @@ class DeliveredCallsTest(unittest.TestCase):
                 SimpleNamespace(dry_run=False),
                 {},
                 TOP[0].split(),
-                board or self.BOARD,
+                self.BOARD if board is None else board,
                 {"call": label, "call_step": 10},
                 TurnDecision("call", "pair_top", 0),
                 button=None,
                 final="call",
                 call=label,
+                bb=BB,
+                eff=None,
+                raise_checks_freshness=False,
+                float_applied=False,
+            )
+
+    def raise_to(self, amount, result):
+        with (
+            mock.patch.object(turn_execution, "actions") as actions,
+            mock.patch.object(turn_execution.logger, "safe_log"),
+        ):
+            actions.do_raise.return_value = result
+            actions.InputTimedOut = TimeoutError
+            actions.FELT_COVERED = "felt"
+            turn_execution.execute(
+                self.session,
+                SimpleNamespace(dry_run=False),
+                {},
+                TOP[0].split(),
+                [],
+                {"call": 4000, "call_step": 10},
+                TurnDecision("raise", "AA BTN 3bet", amount),
+                button=None,
+                final="raise",
+                call=4000,
                 bb=BB,
                 eff=None,
                 raise_checks_freshness=False,
@@ -140,6 +183,28 @@ class DeliveredCallsTest(unittest.TestCase):
         self.assertEqual(self.seen(8000, 4000), 1)
         self.call(8000)
         self.assertEqual(self.seen(12000, 8000), 2)
+
+    def test_a_call_counts_when_our_bet_is_unread_and_the_price_grew(self):
+        self.call(4000)
+        self.assertEqual(self.seen(8000, 4000), 1)
+        self.call(8000)
+        self.assertEqual(self.seen(8000, None), 1)
+        self.assertEqual(self.seen(12000, None), 2)
+
+    def test_only_a_sent_preflop_call_marks_the_hand(self):
+        self.assertFalse(self.session.hand.called_preflop)
+        self.call(4000, [])
+        self.assertTrue(self.session.hand.called_preflop)
+        for result, called in (
+            ("raise not confirmed", False),
+            ("raise unavailable -> call", True),
+            ("raised to 9000", False),
+        ):
+            self.raise_to(9000, result)
+            self.assertEqual(self.session.hand.called_preflop, called, result)
+        self.call(4000, [])
+        tracking.track_hand(self.session, ["Kh", "Kd"], [], "BL")
+        self.assertFalse(self.session.hand.called_preflop)
 
     def test_a_lost_call_and_a_new_street_do_not_count(self):
         self.call(4000)

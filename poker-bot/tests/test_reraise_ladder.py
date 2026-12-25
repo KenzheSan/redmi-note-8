@@ -5,8 +5,9 @@ with the charts, so 8d7d called up to 129 BB while a direct raise to 7 BB folded
 13.11-24.12 holds 21 re-raises after our call (the smallest adds 4.5 BB), none of them a ladder."""
 
 import unittest
+from unittest import mock
 
-from pokerbot.poker import hand_story, preflop, strategy
+from pokerbot.poker import four_bet, hand_story, preflop, strategy
 
 BB = 1000
 BLINDS = {"BB": BB, "SB": BB // 2}
@@ -23,19 +24,20 @@ def decide(hole, pos, front, level, stack=200, size=5, **changes):
         eff_low=stack * BB,
         hero_stack_low=behind,
         amount_conflict=False,
+        called_preflop=True,
     )
+    pot = changes.pop("pot", level + max(level - 2 * BB, BB) + front + BB)
     ctx.update(changes)
-    pot = level + max(level - 2 * BB, BB) + front + BB
     return strategy.decide(
         hole.split(), [], level - front, pot, BB, pos, size, False, 2, ctx
     )
 
 
-def ladder(hole, pos, step):
+def ladder(hole, pos, step, stack=200):
     """The last level, in BB, the bot pays when the raisers go up by `step` from 3 BB."""
     front, level, paid = BLINDS.get(pos, 0) / BB, 3, 0
     while level <= 60:
-        if decide(hole, pos, front, level)[0] != "call":
+        if decide(hole, pos, front, level, stack)[0] != "call":
             return paid
         paid = front = level
         level += step
@@ -108,6 +110,52 @@ class ReraiseLadderTest(unittest.TestCase):
         self.assertNotEqual(decide("5h 5s", "BB", 10, 12)[0], "call")
         self.assertEqual(decide("Qh Jh", "BB", 12, 14, size=9)[0], "fold")
         self.assertEqual(decide("Ah Qh", "BTN", 12, 14, size=9)[0], "fold")
+
+    def test_a_proven_re_raise_after_our_call_keeps_the_four_bet(self):
+        evidence = dict(
+            level=2,
+            hero_raised=False,
+            closed=False,
+            hero_bet=3 * BB,
+            last=dict(bounds=(9 * BB, 9 * BB), to=9 * BB),
+        )
+        with mock.patch.object(four_bet, "preflop_context", return_value=evidence):
+            self.assertEqual(
+                decide("Ah Ad", "BTN", 3, 9), ("raise", "AA BTN 4bet", 19800)
+            )
+            self.assertEqual(decide("Ah Ad", "BTN", 3, 9, stack=50)[0], "allin")
+
+    def test_our_last_chips_are_not_capped(self):
+        rest = dict(eff=None, eff_low=None, hero_stack_low=4 * BB, pot=28500)
+        self.assertEqual(decide("Td Ts", "CO", 10, 14, **rest)[0], "call")
+        rest["hero_stack_conflict"] = True
+        self.assertEqual(decide("Td Ts", "CO", 10, 14, **rest)[0], "fold")
+
+    def test_a_30_bb_stack_does_not_pay_the_ladder(self):
+        for hole, pos in (("8d 7d", "BB"), ("Qh Jh", "BTN"), ("Td Ts", "CO")):
+            for step in (2, 4):
+                self.assertLessEqual(ladder(hole, pos, step, 30), 10, (hole, step))
+
+    def test_the_all_in_badge_lifts_the_cap_on_both_tables(self):
+        badge = dict(allin_badge_max=True, villain_allin=True, live_behind=1)
+        for size in (5, 9):
+            action = decide("8d 7d", "BB", 19, 21, size=size, **badge)[0]
+            self.assertEqual(action, "call", size)
+
+    def test_an_all_in_sign_with_unread_bets_keeps_the_cheap_call(self):
+        sign = dict(all_in_signal=True, pot=40600)
+        self.assertEqual(decide("Kh Qd", "BTN", 8, 10.5, **sign)[0], "call")
+        for refused in (
+            dict(sign, owed_high=2500),
+            dict(sign, villain="reg"),
+            dict(sign, villain="nit"),
+            dict(sign, pot=20000),
+        ):
+            self.assertEqual(decide("Kh Qd", "BTN", 8, 10.5, **refused)[0], "fold")
+
+    def test_a_re_raise_of_our_own_raise_is_not_after_a_call(self):
+        ours = dict(called_preflop=False, pot=20000)
+        self.assertEqual(decide("Ah Js", "BTN", 8, 9.2, **ours)[0], "call")
 
 
 if __name__ == "__main__":

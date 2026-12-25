@@ -531,20 +531,25 @@ STREET_CALLS_MAX = 2
 def street_call_limit_fold(hole, board, call, pot, bb, opponents, ctx):
     """Fold one pair, a draw or nothing to a raise after STREET_CALLS_MAX of our calls on this street
     (agreed 2026-12-25): raised in turn by small steps, each price is cheap and a top pair paid up to
-    120 BB. A shove, a call that closes the betting and a stack within the pot keep their rules."""
+    120 BB. A shove as the biggest bet, opponents who are all all-in, a call that closes the betting
+    or takes our last chips, a committed stack and a river hand nobody beats keep their rules; an old all-in with a live
+    side pot does not (review 2026-12-25)."""
+    all_in = set((ctx.get("pots") or {}).get("all_in") or ()) - {"ME"}
     if (
         len(board) not in (3, 4, 5)
         or not limits.valid_amount(call, positive=True)
         or (ctx.get("calls_this_street") or 0) < STREET_CALLS_MAX
         or ctx.get("villain_allin")
         or ctx.get("allin_badge_max")
-        or (ctx.get("pots") or {}).get("required")
+        or len(all_in) >= opponents
+        or limits.call_takes_our_stack(ctx, call, bb)
         or not (
             hand_eval.own_one_pair(hole, board)
             or hand_eval.classify(hole, board) in ("draw", "weak")
         )
         or _closes_betting(ctx, hole, board, opponents, pot, call, bb)
         or _river_stack_committed(hole, board, call, pot, opponents, ctx)
+        or hand_eval.unbeatable(hole, board)
     ):
         return None
     return "fold", f"{STREET_CALL_LIMIT} price{call / (pot + call):.0%}", 0

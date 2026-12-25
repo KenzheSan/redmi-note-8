@@ -218,8 +218,8 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     ranges.CALL_VS_SHORT_ALLIN whoever is behind, except against a nit and only with a known depth
     above the short-stack push/fold. Only folds change: raises and pushes keep priority; 22-66 stay
     out of paid pots and an unraised pot (an SB complete) keeps its chart (review 2026-11-21). A bet
-    raised above the cap after our call is cheap at every step, so there the price needs the All-in
-    badge (agreed 2026-12-25)."""
+    raised above the cap after our call is cheap at every step, so there it is not a
+    reason (_over_called_cap, agreed 2026-12-25)."""
     if code in EXCLUDED_SMALL_PAIRS or not (
         limits.valid_amount(call, positive=True)
         and limits.valid_amount(pot, positive=True)
@@ -243,9 +243,7 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     ):
         return None
     cheap = cheap_call_price(call, pot, ctx)
-    ladder = _over_called_cap(code, called_level(call, bb, ctx), bb) and not (
-        ctx.get("villain_allin") or ctx.get("allin_badge_max")
-    )
+    ladder = _over_called_cap(code, call, pot, bb, ctx)
     if cheap is not None and cheap <= PREFLOP_CHEAP_CALL_PRICE and not ladder:
         return f" cheap price{cheap:.0%}"
     depth = known_depth(ctx)
@@ -315,12 +313,14 @@ def cheap_call_price(call, pot, ctx):
 def called_level(call, bb, ctx):
     """The whole bet we face when it was raised after our own preflop call, else None.
 
-    More than a blind of ours stands on the frame and we are not the raiser. The price of such a bet
+    The bot sent a preflop Call as its last action, more than a blind of ours stands on the frame and
+    we are not the raiser: an unconfirmed raise of ours or a restart is no proof of a call. The price of such a bet
     is only the increment, so two players raising in turn by 2 BB looked like a cheap raise each time
     (agreed 2026-12-25). An unread own bet is the Call label less the increment."""
     shown, ours = ctx.get("shown_call"), ctx.get("hero_bet_low")
     if (
         ctx.get("aggressor")
+        or not ctx.get("called_preflop")
         or not limits.valid_amount(shown, positive=True)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(bb, positive=True)
@@ -331,10 +331,33 @@ def called_level(call, bb, ctx):
     return shown if ours > bb and shown > ours else None
 
 
-def _over_called_cap(code, level, bb):
+def _all_in_lifts_cap(call, pot, ctx):
+    """The biggest bet is an all-in, so its owner cannot raise again. With bets unread on the frame
+    any all-in sign counts, for a cheap price only and never against a nit or a regular."""
+    if ctx.get("villain_allin") or ctx.get("allin_badge_max"):
+        return True
+    if (
+        not ctx.get("all_in_signal")
+        or ctx.get("owed_high") is not None
+        or ctx.get("villain") in ("nit", "reg")
+        or not limits.valid_amount(pot, positive=True)
+    ):
+        return False
+    price = cheap_call_price(call, pot, ctx)
+    return price is not None and price <= PREFLOP_CHEAP_CALL_PRICE
+
+
+def _over_called_cap(code, call, pot, bb, ctx):
     """A hand below QQ/AK folds a bet raised after its call above CALLED_RERAISE_MAX_BB in total;
-    TT/JJ keep the cap of a direct raise."""
-    if level is None or code in VS_BIG_RAISE:
+    TT/JJ keep the cap of a direct raise. An all-in and a call for our last chips keep
+    their own rules (review 2026-12-25)."""
+    level = called_level(call, bb, ctx)
+    if (
+        level is None
+        or code in VS_BIG_RAISE
+        or limits.call_takes_our_stack(ctx, call, bb)
+        or _all_in_lifts_cap(call, pot, ctx)
+    ):
         return False
     cap = (
         ranges.BIG_RAISE_PAIR_MAX_BB
@@ -356,7 +379,7 @@ def _preflop(hole, call, bb, pos, size, pot, ctx, limpers, iso_to):
     if ctx.get("limped_preflop") and call > 0:
         facing = max(facing, bb + call)
     level = called_level(call, bb, ctx)
-    over_cap = _over_called_cap(code, level, bb)
+    over_cap = _over_called_cap(code, call, pot, bb, ctx)
     if level is not None and code in VS_BIG_RAISE:
         facing = max(facing, level - {"BB": bb, "SB": bb // 2}.get(pos, 0))
     if code in EXCLUDED_SMALL_PAIRS:
@@ -727,6 +750,9 @@ def _preflop_5max(
         if aggressor:
             return _four_bet_size(tag, 3 * (facing + bb), ctx)
         evidence = four_bet.preflop_context(ctx.get("history_events", ()), bb)
+        owed = facing
+        if called_level(call, bb, ctx) is not None:
+            owed = ctx.get("street_call", call)
         if (
             evidence
             and evidence["level"] == 2
@@ -736,7 +762,7 @@ def _preflop_5max(
             and not four_bet.PREFLOP_CONFLICTS
             & set((ctx.get("pots") or {}).get("reasons", ()))
             and evidence["last"]["bounds"][0]
-            <= facing + evidence["hero_bet"]
+            <= owed + evidence["hero_bet"]
             <= evidence["last"]["bounds"][1]
         ):
             target = evidence["last"]["to"] * (22 if in_position else 25) // 10

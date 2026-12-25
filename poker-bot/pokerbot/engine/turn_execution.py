@@ -302,6 +302,7 @@ def execute(
         }
     if not board and final == "call":
         session.hand.aggressor = False
+        session.hand.called_preflop = True
     delivered = False
     if args.dry_run:
         delivered = aggressive
@@ -309,6 +310,7 @@ def execute(
             session.hand.capped_pair_bet_board = tuple(board)
         if aggressive and not board:
             session.hand.aggressor = True
+            session.hand.called_preflop = False
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
@@ -387,6 +389,8 @@ def execute(
             ("raise state changed;", "invalid raise target;")
         ):
             session.hand.capped_pair_bet_board = tuple(board)
+        if not board:
+            session.hand.called_preflop = result == "raise unavailable -> call"
         for redirected in ("call", "check", "fold"):
             if result == f"raise unavailable -> {redirected}":
                 session.hand.street_actions[len(board)] = redirected
