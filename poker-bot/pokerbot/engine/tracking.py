@@ -1663,7 +1663,7 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         bettors=None,
         owed_by_seat=None,
         behind_unpaid=False,
-        action_closed=False,
+        closing_raiser=None,
         pot_floor=None,
     )
     if preflop:
@@ -1782,7 +1782,7 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
     result["behind_unpaid"] = _behind_unpaid(behind, bets, price_known)
     if preflop:
         result["pot_floor"] = _pot_floor(bets, pot)
-        result["action_closed"] = _action_closed(raw, result, call)
+        result["closing_raiser"] = _closing_raiser(raw, result, call)
     return result
 
 
@@ -1812,28 +1812,29 @@ def _behind_unpaid(behind, bets, price_known):
     return all(bets[seat] is not None and bets[seat][1] < top_low for seat in behind)
 
 
-def _action_closed(raw, result, call):
-    """Our full Call ends the round: one raiser without a badge, every other live seat shows the
-    Call badge and his exact label. live_behind counts such payers, because equal rounded labels
-    overlap (2026-12-26: 88 folded 7.3bb at 11% to three paid seats). Any doubt is False."""
+def _closing_raiser(raw, result, call):
+    """The raiser's seat when our full Call ends the round, else None: he has no badge, every other
+    live seat shows the Call badge and his exact label. live_behind counts such payers, because equal
+    rounded labels overlap (2026-12-26: 88 folded 7.3bb at 11% to three paid seats)."""
     low, high = result["owed_low"], result["owed_high"]
     if low is None or high is None or not low <= call <= high:
-        return False
-    live = [
-        rec
+        return None
+    live = {
+        seat: rec
         for seat, rec in raw.items()
         if seat != "ME" and rec.get("cards") is not False and rec.get("badge") != "fold"
-    ]
-    raisers = [rec for rec in live if rec.get("badge") is None]
-    if len(raisers) != 1 or not all(rec.get("cards") for rec in live):
-        return False
-    top = raisers[0]
-    return top["bet"] > raw["ME"]["bet"] and all(
+    }
+    raisers = [seat for seat, rec in live.items() if rec.get("badge") is None]
+    if len(raisers) != 1 or not all(rec.get("cards") for rec in live.values()):
+        return None
+    top = live[raisers[0]]
+    paid = top["bet"] > raw["ME"]["bet"] and all(
         rec.get("badge") in (None, "check_call")
         and not rec.get("bet_conflict")
         and (rec["bet"], rec.get("bet_step", 1)) == (top["bet"], top.get("bet_step", 1))
-        for rec in live
+        for rec in live.values()
     )
+    return raisers[0] if paid else None
 
 
 def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False):
@@ -1900,7 +1901,7 @@ def allin_call_context(session, s, call, bb, shown=None, pot=None, preflop=False
             bettors=None,
             owed_by_seat=None,
             behind_unpaid=False,
-            action_closed=False,
+            closing_raiser=None,
             pot_floor=None,
         )
         if preflop:

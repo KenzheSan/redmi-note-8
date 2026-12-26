@@ -1,5 +1,5 @@
 """2026-12-26: 77-99 belong to the strong part of the cheap re-raise calls, and opponents who
-already paid the re-raise are not players behind us (tracking `action_closed`)."""
+already paid the re-raise are not players behind us (tracking `closing_raiser`)."""
 
 import unittest
 from types import SimpleNamespace
@@ -119,7 +119,8 @@ def decide_nines(hole=("9s", "9c"), frame=None, call=NINES_CALL, **changes):
 
 
 def closed(frame, call=NINES_CALL, bb=NINES_BB):
-    return tracking.allin_call_values(frame, call, bb, preflop=True)["action_closed"]
+    values = tracking.allin_call_values(frame, call, bb, preflop=True)
+    return values["closing_raiser"] is not None
 
 
 class PairRangeTest(unittest.TestCase):
@@ -182,6 +183,34 @@ class PaidCallersTest(unittest.TestCase):
                     change = dict(pots=dict(reasons=[reason]))
                 self.assertEqual(decide_nines(**change)[0], "fold")
 
+    def test_a_nit_who_reraised_and_was_called_still_folds(self):
+        """villain is None on equal bets, so the raiser's kind comes from his seat on the frame."""
+        self.assertIsNone(
+            tracking.villain_seat([], nines_frame(), ["BL", "BR"]),
+        )
+        self.assertEqual(
+            decide_nines(preflop_kinds={"BL": "nit", "BR": None})[0], "fold"
+        )
+        for kinds in ({"BL": "station", "BR": "nit"}, {"BL": None}, {}, None):
+            with self.subTest(kinds=kinds):
+                self.assertEqual(decide_nines(preflop_kinds=kinds)[0], "call")
+
+    def test_a_proven_reraise_by_a_called_nit_folds_too(self):
+        ctx = dict(
+            aggressor=True,
+            eff_low=20000,
+            live_behind=0,
+            opponents=2,
+            shown_call=500,
+            history_events=history("MP", [("ME", 300), ("BL", 500)]),
+            closing_raiser="BL",
+        )
+        call = preflop.preflop(["9s", "9c"], 200, 100, "MP", 5, 1700, ctx)
+        self.assertEqual(call[0], "call", call[1])
+        ctx["preflop_kinds"] = {"BL": "nit"}
+        fold = preflop.preflop(["9s", "9c"], 200, 100, "MP", 5, 1700, ctx)
+        self.assertEqual(fold[0], "fold", fold[1])
+
     def test_live_behind_keeps_its_count_for_the_other_rules(self):
         values = tracking.allin_call_values(
             nines_frame(), NINES_CALL, NINES_BB, preflop=True
@@ -214,11 +243,10 @@ class PaidCallersTest(unittest.TestCase):
         self.assertIs(closed(nines_frame(), call=9000), False)
 
     def test_only_preflop_and_never_with_a_bet_conflict(self):
-        self.assertIs(
+        self.assertIsNone(
             tracking.allin_call_values(nines_frame(), NINES_CALL, NINES_BB)[
-                "action_closed"
-            ],
-            False,
+                "closing_raiser"
+            ]
         )
         frame = SimpleNamespace(
             _bot_call_seats=nines_frame(), _bot_call_conflicts=["BR:bet"]
@@ -226,7 +254,7 @@ class PaidCallersTest(unittest.TestCase):
         ctx = tracking.allin_call_context(
             SessionState(), frame, NINES_CALL, NINES_BB, preflop=True
         )
-        self.assertIs(ctx["action_closed"], False)
+        self.assertIsNone(ctx["closing_raiser"])
 
 
 if __name__ == "__main__":

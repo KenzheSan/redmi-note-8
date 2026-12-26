@@ -1069,10 +1069,18 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
     return _cheap_reraise(code, call, pot, bb, ctx)[0]
 
 
+def _nit_reraised(ctx):
+    """A nit re-raised and was called: equal bets leave ctx["villain"] None (review 2026-12-26)."""
+    kinds = ctx.get("preflop_kinds") or {}
+    return kinds.get(ctx.get("closing_raiser")) == "nit"
+
+
 def _cheap_reraise(code, call, pot, bb, ctx):
     """(reason or None, the first refusing gate or None) of cheap_reraise_call."""
     if ctx.get("villain_allin"):
         return None, "villain_allin"
+    if _nit_reraised(ctx):
+        return None, "raiser_nit"
     if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
         pot, positive=True
     ):
@@ -1117,7 +1125,7 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
     UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
     all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0 or a proven
-    action_closed (everyone counted behind already paid, 2026-12-26), and only when
+    closing_raiser (everyone counted behind already paid, 2026-12-26), and only when
     four_bet.preflop_context proves nothing. Review 2026-11-18: the shown total is at most
     UNPROVEN_RERAISE_MAX_MULTIPLE times our own bet on this frame (one re-raise, not a 4-bet), the
     journal shows our single raise with no raise before it and no later input of ours
@@ -1144,6 +1152,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     gates = (
         ("villain_allin", lambda: ctx.get("villain_allin")),
         ("all_in_signal", lambda: ctx.get("all_in_signal")),
+        ("raiser_nit", lambda: _nit_reraised(ctx)),
         (
             "amounts",
             lambda: (
@@ -1163,9 +1172,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
         ("journal_proves", lambda: _journal_decides(ctx, call, bb, code)),
         (
             "live_behind",
-            lambda: (
-                ctx.get("live_behind") != 0 and ctx.get("action_closed") is not True
-            ),
+            lambda: ctx.get("live_behind") != 0 and ctx.get("closing_raiser") is None,
         ),
         ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
         (
