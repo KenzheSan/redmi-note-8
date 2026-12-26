@@ -164,6 +164,26 @@ class TestSeatKinds(unittest.TestCase):
         )
         self.assertEqual(tracking.seat_kinds(session, info, ["BL"]), {"BL": "reg"})
 
+    def test_tight_seated_reads_the_label_and_the_confirmed_player(self):
+        from pokerbot.engine import tracking
+
+        hand, _ = recorded(KJ)
+        session = SessionState(
+            history=SimpleNamespace(hand=hand, key=1),
+            hand=HandState(history_id=1),
+        )
+        session.players["label:tight"] = dict(
+            hands=900, vpip=60, vpip_hands=900, pfr=30, pfr_hands=900
+        )
+        hand.profile_ids = {}
+        info = {"BL": {"label": "tight"}, "TR": {"label": None}}
+        self.assertTrue(tracking.tight_seated(session, info, ["BL", "TR"]))
+        self.assertFalse(tracking.tight_seated(session, info, ["TR"]))
+        hand.profile_ids = {"TR": "label:tight"}
+        self.assertTrue(tracking.tight_seated(session, info, ["TR"]))
+        session.hand.history_id = 2
+        self.assertFalse(tracking.tight_seated(session, info, ["TR"]))
+
 
 if __name__ == "__main__":
     unittest.main()

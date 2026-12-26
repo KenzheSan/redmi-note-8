@@ -292,9 +292,14 @@ def river_trips_board_fold(hole, board, call, ctx, terms):
     return f"{RIVER_TRIPS_BOARD_FOLD} beaten{share:.1%}"
 
 
-def allin_proven(ctx, hole, board, opponents):
-    """Every opponent has less than a big blind behind (call_bounds.raise_allin_proof)."""
+def allin_proven(ctx, hole, board, opponents, bystanders=False):
+    """Every opponent has less than a big blind behind (call_bounds.raise_allin_proof).
+
+    A proof that needs a player all-in since an earlier street counts only with `bystanders`: the
+    user agreed to it for allin_raise_pair_call alone (2026-12-26)."""
     proof = ctx.get("raise_allin_proof")
+    if isinstance(proof, dict) and proof.get("bystanders") and not bystanders:
+        return False
     return (
         isinstance(proof, dict)
         and proof.get("known") is True
@@ -377,7 +382,8 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     our stack must cover the uncapped debt, and the price uses the larger of the label and the debt
     the seats' bets prove. Heads-up an overpair also calls above a third up to
     ALLIN_RAISE_OVERPAIR_MAX_PRICE, only when the range model saw this shove (_model_saw_the_shove) and
-    gives at least the price plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18)."""
+    gives at least the price plus RANGE_CALL_MARGIN (agreed with the user 2026-12-18). A player all-in
+    since an earlier street is not a second live opponent: the limit stays a third (2026-12-26)."""
     proof = ctx.get("raise_allin_proof")
     owed = ctx.get("owed_high")
     if (
@@ -389,7 +395,7 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
         or not _covers_debt(ctx)
         or ctx.get("amount_conflict")
         or not ctx.get("bet_delivered_this_street")
-        or not allin_proven(ctx, hole, board, opponents)
+        or not allin_proven(ctx, hole, board, opponents, bystanders=True)
         or not _raised_our_bet(proof)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
@@ -399,7 +405,7 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
     price = debt / (pot + debt)
     limit = (
         ALLIN_RAISE_PAIR_MAX_PRICE
-        if opponents == 1
+        if opponents - len(proof.get("bystanders") or ()) == 1
         else ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE
     )
     win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
@@ -1192,7 +1198,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     2026-12-05). An all-in sign or side pots keep the call unless the all-in is a third player's from an
     earlier street (bystander_allin). Kicker Q/J, unconfirmed opponents, bets of one big blind and
     the bystander were added with the user 2026-12-26: AA and AJs only called 2 BB into 17-21. A Q/J
-    kicker never goes all-in and calls on the turn, where two pair or better paid 13 of 18 raises. It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
+    kicker needs more than half the pot behind the raise (_depth_left) and calls on the turn, where two pair or better paid 13 of 18 raises. It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
     is sized on the current pot. With eff read a raise that would leave at most half the pot after
     it behind is an All-in (eff and a known eff_low at least a big blind, review 2026-12-05); with
     eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
@@ -1209,6 +1215,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or not isinstance(kinds, dict)
         or len(kinds) != opponents
         or any(k in ("nit", "reg") for k in kinds.values())
+        or ctx.get("tight_seated")
         or nit_in_hand(ctx)
         or not _small_bet_frame(call, pot, ctx)
         or ctx.get("raised_this_street")
@@ -1225,19 +1232,36 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     size = to + int((pot + call) * SMALL_BET_RAISE_POT_SHARE)
     reason = terms["why"] + SMALL_BET_RAISE
     eff, eff_low = ctx.get("eff"), ctx.get("eff_low")
+    after = pot + call + size - to
+    if not _small_bet_raise_hand(
+        hole, board, SMALL_BET_RAISE_KICKER
+    ) and not _depth_left(size, to, after // 2, ctx):
+        return None
     if limits.valid_amount(eff, positive=True):
-        after = pot + call + size - to
         if eff - size > after // 2:
             return "raise", reason, size
         if not limits.valid_amount(eff_low, positive=True) or min(eff, eff_low) < bb:
-            return None
-        if not _small_bet_raise_hand(hole, board, SMALL_BET_RAISE_KICKER):
             return None
         return "allin", reason + " allin", eff
     cap = small_bet_raise_limit(bb, ctx)
     if cap is None or size > cap:
         return None
     return "raise", reason, size
+
+
+def _depth_left(size, to, needed, ctx):
+    """More than `needed` stays behind the raise in our stack, the effective stack and the shortest
+    bettor's; an unread stack of ours or effective one proves nothing (review 2026-12-26)."""
+    ours, eff_low = ctx.get("hero_stack_low"), ctx.get("eff_low")
+    bettor = ctx.get("bettor_stack")
+    if not limits.valid_amount(ours) or not limits.valid_amount(eff_low):
+        return False
+    behind = [ours - size, eff_low - size]
+    if limits.valid_amount(ctx.get("eff"), positive=True):
+        behind.append(ctx["eff"] - size)
+    if limits.valid_amount(bettor):
+        behind.append(bettor + to - size)
+    return min(behind) > needed
 
 
 def _all_in_stops_raise(ctx):

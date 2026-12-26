@@ -390,9 +390,8 @@ ALLIN_PROOF_BREAKS = ("identity_unavailable", "observation_restored", "hand_end"
 ALLIN_PROOF_SEAT_GAPS = ("player_changed", "seat_left", "seat_joined")
 
 
-def _street_totals(hand, current, seat, identity, excluded):
-    """Stack+bet intervals of one seat on this street's earlier frames, newest first."""
-    totals = []
+def _street_snapshots(hand, current, seat):
+    """This street's earlier snapshots, newest first, up to a break or a change of the seat's player."""
     for event in reversed(hand.events):
         if event.get("seq", 0) >= current["seq"]:
             continue
@@ -409,6 +408,13 @@ def _street_totals(hand, current, seat, identity, excluded):
             continue
         if event.get("board") != current.get("board"):
             break
+        yield event
+
+
+def _street_totals(hand, current, seat, identity, excluded):
+    """Stack+bet intervals of one seat on this street's earlier frames, newest first."""
+    totals = []
+    for event in _street_snapshots(hand, current, seat):
         if event.get("amount_recovery", {}).get("conflicts"):
             continue
         if players.identities(event.get("seats", {}), excluded).get(seat) != identity:
@@ -417,6 +423,26 @@ def _street_totals(hand, current, seat, identity, excluded):
         if total is not None:
             totals.append(total)
     return totals
+
+
+def _all_in_before_street(hand, current, seat, excluded):
+    """The seat was all-in before this street: on every frame of it, at least ALLIN_PROOF_MIN_READS,
+    the same player has the All-in badge, a bet of exactly zero and no chips read (2026-12-26)."""
+    identity = players.identities(current["seats"], excluded).get(seat)
+    frames = [current, *_street_snapshots(hand, current, seat)]
+    if not identity or len(frames) < ALLIN_PROOF_MIN_READS:
+        return False
+    for event in frames:
+        seats = event.get("seats", {})
+        record = seats.get(seat) or {}
+        if (
+            players.identities(seats, excluded).get(seat) != identity
+            or record.get("badge") != "allin"
+            or record.get("bet") != 0
+            or record.get("stack") not in (None, 0)
+        ):
+            return False
+    return True
 
 
 def _chips_behind(hand, current, seat, excluded, bb):
@@ -760,11 +786,15 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
         return None
     excluded = getattr(hand, "ambiguous_labels", set())
     identities = players.identities(seats, excluded)
-    behind = {}
+    behind, bystanders = {}, []
     for seat in opponents:
         identity = identities.get(seat)
         if not identity or getattr(hand, "profile_ids", {}).get(seat) != identity:
             return None
+        if _all_in_before_street(hand, current, seat, excluded):
+            bystanders.append(seat)
+            behind[seat] = 0
+            continue
         chips = _chips_behind(hand, current, seat, excluded, bb)
         if chips is None or chips >= bb:
             return None
@@ -778,6 +808,7 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
         "board": list(board),
         "opponents": sorted(opponents),
         "behind": behind,
+        "bystanders": sorted(bystanders),
         "hero_bet": list(ours) if ours else None,
         "top_bet": list(max(bets, key=lambda b: b[1])) if all(bets) else None,
         "through_seq": current["seq"],

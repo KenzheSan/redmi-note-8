@@ -64,6 +64,8 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         "hero_stack_low": tracking.hero_stack_low(seat_info),
         "table_read": _table_read(session, board, info, seat_info, in_hand),
         "regular_seated": tracking.regular_seated(session, seat_info),
+        "tight_seated": bool(board)
+        and tracking.tight_seated(session, seat_info, in_hand),
     }
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]

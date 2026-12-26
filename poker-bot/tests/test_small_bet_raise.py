@@ -173,7 +173,8 @@ class TestSmallBetRaise(unittest.TestCase):
                 self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
                 self.assertNotIn(action, ("raise", "allin"))
 
-    def test_real_kq_with_a_queen_kicker_raises(self):
+    def test_real_short_kq_with_a_queen_kicker_keeps_calling(self):
+        """The raise would leave less than half the pot of the 17 BB opponent behind."""
         frame = tracking.allin_call_values(frame_seats(TL=1000), 1000, 1000)
         action, why, amount = facing(
             ["Kh", "Qd"],
@@ -190,8 +191,8 @@ class TestSmallBetRaise(unittest.TestCase):
                 raise_allin_kinds={"TL": None},
             ),
         )
-        self.assertEqual((action, amount), ("raise", 1000 + 11150 * 2 // 3))
-        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+        self.assertEqual((action, amount), ("call", 0))
+        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
     def test_real_aq_with_an_unconfirmed_opponent_raises(self):
         action, why, _ = facing(
@@ -220,6 +221,35 @@ class TestSmallBetRaise(unittest.TestCase):
         self.assertEqual(action, "call")
         self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
+    def test_a_queen_kicker_needs_depth_when_the_stack_is_unread(self):
+        """Review 2026-12-26: AhQc raised to 9 966 of our 10 000."""
+        board = ["As", "8h", "3c"]
+        cases = (
+            (dict(hero_stack_low=10000), "call"),
+            (dict(eff_low=10000), "call"),
+            (dict(eff_low=None), "call"),
+            (dict(bettor_stack=2500), "call"),
+            (dict(bettor_stack=40000), "raise"),
+        )
+        for change, expected in cases:
+            with self.subTest(change=change):
+                action, why, _ = facing(["Ah", "Qc"], board, 1000, 12450, **change)
+                self.assertEqual(action, expected)
+                self.assertEqual(facing_bet.SMALL_BET_RAISE in why, expected == "raise")
+
+    def test_the_frame_reads_the_shortest_bettor(self):
+        seats = self.aces_seats(TL=dict(stack=2500, stack_step=10))
+        self.assertEqual(
+            tracking.allin_call_values(seats, 4000, 2000)["bettor_stack"], 2500
+        )
+        seats = self.aces_seats(TL=dict(stack=None))
+        self.assertIsNone(tracking.allin_call_values(seats, 4000, 2000)["bettor_stack"])
+
+    def test_a_nit_or_regular_behind_an_unconfirmed_label_keeps_the_call(self):
+        action, why, _ = facing(AK, FLOP, 1000, 12450, tight_seated=True)
+        self.assertEqual(action, "call")
+        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
+
     def test_a_ten_kicker_keeps_calling(self):
         action, why, _ = facing(
             ["Kh", "Td"],
@@ -231,9 +261,10 @@ class TestSmallBetRaise(unittest.TestCase):
         self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
     def test_real_aj_against_queen_deuce_raises(self):
-        """2026-12-26 15:40: AsJs called 2 BB on Ac8hQh, then Qc2c filled up on the river."""
+        """2026-12-26 15:40: AsJs called 2 BB on Ac8hQh, then Qc2c filled up on the river. TL had
+        82 500: the disputed read of 32 500 (step 0) must not pass for a short stack."""
         seats = dict(
-            TL=dict(stack=81200, stack_step=100, bet=4000, bet_step=10, cards=True),
+            TL=dict(stack=32500, stack_step=0, bet=4000, bet_step=10, cards=True),
             ME=dict(stack=642000, stack_step=1000, bet=0, bet_step=1, cards=True),
         )
         frame = tracking.allin_call_values(seats, 4000, 2000)
