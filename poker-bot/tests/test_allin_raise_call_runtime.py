@@ -164,25 +164,22 @@ class TestSeatKinds(unittest.TestCase):
         )
         self.assertEqual(tracking.seat_kinds(session, info, ["BL"]), {"BL": "reg"})
 
-    def test_tight_seated_reads_the_label_and_the_confirmed_player(self):
+    def test_the_shortest_bettor_sets_the_depth(self):
+        """2026-12-26 AsJs: 82 500 was read as 32 500 at step 0; the earlier agreeing read stays."""
         from pokerbot.engine import tracking
 
-        hand, _ = recorded(KJ)
-        session = SessionState(
-            history=SimpleNamespace(hand=hand, key=1),
-            hand=HandState(history_id=1),
-        )
-        session.players["label:tight"] = dict(
-            hands=900, vpip=60, vpip_hands=900, pfr=30, pfr_hands=900
-        )
-        hand.profile_ids = {}
-        info = {"BL": {"label": "tight"}, "TR": {"label": None}}
-        self.assertTrue(tracking.tight_seated(session, info, ["BL", "TR"]))
-        self.assertFalse(tracking.tight_seated(session, info, ["TR"]))
-        hand.profile_ids = {"TR": "label:tight"}
-        self.assertTrue(tracking.tight_seated(session, info, ["TR"]))
-        session.hand.history_id = 2
-        self.assertFalse(tracking.tight_seated(session, info, ["TR"]))
+        def read(stack, step, bet=0):
+            shown = dict(shown_stack=stack, shown_bet=bet, stack_step=step, bet_step=1)
+            return dict(shown, stack=stack if step == 1 else None, bet=bet)
+
+        reads = {}
+        early = dict(ME=read(642000, 1), TL=read(86500, 1), BR=read(300000, 1))
+        tracking.remember_reads(reads, early)
+        now = dict(ME=read(642000, 1), TL=read(32500, 0, 4000), BR=read(300000, 1))
+        self.assertEqual(tracking.bettor_depth(reads, now, ["TL"]), 86500)
+        self.assertEqual(tracking.bettor_depth(reads, now, ["BR", "TL"]), 86500)
+        self.assertIsNone(tracking.bettor_depth(reads, now, ["TL", "TR"]))
+        self.assertIsNone(tracking.bettor_depth(reads, now, []))
 
 
 if __name__ == "__main__":

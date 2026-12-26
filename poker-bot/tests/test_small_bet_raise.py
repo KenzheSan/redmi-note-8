@@ -4,7 +4,7 @@ our call, against up to three opponents, on a board without three of a suit, fou
 pair, and never against a regular or a nit. With the stack read, a raise that would leave at most
 half the pot behind is an All-in; with the stack unread the raise must fit min(40 BB, our stack).
 
-Widened with the user 2026-12-26: kicker J+, an unconfirmed opponent, a bet of one big blind and a
+Widened with the user 2026-12-26: kicker J+, a bet of one big blind and a
 third player all-in since an earlier street no longer stop the raise.
 
 Real hand: A♥K♣ 05.12 12:57 on 2♣8♥K♥ only called Molo's (BR, station) 1000 into 11 450 with three
@@ -42,6 +42,7 @@ def facing(hole, board, call, pot, opponents=3, **ctx):
         owed_high=1009,
         top_bet_high=1009,
         hero_bet_low=0,
+        bettor_depth=65050,
         single_raise=True,
         bets_at_blind=0,
         bets_below_blind=0,
@@ -106,6 +107,7 @@ class TestSmallBetRaise(unittest.TestCase):
             dict(opponents=4, raise_allin_kinds=four),
             dict(raise_allin_kinds=dict(MOLO_KINDS, TR="reg")),
             dict(raise_allin_kinds=dict(MOLO_KINDS, BL="nit")),
+            dict(raise_allin_kinds=dict(MOLO_KINDS, TR="unconfirmed")),
             dict(bettors=None),
             dict(single_raise=False),
             dict(single_raise=None),
@@ -186,6 +188,7 @@ class TestSmallBetRaise(unittest.TestCase):
                 frame,
                 bb=1000,
                 eff_low=17251,
+                bettor_depth=17251,
                 hero_stack_low=153500,
                 villain=None,
                 raise_allin_kinds={"TL": None},
@@ -194,19 +197,19 @@ class TestSmallBetRaise(unittest.TestCase):
         self.assertEqual((action, amount), ("call", 0))
         self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
-    def test_real_aq_with_an_unconfirmed_opponent_raises(self):
+    def test_real_aq_with_an_unconfirmed_opponent_keeps_calling(self):
+        """No answer to a shove accepts an unconfirmed player (review 2026-12-26)."""
         action, why, _ = facing(
             ["Ah", "Qc"],
             ["Qs", "6s", "9d"],
             1000,
             10450,
             opponents=2,
-            eff_low=39850,
             hero_stack_low=126500,
             raise_allin_kinds={"TL": "unconfirmed", "BR": "station"},
         )
-        self.assertEqual(action, "raise")
-        self.assertIn(facing_bet.SMALL_BET_RAISE, why)
+        self.assertEqual(action, "call")
+        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
     def test_a_queen_kicker_keeps_calling_on_the_turn(self):
         """The pool pays a turn raise of a small bet mostly with two pair or better (2026-12-26)."""
@@ -226,29 +229,16 @@ class TestSmallBetRaise(unittest.TestCase):
         board = ["As", "8h", "3c"]
         cases = (
             (dict(hero_stack_low=10000), "call"),
-            (dict(eff_low=10000), "call"),
-            (dict(eff_low=None), "call"),
-            (dict(bettor_stack=2500), "call"),
-            (dict(bettor_stack=40000), "raise"),
+            (dict(bettor_depth=3500), "call"),
+            (dict(bettor_depth=None), "call"),
+            (dict(eff=11000), "call"),
+            (dict(bettor_depth=41000), "raise"),
         )
         for change, expected in cases:
             with self.subTest(change=change):
                 action, why, _ = facing(["Ah", "Qc"], board, 1000, 12450, **change)
                 self.assertEqual(action, expected)
                 self.assertEqual(facing_bet.SMALL_BET_RAISE in why, expected == "raise")
-
-    def test_the_frame_reads_the_shortest_bettor(self):
-        seats = self.aces_seats(TL=dict(stack=2500, stack_step=10))
-        self.assertEqual(
-            tracking.allin_call_values(seats, 4000, 2000)["bettor_stack"], 2500
-        )
-        seats = self.aces_seats(TL=dict(stack=None))
-        self.assertIsNone(tracking.allin_call_values(seats, 4000, 2000)["bettor_stack"])
-
-    def test_a_nit_or_regular_behind_an_unconfirmed_label_keeps_the_call(self):
-        action, why, _ = facing(AK, FLOP, 1000, 12450, tight_seated=True)
-        self.assertEqual(action, "call")
-        self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
     def test_a_ten_kicker_keeps_calling(self):
         action, why, _ = facing(
@@ -261,10 +251,9 @@ class TestSmallBetRaise(unittest.TestCase):
         self.assertNotIn(facing_bet.SMALL_BET_RAISE, why)
 
     def test_real_aj_against_queen_deuce_raises(self):
-        """2026-12-26 15:40: AsJs called 2 BB on Ac8hQh, then Qc2c filled up on the river. TL had
-        82 500: the disputed read of 32 500 (step 0) must not pass for a short stack."""
+        """2026-12-26 15:40: AsJs called 2 BB on Ac8hQh, then Qc2c filled up on the river."""
         seats = dict(
-            TL=dict(stack=32500, stack_step=0, bet=4000, bet_step=10, cards=True),
+            TL=dict(stack=82500, stack_step=100, bet=4000, bet_step=10, cards=True),
             ME=dict(stack=642000, stack_step=1000, bet=0, bet_step=1, cards=True),
         )
         frame = tracking.allin_call_values(seats, 4000, 2000)
@@ -278,6 +267,7 @@ class TestSmallBetRaise(unittest.TestCase):
                 frame,
                 bb=2000,
                 eff_low=85146,
+                bettor_depth=85146,
                 hero_stack_low=641500,
                 raise_allin_kinds={"TL": "station"},
             ),
@@ -468,6 +458,25 @@ class TestSmallBetRaiseExecutorLimit(unittest.TestCase):
         self.assertEqual((action, amount), ("raise", 1000 + 27050 * 2 // 3))
         self.assertIn(facing_bet.SMALL_BET_RAISE, why)
         self.assertEqual(max_amount, 20000)
+
+    def test_a_queen_kicker_caps_the_executor_where_depth_ends(self):
+        """Review 2026-12-26: a Pot preset of 14 450 over the 9 966 target left 7 050 behind."""
+        ctx = dict(eff=None, hero_stack_low=21500, bettor_depth=60000, shown_call=1000)
+        why = "pair_top flop dry vs1 station" + facing_bet.SMALL_BET_RAISE
+        cap = turn_policies._limit_bet(
+            SessionState(),
+            ["Ah", "Qc"],
+            ["As", "8h", "3c"],
+            1000,
+            1000,
+            {"pot": 12450},
+            ([], {}, ["BR"], None),
+            dict(ctx, raised_this_street=False),
+            ("raise", why, 9966, None, False),
+        )[3]
+        self.assertGreaterEqual(cap, 9966)
+        self.assertGreater(21500 - cap, (12450 + cap) // 2)
+        self.assertLessEqual(21500 - cap - 2, (12450 + cap + 2) // 2)
 
     def test_a_read_stack_leaves_the_executor_as_before(self):
         action, _, _, max_amount, _ = self.limit(65100, pot=12450)

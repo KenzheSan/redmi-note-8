@@ -697,6 +697,13 @@ def remembered_depth_low(reads, info, in_hand):
     return min(ours[0], max(lows)) if lows else None
 
 
+def bettor_depth(reads, info, bettors):
+    """Lower bound of the effective stack against the shortest bettor, or None when one of them has no
+    remembered read: eff_low is the deepest opponent's (review 2026-12-26)."""
+    depths = [remembered_depth_low(reads, info, [seat]) for seat in bettors or ()]
+    return min(depths) if depths and None not in depths else None
+
+
 def record_hand_start(
     session, info, bb, pos, board=(), persist=True, *, observation=None
 ):
@@ -1343,23 +1350,6 @@ def regular_seated(session, info):
     return any(_labelled_regular(session, rec) for rec in info.values())
 
 
-def tight_seated(session, info, in_hand):
-    """An in-hand seat is a nit or a regular by its visible label or by the player this hand has
-    already confirmed there; caution needs no confirmed identity (review 2026-12-26)."""
-    hand = session.history.hand if session.history is not None else None
-    current = hand is not None and session.history.key == session.hand.history_id
-    confirmed = hand.profile_ids if current else {}
-    return any(
-        players.kind(session.players, identity) in ("nit", "reg")
-        for seat in in_hand
-        for identity in (
-            players.profile_id((info.get(seat) or {}).get("label")),
-            confirmed.get(seat),
-        )
-        if identity
-    )
-
-
 def live_opponents(info, in_hand):
     """The in-hand seats except one proven all-in on this frame: an exact zero stack (step 1) and
     the All-in badge (agreed with the user 2026-12-05, strategy.short_stack_commit). Any unread,
@@ -1683,7 +1673,6 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         closing_raiser=None,
         pot_floor=None,
         bystander_allin=False,
-        bettor_stack=None,
     )
     if preflop:
         result["single_raise_bounds"] = None
@@ -1800,24 +1789,10 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             behind.append(seat)
     result["behind_unpaid"] = _behind_unpaid(behind, bets, price_known)
     result["bystander_allin"] = bystander_allin(raw, bb)
-    result["bettor_stack"] = _bettor_stack(raw, result["bettors"])
     if preflop:
         result["pot_floor"] = _pot_floor(bets, pot)
         result["closing_raiser"] = _closing_raiser(raw, result, call)
     return result
-
-
-def _bettor_stack(raw, bettors):
-    """The shortest stack among the bettors, or None when any of them is unread or disputed (step 0:
-    2026-12-26 a stack of 82 500 was read as 32 500)."""
-    records = [raw[seat] for seat in bettors or ()]
-    if not records or not all(
-        limits.valid_amount(rec.get("stack"))
-        and limits.valid_amount(rec.get("stack_step", 1), positive=True)
-        for rec in records
-    ):
-        return None
-    return min(rec["stack"] for rec in records)
 
 
 def bystander_allin(raw, bb):

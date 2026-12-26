@@ -295,10 +295,10 @@ def river_trips_board_fold(hole, board, call, ctx, terms):
 def allin_proven(ctx, hole, board, opponents, bystanders=False):
     """Every opponent has less than a big blind behind (call_bounds.raise_allin_proof).
 
-    A proof that needs a player all-in since an earlier street counts only with `bystanders`: the
+    A proof that stands only on a player's all-in before this street counts with `bystanders`: the
     user agreed to it for allin_raise_pair_call alone (2026-12-26)."""
     proof = ctx.get("raise_allin_proof")
-    if isinstance(proof, dict) and proof.get("bystanders") and not bystanders:
+    if isinstance(proof, dict) and proof.get("needs_bystanders") and not bystanders:
         return False
     return (
         isinstance(proof, dict)
@@ -408,7 +408,13 @@ def allin_raise_pair_call(hole, board, call, pot, kind, villain, opponents, ctx)
         if opponents - len(proof.get("bystanders") or ()) == 1
         else ALLIN_RAISE_PAIR_MULTIWAY_MAX_PRICE
     )
-    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
+    win = range_equity(
+        ctx.get("equity"),
+        hole,
+        board,
+        chip_error=True,
+        finished=proof.get("bystanders") or (),
+    )
     if win is not None and win < price + RANGE_CALL_MARGIN:
         return None
     if price <= limit:
@@ -499,13 +505,15 @@ def committed_raise_allin(hole, board, call, pot, kind, villain, opponents, ctx)
     model the pool's raising range decides. Not against a nit, a regular or an unconfirmed seat,
     with a money conflict, any all-in sign (the 26.11 all-in raise rule decides) or without our bet
     standing under the raise. One attempt per street: after an All-in the executor could not send, the
-    same spot calls the price instead of reopening the panel until the turn timer acts."""
+    same spot calls the price instead of reopening the panel until the turn timer acts. A second
+    opponent proven all-in since an earlier street does not make the pot multiway (2026-12-26)."""
     proof = ctx.get("depth_upper")
     kinds = ctx.get("raise_allin_kinds")
+    bystanders = (proof or {}).get("bystanders") or ()
     if (
         len(board) != 3
         or kind != "pair_top"
-        or opponents != 1
+        or opponents - len(bystanders) != 1
         or not hand_eval.own_one_pair(hole, board)
         or hand_eval.weak_top_pair(hole, board)
         or villain in ("nit", "reg")
@@ -517,7 +525,7 @@ def committed_raise_allin(hole, board, call, pot, kind, villain, opponents, ctx)
         or ctx.get("hero_stack_conflict")
         or ctx.get("villain_allin")
         or ctx.get("raise_allin_proof")
-        or ctx.get("all_in_signal")
+        or (ctx.get("all_in_signal") and not bystanders)
         or not limits.valid_amount(call, positive=True)
         or not limits.valid_amount(pot, positive=True)
         or not limits.valid_amount(ctx.get("bb"), positive=True)
@@ -542,7 +550,9 @@ def committed_raise_allin(hole, board, call, pot, kind, villain, opponents, ctx)
     room = min(pot, pot_low) + paid
     if lower - top[1] < ctx["bb"] or behind > room:
         return None
-    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
+    win = range_equity(
+        ctx.get("equity"), hole, board, chip_error=True, finished=bystanders
+    )
     if (
         win is not None
         and win < (paid + behind) / (room + 2 * behind) + RANGE_CALL_MARGIN
@@ -1191,14 +1201,14 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     A♥K♣ 05.12 on 2♣8♥K♥ only called Molo's 1000 into 11 450 three times and Molo showed K♠7♦;
     13.11-05.12 the pool folded 55% to a raise of a small bet and called 31%. Only the flop and the
     turn, top pair with an A/K kicker (J+ on the flop) or an overpair on a board without three of a suit, four to a
-    straight (pair_top) or a pair, one to three opponents, each with a kind on this frame
-    (raise_allin_kinds) and none a nit or a regular. Only the first
+    straight (pair_top) or a pair, one to three opponents, each with a confirmed kind on this
+    frame (raise_allin_kinds) and none a nit or a regular. Only the first
     bet we face on the street, proven on this frame (_small_bet_frame); not after our bet, raise or
     call, nor after a proven raise between opponents; no amount or Pot label conflict (reviews
     2026-12-05). An all-in sign or side pots keep the call unless the all-in is a third player's from an
-    earlier street (bystander_allin). Kicker Q/J, unconfirmed opponents, bets of one big blind and
+    earlier street (bystander_allin). Kicker Q/J, bets of one big blind and
     the bystander were added with the user 2026-12-26: AA and AJs only called 2 BB into 17-21. A Q/J
-    kicker needs more than half the pot behind the raise (_depth_left) and calls on the turn, where two pair or better paid 13 of 18 raises. It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
+    kicker needs more than half the pot behind the raise (_depth_limit) and calls on the turn, where two pair or better paid 13 of 18 raises. It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
     is sized on the current pot. With eff read a raise that would leave at most half the pot after
     it behind is an All-in (eff and a known eff_low at least a big blind, review 2026-12-05); with
     eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
@@ -1214,8 +1224,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         or terms["villain"] in ("nit", "reg")
         or not isinstance(kinds, dict)
         or len(kinds) != opponents
-        or any(k in ("nit", "reg") for k in kinds.values())
-        or ctx.get("tight_seated")
+        or any(k in ("nit", "reg", "unconfirmed") for k in kinds.values())
         or nit_in_hand(ctx)
         or not _small_bet_frame(call, pot, ctx)
         or ctx.get("raised_this_street")
@@ -1233,9 +1242,8 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     reason = terms["why"] + SMALL_BET_RAISE
     eff, eff_low = ctx.get("eff"), ctx.get("eff_low")
     after = pot + call + size - to
-    if not _small_bet_raise_hand(
-        hole, board, SMALL_BET_RAISE_KICKER
-    ) and not _depth_left(size, to, after // 2, ctx):
+    cap = small_bet_raise_limit(hole, board, call, pot, ctx)
+    if cap is not None and size > cap:
         return None
     if limits.valid_amount(eff, positive=True):
         if eff - size > after // 2:
@@ -1243,25 +1251,18 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
         if not limits.valid_amount(eff_low, positive=True) or min(eff, eff_low) < bb:
             return None
         return "allin", reason + " allin", eff
-    cap = small_bet_raise_limit(bb, ctx)
-    if cap is None or size > cap:
-        return None
     return "raise", reason, size
 
 
-def _depth_left(size, to, needed, ctx):
-    """More than `needed` stays behind the raise in our stack, the effective stack and the shortest
-    bettor's; an unread stack of ours or effective one proves nothing (review 2026-12-26)."""
-    ours, eff_low = ctx.get("hero_stack_low"), ctx.get("eff_low")
-    bettor = ctx.get("bettor_stack")
-    if not limits.valid_amount(ours) or not limits.valid_amount(eff_low):
-        return False
-    behind = [ours - size, eff_low - size]
+def _depth_limit(call, pot, to, ctx):
+    """The largest raise that leaves more than half the pot after it behind in our stack and in the
+    shortest bettor's (tracking.bettor_depth); zero when either is unread (reviews 2026-12-26)."""
+    depths = [ctx.get("hero_stack_low"), ctx.get("bettor_depth")]
     if limits.valid_amount(ctx.get("eff"), positive=True):
-        behind.append(ctx["eff"] - size)
-    if limits.valid_amount(bettor):
-        behind.append(bettor + to - size)
-    return min(behind) > needed
+        depths.append(ctx["eff"])
+    if not all(limits.valid_amount(depth) for depth in depths):
+        return 0
+    return max(0, (2 * min(depths) - (pot + call - to) - 1) // 3)
 
 
 def _all_in_stops_raise(ctx):
@@ -1318,13 +1319,21 @@ def _facing_one_pair_calls_or_raise(hole, board, call, pot, opponents, ctx, term
     return decision if raised is None else raised
 
 
-def small_bet_raise_limit(bb, ctx):
-    """The executor's hard cap for small_bet_raise with eff unread: min(40 BB, our stack); None with
-    eff read. A raise panel without the slider may pick a preset up to 150% of the target (review
-    2026-12-05), so the cap the target was checked against goes to the executor too."""
-    if limits.valid_amount(ctx.get("eff"), positive=True):
-        return None
-    return limits.one_pair_depth_limit(bb, ctx.get("hero_stack_low"))
+def small_bet_raise_limit(hole, board, call, pot, ctx):
+    """The hard cap of small_bet_raise for the rule and the executor, or None without one.
+
+    With eff unread it is min(40 BB, our stack), zero when that is unread, and a Q/J kicker keeps
+    _depth_limit too. A raise panel without the slider may pick a preset up to 150% of the target
+    (review 2026-12-05), so the cap the target was checked against goes to the executor."""
+    caps = []
+    if not limits.valid_amount(ctx.get("eff"), positive=True):
+        own = ctx.get("hero_stack_low")
+        caps.append(limits.one_pair_depth_limit(ctx.get("bb"), own) or 0)
+    if not _small_bet_raise_hand(hole, board, SMALL_BET_RAISE_KICKER):
+        shown = ctx.get("shown_call")
+        to = shown if limits.valid_amount(shown, positive=True) else call
+        caps.append(_depth_limit(call, pot, max(to, call), ctx))
+    return min(caps) if caps else None
 
 
 def _small_bet_kicker(street):
@@ -1488,10 +1497,11 @@ def _facing_cheap_calls(hole, board, call, pot, opponents, ctx, terms):
     return None
 
 
-def range_equity(result, hole, board, *, chip_error=False):
+def range_equity(result, hole, board, *, chip_error=False, finished=()):
     """Our equity against the range model less two standard errors, or None. Only when every opponent's
     range already applied a bet or call on this street and skipped none: without that it is close to
-    random hands (10:27 AhJc's 43.9% had no villain action)."""
+    random hands (10:27 AhJc's 43.9% had no villain action). Seats in `finished`, all-in before this
+    street, cannot act on it (review 2026-12-26)."""
     if not result or len(board) not in (3, 4, 5):
         return None
     street = {3: "flop", 4: "turn", 5: "river"}[len(board)]
@@ -1499,7 +1509,8 @@ def range_equity(result, hole, board, *, chip_error=False):
     if not seen or any(
         a.get("skipped")
         or not any(e.get("street") == street for e in a.get("actions") or ())
-        for a in seen.values()
+        for seat, a in seen.items()
+        if seat not in finished
     ):
         return None
     return _model_low(result, hole, board, chip_error=chip_error)

@@ -485,13 +485,27 @@ def street_depth_upper(hand, hole, board, opponents, observed_at):
     2026-12-02); an opponent must be a confirmed player. A bet or an unread stack above a seat's reads
     is a misread and voids the whole proof. `lower` needs every seat's bound; `pot_low` is the pot of
     that unbet frame plus the bets now, a check on the pot label. Evidence for
-    facing_bet.committed_raise_allin only, never an observed stack or All-in."""
+    facing_bet.committed_raise_allin only, never an observed stack or All-in.
+
+    A player all-in since an earlier street (`bystanders`) has no depth to bound. Without an unbet
+    frame on our turn the opponent led, and the unbet frame of his turn stands in for it:
+    small_bet_raise raises a bet made before our turn (agreed with the user 2026-12-26)."""
     current = _decision_snapshot(hand, observed_at)
-    if not _depth_frame_ready(hand, current, hole, board, opponents, observed_at):
-        return None
     excluded = getattr(hand, "ambiguous_labels", set())
-    seats = ("ME", *opponents)
-    reference = _unbet_turn_frame(hand, current, seats)
+    bystanders = [
+        seat
+        for seat in opponents
+        if current is not None and _all_in_before_street(hand, current, seat, excluded)
+    ]
+    if not _depth_frame_ready(
+        hand, current, hole, board, opponents, observed_at, bystanders
+    ):
+        return None
+    live = [seat for seat in opponents if seat not in bystanders]
+    seats = ("ME", *live)
+    reference = _unbet_turn_frame(hand, current, seats) or _unbet_turn_frame(
+        hand, current, seats, live
+    )
     pot = interval(reference, "pot") if reference is not None else None
     if pot is None:
         return None
@@ -502,7 +516,7 @@ def street_depth_upper(hand, hole, board, opponents, observed_at):
             return None
         bounds_by_seat[seat] = bound
     totals = {seat: bounds_by_seat[seat][1] for seat in seats}
-    villain = [totals[seat] for seat in opponents]
+    villain = [totals[seat] for seat in live]
     villain_upper = max(t[1] for t in villain) if None not in villain else None
     hero_upper = totals["ME"][1] if totals["ME"] is not None else None
     known = [upper for upper in (villain_upper, hero_upper) if upper is not None]
@@ -511,7 +525,7 @@ def street_depth_upper(hand, hole, board, opponents, observed_at):
     lower = None
     if None not in totals.values():
         lower = min(totals["ME"][0], max(t[0] for t in villain))
-    top = max((bounds_by_seat[seat][0] for seat in opponents), key=lambda b: b[1])
+    top = max((bounds_by_seat[seat][0] for seat in live), key=lambda b: b[1])
     return {
         "known": True,
         "upper": min(known),
@@ -522,14 +536,16 @@ def street_depth_upper(hand, hole, board, opponents, observed_at):
         "hole": list(hole),
         "board": list(board),
         "opponents": sorted(opponents),
+        "bystanders": sorted(bystanders),
         "hero_bet": list(bounds_by_seat["ME"][0]),
         "top_bet": list(top),
         "through_seq": current["seq"],
     }
 
 
-def _depth_frame_ready(hand, current, hole, board, opponents, observed_at):
-    """The decision frame shows exactly us and these opponents live, no all-in and no money conflict."""
+def _depth_frame_ready(hand, current, hole, board, opponents, observed_at, bystanders):
+    """The decision frame shows exactly us and these opponents, no all-in except the proven bystanders
+    beside a live opponent and no money conflict."""
     if (
         current is None
         or not hand_eval.valid_cards(hole, board)
@@ -540,8 +556,8 @@ def _depth_frame_ready(hand, current, hole, board, opponents, observed_at):
         or current.get("actor") != "ME"
         or current.get("amount_recovery", {}).get("conflicts")
         or current.get("pot_conflict")
-        or current.get("all_in")
-        or not opponents
+        or not set(current.get("all_in") or ()) <= set(bystanders)
+        or not set(opponents) - set(bystanders)
         or "ME" in opponents
         or len(set(opponents)) != len(opponents)
     ):
@@ -551,12 +567,16 @@ def _depth_frame_ready(hand, current, hole, board, opponents, observed_at):
     return not (
         any(type(record.get("cards")) is not bool for record in seats.values())
         or {n for n, r in seats.items() if r.get("cards") is True} != expected
-        or any(seats[n].get("badge") in ("fold", "allin") for n in expected)
+        or any(
+            seats[n].get("badge") in ("fold", "allin")
+            for n in expected - set(bystanders)
+        )
     )
 
 
-def _unbet_turn_frame(hand, current, seats):
-    """The latest earlier frame of this street on our turn where none of these seats has bet yet."""
+def _unbet_turn_frame(hand, current, seats, turns=("ME",)):
+    """The latest earlier frame of this street on the turn of one of `turns`, ours by default, where
+    none of these seats has bet yet."""
     for event in reversed(hand.events):
         if event.get("seq", 0) >= current["seq"]:
             continue
@@ -574,7 +594,7 @@ def _unbet_turn_frame(hand, current, seats):
         if event.get("board") != current.get("board"):
             return None
         if (
-            event.get("actor") == "ME"
+            event.get("actor") in turns
             and not event.get("amount_recovery", {}).get("conflicts")
             and all(
                 interval(event.get("seats", {}).get(seat, {}), "bet") == (0, 0)
@@ -786,16 +806,17 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
         return None
     excluded = getattr(hand, "ambiguous_labels", set())
     identities = players.identities(seats, excluded)
-    behind, bystanders = {}, []
+    behind, bystanders, needed = {}, [], False
     for seat in opponents:
         identity = identities.get(seat)
         if not identity or getattr(hand, "profile_ids", {}).get(seat) != identity:
             return None
-        if _all_in_before_street(hand, current, seat, excluded):
+        early = _all_in_before_street(hand, current, seat, excluded)
+        if early:
             bystanders.append(seat)
-            behind[seat] = 0
-            continue
         chips = _chips_behind(hand, current, seat, excluded, bb)
+        if chips is None and early:
+            chips, needed = 0, True
         if chips is None or chips >= bb:
             return None
         behind[seat] = chips
@@ -809,6 +830,7 @@ def raise_allin_proof(hand, hole, board, opponents, observed_at, bb):
         "opponents": sorted(opponents),
         "behind": behind,
         "bystanders": sorted(bystanders),
+        "needs_bystanders": needed,
         "hero_bet": list(ours) if ours else None,
         "top_bet": list(max(bets, key=lambda b: b[1])) if all(bets) else None,
         "through_seq": current["seq"],

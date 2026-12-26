@@ -38,6 +38,8 @@ def frame(number, actor, tl, me, br=None):
         time=f"2026-12-26T15:39:{number:02d}",
         board=list(BOARD),
         bb=BB,
+        pot=41700,
+        pot_step=1,
         actor=actor,
         all_in=[],
         seats=dict(
@@ -69,7 +71,26 @@ def proof(snapshots):
     )
 
 
-def respond(evidence, pot=183750, call=67900, **changes):
+def model(equity, hole=HOLE):
+    """A range model where TL raised on the flop and BR only acted before it."""
+
+    def act(street, action):
+        return [dict(street=street, action=action)]
+
+    return dict(
+        known=True,
+        equity=equity,
+        stderr_equity=0.0,
+        hole=list(hole),
+        board=list(BOARD),
+        assumptions=dict(
+            TL=dict(actions=act("flop", "raise"), skipped=[]),
+            BR=dict(actions=act("preflop", "call"), skipped=[]),
+        ),
+    )
+
+
+def respond(evidence, pot=183750, call=67900, hole=HOLE, opponents=2, **changes):
     ctx = dict(
         bb=BB,
         eff=None,
@@ -90,7 +111,7 @@ def respond(evidence, pot=183750, call=67900, **changes):
         raise_allin_proof=evidence,
     )
     ctx.update(changes)
-    return st.postflop(HOLE, BOARD, call, pot, False, 2, ctx)
+    return st.postflop(hole, BOARD, call, pot, False, opponents, ctx)
 
 
 class TestBystanderAllinCall(unittest.TestCase):
@@ -100,6 +121,15 @@ class TestBystanderAllinCall(unittest.TestCase):
         action, why, _ = respond(evidence)
         self.assertEqual(action, "call", why)
         self.assertIn("allin raise call", why)
+
+    def test_the_range_model_still_refuses_a_low_equity(self):
+        """Review 2026-12-26: BR cannot act on the flop, which hid the equity of 15%."""
+        hole = ["Kd", "4d"]
+        evidence = dict(proof(frames()), hole=hole)
+        self.assertEqual(
+            respond(evidence, hole=hole, equity=model(0.15, hole))[0], "fold"
+        )
+        self.assertEqual(respond(proof(frames()), equity=model(0.7))[0], "call")
 
     def test_above_a_third_the_fold_stays(self):
         self.assertEqual(respond(proof(frames()), pot=120000)[0], "fold")
@@ -135,11 +165,84 @@ class TestBystanderAllinCall(unittest.TestCase):
         snapshots[0]["seats"]["BR"]["label"] = "dev901"
         self.assertIsNone(proof(snapshots))
 
+    def test_a_read_zero_stack_is_proven_for_every_rule_as_before(self):
+        """Review 2026-12-26: AhKd lost its call at 19% when BR showed a zero stack."""
+        snapshots = frames()
+        for snapshot in snapshots:
+            snapshot["seats"]["BR"].update(stack=0, stack_step=1)
+        evidence = proof(snapshots)
+        self.assertEqual(evidence["bystanders"], ["BR"])
+        self.assertTrue(
+            facing_bet.allin_proven({"raise_allin_proof": evidence}, HOLE, BOARD, 2)
+        )
+
     def test_the_other_all_in_rules_do_not_use_the_proof(self):
         evidence = proof(frames())
         self.assertFalse(
             facing_bet.allin_proven({"raise_allin_proof": evidence}, HOLE, BOARD, 2)
         )
+
+
+def reraised(top=80000, behind=25000, br=None):
+    """TL led 4 000, we raised to 37 100 and he made it 80 000 with 25 000 behind."""
+    snapshots = frames()
+    snapshots[-1] = frame(16, "ME", seat(behind, top), seat(567900, 37100), br)
+    hand = history.HandHistory("h", list(HOLE))
+    hand.events = snapshots
+    hand.previous = deepcopy(snapshots[-1])
+    hand.profile_ids = players.identities(snapshots[-1]["seats"])
+    return call_bounds.street_depth_upper(
+        hand, HOLE, BOARD, ["TL", "BR"], snapshots[-1]["time"]
+    )
+
+
+class TestBystanderCommittedRaise(unittest.TestCase):
+    """Agreed with the user 2026-12-26: AA folded at 21% to a raise that left 25 000 behind."""
+
+    def answer(self, depth, **changes):
+        base = dict(villain_allin=False, eff_low=103996, depth_upper=depth)
+        return respond(None, pot=158750, call=42900, **{**base, **changes})
+
+    def test_aces_shove_over_the_raise(self):
+        depth = reraised()
+        self.assertEqual(depth["bystanders"], ["BR"])
+        action, why, amount = self.answer(depth)
+        self.assertEqual((action, amount), ("allin", 105000), why)
+        self.assertIn("committed raise allin", why)
+
+    def test_heads_up_aces_shove_when_the_opponent_led(self):
+        """Agreed with the user 2026-12-26: a lead leaves no unbet frame on our turn."""
+        snapshots = frames()
+        snapshots[-1] = frame(16, "ME", seat(25000, 80000), seat(567900, 37100))
+        for snapshot in snapshots:
+            del snapshot["seats"]["BR"]
+        hand = history.HandHistory("h", list(HOLE))
+        hand.events = snapshots
+        hand.previous = deepcopy(snapshots[-1])
+        hand.profile_ids = players.identities(snapshots[-1]["seats"])
+        depth = call_bounds.street_depth_upper(
+            hand, HOLE, BOARD, ["TL"], snapshots[-1]["time"]
+        )
+        action, why, amount = self.answer(
+            depth,
+            opponents=1,
+            all_in_signal=False,
+            raise_allin_kinds={"TL": "station"},
+        )
+        self.assertEqual((action, amount), ("allin", 105000), why)
+
+    def test_without_the_proof_the_fold_stays(self):
+        for record in (seat(8280, 0), seat(None, 4000, badge="allin")):
+            with self.subTest(record=record):
+                self.assertEqual(self.answer(reraised(br=record))[0], "fold")
+        self.assertEqual(self.answer(None)[0], "fold")
+        for change in (
+            dict(villain_allin=True),
+            dict(raise_allin_kinds={"TL": "unconfirmed", "BR": "station"}),
+            dict(equity=model(0.15)),
+        ):
+            with self.subTest(change=change):
+                self.assertNotEqual(self.answer(reraised(), **change)[0], "allin")
 
 
 if __name__ == "__main__":

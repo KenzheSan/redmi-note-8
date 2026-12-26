@@ -64,8 +64,6 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         "hero_stack_low": tracking.hero_stack_low(seat_info),
         "table_read": _table_read(session, board, info, seat_info, in_hand),
         "regular_seated": tracking.regular_seated(session, seat_info),
-        "tight_seated": bool(board)
-        and tracking.tight_seated(session, seat_info, in_hand),
     }
     villain_info = tracking.villain_diagnostics(
         session, board, seat_info, in_hand, ctx["villain"]
@@ -106,6 +104,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         tracking.allin_call_context(
             session, frame, call, bb, shown=label, pot=pot_label, preflop=not board
         )
+    )
+    ctx["bettor_depth"] = tracking.bettor_depth(
+        hand.depth_reads, seat_info, ctx.get("bettors")
     )
     ctx["all_in_signal"] = all_in_signal(history_hand, seat_info, in_hand)
     ctx["live_opponents"] = live_opponents(session, frame, board, seat_info, in_hand)

@@ -167,7 +167,6 @@ class AllinCallTests(unittest.TestCase):
                 closing_raiser=None,
                 pot_floor=None,
                 bystander_allin=False,
-                bettor_stack=11,
             ),
         )
         self.assertFalse(
