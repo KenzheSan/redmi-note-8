@@ -103,6 +103,7 @@ def context(frame, events, call, bb, **changes):
     base = dict(
         aggressor=True,
         villain=None,
+        villain_reason="ambiguous_opponent",
         eff=None,
         eff_low=80000,
         opponents=2,
@@ -201,6 +202,7 @@ class PaidCallersTest(unittest.TestCase):
             eff_low=20000,
             live_behind=0,
             opponents=2,
+            villain_reason="ambiguous_opponent",
             shown_call=500,
             history_events=history("MP", [("ME", 300), ("BL", 500)]),
             closing_raiser="BL",
@@ -217,6 +219,7 @@ class PaidCallersTest(unittest.TestCase):
             eff_low=20000,
             live_behind=0,
             opponents=2,
+            villain_reason="ambiguous_opponent",
             shown_call=900,
             closing_raiser="BL",
         )
@@ -229,12 +232,34 @@ class PaidCallersTest(unittest.TestCase):
                 self.assertEqual(move, "fold", why)
                 self.assertIn("vs nit", why)
 
+    def test_a_raiser_seen_alone_on_top_keeps_the_villain_rules(self):
+        """Heads-up a rarely playing raiser is no nit; a nit who only called the open raised nothing."""
+        ctx = dict(aggressor=True, eff_low=80000, live_behind=0, shown_call=9000)
+        rare = dict(
+            opponents=1,
+            closing_raiser="BL",
+            villain_reason="unclassified_statistics",
+            preflop_kinds={"BL": "nit"},
+        )
+        unread = dict(
+            opponents=2,
+            villain_reason="label_unread",
+            preflop_kinds={"BL": "nit", "BR": None},
+        )
+        for name, change in (("rare", rare), ("unread label", unread)):
+            with self.subTest(name=name):
+                result = preflop.preflop(
+                    ["Js", "Jc"], 6000, 1000, "BTN", 5, 14000, dict(ctx, **change)
+                )
+                self.assertEqual(result[0], "call", result[1])
+
     def test_a_nit_is_known_from_the_journal_or_feared_without_a_raiser(self):
         ctx = dict(
             aggressor=True,
             eff_low=20000,
             live_behind=0,
             opponents=2,
+            villain_reason="ambiguous_opponent",
             shown_call=500,
             history_events=history("MP", [("ME", 300), ("BL", 500)]),
             closing_raiser=None,
@@ -251,7 +276,11 @@ class PaidCallersTest(unittest.TestCase):
                 matched_raiser=dict(kind="station", passive=False),
                 preflop_kinds={"BL": "station", "BR": "nit"},
             ),
-            dict(villain="station", preflop_kinds={"BL": "station", "BR": "nit"}),
+            dict(
+                villain="station",
+                villain_reason="classified",
+                preflop_kinds={"BL": "station", "BR": "nit"},
+            ),
             dict(
                 villain_reason="too_few_known_hands",
                 preflop_kinds={"BL": None, "BR": "nit"},

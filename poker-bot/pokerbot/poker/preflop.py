@@ -31,6 +31,8 @@ AK_SHOVE_LIMITS_BB = {"station": 150, "maniac": 150, None: 100}
 
 AK_REG_ALLIN_MAX_BB = 100
 
+AMBIGUOUS_OPPONENT = "ambiguous_opponent"
+
 UNKNOWN_REASONS = ("too_few_known_hands", "unclassified_statistics")
 
 PREFLOP_CHEAP_CALL_PRICE = 0.08
@@ -1070,18 +1072,18 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
 
 
 def _nit_reraised(ctx):
-    """A nit may have re-raised us when equal bets leave ctx["villain"] None (review 2026-12-26).
+    """A nit may have re-raised us when equal bets hide the raiser from ctx["villain"] (review
+    2026-12-26). A raiser seen alone on top keeps the villain rules, whatever his kind here.
 
     The raiser is the frame's closing_raiser or the journal's matched_raiser; when neither names him,
     any nit in the hand may be the one."""
+    if ctx.get("villain_reason") != AMBIGUOUS_OPPONENT:
+        return False
     kinds = ctx.get("preflop_kinds") or {}
     seat, matched = ctx.get("closing_raiser"), ctx.get("matched_raiser")
     if kinds.get(seat) == "nit" or (matched and matched["kind"] == "nit"):
         return True
-    named = seat or matched or ctx.get("villain")
-    if named or ctx.get("villain_reason") in UNKNOWN_REASONS:
-        return False
-    return "nit" in kinds.values()
+    return not (seat or matched) and "nit" in kinds.values()
 
 
 def _round_closed(ctx, bb):
