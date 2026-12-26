@@ -173,7 +173,7 @@ def _hides_a_raise(later, seat, price):
     return known is None or known[0] > price
 
 
-def _several_raisers(snapshots, bb):
+def several_raisers(snapshots, bb):
     """Two opponents may each have opened a new bet level, even if their bets match now.
 
     A level belongs to the seats that show it first. One level is one raise; more levels are one player's
@@ -229,7 +229,7 @@ def lone_raise(events, bb, opponents, hero_raised):
         if seat != "ME"
     ):
         return None
-    if _several_raisers(snapshots, bb):
+    if several_raisers(snapshots, bb):
         return None
     hero = _stack_ceiling(snapshots, "ME")
     villains = [_stack_ceiling(snapshots, seat) for seat in live]

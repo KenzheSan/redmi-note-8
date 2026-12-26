@@ -796,7 +796,7 @@ def _preflop_5max(
             if bigger > three_bet:
                 return "raise", tag + BIG_THREE_BET, bigger
         return "raise", tag + " 3bet", three_bet
-    if ctx.get("villain") == "nit":
+    if ctx.get("villain") == "nit" or (aggressor and _nit_reraised(ctx)):
         return "fold", tag + " vs nit", 0
     limps = sb_late_three_bet_limpers(code, pos, call, bb, aggressor, ctx)
     if limps is not None:
@@ -1070,17 +1070,41 @@ def cheap_reraise_call(code, call, pot, bb, ctx):
 
 
 def _nit_reraised(ctx):
-    """A nit re-raised and was called: equal bets leave ctx["villain"] None (review 2026-12-26)."""
+    """A nit may have re-raised us when equal bets leave ctx["villain"] None (review 2026-12-26).
+
+    The raiser is the frame's closing_raiser or the journal's matched_raiser; when neither names him,
+    any nit in the hand may be the one."""
     kinds = ctx.get("preflop_kinds") or {}
-    return kinds.get(ctx.get("closing_raiser")) == "nit"
+    seat, matched = ctx.get("closing_raiser"), ctx.get("matched_raiser")
+    if kinds.get(seat) == "nit" or (matched and matched["kind"] == "nit"):
+        return True
+    named = seat or matched or ctx.get("villain")
+    if named or ctx.get("villain_reason") in UNKNOWN_REASONS:
+        return False
+    return "nit" in kinds.values()
+
+
+def _round_closed(ctx, bb):
+    """Our call ends the round of one re-raise: everyone paid closing_raiser, who keeps proven chips
+    behind (an all-in may show no badge) and nobody may hide a raise of his own (a 4-bet)."""
+    raiser = ctx.get("closing_raiser")
+    snapshots = [
+        e for e in ctx.get("history_events", ()) if e.get("type") == "snapshot"
+    ]
+    if raiser is None or not snapshots:
+        return False
+    record = snapshots[-1].get("seats", {}).get(raiser) or {}
+    return (
+        record.get("stack") != 0
+        and _chips_behind(snapshots, raiser) is not None
+        and not four_bet.several_raisers(snapshots, bb)
+    )
 
 
 def _cheap_reraise(code, call, pot, bb, ctx):
     """(reason or None, the first refusing gate or None) of cheap_reraise_call."""
     if ctx.get("villain_allin"):
         return None, "villain_allin"
-    if _nit_reraised(ctx):
-        return None, "raiser_nit"
     if not limits.valid_amount(call, positive=True) or not limits.valid_amount(
         pot, positive=True
     ):
@@ -1125,7 +1149,7 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
     UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
     all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0 or a proven
-    closing_raiser (everyone counted behind already paid, 2026-12-26), and only when
+    _round_closed (everyone counted behind already paid, 2026-12-26), and only when
     four_bet.preflop_context proves nothing. Review 2026-11-18: the shown total is at most
     UNPROVEN_RERAISE_MAX_MULTIPLE times our own bet on this frame (one re-raise, not a 4-bet), the
     journal shows our single raise with no raise before it and no later input of ours
@@ -1152,7 +1176,6 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     gates = (
         ("villain_allin", lambda: ctx.get("villain_allin")),
         ("all_in_signal", lambda: ctx.get("all_in_signal")),
-        ("raiser_nit", lambda: _nit_reraised(ctx)),
         (
             "amounts",
             lambda: (
@@ -1172,7 +1195,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
         ("journal_proves", lambda: _journal_decides(ctx, call, bb, code)),
         (
             "live_behind",
-            lambda: ctx.get("live_behind") != 0 and ctx.get("closing_raiser") is None,
+            lambda: ctx.get("live_behind") != 0 and not _round_closed(ctx, bb),
         ),
         ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
         (

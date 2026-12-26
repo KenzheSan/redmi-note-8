@@ -211,6 +211,105 @@ class PaidCallersTest(unittest.TestCase):
         fold = preflop.preflop(["9s", "9c"], 200, 100, "MP", 5, 1700, ctx)
         self.assertEqual(fold[0], "fold", fold[1])
 
+    def test_a_called_nit_is_not_paid_by_the_wider_three_bet_calls(self):
+        ctx = dict(
+            aggressor=True,
+            eff_low=20000,
+            live_behind=0,
+            opponents=2,
+            shown_call=900,
+            closing_raiser="BL",
+        )
+        for hole in (("Js", "Jc"), ("Ts", "Tc"), ("As", "Qs")):
+            with self.subTest(hole=hole):
+                args = (list(hole), 600, 100, "BTN", 5, 2250)
+                self.assertEqual(preflop.preflop(*args, ctx)[0], "call")
+                nit = dict(ctx, preflop_kinds={"BL": "nit", "BR": None})
+                move, why, _ = preflop.preflop(*args, nit)
+                self.assertEqual(move, "fold", why)
+                self.assertIn("vs nit", why)
+
+    def test_a_nit_is_known_from_the_journal_or_feared_without_a_raiser(self):
+        ctx = dict(
+            aggressor=True,
+            eff_low=20000,
+            live_behind=0,
+            opponents=2,
+            shown_call=500,
+            history_events=history("MP", [("ME", 300), ("BL", 500)]),
+            closing_raiser=None,
+        )
+        args = (["9s", "9c"], 200, 100, "MP", 5, 1700)
+        folds = (
+            dict(matched_raiser=dict(kind="nit", passive=False)),
+            dict(preflop_kinds={"BL": None, "BR": "nit"}),
+        )
+        calls = (
+            dict(),
+            dict(preflop_kinds={"BL": None, "BR": "station"}),
+            dict(
+                matched_raiser=dict(kind="station", passive=False),
+                preflop_kinds={"BL": "station", "BR": "nit"},
+            ),
+            dict(villain="station", preflop_kinds={"BL": "station", "BR": "nit"}),
+            dict(
+                villain_reason="too_few_known_hands",
+                preflop_kinds={"BL": None, "BR": "nit"},
+            ),
+        )
+        for expected, changes in (("fold", folds), ("call", calls)):
+            for change in changes:
+                with self.subTest(expected=expected, change=change):
+                    result = preflop.preflop(*args, dict(ctx, **change))
+                    self.assertEqual(result[0], expected, result[1])
+
+    def test_a_possible_four_bet_is_not_a_closed_reraise(self):
+        """BR's 3-bet was unread; BL 4-bet and BR matched him: two raisers, not a caller."""
+        frame = nines_frame()
+        opened = dict(
+            frame,
+            BR=seat(2000, 10, stack=88100),
+            BL=seat(1000, 10, stack=85400),
+        )
+        raised = dict(opened, BL=seat(29200, stack=57100))
+        unread = seat(None, 0, stack=70000)
+        hidden = dict(opened, BR=unread)
+
+        def decide(*frames):
+            shots = [
+                dict(type="snapshot", street="preflop", seats=seats) for seats in frames
+            ]
+            events = shots + nines_events(frame)
+            return decide_nines(history_events=events)
+
+        self.assertEqual(decide(opened, raised)[0], "call")
+        self.assertEqual(decide(opened, hidden, raised)[0], "call")
+        four_bet = dict(raised, BR=unread)
+        self.assertEqual(decide(opened, hidden, four_bet)[0], "fold")
+
+    def test_a_raiser_without_proven_chips_behind_may_be_all_in(self):
+        frame = nines_frame()
+        before = dict(
+            type="snapshot",
+            street="preflop",
+            seats=dict(frame, BL=seat(1000, 10, stack=28200)),
+        )
+        deep = dict(
+            before, seats=dict(frame, BL=seat(1000, 10, stack=85400, stack_step=100))
+        )
+        unread = dict(frame, BL=seat(29200, stack=None, stack_step=0))
+        broke = dict(frame, BL=seat(29200, stack=0, stack_step=1))
+        for name, seats, earlier, expected in (
+            ("whole stack", unread, before, "fold"),
+            ("never read", unread, None, "fold"),
+            ("zero", broke, deep, "fold"),
+            ("chips behind", unread, deep, "call"),
+        ):
+            with self.subTest(name=name):
+                events = ([earlier] if earlier else []) + nines_events(seats)
+                result = decide_nines(frame=seats, history_events=events)
+                self.assertEqual(result[0], expected, result[1])
+
     def test_live_behind_keeps_its_count_for_the_other_rules(self):
         values = tracking.allin_call_values(
             nines_frame(), NINES_CALL, NINES_BB, preflop=True
