@@ -154,7 +154,9 @@ def _limit_bet(session, hole, board, call, bb, info, table_context, ctx, selecti
     if short_check is not None:
         action, why, raise_to = short_check
     if call > 0 and action == "raise" and facing_bet.SMALL_BET_RAISE in why:
-        cap = facing_bet.small_bet_raise_limit(bb, ctx)
+        cap = facing_bet.small_bet_raise_limit(
+            hole, board, call, info["pot"], dict(ctx, bb=bb)
+        )
         if cap is not None:
             policy_max_amount = (
                 cap if policy_max_amount is None else min(policy_max_amount, cap)

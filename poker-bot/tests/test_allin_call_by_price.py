@@ -166,6 +166,7 @@ class AllinCallTests(unittest.TestCase):
                 behind_unpaid=True,
                 closing_raiser=None,
                 pot_floor=None,
+                bystander_allin=False,
             ),
         )
         self.assertFalse(

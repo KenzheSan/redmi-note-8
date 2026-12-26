@@ -164,6 +164,23 @@ class TestSeatKinds(unittest.TestCase):
         )
         self.assertEqual(tracking.seat_kinds(session, info, ["BL"]), {"BL": "reg"})
 
+    def test_the_shortest_bettor_sets_the_depth(self):
+        """2026-12-26 AsJs: 82 500 was read as 32 500 at step 0; the earlier agreeing read stays."""
+        from pokerbot.engine import tracking
+
+        def read(stack, step, bet=0):
+            shown = dict(shown_stack=stack, shown_bet=bet, stack_step=step, bet_step=1)
+            return dict(shown, stack=stack if step == 1 else None, bet=bet)
+
+        reads = {}
+        early = dict(ME=read(642000, 1), TL=read(86500, 1), BR=read(300000, 1))
+        tracking.remember_reads(reads, early)
+        now = dict(ME=read(642000, 1), TL=read(32500, 0, 4000), BR=read(300000, 1))
+        self.assertEqual(tracking.bettor_depth(reads, now, ["TL"]), 86500)
+        self.assertEqual(tracking.bettor_depth(reads, now, ["BR", "TL"]), 86500)
+        self.assertIsNone(tracking.bettor_depth(reads, now, ["TL", "TR"]))
+        self.assertIsNone(tracking.bettor_depth(reads, now, []))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -105,6 +105,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
             session, frame, call, bb, shown=label, pot=pot_label, preflop=not board
         )
     )
+    ctx["bettor_depth"] = tracking.bettor_depth(
+        hand.depth_reads, seat_info, ctx.get("bettors")
+    )
     ctx["all_in_signal"] = all_in_signal(history_hand, seat_info, in_hand)
     ctx["live_opponents"] = live_opponents(session, frame, board, seat_info, in_hand)
     ctx["shown_call"] = info["call"]
