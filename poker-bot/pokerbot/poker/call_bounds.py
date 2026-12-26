@@ -425,6 +425,20 @@ def _street_totals(hand, current, seat, identity, excluded):
     return totals
 
 
+def _no_chips_read(record, bb):
+    """No stack, a zero one, or a disputed read (step 0) under a big blind: the All-in label over the
+    stack is read as 11 in every tenth such frame (review 2026-12-26)."""
+    stack = record.get("stack")
+    if stack in (None, 0):
+        return True
+    return (
+        record.get("stack_step") == 0
+        and limits.valid_amount(stack)
+        and limits.valid_amount(bb, positive=True)
+        and stack < bb
+    )
+
+
 def _all_in_before_street(hand, current, seat, excluded):
     """The seat was all-in before this street: on every frame of it, at least ALLIN_PROOF_MIN_READS,
     the same player has the All-in badge, a bet of exactly zero and no chips read (2026-12-26)."""
@@ -439,7 +453,7 @@ def _all_in_before_street(hand, current, seat, excluded):
             players.identities(seats, excluded).get(seat) != identity
             or record.get("badge") != "allin"
             or record.get("bet") != 0
-            or record.get("stack") not in (None, 0)
+            or not _no_chips_read(record, event.get("bb"))
         ):
             return False
     return True
@@ -450,7 +464,8 @@ def _chips_behind(hand, current, seat, excluded, bb):
 
     Within a street stack plus posted bet cannot increase, so every earlier read of the same player
     on this street bounds the current total; the reads must agree (a stack-first animation frame
-    disagrees) and there must be at least ALLIN_PROOF_MIN_READS of them. A visible stack under a BB
+    disagrees) and there must be at least ALLIN_PROOF_MIN_READS of them, or one beside the All-in
+    badge (agreed with the user 2026-12-26). A visible stack under a BB
     proves it alone only with the All-in badge: one OCR read of '4' for a deep stack must not, nor
     may it shrink what the earlier reads leave behind (review 2026-11-26)."""
     record = current["seats"].get(seat, {})
@@ -459,13 +474,15 @@ def _chips_behind(hand, current, seat, excluded, bb):
     if bet is None:
         return None
     stack = interval(record, "stack", recoveries, seat)
-    if stack is None and limits.valid_amount(record.get("stack"), positive=True):
-        return None
-    if stack is not None and (stack[1] >= bb or record.get("badge") == "allin"):
+    badge = record.get("badge") == "allin"
+    if stack is None and not (badge and _no_chips_read(record, bb)):
+        if limits.valid_amount(record.get("stack"), positive=True):
+            return None
+    if stack is not None and (stack[1] >= bb or badge):
         return stack[1]
     identity = players.identities(current["seats"], excluded).get(seat)
     totals = _street_totals(hand, current, seat, identity, excluded)
-    if not totals or len(totals) < ALLIN_PROOF_MIN_READS:
+    if len(totals) < (1 if badge else ALLIN_PROOF_MIN_READS):
         return None
     low = max(total[0] for total in totals)
     high = min(total[1] for total in totals)

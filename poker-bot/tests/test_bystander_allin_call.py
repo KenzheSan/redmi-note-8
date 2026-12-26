@@ -176,6 +176,20 @@ class TestBystanderAllinCall(unittest.TestCase):
             facing_bet.allin_proven({"raise_allin_proof": evidence}, HOLE, BOARD, 2)
         )
 
+    def test_the_badge_misread_as_a_tiny_stack_keeps_the_proof(self):
+        """The All-in label over the stack is read as 11 at step 0 (354 hands, 8413dce965b5:273)."""
+        snapshots = frames()
+        for snapshot in snapshots:
+            snapshot["seats"]["BR"].update(stack=11, stack_step=0)
+        self.assertEqual(respond(proof(snapshots), equity=model(0.7))[0], "call")
+        snapshots = frames()
+        snapshots[1]["seats"]["BR"].update(stack=11, stack_step=0)
+        self.assertEqual(respond(proof(snapshots))[0], "call")
+        for stack, step in ((11, 1), (8280, 0)):
+            with self.subTest(stack=stack, step=step):
+                snapshots[1]["seats"]["BR"].update(stack=stack, stack_step=step)
+                self.assertEqual(respond(proof(snapshots))[0], "fold")
+
     def test_the_other_all_in_rules_do_not_use_the_proof(self):
         evidence = proof(frames())
         self.assertFalse(
@@ -231,6 +245,11 @@ class TestBystanderCommittedRaise(unittest.TestCase):
         )
         self.assertEqual((action, amount), ("allin", 105000), why)
 
+    def test_a_noisy_all_in_label_keeps_the_shove(self):
+        noise = seat(11, 0, badge="allin")
+        noise["stack_step"] = 0
+        self.assertEqual(self.answer(reraised(br=noise))[0], "allin")
+
     def test_without_the_proof_the_fold_stays(self):
         for record in (seat(8280, 0), seat(None, 4000, badge="allin")):
             with self.subTest(record=record):
@@ -243,6 +262,44 @@ class TestBystanderCommittedRaise(unittest.TestCase):
         ):
             with self.subTest(change=change):
                 self.assertNotEqual(self.answer(reraised(), **change)[0], "allin")
+
+
+class TestShoverProvenByBadge(unittest.TestCase):
+    """Agreed with the user 2026-12-26: one read of the street plus the All-in badge prove the shove
+    when the bet takes that whole read (8413dce965b5:335 had a single read of 86 500)."""
+
+    def snapshots(self, read=105000, top=105000, **shover):
+        """TL's stack is read once, disputed on the bet frame, and gone under the shove."""
+        result = frames()[1:]
+        result[0]["seats"]["TL"].update(stack=read)
+        result[1]["seats"]["TL"].update(stack=51000, stack_step=0)
+        result[2]["seats"]["TL"].update(bet=top, **shover)
+        return result
+
+    def test_one_read_and_the_badge_call(self):
+        self.assertEqual(respond(proof(self.snapshots()))[0], "call")
+
+    def test_the_label_misread_as_a_tiny_stack_calls(self):
+        """The shover's own All-in label was read as 11 in 68 of 519 decisions."""
+        noise = dict(stack=11, stack_step=0)
+        self.assertEqual(respond(proof(self.snapshots(**noise)))[0], "call")
+
+    def test_anything_less_keeps_the_fold(self):
+        cases = dict(
+            no_badge=dict(badge=None),
+            noise_without_badge=dict(badge=None, stack=11, stack_step=0),
+            chips_left=dict(top=80000),
+            bet_above_the_read=dict(top=140000),
+            disputed_big_stack=dict(stack=50000, stack_step=0),
+        )
+        for name, change in cases.items():
+            with self.subTest(name=name):
+                self.assertIsNone(proof(self.snapshots(**change)))
+
+    def test_no_read_at_all_keeps_the_fold(self):
+        snapshots = self.snapshots()
+        snapshots[0]["seats"]["TL"].update(stack=None, stack_step=0)
+        self.assertIsNone(proof(snapshots))
 
 
 if __name__ == "__main__":
