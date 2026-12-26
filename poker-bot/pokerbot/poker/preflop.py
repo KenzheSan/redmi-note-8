@@ -1116,7 +1116,8 @@ UNPROVEN_RERAISE_MAX_MULTIPLE = 3.5
 def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
     UNPROVEN_RERAISE_MAX_PRICE, the call at most UNPROVEN_RERAISE_MAX_BB big blinds, not against an
-    all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0, and only when
+    all-in (villain_allin or the engine's all_in_signal), a read live_behind of 0 or a proven
+    action_closed (everyone counted behind already paid, 2026-12-26), and only when
     four_bet.preflop_context proves nothing. Review 2026-11-18: the shown total is at most
     UNPROVEN_RERAISE_MAX_MULTIPLE times our own bet on this frame (one re-raise, not a 4-bet), the
     journal shows our single raise with no raise before it and no later input of ours
@@ -1160,7 +1161,12 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
             lambda: shown > UNPROVEN_RERAISE_MAX_MULTIPLE * hero_bet,
         ),
         ("journal_proves", lambda: _journal_decides(ctx, call, bb, code)),
-        ("live_behind", lambda: ctx.get("live_behind") != 0),
+        (
+            "live_behind",
+            lambda: (
+                ctx.get("live_behind") != 0 and ctx.get("action_closed") is not True
+            ),
+        ),
         ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
         (
             "money_conflict",

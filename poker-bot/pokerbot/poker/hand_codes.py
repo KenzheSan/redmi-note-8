@@ -18,6 +18,8 @@ def expand(spec):
     for part in [p.strip() for p in spec.split(",") if p.strip()]:
         if "-" in part and part[0] == part[1]:
             hi, lo = RV[part[0]], RV[part[3]]
+            if hi < lo:
+                raise ValueError(f"pair range must start with the higher pair: {part}")
             out |= {RANKS[v - 2] * 2 for v in range(lo, hi + 1)}
         elif part.endswith("+"):
             base = part[:-1]

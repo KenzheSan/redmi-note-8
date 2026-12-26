@@ -1,0 +1,233 @@
+"""2026-12-26: 77-99 belong to the strong part of the cheap re-raise calls, and opponents who
+already paid the re-raise are not players behind us (tracking `action_closed`)."""
+
+import unittest
+from types import SimpleNamespace
+
+from pokerbot.engine import tracking
+from pokerbot.engine.state import SessionState
+from pokerbot.poker import hand_codes, preflop, ranges
+from tests.test_preflop_5max import history
+
+NINES_BB = 2000
+NINES_CALL = 17750
+NINES_POT = 70050
+EIGHTS_BB = 1000
+EIGHTS_CALL = 7310
+EIGHTS_POT = 56650
+
+
+def seat(bet, step=100, cards=True, badge=None, stack=60000, stack_step=100):
+    return dict(
+        bet=bet,
+        bet_step=step,
+        cards=cards,
+        badge=badge,
+        stack=stack,
+        stack_step=stack_step,
+    )
+
+
+def nines_frame():
+    """22.12 16:13: 9x9x on the BTN, SB re-raised to 29.2K and BB called it."""
+    return {
+        "TL": seat(0, 1, cards=False, stack=40000),
+        "TR": seat(0, 1, cards=False, stack=69700),
+        "BR": seat(29200, badge="check_call", stack=60800),
+        "ME": seat(11500, stack=398000, stack_step=1000),
+        "BL": seat(29200, stack=57100),
+    }
+
+
+def eights_frame():
+    """18.12 12:18: 8x8x on the SB, MP re-raised to 15.7K, CO and BTN called, BB folded."""
+    return {
+        "TL": seat(15700, badge="check_call", stack=58800),
+        "TR": seat(15700, badge="check_call", stack=6500),
+        "BR": seat(1000, 10, cards=False, badge="fold", stack=5710),
+        "ME": seat(8390, 10, stack=251000, stack_step=1000),
+        "BL": seat(15700, stack=15600),
+    }
+
+
+def action(name, move, to):
+    return dict(type="action", street="preflop", seat=name, action=move, to=to)
+
+
+def gap(reason, name=None):
+    return dict(type="gap", street="preflop", reason=reason, seat=name)
+
+
+def journal(frame, *events):
+    return [*events, dict(type="snapshot", street="preflop", seats=frame)]
+
+
+def nines_events(frame):
+    return journal(
+        frame,
+        gap("ambiguous_actions"),
+        action("BR", "contribution", 2000),
+        action("BL", "contribution", 1000),
+        dict(type="input_sent", street="preflop", action="open_raise_panel"),
+        dict(type="input_sent", street="preflop", action="raise", actual_to=11600),
+        action("ME", "raise", 11500),
+        action("BL", "raise", 29200),
+        gap("bet_decreased", "BR"),
+        gap("unknown_action", "BR"),
+        action("BR", "contribution", 29200),
+    )
+
+
+def eights_events(frame):
+    return journal(
+        frame,
+        gap("ambiguous_actions"),
+        action("TL", "contribution", 1000),
+        action("TR", "contribution", 1000),
+        action("ME", "contribution", 500),
+        action("BL", "contribution", 1000),
+        gap("unknown_action", "BR"),
+        action("BR", "contribution", 1000),
+        dict(type="input_sent", street="preflop", action="open_raise_panel"),
+        dict(type="input_sent", street="preflop", action="raise", actual_to=8400),
+        action("ME", "raise", 8390),
+        action("BL", "raise", 15700),
+        action("TL", "call", 15700),
+        action("TR", "call", 15700),
+        action("BR", "fold", 1000),
+    )
+
+
+def context(frame, events, call, bb, **changes):
+    values = tracking.allin_call_values(frame, call, bb, preflop=True)
+    base = dict(
+        aggressor=True,
+        villain=None,
+        eff=None,
+        eff_low=80000,
+        opponents=2,
+        shown_call=call + frame["ME"]["bet"],
+        history_events=events,
+    )
+    return {**values, **base, **changes}
+
+
+def decide_nines(hole=("9s", "9c"), frame=None, call=NINES_CALL, **changes):
+    frame = nines_frame() if frame is None else frame
+    ctx = context(frame, nines_events(frame), call, NINES_BB, **changes)
+    return preflop.preflop(list(hole), call, NINES_BB, "BTN", 5, NINES_POT, ctx)
+
+
+def closed(frame, call=NINES_CALL, bb=NINES_BB):
+    return tracking.allin_call_values(frame, call, bb, preflop=True)["action_closed"]
+
+
+class PairRangeTest(unittest.TestCase):
+    def test_sevens_to_nines_are_strong_against_a_cheap_reraise(self):
+        self.assertLessEqual({"77", "88", "99"}, ranges.VS_CHEAP_RERAISE_STRONG)
+
+    def test_a_reversed_pair_range_is_an_error(self):
+        with self.assertRaises(ValueError):
+            hand_codes.expand("77-99")
+        self.assertEqual(hand_codes.expand("99-77"), {"77", "88", "99"})
+        self.assertEqual(hand_codes.expand("88-88"), {"88"})
+
+    def test_sevens_call_the_proven_reraise_of_24_december(self):
+        ctx = dict(
+            aggressor=True,
+            eff=None,
+            eff_low=1794,
+            live_behind=0,
+            opponents=1,
+            shown_call=836,
+            history_events=history(
+                "MP", [("ME", 350), ("TL", 836)], stacks={"TL": 1160}
+            ),
+        )
+        move, why, _ = preflop.preflop(["7s", "7c"], 486, 100, "MP", 5, 1325, ctx)
+        self.assertEqual(move, "call", why)
+        self.assertIn("vs cheap reraise price27%", why)
+        weak = preflop.preflop(["Kc", "Jd"], 486, 100, "MP", 5, 1325, ctx)
+        self.assertEqual(weak[0], "fold")
+
+
+class PaidCallersTest(unittest.TestCase):
+    def test_nines_close_the_action_and_call(self):
+        move, why, _ = decide_nines()
+        self.assertEqual(move, "call", why)
+        self.assertIn("cheap unproven reraise price20%", why)
+
+    def test_eights_close_the_action_against_three_payers(self):
+        frame = eights_frame()
+        ctx = context(frame, eights_events(frame), EIGHTS_CALL, EIGHTS_BB)
+        move, why, _ = preflop.preflop(
+            ["8s", "8c"], EIGHTS_CALL, EIGHTS_BB, "SB", 5, EIGHTS_POT, ctx
+        )
+        self.assertEqual(move, "call", why)
+        self.assertIn("price11%", why)
+
+    def test_a_weak_hand_still_folds_multiway(self):
+        self.assertEqual(decide_nines(("Kc", "Jd"))[0], "fold")
+
+    def test_the_other_refusals_stay(self):
+        for change in (
+            dict(all_in_signal=True),
+            dict(four_bet_current=False),
+            dict(pots=dict(reasons=["bet_conflict"])),
+            dict(villain="nit"),
+        ):
+            with self.subTest(change=change):
+                if "pots" in change:
+                    reason = next(iter(preflop.four_bet.PREFLOP_CONFLICTS))
+                    change = dict(pots=dict(reasons=[reason]))
+                self.assertEqual(decide_nines(**change)[0], "fold")
+
+    def test_live_behind_keeps_its_count_for_the_other_rules(self):
+        values = tracking.allin_call_values(
+            nines_frame(), NINES_CALL, NINES_BB, preflop=True
+        )
+        self.assertEqual(values["live_behind"], 2)
+
+    def test_action_is_closed_only_when_every_live_seat_paid(self):
+        self.assertIs(closed(nines_frame()), True)
+        self.assertIs(closed(eights_frame(), EIGHTS_CALL, EIGHTS_BB), True)
+        doubts = dict(
+            owes=dict(TL=seat(11500, badge="check_call")),
+            waits=dict(TL=seat(0, 1)),
+            unread_bet=dict(TL=seat(None, 0, badge="check_call")),
+            unread_cards=dict(TL=seat(0, 1, cards=None)),
+            unread_seat=dict(
+                TL=seat(None, 0, cards=None), BL=seat(29200, badge="check_call")
+            ),
+            no_badge=dict(BR=seat(29200)),
+            other_label=dict(BR=seat(29100, badge="check_call")),
+            other_step=dict(BR=seat(29200, 1, badge="check_call")),
+            conflict=dict(BR=dict(seat(29200, badge="check_call"), bet_conflict=True)),
+            all_in=dict(BL=seat(29200, badge="allin", stack=0)),
+            only_callers=dict(BL=seat(29200, badge="check_call")),
+        )
+        for name, change in doubts.items():
+            with self.subTest(name=name):
+                self.assertIs(closed(dict(nines_frame(), **change)), False)
+
+    def test_a_call_capped_by_our_stack_is_not_closed(self):
+        self.assertIs(closed(nines_frame(), call=9000), False)
+
+    def test_only_preflop_and_never_with_a_bet_conflict(self):
+        self.assertIs(
+            tracking.allin_call_values(nines_frame(), NINES_CALL, NINES_BB)[
+                "action_closed"
+            ],
+            False,
+        )
+        frame = SimpleNamespace(
+            _bot_call_seats=nines_frame(), _bot_call_conflicts=["BR:bet"]
+        )
+        ctx = tracking.allin_call_context(
+            SessionState(), frame, NINES_CALL, NINES_BB, preflop=True
+        )
+        self.assertIs(ctx["action_closed"], False)
+
+
+if __name__ == "__main__":
+    unittest.main()

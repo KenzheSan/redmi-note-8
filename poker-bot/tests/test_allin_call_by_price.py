@@ -164,6 +164,7 @@ class AllinCallTests(unittest.TestCase):
                 pot_conflict=False,
                 owed_from_label=False,
                 behind_unpaid=True,
+                action_closed=False,
                 pot_floor=None,
             ),
         )
