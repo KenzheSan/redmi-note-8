@@ -87,6 +87,8 @@ SMALL_BET_RAISE_MAX_OPPONENTS = 3
 
 SMALL_BET_RAISE_KICKER = hand_codes.RV["K"]
 
+SMALL_BET_RAISE_FLOP_KICKER = hand_codes.RV["J"]
+
 
 def draw_outs(hole, board, n_outs, opponents=1):
     """Discounted overcard outs only heads-up without a three-suited board."""
@@ -1182,12 +1184,15 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
 
     A♥K♣ 05.12 on 2♣8♥K♥ only called Molo's 1000 into 11 450 three times and Molo showed K♠7♦;
     13.11-05.12 the pool folded 55% to a raise of a small bet and called 31%. Only the flop and the
-    turn, top pair with an A/K kicker or an overpair on a board without three of a suit, four to a
-    straight (pair_top) or a pair, one to three opponents, each with a confirmed kind on this frame
-    (raise_allin_kinds, "unconfirmed" keeps the call) and none a nit or a regular. Only the first
+    turn, top pair with an A/K kicker (J+ on the flop) or an overpair on a board without three of a suit, four to a
+    straight (pair_top) or a pair, one to three opponents, each with a kind on this frame
+    (raise_allin_kinds) and none a nit or a regular. Only the first
     bet we face on the street, proven on this frame (_small_bet_frame); not after our bet, raise or
-    call, nor after a proven raise between opponents; no all-in sign, side pots, amount or Pot label
-    conflict (reviews 2026-12-05). It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
+    call, nor after a proven raise between opponents; no amount or Pot label conflict (reviews
+    2026-12-05). An all-in sign or side pots keep the call unless the all-in is a third player's from an
+    earlier street (bystander_allin). Kicker Q/J, unconfirmed opponents, bets of one big blind and
+    the bystander were added with the user 2026-12-26: AA and AJs only called 2 BB into 17-21. A Q/J
+    kicker never goes all-in and calls on the turn, where two pair or better paid 13 of 18 raises. It only replaces a call (_facing_one_pair_calls_or_raise). The raise itself
     is sized on the current pot. With eff read a raise that would leave at most half the pot after
     it behind is an All-in (eff and a known eff_low at least a big blind, review 2026-12-05); with
     eff unread the raise must fit small_bet_raise_limit, which also caps the executor."""
@@ -1197,21 +1202,19 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     if (
         street is None
         or terms["kind"] != "pair_top"
-        or not _small_bet_raise_hand(hole, board)
+        or not _small_bet_raise_hand(hole, board, _small_bet_kicker(street))
         or hand_eval.paired(board)
         or not 1 <= opponents <= SMALL_BET_RAISE_MAX_OPPONENTS
         or terms["villain"] in ("nit", "reg")
         or not isinstance(kinds, dict)
         or len(kinds) != opponents
-        or any(k in ("nit", "reg", "unconfirmed") for k in kinds.values())
+        or any(k in ("nit", "reg") for k in kinds.values())
         or nit_in_hand(ctx)
         or not _small_bet_frame(call, pot, ctx)
         or ctx.get("raised_this_street")
         or ctx.get("bet_delivered_this_street")
         or ctx.get("called_this_street")
-        or ctx.get("all_in_signal")
-        or ctx.get("villain_allin")
-        or (ctx.get("pots") or {}).get("required")
+        or _all_in_stops_raise(ctx)
         or ctx.get("amount_conflict")
         or ctx.get("hero_stack_conflict")
         or ctx.get("pot_conflict")
@@ -1228,6 +1231,8 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
             return "raise", reason, size
         if not limits.valid_amount(eff_low, positive=True) or min(eff, eff_low) < bb:
             return None
+        if not _small_bet_raise_hand(hole, board, SMALL_BET_RAISE_KICKER):
+            return None
         return "allin", reason + " allin", eff
     cap = small_bet_raise_limit(bb, ctx)
     if cap is None or size > cap:
@@ -1235,11 +1240,30 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     return "raise", reason, size
 
 
+def _all_in_stops_raise(ctx):
+    """An all-in that small_bet_raise cannot place: any sign of one except a third player's from an
+    earlier street, proven on this frame (tracking.bystander_allin)."""
+    if ctx.get("villain_allin") or ctx.get("top_bet_allin"):
+        return True
+    signal = ctx.get("all_in_signal") or (ctx.get("pots") or {}).get("required")
+    return bool(signal) and ctx.get("bystander_allin") is not True
+
+
+def _one_bet_level(bettors, ctx):
+    """Every bettor's bet is the same first bet: above a big blind, or all of them one big blind."""
+    if ctx.get("bets_below_blind") != 0:
+        return False
+    at_blind = ctx.get("bets_at_blind")
+    if at_blind == 0:
+        return ctx.get("single_raise") is True
+    return at_blind == len(bettors) and ctx.get("bets_above_blind") == 0
+
+
 def _small_bet_frame(call, pot, ctx):
     """This frame proves one first bet of at most a third of the pot before it (reviews 2026-12-05).
 
-    Our own bet on the frame is zero (hero_bet_low) and every opponent's bet is one level strictly
-    above a big blind: after the flop a bet of one big blind raised by another seat is a second
+    Our own bet on the frame is zero (hero_bet_low) and every opponent's bet is one level
+    (_one_bet_level): after the flop a bet of one big blind raised by another seat is a second
     level that single_raise, built for the blinds, does not see. The Call price lies within the debt the frame's bets prove (owed_low..owed_high), and the
     upper bound of the top bet stays within a third of the pot (its lower bound when rounded) less
     every bettor's bet at that bound."""
@@ -1248,10 +1272,8 @@ def _small_bet_frame(call, pot, ctx):
     return (
         isinstance(bettors, (list, tuple))
         and bool(bettors)
-        and ctx.get("single_raise") is True
+        and _one_bet_level(bettors, ctx)
         and ctx.get("hero_bet_low") == 0
-        and ctx.get("bets_at_blind") == 0
-        and ctx.get("bets_below_blind") == 0
         and limits.valid_amount(call, positive=True)
         and limits.valid_amount(pot, positive=True)
         and limits.valid_amount(low, positive=True)
@@ -1281,8 +1303,13 @@ def small_bet_raise_limit(bb, ctx):
     return limits.one_pair_depth_limit(bb, ctx.get("hero_stack_low"))
 
 
-def _small_bet_raise_hand(hole, board):
-    """An overpair, or one pair of the board's top rank with an A or K kicker."""
+def _small_bet_kicker(street):
+    """The lowest kicker top pair raises a small bet with on this street."""
+    return SMALL_BET_RAISE_FLOP_KICKER if street == "flop" else SMALL_BET_RAISE_KICKER
+
+
+def _small_bet_raise_hand(hole, board, lowest_kicker):
+    """An overpair, or one pair of the board's top rank with at least the given kicker."""
     if not hand_eval.own_one_pair(hole, board):
         return False
     if hand_eval.is_overpair(hole, board):
@@ -1292,7 +1319,7 @@ def _small_bet_raise_hand(hole, board):
     if ranks[0] == ranks[1] or top not in ranks:
         return False
     kicker = min(ranks) if max(ranks) == top else max(ranks)
-    return kicker >= SMALL_BET_RAISE_KICKER
+    return kicker >= lowest_kicker
 
 
 def _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms):

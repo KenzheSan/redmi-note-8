@@ -1665,6 +1665,7 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
         behind_unpaid=False,
         closing_raiser=None,
         pot_floor=None,
+        bystander_allin=False,
     )
     if preflop:
         result["single_raise_bounds"] = None
@@ -1780,10 +1781,34 @@ def allin_call_values(raw, call, bb, shown=None, pot=None, preflop=False):
             result["live_behind"] += 1
             behind.append(seat)
     result["behind_unpaid"] = _behind_unpaid(behind, bets, price_known)
+    result["bystander_allin"] = bystander_allin(raw, bb)
     if preflop:
         result["pot_floor"] = _pot_floor(bets, pot)
         result["closing_raiser"] = _closing_raiser(raw, result, call)
     return result
+
+
+def bystander_allin(raw, bb):
+    """Every All-in badge belongs to a player who bet nothing on this street, and every bettor
+    still shows at least a big blind behind (agreed with the user 2026-12-26, small_bet_raise)."""
+    live = [
+        rec
+        for seat, rec in raw.items()
+        if seat != "ME" and rec.get("cards") and rec.get("badge") != "fold"
+    ]
+    badged = [rec for rec in live if rec.get("badge") == "allin"]
+    bettors = [
+        rec for rec in live if rec.get("badge") != "allin" and rec.get("bet") != 0
+    ]
+    return (
+        bool(badged)
+        and bool(bettors)
+        and all(rec.get("bet") == 0 for rec in badged)
+        and all(
+            limits.valid_amount(rec.get("stack")) and rec["stack"] >= bb
+            for rec in bettors
+        )
+    )
 
 
 def _pot_floor(bets, pot):
