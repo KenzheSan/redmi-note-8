@@ -75,6 +75,7 @@ def record(
         opponent_seats=ctx.get("opponent_seats"),
         hero_covers=ctx.get("hero_covers"),
         behind_unpaid=ctx.get("behind_unpaid"),
+        closing_raiser=ctx.get("closing_raiser"),
         pot_floor=ctx.get("pot_floor"),
         amount_conflict=ctx.get("amount_conflict"),
         table_read=ctx["table_read"],
