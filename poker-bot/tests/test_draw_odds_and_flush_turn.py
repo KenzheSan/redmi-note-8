@@ -43,6 +43,20 @@ class ExactDrawEquityTest(unittest.TestCase):
                 action, why, _ = act(hole, board, call, pot, 2, bb)
                 self.assertEqual(action, "call", why)
 
+    def test_a_low_one_card_flush_draw_keeps_two_percent_heads_up(self):
+        board = "Kc Qc 9c 2d"
+        for hole, pot, want in (
+            ("5h 4c", 4200, "fold"),
+            ("5h 8c", 4200, "fold"),
+            ("5h Tc", 4200, "call"),
+            ("5h 4c", 4600, "call"),
+            ("5h Jc", 4200, "call"),
+            ("5h Ac", 4200, "call"),
+        ):
+            with self.subTest(hole=hole, pot=pot):
+                action, why, _ = act(hole, board, 1000, pot)
+                self.assertEqual(action, want, why)
+
     def test_a_low_flush_draw_pays_the_exact_odds_only_heads_up(self):
         spot = ("Th 9h", "9s 6h 3h Kd", 6940, 29350)
         self.assertEqual(act(*spot, 1, 500)[0], "call")
@@ -89,6 +103,12 @@ class StraightUnderFlushOutsTest(unittest.TestCase):
                 cards = hole.split(), board.split()
                 n = hand_eval.outs(*cards)
                 self.assertEqual(facing_bet.draw_outs(*cards, n, 2), want)
+
+    def test_beaten_outs_do_not_buy_the_heads_up_flop_price(self):
+        action, why, _ = act("9c 8d", "7h 6h Kh", 1000, 3000)
+        self.assertEqual(action, "fold", why)
+        action, why, _ = act("9c 8d", "7h 6h Kc", 1000, 3000)
+        self.assertEqual(action, "call", why)
 
     def test_the_drawing_hand_folds(self):
         action, why, _ = act("9c 8d", "7h 6h Kh 2h", 3000, 21000)
@@ -172,6 +192,18 @@ class FlushTurnRaisedTest(unittest.TestCase):
             with self.subTest(debts=debts):
                 action, why, _ = self.raised(STRAIGHT, 10000, 75000, **ctx, **debts)
                 self.assertEqual(action, "fold", why)
+
+    def test_only_a_maniac_is_paid_above_the_limits(self):
+        for hole, call in ((TWO_PAIR, 10500), (SET, 17500), (STRAIGHT, 10500)):
+            for villain, want in (
+                ("maniac", "call"),
+                ("station", "fold"),
+                ("reg", "fold"),
+                (None, "fold"),
+            ):
+                with self.subTest(hole=hole, villain=villain):
+                    action, why, _ = self.raised(hole, call, 40000, villain=villain)
+                    self.assertEqual(action, want, why)
 
     def test_a_caller_of_the_raise_gets_his_excess_back_too(self):
         action, why, _ = self.raised(

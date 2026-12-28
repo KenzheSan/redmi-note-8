@@ -123,14 +123,29 @@ def draw_equity(outs_total, board, cards_to_come):
     return outs_total / unseen
 
 
+def low_one_card_flush_draw(hole, board):
+    """Three of a suit on the board and more than MULTIWAY_DRAW_MAX_HIGHER unseen cards above our one."""
+    higher = hand_eval.flush_draw_higher(hole, board)
+    return (
+        hand_eval.suits_on(board) >= 3
+        and higher is not None
+        and higher > MULTIWAY_DRAW_MAX_HIGHER
+    )
+
+
 def draw_call_price(hole, board, n_outs, draw_total, opponents, villain, ctx):
     """Highest price a draw pays for one card. A draw that flop_draw_barred or good_multiway_draw refuses
     keeps 2% per out on the flop and the turn (agreed 2026-12-28): Qc8c on Tc-Td-Jc and 5c5h on 2c-Ac-3c
-    fold at 25% multiway, JdTd on Kd-5h-9d folds at 25% to a nit."""
-    refused = flop_draw_barred(opponents, villain, ctx) or (
-        opponents > 1
-        and n_outs >= SECOND_BARREL_DRAW_OUTS
-        and not good_multiway_draw(hole, board, n_outs)
+    fold at 25% multiway, JdTd on Kd-5h-9d folds at 25% to a nit. So does a low one-card flush draw
+    heads-up: 5h4c on Kc-Qc-9c-2d wins 17% against a pair or better."""
+    refused = (
+        flop_draw_barred(opponents, villain, ctx)
+        or low_one_card_flush_draw(hole, board)
+        or (
+            opponents > 1
+            and n_outs >= SECOND_BARREL_DRAW_OUTS
+            and not good_multiway_draw(hole, board, n_outs)
+        )
     )
     if refused:
         return draw_total * REFUSED_DRAW_OUT_PRICE
@@ -1475,8 +1490,9 @@ def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
         )
     if draw_total and price <= max_price and draw_affordable:
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
+    clean_outs = n_outs - hand_eval.beaten_outs(hole, board)
     flop_draw = flop_draw_call(
-        hole, board, street, n_outs, price, opponents, villain, ctx
+        hole, board, street, clean_outs, price, opponents, villain, ctx
     )
     if flop_draw is not None and draw_affordable:
         return "call", why + flop_draw, 0
