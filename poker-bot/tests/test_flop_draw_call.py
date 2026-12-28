@@ -41,13 +41,6 @@ class TestFlopDrawCall(unittest.TestCase):
                 5000,
             ),
             (
-                ["Kd", "Qd"],
-                ["Td", "8d", "As"],
-                1560,
-                4695,
-                200,
-            ),
-            (
                 ["5h", "5c"],
                 ["2c", "Ac", "3c"],
                 1000,
@@ -59,6 +52,11 @@ class TestFlopDrawCall(unittest.TestCase):
                 action, why, _ = flop(hole, board, call, pot, bb)
                 self.assertEqual(action, "call")
                 self.assertIn("flop draw", why)
+
+    def test_twelve_outs_call_by_their_exact_odds(self):
+        action, why, _ = flop(["Kd", "Qd"], ["Td", "8d", "As"], 1560, 4695, 200)
+        self.assertEqual(action, "call")
+        self.assertIn(" draw12 price24%", why)
 
     def test_real_dearer_bets_keep_folding(self):
         for hole, board, call, pot, bb in (

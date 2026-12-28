@@ -6,9 +6,12 @@ from typing import Sequence
 from pokerbot.poker import hand_codes
 
 STRONG_KICKER_MIN = hand_codes.RV["K"]
+TWO_PAIR_RANK = 2
 STRAIGHT_RANK = 4
+FLUSH_RANK = 5
 TRIPS_RANK = 3
 FULL_HOUSE_RANK = 6
+TRIPS_BOARD_OUT_MIN = hand_codes.RV["9"]
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -146,28 +149,48 @@ def classify(hole, board):
 DECK = [r + su for r in hand_codes.RANKS for su in "hdcs"]
 
 
-def outs(hole, board):
-    """Exact count of unseen cards that give us a straight or flush (or better) that beats what the board
+def out_cards(hole, board):
+    """Unseen cards that give us a straight or flush (or better) that beats what the board
     alone would show. Board-only draws, J-Q-K-A "open-enders" and the like count correctly by construction.
-    0 on the river or before the flop."""
+    With trips on the board any pair in the opponent's hand is a full house too, so ours is an out only
+    with a pair above the other board cards and at least TRIPS_BOARD_OUT_MIN (agreed 2026-12-28: 6c3h on
+    5s-5h-7c-5c has none, AhKh on 5c-5h-5s-8d has six). None on the river or before the flop."""
     if len(board) not in (3, 4):
-        return 0
+        return []
     now = best(hole + board)[0] if len(hole + board) >= 5 else 0
     if now >= 4:
-        return 0
+        return []
+    trips_board = board_category(board) == TRIPS_RANK
+    ranks = [hand_codes.RV[c[0]] for c in board]
+    top_side = max((r for r in ranks if ranks.count(r) == 1), default=0)
+    lowest_pair = max(TRIPS_BOARD_OUT_MIN, top_side + 1)
     seen = set(hole + board)
-    n = 0
+    cards = []
     for c in DECK:
         if c in seen:
             continue
         mine = best(hole + board + [c])
         if mine[0] < 4:
             continue
+        low_pair = hand_codes.RV[c[0]] < lowest_pair
+        if trips_board and mine[0] == FULL_HOUSE_RANK and low_pair:
+            continue
         nb = board + [c]
         if len(nb) >= 5 and best(nb) >= mine:
             continue
-        n += 1
-    return n
+        cards.append(c)
+    return cards
+
+
+def outs(hole, board):
+    """Exact count of out_cards."""
+    return len(out_cards(hole, board))
+
+
+def beaten_outs(hole, board):
+    """Outs that put four of a suit on the board and leave us below a flush: one card in the opponent's
+    hand beats the straight (agreed 2026-12-28: 9c8d on 7h-6h-Kh-2h)."""
+    return sum(board_beats_made(hole, board + [c]) for c in out_cards(hole, board))
 
 
 def straight_flush_draw_outs(hole, board):
@@ -326,6 +349,14 @@ def board_beats_made(hole, board):
     4h-5h-4d-3h-7h into two players, was raised and lost 131 BB)."""
     made = best(hole + board)[0]
     return (suits_on(board) >= 4 and made < 5) or (straighty(board, 4) and made < 4)
+
+
+def flush_turn_beats_made(hole, board):
+    """A turn with four cards of one suit and our hand below a flush: one card in the opponent's hand
+    beats our set, two pair or straight (agreed 2026-12-28)."""
+    return (
+        len(board) == 4 and suits_on(board) == 4 and best(hole + board)[0] < FLUSH_RANK
+    )
 
 
 def trips_board_beats_made(hole, board):

@@ -82,6 +82,11 @@ PHRASES = (
     (("vs", "cheap", "unproven", "reraise"), "против дешёвого недоказанного перерейза"),
     (("river", "raise", "one-pair", "fold"), "одна пара сбрасывает рейз ривера"),
     (("river", "raise", "non-nut", "fold"), "не натс сбрасывает рейз ривера"),
+    (("flush", "turn", "no", "raise"), "четыре карты масти на тёрне, без рейза"),
+    (
+        ("flush", "turn", "raise", "fold"),
+        "четыре карты масти на тёрне, фолд на рейз нашей ставки",
+    ),
     (("bottom", "two", "pair", "multiway"), "нижние две пары в мультипоте"),
     (
         ("river", "bluff", "after", "checked", "turn"),

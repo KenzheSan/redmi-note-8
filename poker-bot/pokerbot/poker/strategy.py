@@ -33,6 +33,12 @@ RIVER_RAISE_MADE_MIN_BEATERS = 10
 RIVER_RAISE_ONE_PAIR_PAIRED_MAX_PRICE = 0.20
 RIVER_RAISE_ONE_PAIR_UNPAIRED_MAX_PRICE = 0.30
 RIVER_OVERCALL_ONE_PAIR_MAX_PRICE = 0.10
+FLUSH_TURN_RAISE_FOLD = "flush turn raise fold"
+FLUSH_TURN_RAISE_MAX_PRICE = {
+    hand_eval.TWO_PAIR_RANK: 0.20,
+    hand_eval.TRIPS_RANK: 0.30,
+    hand_eval.STRAIGHT_RANK: 0.20,
+}
 RIVER_RAISE_BEATEN_FOLD = " river raise beaten fold"
 RIVER_RAISE_BEATEN_FOLD_SHARE = 0.15
 RIVER_RAISE_BEATEN_FOLD_MAX_PRICE = 0.20
@@ -480,10 +486,32 @@ def river_raise_beaten_fold(hole, board, call, pot, opponents, ctx):
     )
 
 
-def _river_fold_veto(hole, board, call, pot, ctx, opponents, *, check_made=True):
-    """Apply the river vetoes in the same order for decide and postflop."""
+def flush_turn_raise_fold(hole, board, call, pot, opponents, ctx):
+    """Fold two pair, a set or a straight to a raise of our bet or call above FLUSH_TURN_RAISE_MAX_PRICE on a
+    turn with four cards of one suit (agreed 2026-12-28): against two pair or better plus 5% of the
+    weaker hands they win about 19%, 33% and 20%. Not against a maniac, as on the river; a station's
+    raise is strength. It runs with the river vetoes, before the equity call. No chips of ours on the
+    table (an unconfirmed input, a dry-run) mean a first bet, not a raise."""
+    if (
+        call <= 0
+        or ctx.get("villain") == "maniac"
+        or not (ctx.get("bet_delivered_this_street") or ctx.get("called_this_street"))
+        or ctx.get("hero_bet_low") == 0
+        or not hand_eval.flush_turn_beats_made(hole, board)
+    ):
+        return None
+    limit = FLUSH_TURN_RAISE_MAX_PRICE.get(hand_eval.best(hole + board)[0])
+    price = _contested_price(call, pot, opponents, ctx)
+    if limit is None or price <= limit:
+        return None
+    return "fold", f"{FLUSH_TURN_RAISE_FOLD} price{price:.0%}", 0
+
+
+def _made_hand_fold_veto(hole, board, call, pot, ctx, opponents, *, check_made=True):
+    """Apply the turn and river vetoes in the same order for decide and postflop."""
     return (
-        river_raise_one_pair_fold(hole, board, call, pot, ctx)
+        flush_turn_raise_fold(hole, board, call, pot, opponents, ctx)
+        or river_raise_one_pair_fold(hole, board, call, pot, ctx)
         or river_raise_non_nut_fold(hole, board, call, pot, ctx)
         or river_overcall_one_pair_fold(hole, board, call, pot, ctx)
         or river_raise_board_beats_fold(hole, board, call, ctx)
@@ -1009,7 +1037,7 @@ def postflop(hole, board, call, pot, aggressor=False, opponents=1, ctx=None):
     veto = small_pair_limp_no_set(hole, board, call, ctx)
     if veto is not None:
         return veto
-    veto = _river_fold_veto(
+    veto = _made_hand_fold_veto(
         hole,
         board,
         call,
@@ -1305,7 +1333,7 @@ def decide(
     commit = four_bet_flop(hole, board, call, pot, bb, aggressor, opponents, ctx)
     if commit is not None:
         return sub_bb_check(commit[0], call, ctx.get("eff"), bb) or commit
-    veto = _river_fold_veto(hole, board, call, pot, ctx, opponents)
+    veto = _made_hand_fold_veto(hole, board, call, pot, ctx, opponents)
     if veto is not None:
         return veto
     ctx["river_raise_made_checked"] = True

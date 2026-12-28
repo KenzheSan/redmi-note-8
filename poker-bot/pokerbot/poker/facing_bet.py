@@ -35,6 +35,10 @@ STRONG_RAISE_MIN_EQUITY = 0.55
 
 STRONG_RAISE_BEATEN_SHARE = 0.07
 
+HOLE_CARDS = 2
+
+FLUSH_TURN_NO_RAISE = " flush turn no raise"
+
 COMBO_DRAW_OUTS = 12
 
 FLOP_DRAW_CALL_MAX_PRICE = 0.26
@@ -42,6 +46,8 @@ FLOP_DRAW_CALL_MAX_PRICE = 0.26
 FLOP_COMBO_DRAW_CALL_MAX_PRICE = 0.30
 
 MULTIWAY_DRAW_MAX_HIGHER = 1
+
+REFUSED_DRAW_OUT_PRICE = 0.02
 
 MULTIWAY_FLOP_DRAW = " multiway flop draw"
 
@@ -91,10 +97,16 @@ SMALL_BET_RAISE_FLOP_KICKER = hand_codes.RV["J"]
 
 
 def draw_outs(hole, board, n_outs, opponents=1):
-    """Discounted overcard outs only heads-up without a three-suited board."""
-    if not n_outs:
+    """Outs that win when they come. Discounted overcard outs count only heads-up without a three-suited
+    board or trips on it (agreed 2026-12-28: Kh9h on 2s-2h-2d)."""
+    n_outs -= hand_eval.beaten_outs(hole, board)
+    if n_outs <= 0:
         return 0
-    if opponents != 1 or hand_eval.suits_on(board) >= 3:
+    if (
+        opponents != 1
+        or hand_eval.suits_on(board) >= 3
+        or hand_eval.board_category(board) == hand_eval.TRIPS_RANK
+    ):
         return n_outs
     top = max(hand_codes.RV[c[0]] for c in board)
     over = [c for c in hole if hand_codes.RV[c[0]] > top]
@@ -102,11 +114,53 @@ def draw_outs(hole, board, n_outs, opponents=1):
     return n_outs + (0 if paired else 2 * len(over))
 
 
-def draw_equity(outs_total, cards_to_come):
-    """Rule of 2 and 4; with two cards to come anything above 8 outs counts one point less each."""
+def draw_equity(outs_total, board, cards_to_come):
+    """Exact chance to hit one of the outs with the next one or two of the unseen cards."""
+    unseen = len(hand_eval.DECK) - HOLE_CARDS - len(board)
     if cards_to_come == 2:
-        return (outs_total * 4 - max(outs_total - 8, 0)) / 100
-    return outs_total * 2 / 100
+        missed = (unseen - outs_total) * (unseen - 1 - outs_total)
+        return 1 - missed / (unseen * (unseen - 1))
+    return outs_total / unseen
+
+
+def low_one_card_flush_draw(hole, board):
+    """Three of a suit on the board and more than MULTIWAY_DRAW_MAX_HIGHER unseen cards above our one."""
+    higher = hand_eval.flush_draw_higher(hole, board)
+    return (
+        hand_eval.suits_on(board) >= 3
+        and higher is not None
+        and higher > MULTIWAY_DRAW_MAX_HIGHER
+    )
+
+
+def bare_low_flush_draw(hole, board, n_outs):
+    """A low one-card flush draw and nothing else: no pair, no card above the board, under 12 outs."""
+    return (
+        n_outs < COMBO_DRAW_OUTS
+        and low_one_card_flush_draw(hole, board)
+        and not hand_eval.own_pair_card(hole, board)
+        and max(hand_codes.RV[c[0]] for c in hole)
+        < max(hand_codes.RV[c[0]] for c in board)
+    )
+
+
+def draw_call_price(hole, board, n_outs, draw_total, opponents, villain, ctx):
+    """Highest price a draw pays for one card. A draw that flop_draw_barred or good_multiway_draw refuses
+    keeps 2% per out on the flop and the turn (agreed 2026-12-28): Qc8c on Tc-Td-Jc and 5c5h on 2c-Ac-3c
+    fold at 25% multiway, JdTd on Kd-5h-9d folds at 25% to a nit. So does a low one-card flush draw
+    heads-up: 5h4c on Kc-Qc-9c-2d wins 17% against a pair or better."""
+    refused = (
+        flop_draw_barred(opponents, villain, ctx)
+        or low_one_card_flush_draw(hole, board)
+        or (
+            opponents > 1
+            and n_outs >= SECOND_BARREL_DRAW_OUTS
+            and not good_multiway_draw(hole, board, n_outs)
+        )
+    )
+    if refused:
+        return draw_total * REFUSED_DRAW_OUT_PRICE
+    return draw_equity(draw_total, board, 1)
 
 
 def river_raise_source(ctx):
@@ -668,6 +722,21 @@ def good_multiway_draw(hole, board, n_outs):
     return higher is None or higher <= MULTIWAY_DRAW_MAX_HIGHER
 
 
+def flop_draw_barred(opponents, villain, ctx):
+    """A nit, a raise of our bet and, multiway, an all-in, a money conflict or a raise after our call:
+    the draw gets neither the flop draw prices nor the exact odds."""
+    if villain == "nit" or ctx.get("bet_delivered_this_street"):
+        return True
+    return opponents > 1 and bool(
+        nit_in_hand(ctx)
+        or "nit" in (ctx.get("raise_allin_kinds") or {}).values()
+        or ctx.get("called_this_street")
+        or ctx.get("villain_allin")
+        or ctx.get("all_in_signal")
+        or ctx.get("amount_conflict")
+    )
+
+
 def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
     """' flop draw..' (multiway MULTIWAY_FLOP_DRAW) when a flop draw calls a cheap bet by its
     two-card equity, else None.
@@ -675,7 +744,8 @@ def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
     7-16 Nov all 11 heads-up flop bets faced with 8+ outs were folded: the rule of two counts one
     card. The pool folds to big bets and pays little when we hit, so only cheap bets change: 8-11
     outs up to FLOP_DRAW_CALL_MAX_PRICE, 12+ up to FLOP_COMBO_DRAW_CALL_MAX_PRICE (agreed with the
-    user 2026-11-16). Not against a raise of our bet or a nit; the one-pair limit stays the caller's.
+    user 2026-11-16). Not against a raise of our bet or a nit, nor with a bare_low_flush_draw (2026-12-28:
+    5h4c on Kc-Qc-9c wins 27% before any later bet); the one-pair limit stays the caller's.
 
     Multiway the same prices hold for a good draw (good_multiway_draw, agreed 2026-12-02): 13.11-02.12
     37 such bets were folded. Not against a nit anywhere in the hand (the range model's profiles or
@@ -686,20 +756,12 @@ def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
         street != "flop"
         or opponents < 1
         or n_outs < SECOND_BARREL_DRAW_OUTS
-        or villain == "nit"
-        or ctx.get("bet_delivered_this_street")
+        or flop_draw_barred(opponents, villain, ctx)
+        or bare_low_flush_draw(hole, board, n_outs)
     ):
         return None
     multiway = opponents > 1
-    if multiway and (
-        nit_in_hand(ctx)
-        or "nit" in (ctx.get("raise_allin_kinds") or {}).values()
-        or ctx.get("called_this_street")
-        or ctx.get("villain_allin")
-        or ctx.get("all_in_signal")
-        or ctx.get("amount_conflict")
-        or not good_multiway_draw(hole, board, n_outs)
-    ):
+    if multiway and not good_multiway_draw(hole, board, n_outs):
         return None
     limit = (
         FLOP_COMBO_DRAW_CALL_MAX_PRICE
@@ -922,6 +984,8 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
             return "call", why + " bottom two pair multiway", 0
         if non_nut_flush_turn_call(hole, board, call, pot, opponents, ctx):
             return "call", why + " non-nut flush after paid flop raise", 0
+        if hand_eval.flush_turn_beats_made(hole, board):
+            return "call", why + FLUSH_TURN_NO_RAISE, 0
         size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
         marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
         return bet(why + " raise for value" + marker, size)
@@ -1416,7 +1480,7 @@ def _facing_middle_pair(hole, board, call, pot, opponents, ctx, terms):
 
 
 def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
-    """A combo draw check-raises; draws call by the rule of two or the flop draw prices."""
+    """A combo draw check-raises; draws call by their exact odds or the flop draw prices."""
     street, n_outs, villain, why = (
         terms["street"],
         terms["n_outs"],
@@ -1430,16 +1494,18 @@ def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
     if semi_bluff is not None:
         return "raise", why + f" outs{n_outs}{SEMI_BLUFF_CHECK_RAISE}", semi_bluff
     all_in_call = eff is not None and call >= eff
-    cards_to_come = 2 if all_in_call and street == "flop" else 1
     draw_total = draw_outs(hole, board, n_outs, opponents)
-    if (
-        draw_total
-        and price <= draw_equity(draw_total, cards_to_come)
-        and draw_affordable
-    ):
+    if all_in_call and street == "flop":
+        max_price = draw_equity(draw_total, board, 2)
+    else:
+        max_price = draw_call_price(
+            hole, board, n_outs, draw_total, opponents, villain, ctx
+        )
+    if draw_total and price <= max_price and draw_affordable:
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
+    clean_outs = n_outs - hand_eval.beaten_outs(hole, board)
     flop_draw = flop_draw_call(
-        hole, board, street, n_outs, price, opponents, villain, ctx
+        hole, board, street, clean_outs, price, opponents, villain, ctx
     )
     if flop_draw is not None and draw_affordable:
         return "call", why + flop_draw, 0
