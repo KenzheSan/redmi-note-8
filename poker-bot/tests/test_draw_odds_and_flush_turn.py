@@ -37,11 +37,16 @@ class ExactDrawEquityTest(unittest.TestCase):
     def test_real_hands_folded_by_the_rounded_rule_now_call(self):
         for hole, board, call, pot, bb in (
             ("Ad Qd", "Jc 3d Kc", 16600, 178500, 2000),
-            ("Th 9h", "9s 6h 3h Kd", 6940, 29350, 500),
+            ("Qh 3h", "Jc Ts Kh 2s", 1000, 4995, 1000),
         ):
             with self.subTest(hole=hole):
                 action, why, _ = act(hole, board, call, pot, 2, bb)
                 self.assertEqual(action, "call", why)
+
+    def test_a_low_flush_draw_pays_the_exact_odds_only_heads_up(self):
+        spot = ("Th 9h", "9s 6h 3h Kd", 6940, 29350)
+        self.assertEqual(act(*spot, 1, 500)[0], "call")
+        self.assertEqual(act(*spot, 2, 500)[0], "fold")
 
     def test_a_price_above_the_exact_odds_still_folds(self):
         action, why, _ = act("Th 9h", "9s 6h 3h Kd", 7400, 29350, 2, 500)
@@ -55,6 +60,11 @@ class TripsBoardOutsTest(unittest.TestCase):
         action, why, _ = act("6c 3h", "5s 5h 7c 5c", 2000, 9950, 3, 2000)
         self.assertEqual(action, "fold", why)
 
+    def test_overcards_add_no_outs_to_trips_on_the_board(self):
+        self.assertEqual(facing_bet.draw_outs(["Kh", "9h"], ["2s", "2h", "2d"], 1), 1)
+        action, why, _ = act("Kh 9h", "2s 2h 2d", 1000, 9500, 1, 500)
+        self.assertEqual(action, "fold", why)
+
     def test_a_full_house_out_stays_without_trips_on_the_board(self):
         self.assertEqual(
             hand_eval.outs(["7c", "7d"], ["7h", "6h", "Th", "2s"]),
@@ -64,6 +74,25 @@ class TripsBoardOutsTest(unittest.TestCase):
             hand_eval.outs(["Kc", "Qd"], ["Ks", "7h", "7d"]),
             4,
         )
+
+
+class StraightUnderFlushOutsTest(unittest.TestCase):
+    def test_a_straight_under_four_suited_cards_is_no_out(self):
+        for hole, board, want in (
+            ("9c 8d", "7h 6h Kh 2h", 0),
+            ("9c 8d", "7h 6h Kh 2c", 6),
+            ("9c 8d", "7h 6h Kh", 6),
+            ("9c 8d", "7h 6h Kc", 8),
+            ("Ah 8d", "7h 6h Kh 2c", 9),
+        ):
+            with self.subTest(hole=hole, board=board):
+                cards = hole.split(), board.split()
+                n = hand_eval.outs(*cards)
+                self.assertEqual(facing_bet.draw_outs(*cards, n, 2), want)
+
+    def test_the_drawing_hand_folds(self):
+        action, why, _ = act("9c 8d", "7h 6h Kh 2h", 3000, 21000)
+        self.assertEqual(action, "fold", why)
 
 
 class FlushTurnRaiseTest(unittest.TestCase):

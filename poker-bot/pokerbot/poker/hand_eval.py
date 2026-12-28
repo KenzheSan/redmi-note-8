@@ -148,19 +148,19 @@ def classify(hole, board):
 DECK = [r + su for r in hand_codes.RANKS for su in "hdcs"]
 
 
-def outs(hole, board):
-    """Exact count of unseen cards that give us a straight or flush (or better) that beats what the board
+def out_cards(hole, board):
+    """Unseen cards that give us a straight or flush (or better) that beats what the board
     alone would show. Board-only draws, J-Q-K-A "open-enders" and the like count correctly by construction.
     With trips on the board a full house is no out: any pair in the opponent's hand has one too (agreed
-    2026-12-28: 6c3h on 5s-5h-7c-5c). 0 on the river or before the flop."""
+    2026-12-28: 6c3h on 5s-5h-7c-5c). None on the river or before the flop."""
     if len(board) not in (3, 4):
-        return 0
+        return []
     now = best(hole + board)[0] if len(hole + board) >= 5 else 0
     if now >= 4:
-        return 0
+        return []
     trips_board = board_category(board) == TRIPS_RANK
     seen = set(hole + board)
-    n = 0
+    cards = []
     for c in DECK:
         if c in seen:
             continue
@@ -170,8 +170,19 @@ def outs(hole, board):
         nb = board + [c]
         if len(nb) >= 5 and best(nb) >= mine:
             continue
-        n += 1
-    return n
+        cards.append(c)
+    return cards
+
+
+def outs(hole, board):
+    """Exact count of out_cards."""
+    return len(out_cards(hole, board))
+
+
+def beaten_outs(hole, board):
+    """Outs that put four of a suit on the board and leave us below a flush: one card in the opponent's
+    hand beats the straight (agreed 2026-12-28: 9c8d on 7h-6h-Kh-2h)."""
+    return sum(board_beats_made(hole, board + [c]) for c in out_cards(hole, board))
 
 
 def straight_flush_draw_outs(hole, board):

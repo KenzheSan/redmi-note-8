@@ -97,10 +97,16 @@ SMALL_BET_RAISE_FLOP_KICKER = hand_codes.RV["J"]
 
 
 def draw_outs(hole, board, n_outs, opponents=1):
-    """Discounted overcard outs only heads-up without a three-suited board."""
-    if not n_outs:
+    """Outs that win when they come. Discounted overcard outs count only heads-up without a three-suited
+    board or trips on it (agreed 2026-12-28: Kh9h on 2s-2h-2d)."""
+    n_outs -= hand_eval.beaten_outs(hole, board)
+    if n_outs <= 0:
         return 0
-    if opponents != 1 or hand_eval.suits_on(board) >= 3:
+    if (
+        opponents != 1
+        or hand_eval.suits_on(board) >= 3
+        or hand_eval.board_category(board) == hand_eval.TRIPS_RANK
+    ):
         return n_outs
     top = max(hand_codes.RV[c[0]] for c in board)
     over = [c for c in hole if hand_codes.RV[c[0]] > top]
@@ -117,18 +123,18 @@ def draw_equity(outs_total, board, cards_to_come):
     return outs_total / unseen
 
 
-def draw_call_price(hole, board, n_outs, draw_total, cards_to_come, opponents):
-    """Highest price a draw pays by its odds. A multiway flop draw that good_multiway_draw refuses keeps
-    2% per out for the next card (agreed 2026-12-28): Qc8c on Tc-Td-Jc and 5c5h on 2c-Ac-3c fold at 25%."""
-    exact = draw_equity(draw_total, board, cards_to_come)
-    refused = (
-        len(board) == 3
-        and opponents > 1
-        and cards_to_come == 1
+def draw_call_price(hole, board, n_outs, draw_total, opponents, villain, ctx):
+    """Highest price a draw pays for one card. A draw that flop_draw_barred or good_multiway_draw refuses
+    keeps 2% per out on the flop and the turn (agreed 2026-12-28): Qc8c on Tc-Td-Jc and 5c5h on 2c-Ac-3c
+    fold at 25% multiway, JdTd on Kd-5h-9d folds at 25% to a nit."""
+    refused = flop_draw_barred(opponents, villain, ctx) or (
+        opponents > 1
         and n_outs >= SECOND_BARREL_DRAW_OUTS
         and not good_multiway_draw(hole, board, n_outs)
     )
-    return draw_total * REFUSED_DRAW_OUT_PRICE if refused else exact
+    if refused:
+        return draw_total * REFUSED_DRAW_OUT_PRICE
+    return draw_equity(draw_total, board, 1)
 
 
 def river_raise_source(ctx):
@@ -690,6 +696,21 @@ def good_multiway_draw(hole, board, n_outs):
     return higher is None or higher <= MULTIWAY_DRAW_MAX_HIGHER
 
 
+def flop_draw_barred(opponents, villain, ctx):
+    """A nit, a raise of our bet and, multiway, an all-in, a money conflict or a raise after our call:
+    the draw gets neither the flop draw prices nor the exact odds."""
+    if villain == "nit" or ctx.get("bet_delivered_this_street"):
+        return True
+    return opponents > 1 and bool(
+        nit_in_hand(ctx)
+        or "nit" in (ctx.get("raise_allin_kinds") or {}).values()
+        or ctx.get("called_this_street")
+        or ctx.get("villain_allin")
+        or ctx.get("all_in_signal")
+        or ctx.get("amount_conflict")
+    )
+
+
 def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
     """' flop draw..' (multiway MULTIWAY_FLOP_DRAW) when a flop draw calls a cheap bet by its
     two-card equity, else None.
@@ -708,20 +729,11 @@ def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
         street != "flop"
         or opponents < 1
         or n_outs < SECOND_BARREL_DRAW_OUTS
-        or villain == "nit"
-        or ctx.get("bet_delivered_this_street")
+        or flop_draw_barred(opponents, villain, ctx)
     ):
         return None
     multiway = opponents > 1
-    if multiway and (
-        nit_in_hand(ctx)
-        or "nit" in (ctx.get("raise_allin_kinds") or {}).values()
-        or ctx.get("called_this_street")
-        or ctx.get("villain_allin")
-        or ctx.get("all_in_signal")
-        or ctx.get("amount_conflict")
-        or not good_multiway_draw(hole, board, n_outs)
-    ):
+    if multiway and not good_multiway_draw(hole, board, n_outs):
         return None
     limit = (
         FLOP_COMBO_DRAW_CALL_MAX_PRICE
@@ -1454,14 +1466,14 @@ def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
     if semi_bluff is not None:
         return "raise", why + f" outs{n_outs}{SEMI_BLUFF_CHECK_RAISE}", semi_bluff
     all_in_call = eff is not None and call >= eff
-    cards_to_come = 2 if all_in_call and street == "flop" else 1
     draw_total = draw_outs(hole, board, n_outs, opponents)
-    if (
-        draw_total
-        and price
-        <= draw_call_price(hole, board, n_outs, draw_total, cards_to_come, opponents)
-        and draw_affordable
-    ):
+    if all_in_call and street == "flop":
+        max_price = draw_equity(draw_total, board, 2)
+    else:
+        max_price = draw_call_price(
+            hole, board, n_outs, draw_total, opponents, villain, ctx
+        )
+    if draw_total and price <= max_price and draw_affordable:
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
     flop_draw = flop_draw_call(
         hole, board, street, n_outs, price, opponents, villain, ctx

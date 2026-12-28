@@ -10,7 +10,7 @@ draw keeps the old fold. Not against a raise of our bet, a nit in the hand, an a
 
 import unittest
 
-from pokerbot.poker import facing_bet, session_report
+from pokerbot.poker import facing_bet, hand_eval, session_report
 from pokerbot.poker import strategy as st
 
 
@@ -116,6 +116,41 @@ class TestMultiwayFlopDrawCall(unittest.TestCase):
                 with self.subTest(hole=hole, pot=pot):
                     action, why, _ = flop(hole, board, 1000, pot, 500, 3)
                     self.assertEqual(action, want, why)
+
+    def test_flop_guards_also_keep_the_two_percent_price(self):
+        spot = (["Jd", "Td"], ["Kd", "5h", "9d"], 1350, 4045, 200)
+        nit_model = dict(known=False, assumptions={"TR": {"profile": "nit"}})
+        for opponents, extra in (
+            (3, dict(villain="nit")),
+            (3, dict(equity=nit_model)),
+            (3, dict(raise_allin_kinds={"TL": "nit", "TR": None, "BR": None})),
+            (3, dict(villain_allin=True)),
+            (3, dict(all_in_signal=True)),
+            (3, dict(bet_delivered_this_street=True)),
+            (3, dict(called_this_street=True)),
+            (3, dict(amount_conflict=True)),
+            (1, dict(villain="nit")),
+            (1, dict(bet_delivered_this_street=True)),
+        ):
+            with self.subTest(
+                opponents=opponents, **{k: str(v) for k, v in extra.items()}
+            ):
+                action, why, _ = flop(*spot, opponents, **extra)
+                self.assertEqual(action, "fold", why)
+
+    def test_the_turn_pays_a_refused_draw_no_more_than_the_flop(self):
+        for hole, board in (
+            (["5c", "5h"], ["2c", "Ac", "3c", "9d"]),
+            (["8c", "7s"], ["3s", "Td", "3d", "9c"]),
+        ):
+            with self.subTest(hole=hole):
+                n = hand_eval.outs(hole, board)
+                pot = int(1000 / (n * 0.0205)) - 1000
+                self.assertEqual(flop(hole, board, 1000, pot, 500, 3)[0], "fold")
+        action, why, _ = flop(
+            ["Jd", "Td"], ["Kd", "5h", "9d", "2c"], 1000, 2995, 500, 3
+        )
+        self.assertEqual(action, "call", why)
 
     def test_real_low_flush_draws_keep_folding(self):
         for hole, board, call, pot, bb, opponents in LOW_FLUSH_DRAWS:

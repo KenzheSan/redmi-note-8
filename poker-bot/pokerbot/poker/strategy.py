@@ -488,8 +488,8 @@ def river_raise_beaten_fold(hole, board, call, pot, opponents, ctx):
 
 def flush_turn_raise_fold(hole, board, call, pot, opponents, ctx):
     """Fold two pair, a set or a straight to a raise of our bet above FLUSH_TURN_RAISE_MAX_PRICE on a
-    turn with four cards of one suit (agreed 2026-12-28): against two pair or better they win about
-    19%, 33% and 19%. It runs with the river vetoes, before the equity call. No chips of ours on the
+    turn with four cards of one suit (agreed 2026-12-28): against two pair or better plus 5% of the
+    weaker hands they win about 19%, 33% and 20%. It runs with the river vetoes, before the equity call. No chips of ours on the
     table (an unconfirmed input, a dry-run) mean a first bet, not a raise."""
     if (
         call <= 0
