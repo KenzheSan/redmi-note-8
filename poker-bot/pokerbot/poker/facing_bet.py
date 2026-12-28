@@ -47,6 +47,8 @@ FLOP_COMBO_DRAW_CALL_MAX_PRICE = 0.30
 
 MULTIWAY_DRAW_MAX_HIGHER = 1
 
+REFUSED_DRAW_OUT_PRICE = 0.02
+
 MULTIWAY_FLOP_DRAW = " multiway flop draw"
 
 RANGE_CALL_MARGIN = 0.10
@@ -113,6 +115,20 @@ def draw_equity(outs_total, board, cards_to_come):
         missed = (unseen - outs_total) * (unseen - 1 - outs_total)
         return 1 - missed / (unseen * (unseen - 1))
     return outs_total / unseen
+
+
+def draw_call_price(hole, board, n_outs, draw_total, cards_to_come, opponents):
+    """Highest price a draw pays by its odds. A multiway flop draw that good_multiway_draw refuses keeps
+    2% per out for the next card (agreed 2026-12-28): Qc8c on Tc-Td-Jc and 5c5h on 2c-Ac-3c fold at 25%."""
+    exact = draw_equity(draw_total, board, cards_to_come)
+    refused = (
+        len(board) == 3
+        and opponents > 1
+        and cards_to_come == 1
+        and n_outs >= SECOND_BARREL_DRAW_OUTS
+        and not good_multiway_draw(hole, board, n_outs)
+    )
+    return draw_total * REFUSED_DRAW_OUT_PRICE if refused else exact
 
 
 def river_raise_source(ctx):
@@ -1442,7 +1458,8 @@ def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
     draw_total = draw_outs(hole, board, n_outs, opponents)
     if (
         draw_total
-        and price <= draw_equity(draw_total, board, cards_to_come)
+        and price
+        <= draw_call_price(hole, board, n_outs, draw_total, cards_to_come, opponents)
         and draw_affordable
     ):
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0
