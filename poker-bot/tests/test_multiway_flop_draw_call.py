@@ -85,7 +85,12 @@ CALLS = (
         1000,
         3,
     ),
+    (["Jd", "Td"], ["Kd", "5h", "9d"], 1350, 3700, 200, 3),
+)
+EXACT_ODDS_CALLS = (
     (["Jd", "Td"], ["Kd", "5h", "9d"], 1350, 4045, 200, 3),
+    (["Qc", "8c"], ["Tc", "Td", "Jc"], 500, 1495, 200, 4),
+    (["5c", "5h"], ["2c", "Ac", "3c"], 1000, 2995, 500, 3),
 )
 LOW_FLUSH_DRAWS = (
     (["7h", "2h"], ["4h", "9h", "8c"], 1250, 3745, 500, 4),
@@ -101,6 +106,13 @@ class TestMultiwayFlopDrawCall(unittest.TestCase):
                 action, why, _ = flop(hole, board, call, pot, bb, opponents)
                 self.assertEqual(action, "call")
                 self.assertIn(facing_bet.MULTIWAY_FLOP_DRAW, why)
+
+    def test_twelve_outs_call_a_quarter_by_their_exact_odds(self):
+        for hole, board, call, pot, bb, opponents in EXACT_ODDS_CALLS:
+            with self.subTest(hole=hole, board=board):
+                action, why, _ = flop(hole, board, call, pot, bb, opponents)
+                self.assertEqual(action, "call")
+                self.assertIn(" draw12 price25%", why)
 
     def test_real_low_flush_draws_keep_folding(self):
         for hole, board, call, pot, bb, opponents in LOW_FLUSH_DRAWS:
@@ -146,7 +158,7 @@ class TestMultiwayFlopDrawCall(unittest.TestCase):
     def test_paired_flop_keeps_folding(self):
         for hole, board, call, pot, bb, opponents in (
             (["8c", "6d"], ["7c", "5c", "7d"], 2000, 7995, 500, 3),
-            (["Qc", "8c"], ["Tc", "Td", "Jc"], 500, 1495, 200, 4),
+            (["Qc", "8c"], ["Tc", "Td", "Jc"], 500, 1350, 200, 4),
         ):
             with self.subTest(hole=hole, board=board):
                 action, why, _ = flop(hole, board, call, pot, bb, opponents)
@@ -157,7 +169,7 @@ class TestMultiwayFlopDrawCall(unittest.TestCase):
         self.assertEqual(flop(*CALLS[1])[0], "call")
         for hole, board, call, pot, bb, opponents in (
             (["Qd", "7c"], ["Ad", "4d", "Td"], 400, 1195, 200, 3),
-            (["5c", "5h"], ["2c", "Ac", "3c"], 1000, 2995, 500, 3),
+            (["5c", "5h"], ["2c", "Ac", "3c"], 1000, 2700, 500, 3),
         ):
             with self.subTest(hole=hole, board=board):
                 action, why, _ = flop(hole, board, call, pot, bb, opponents)
@@ -186,7 +198,7 @@ class TestMultiwayFlopDrawCall(unittest.TestCase):
             facing_bet.MULTIWAY_FLOP_DRAW,
             flop(hole, board + ["2s"], call, pot, bb, opponents)[1],
         )
-        heads_up = flop(hole, board, call, pot, bb, 1)[1]
+        heads_up = flop(hole, board, 1000, 2850, bb, 1)[1]
         self.assertIn("flop draw", heads_up)
         self.assertNotIn(facing_bet.MULTIWAY_FLOP_DRAW, heads_up)
 

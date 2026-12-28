@@ -1,0 +1,204 @@
+"""Agreed 2026-12-28 after the outs audit: exact draw odds, no full-house outs on a trips board, and
+no raise with a hand below a flush on a turn with four cards of one suit."""
+
+import unittest
+
+from pokerbot.poker import facing_bet, hand_eval, hand_story, strategy
+
+FLUSH_TURN = "7h 6h Th 2h"
+STRAIGHT, TWO_PAIR, SET = "9c 8d", "7c 6c", "7c 7d"
+
+
+def act(hole, board, call, pot, opponents=1, bb=1000, **ctx):
+    ctx.setdefault("shown_call", call)
+    return strategy.decide(
+        hole.split(), board.split(), call, pot, bb, None, 5, False, opponents, ctx
+    )
+
+
+def equity(hole, board, value, **fields):
+    return dict(
+        known=True, hole=hole.split(), board=board.split(), equity=value, **fields
+    )
+
+
+class ExactDrawEquityTest(unittest.TestCase):
+    def test_one_card_counts_the_unseen_cards(self):
+        flop, turn = ["Jc", "3d", "Kc"], ["9s", "6h", "3h", "Kd"]
+        self.assertAlmostEqual(facing_bet.draw_equity(4, flop, 1), 4 / 47)
+        self.assertAlmostEqual(facing_bet.draw_equity(9, turn, 1), 9 / 46)
+
+    def test_two_cards_miss_both_times(self):
+        flop = ["Jc", "3d", "Kc"]
+        want = 1 - (38 * 37) / (47 * 46)
+        self.assertAlmostEqual(facing_bet.draw_equity(9, flop, 2), want)
+        self.assertEqual(facing_bet.draw_equity(0, flop, 2), 0)
+
+    def test_real_hands_folded_by_the_rounded_rule_now_call(self):
+        for hole, board, call, pot, bb in (
+            ("Ad Qd", "Jc 3d Kc", 16600, 178500, 2000),
+            ("Th 9h", "9s 6h 3h Kd", 6940, 29350, 500),
+        ):
+            with self.subTest(hole=hole):
+                action, why, _ = act(hole, board, call, pot, 2, bb)
+                self.assertEqual(action, "call", why)
+
+    def test_a_price_above_the_exact_odds_still_folds(self):
+        action, why, _ = act("Th 9h", "9s 6h 3h Kd", 7400, 29350, 2, 500)
+        self.assertEqual(action, "fold", why)
+
+
+class TripsBoardOutsTest(unittest.TestCase):
+    def test_real_hand_keeps_only_the_straight_outs(self):
+        hole, board = ["6c", "3h"], ["5s", "5h", "7c", "5c"]
+        self.assertEqual(hand_eval.outs(hole, board), 4)
+        action, why, _ = act("6c 3h", "5s 5h 7c 5c", 2000, 9950, 3, 2000)
+        self.assertEqual(action, "fold", why)
+
+    def test_a_full_house_out_stays_without_trips_on_the_board(self):
+        self.assertEqual(
+            hand_eval.outs(["7c", "7d"], ["7h", "6h", "Th", "2s"]),
+            10,
+        )
+        self.assertEqual(
+            hand_eval.outs(["Kc", "Qd"], ["Ks", "7h", "7d"]),
+            4,
+        )
+
+
+class FlushTurnRaiseTest(unittest.TestCase):
+    def test_never_raises_a_bet_below_a_flush(self):
+        for hole in (STRAIGHT, TWO_PAIR, SET):
+            for model in (None, equity(hole, FLUSH_TURN, 0.60)):
+                with self.subTest(hole=hole, model=bool(model)):
+                    action, why, size = act(
+                        hole, FLUSH_TURN, 5000, 15000, equity=model, eff=200000
+                    )
+                    self.assertEqual((action, size), ("call", 0), why)
+
+    def test_a_short_stack_does_not_shove_either(self):
+        action, why, _ = act(SET, FLUSH_TURN, 5000, 15000, eff=12000)
+        self.assertEqual(action, "call", why)
+
+    def test_other_hands_and_boards_still_raise(self):
+        for hole, board in (
+            ("Ah 8d", FLUSH_TURN),
+            ("9h 8h", FLUSH_TURN),
+            (STRAIGHT, "7h 6h Th 2c"),
+            (SET, "7h 6h Th 2c"),
+            ("7c 7d", "7h 6h Th 6c"),
+        ):
+            with self.subTest(hole=hole, board=board):
+                action, why, _ = act(hole, board, 5000, 15000, eff=200000)
+                self.assertEqual(action, "raise", why)
+
+    def test_our_free_bet_does_not_change(self):
+        for hole in (STRAIGHT, TWO_PAIR, SET):
+            with self.subTest(hole=hole):
+                self.assertEqual(act(hole, FLUSH_TURN, 0, 15000)[0], "raise")
+
+
+class FlushTurnRaisedTest(unittest.TestCase):
+    def raised(self, hole, call, pot, **ctx):
+        return act(
+            hole,
+            FLUSH_TURN,
+            call,
+            pot,
+            bet_delivered_this_street=True,
+            raised_this_street=True,
+            **ctx,
+        )
+
+    def test_the_price_limits(self):
+        for hole, call, want in (
+            (STRAIGHT, 10000, "call"),
+            (STRAIGHT, 10500, "fold"),
+            (TWO_PAIR, 10000, "call"),
+            (TWO_PAIR, 10500, "fold"),
+            (SET, 17000, "call"),
+            (SET, 17500, "fold"),
+        ):
+            with self.subTest(hole=hole, call=call):
+                action, why, _ = self.raised(hole, call, 40000)
+                self.assertEqual(action, want, why)
+
+    def test_the_fold_comes_before_the_equity_call(self):
+        model = equity(
+            STRAIGHT,
+            FLUSH_TURN,
+            0.45,
+            required=True,
+            call_ev=5000.0,
+            stderr_return=10.0,
+            call_cost=20000,
+        )
+        action, why, _ = self.raised(STRAIGHT, 20000, 40000, equity=model)
+        self.assertEqual(action, "fold", why)
+        self.assertNotIn("equity EV", why)
+
+    def test_the_part_of_the_raise_above_our_stack_is_not_in_the_pot(self):
+        ctx = dict(hero_stack_low=10000, hero_bet_low=10000, shown_call=60000)
+        for debts in (dict(owed_high=50000), dict(owed_by_seat={"TL": 50000})):
+            with self.subTest(debts=debts):
+                action, why, _ = self.raised(STRAIGHT, 10000, 75000, **ctx, **debts)
+                self.assertEqual(action, "fold", why)
+
+    def test_a_caller_of_the_raise_gets_his_excess_back_too(self):
+        action, why, _ = self.raised(
+            STRAIGHT,
+            20000,
+            215000,
+            opponents=2,
+            hero_stack_low=20000,
+            hero_bet_low=10000,
+            owed_high=90000,
+            owed_by_seat={"TL": 90000, "TR": 90000},
+        )
+        self.assertEqual(action, "fold", why)
+
+    def test_a_known_eligible_pot_is_already_trimmed(self):
+        pots = dict(
+            required=True,
+            known=True,
+            call_cost=20000,
+            street_call=20000,
+            eligible_pot_before_call=60000,
+        )
+        ctx = dict(
+            hero_stack_low=20000,
+            hero_bet_low=10000,
+            owed_high=90000,
+            shown_call=100000,
+        )
+        for hole, want in ((SET, "call"), (STRAIGHT, "fold")):
+            with self.subTest(hole=hole):
+                action, why, _ = self.raised(hole, 20000, 130000, pots=pots, **ctx)
+                self.assertEqual(action, want, why)
+
+    def test_an_unconfirmed_bet_that_left_no_chips_is_not_raised(self):
+        action, why, _ = self.raised(STRAIGHT, 15000, 30000, hero_bet_low=0)
+        self.assertEqual(action, "call", why)
+
+    def test_a_flush_and_a_first_bet_keep_the_call(self):
+        self.assertEqual(self.raised("Ah 8d", 20000, 40000)[0], "call")
+        self.assertEqual(act(STRAIGHT, FLUSH_TURN, 20000, 40000)[0], "call")
+
+    def test_a_three_suited_turn_and_the_river_keep_their_rules(self):
+        ctx = dict(bet_delivered_this_street=True, raised_this_street=True)
+        action, why, _ = act(STRAIGHT, "7h 6h Th 2c", 20000, 40000, **ctx)
+        self.assertEqual(action, "call", why)
+        action, why, _ = act(STRAIGHT, FLUSH_TURN + " 3c", 5000, 40000, **ctx)
+        self.assertIn("board beats strong raised", why)
+
+    def test_the_window_shows_both_reasons_in_russian(self):
+        for why in (
+            act(STRAIGHT, FLUSH_TURN, 5000, 15000)[1],
+            self.raised(STRAIGHT, 20000, 40000)[1],
+        ):
+            with self.subTest(why=why):
+                self.assertIn("четыре карты масти", hand_story.reason(why))
+
+
+if __name__ == "__main__":
+    unittest.main()

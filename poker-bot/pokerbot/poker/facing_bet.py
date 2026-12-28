@@ -35,6 +35,10 @@ STRONG_RAISE_MIN_EQUITY = 0.55
 
 STRONG_RAISE_BEATEN_SHARE = 0.07
 
+HOLE_CARDS = 2
+
+FLUSH_TURN_NO_RAISE = " flush turn no raise"
+
 COMBO_DRAW_OUTS = 12
 
 FLOP_DRAW_CALL_MAX_PRICE = 0.26
@@ -102,11 +106,13 @@ def draw_outs(hole, board, n_outs, opponents=1):
     return n_outs + (0 if paired else 2 * len(over))
 
 
-def draw_equity(outs_total, cards_to_come):
-    """Rule of 2 and 4; with two cards to come anything above 8 outs counts one point less each."""
+def draw_equity(outs_total, board, cards_to_come):
+    """Exact chance to hit one of the outs with the next one or two of the unseen cards."""
+    unseen = len(hand_eval.DECK) - HOLE_CARDS - len(board)
     if cards_to_come == 2:
-        return (outs_total * 4 - max(outs_total - 8, 0)) / 100
-    return outs_total * 2 / 100
+        missed = (unseen - outs_total) * (unseen - 1 - outs_total)
+        return 1 - missed / (unseen * (unseen - 1))
+    return outs_total / unseen
 
 
 def river_raise_source(ctx):
@@ -922,6 +928,8 @@ def _facing_strong(hole, board, call, pot, opponents, ctx, terms, bet):
             return "call", why + " bottom two pair multiway", 0
         if non_nut_flush_turn_call(hole, board, call, pot, opponents, ctx):
             return "call", why + " non-nut flush after paid flop raise", 0
+        if hand_eval.flush_turn_beats_made(hole, board):
+            return "call", why + FLUSH_TURN_NO_RAISE, 0
         size = max(3 * to, to + int((pot + call) * STRONG_VALUE_RAISE_POT_SHARE))
         marker = STRONG_VALUE_RAISE_FLOOR if size > 3 * to else ""
         return bet(why + " raise for value" + marker, size)
@@ -1416,7 +1424,7 @@ def _facing_middle_pair(hole, board, call, pot, opponents, ctx, terms):
 
 
 def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
-    """A combo draw check-raises; draws call by the rule of two or the flop draw prices."""
+    """A combo draw check-raises; draws call by their exact odds or the flop draw prices."""
     street, n_outs, villain, why = (
         terms["street"],
         terms["n_outs"],
@@ -1434,7 +1442,7 @@ def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
     draw_total = draw_outs(hole, board, n_outs, opponents)
     if (
         draw_total
-        and price <= draw_equity(draw_total, cards_to_come)
+        and price <= draw_equity(draw_total, board, cards_to_come)
         and draw_affordable
     ):
         return "call", why + f" draw{draw_total} price{int(price * 100)}%", 0

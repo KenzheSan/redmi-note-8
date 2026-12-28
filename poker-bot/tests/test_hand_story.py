@@ -172,7 +172,7 @@ class TestFullRussian(unittest.TestCase):
                 self.assertEqual(hand_story.reason(why), text)
 
     def test_every_strategy_marker_is_translated(self):
-        from pokerbot.poker import strategy
+        from pokerbot.poker import facing_bet, strategy
 
         markers = (
             strategy.RIVER_BLUFF,
@@ -192,6 +192,8 @@ class TestFullRussian(unittest.TestCase):
             strategy.NO_SECOND_BLUFF,
             " no second bluff after air c-bet",
             " bottom two pair multiway",
+            facing_bet.FLUSH_TURN_NO_RAISE,
+            " " + strategy.FLUSH_TURN_RAISE_FOLD + " price25%",
             " low paired river thin value",
             " non-nut flush after paid flop raise",
             " unbeatable (at least a split)",

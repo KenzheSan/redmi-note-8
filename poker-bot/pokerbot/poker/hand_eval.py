@@ -6,7 +6,9 @@ from typing import Sequence
 from pokerbot.poker import hand_codes
 
 STRONG_KICKER_MIN = hand_codes.RV["K"]
+TWO_PAIR_RANK = 2
 STRAIGHT_RANK = 4
+FLUSH_RANK = 5
 TRIPS_RANK = 3
 FULL_HOUSE_RANK = 6
 
@@ -149,19 +151,21 @@ DECK = [r + su for r in hand_codes.RANKS for su in "hdcs"]
 def outs(hole, board):
     """Exact count of unseen cards that give us a straight or flush (or better) that beats what the board
     alone would show. Board-only draws, J-Q-K-A "open-enders" and the like count correctly by construction.
-    0 on the river or before the flop."""
+    With trips on the board a full house is no out: any pair in the opponent's hand has one too (agreed
+    2026-12-28: 6c3h on 5s-5h-7c-5c). 0 on the river or before the flop."""
     if len(board) not in (3, 4):
         return 0
     now = best(hole + board)[0] if len(hole + board) >= 5 else 0
     if now >= 4:
         return 0
+    trips_board = board_category(board) == TRIPS_RANK
     seen = set(hole + board)
     n = 0
     for c in DECK:
         if c in seen:
             continue
         mine = best(hole + board + [c])
-        if mine[0] < 4:
+        if mine[0] < 4 or (trips_board and mine[0] == FULL_HOUSE_RANK):
             continue
         nb = board + [c]
         if len(nb) >= 5 and best(nb) >= mine:
@@ -326,6 +330,14 @@ def board_beats_made(hole, board):
     4h-5h-4d-3h-7h into two players, was raised and lost 131 BB)."""
     made = best(hole + board)[0]
     return (suits_on(board) >= 4 and made < 5) or (straighty(board, 4) and made < 4)
+
+
+def flush_turn_beats_made(hole, board):
+    """A turn with four cards of one suit and our hand below a flush: one card in the opponent's hand
+    beats our set, two pair or straight (agreed 2026-12-28)."""
+    return (
+        len(board) == 4 and suits_on(board) == 4 and best(hole + board)[0] < FLUSH_RANK
+    )
 
 
 def trips_board_beats_made(hole, board):

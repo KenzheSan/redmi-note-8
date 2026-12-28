@@ -448,6 +448,8 @@ class TestRuleReport(unittest.TestCase):
             "cheap_equity_call",
             "flop_draw_call",
             "river_raise_made_fold",
+            "flush_turn_call",
+            "flush_turn_raise_fold",
             "weak_strong_raise",
             "cheap_call_postflop",
             "committed_raise_allin",

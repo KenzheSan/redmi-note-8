@@ -274,6 +274,20 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "flush_turn_call",
+        "Без рейза на тёрне с четырьмя картами масти",
+        facing_bet.FLUSH_TURN_NO_RAISE,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
+        "flush_turn_raise_fold",
+        "Фолд на рейз нашей ставки на тёрне с четырьмя картами масти",
+        strategy.FLUSH_TURN_RAISE_FOLD,
+        ("fold",),
+        POSTFLOP,
+    ),
+    (
         "river_raise_made_fold",
         "Фолд готовой рукой на рейз ривера",
         "river raise made fold",
