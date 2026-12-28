@@ -487,7 +487,7 @@ def river_raise_beaten_fold(hole, board, call, pot, opponents, ctx):
 
 
 def flush_turn_raise_fold(hole, board, call, pot, opponents, ctx):
-    """Fold two pair, a set or a straight to a raise of our bet above FLUSH_TURN_RAISE_MAX_PRICE on a
+    """Fold two pair, a set or a straight to a raise of our bet or call above FLUSH_TURN_RAISE_MAX_PRICE on a
     turn with four cards of one suit (agreed 2026-12-28): against two pair or better plus 5% of the
     weaker hands they win about 19%, 33% and 20%. Not against a maniac, as on the river; a station's
     raise is strength. It runs with the river vetoes, before the equity call. No chips of ours on the
@@ -495,7 +495,7 @@ def flush_turn_raise_fold(hole, board, call, pot, opponents, ctx):
     if (
         call <= 0
         or ctx.get("villain") == "maniac"
-        or not ctx.get("bet_delivered_this_street")
+        or not (ctx.get("bet_delivered_this_street") or ctx.get("called_this_street"))
         or ctx.get("hero_bet_low") == 0
         or not hand_eval.flush_turn_beats_made(hole, board)
     ):

@@ -11,6 +11,7 @@ STRAIGHT_RANK = 4
 FLUSH_RANK = 5
 TRIPS_RANK = 3
 FULL_HOUSE_RANK = 6
+TRIPS_BOARD_OUT_MIN = hand_codes.RV["9"]
 
 
 def valid_cards(hole: Sequence[str], board: Sequence[str]) -> bool:
@@ -151,21 +152,28 @@ DECK = [r + su for r in hand_codes.RANKS for su in "hdcs"]
 def out_cards(hole, board):
     """Unseen cards that give us a straight or flush (or better) that beats what the board
     alone would show. Board-only draws, J-Q-K-A "open-enders" and the like count correctly by construction.
-    With trips on the board a full house is no out: any pair in the opponent's hand has one too (agreed
-    2026-12-28: 6c3h on 5s-5h-7c-5c). None on the river or before the flop."""
+    With trips on the board any pair in the opponent's hand is a full house too, so ours is an out only
+    with a pair above the other board cards and at least TRIPS_BOARD_OUT_MIN (agreed 2026-12-28: 6c3h on
+    5s-5h-7c-5c has none, AhKh on 5c-5h-5s-8d has six). None on the river or before the flop."""
     if len(board) not in (3, 4):
         return []
     now = best(hole + board)[0] if len(hole + board) >= 5 else 0
     if now >= 4:
         return []
     trips_board = board_category(board) == TRIPS_RANK
+    ranks = [hand_codes.RV[c[0]] for c in board]
+    top_side = max((r for r in ranks if ranks.count(r) == 1), default=0)
+    lowest_pair = max(TRIPS_BOARD_OUT_MIN, top_side + 1)
     seen = set(hole + board)
     cards = []
     for c in DECK:
         if c in seen:
             continue
         mine = best(hole + board + [c])
-        if mine[0] < 4 or (trips_board and mine[0] == FULL_HOUSE_RANK):
+        if mine[0] < 4:
+            continue
+        low_pair = hand_codes.RV[c[0]] < lowest_pair
+        if trips_board and mine[0] == FULL_HOUSE_RANK and low_pair:
             continue
         nb = board + [c]
         if len(nb) >= 5 and best(nb) >= mine:

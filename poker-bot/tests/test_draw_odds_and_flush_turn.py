@@ -75,9 +75,29 @@ class TripsBoardOutsTest(unittest.TestCase):
         self.assertEqual(action, "fold", why)
 
     def test_overcards_add_no_outs_to_trips_on_the_board(self):
-        self.assertEqual(facing_bet.draw_outs(["Kh", "9h"], ["2s", "2h", "2d"], 1), 1)
-        action, why, _ = act("Kh 9h", "2s 2h 2d", 1000, 9500, 1, 500)
-        self.assertEqual(action, "fold", why)
+        hole, board = ["Kh", "9h"], ["2s", "2h", "2d"]
+        n = hand_eval.outs(hole, board)
+        self.assertEqual(facing_bet.draw_outs(hole, board, n), n)
+
+    def test_a_high_pair_filling_up_over_the_board_stays_an_out(self):
+        for hole, board, want in (
+            ("Ah Kh", "5c 5h 5s 8d", 7),
+            ("Ah Kh", "5c 5h 5s", 7),
+            ("Kh 9h", "2s 2h 2d", 7),
+            ("Jh 9h", "5c 5h 5s Td", 4),
+            ("Kc Qc", "4c 4d Ad 4s", 0),
+            ("9h 7h", "5c 5h 5s 2d", 4),
+            ("6c 3h", "5c 5h 5s", 1),
+        ):
+            with self.subTest(hole=hole, board=board):
+                self.assertEqual(hand_eval.outs(hole.split(), board.split()), want)
+
+    def test_ace_king_calls_a_cheap_bet_on_trips(self):
+        for board, call, pot in (("5c 5h 5s 8d", 2000, 18000), ("5c 5h 5s", 900, 9100)):
+            with self.subTest(board=board):
+                action, why, _ = act("Ah Kh", board, call, pot)
+                self.assertEqual(action, "call", why)
+        self.assertEqual(act("Ah Kh", "5c 5h 5s 8d", 4000, 18000)[0], "fold")
 
     def test_a_full_house_out_stays_without_trips_on_the_board(self):
         self.assertEqual(
@@ -109,6 +129,19 @@ class StraightUnderFlushOutsTest(unittest.TestCase):
         self.assertEqual(action, "fold", why)
         action, why, _ = act("9c 8d", "7h 6h Kc", 1000, 3000)
         self.assertEqual(action, "call", why)
+
+    def test_a_bare_low_flush_draw_does_not_get_the_flop_price(self):
+        for hole, board, pot, want in (
+            ("5h 4c", "Kc Qc 9c", 3000, "fold"),
+            ("5h 4c", "Kc Qc 9c", 4600, "call"),
+            ("Qd Jh", "6d 2d 8d", 3000, "call"),
+            ("4h 4c", "Kc Qc 9c", 3000, "call"),
+            ("5h Jc", "Kc Qc 9c", 3000, "call"),
+            ("Ks 9h", "Th 6h Qh", 2500, "call"),
+        ):
+            with self.subTest(hole=hole, pot=pot):
+                action, why, _ = act(hole, board, 1000, pot)
+                self.assertEqual(action, want, why)
 
     def test_the_drawing_hand_folds(self):
         action, why, _ = act("9c 8d", "7h 6h Kh 2h", 3000, 21000)
@@ -204,6 +237,29 @@ class FlushTurnRaisedTest(unittest.TestCase):
                 with self.subTest(hole=hole, villain=villain):
                     action, why, _ = self.raised(hole, call, 40000, villain=villain)
                     self.assertEqual(action, want, why)
+
+    def test_a_raise_behind_our_call_has_the_same_limits(self):
+        for hole, villain, pot, want in (
+            (STRAIGHT, None, 70000, "fold"),
+            (STRAIGHT, "nit", 70000, "fold"),
+            (TWO_PAIR, None, 70000, "fold"),
+            (SET, None, 70000, "fold"),
+            (SET, None, 90000, "call"),
+            (STRAIGHT, "maniac", 70000, "call"),
+        ):
+            with self.subTest(hole=hole, villain=villain, pot=pot):
+                action, why, _ = act(
+                    hole,
+                    FLUSH_TURN,
+                    35000,
+                    pot,
+                    2,
+                    villain=villain,
+                    called_this_street=True,
+                    hero_bet_low=5000,
+                    shown_call=40000,
+                )
+                self.assertEqual(action, want, why)
 
     def test_a_caller_of_the_raise_gets_his_excess_back_too(self):
         action, why, _ = self.raised(

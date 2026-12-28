@@ -133,6 +133,17 @@ def low_one_card_flush_draw(hole, board):
     )
 
 
+def bare_low_flush_draw(hole, board, n_outs):
+    """A low one-card flush draw and nothing else: no pair, no card above the board, under 12 outs."""
+    return (
+        n_outs < COMBO_DRAW_OUTS
+        and low_one_card_flush_draw(hole, board)
+        and not hand_eval.own_pair_card(hole, board)
+        and max(hand_codes.RV[c[0]] for c in hole)
+        < max(hand_codes.RV[c[0]] for c in board)
+    )
+
+
 def draw_call_price(hole, board, n_outs, draw_total, opponents, villain, ctx):
     """Highest price a draw pays for one card. A draw that flop_draw_barred or good_multiway_draw refuses
     keeps 2% per out on the flop and the turn (agreed 2026-12-28): Qc8c on Tc-Td-Jc and 5c5h on 2c-Ac-3c
@@ -733,7 +744,8 @@ def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
     7-16 Nov all 11 heads-up flop bets faced with 8+ outs were folded: the rule of two counts one
     card. The pool folds to big bets and pays little when we hit, so only cheap bets change: 8-11
     outs up to FLOP_DRAW_CALL_MAX_PRICE, 12+ up to FLOP_COMBO_DRAW_CALL_MAX_PRICE (agreed with the
-    user 2026-11-16). Not against a raise of our bet or a nit; the one-pair limit stays the caller's.
+    user 2026-11-16). Not against a raise of our bet or a nit, nor with a bare_low_flush_draw (2026-12-28:
+    5h4c on Kc-Qc-9c wins 27% before any later bet); the one-pair limit stays the caller's.
 
     Multiway the same prices hold for a good draw (good_multiway_draw, agreed 2026-12-02): 13.11-02.12
     37 such bets were folded. Not against a nit anywhere in the hand (the range model's profiles or
@@ -745,6 +757,7 @@ def flop_draw_call(hole, board, street, n_outs, price, opponents, villain, ctx):
         or opponents < 1
         or n_outs < SECOND_BARREL_DRAW_OUTS
         or flop_draw_barred(opponents, villain, ctx)
+        or bare_low_flush_draw(hole, board, n_outs)
     ):
         return None
     multiway = opponents > 1
