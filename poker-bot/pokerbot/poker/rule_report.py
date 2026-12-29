@@ -229,6 +229,13 @@ RULES = (
         ("raise",),
         POSTFLOP,
     ),
+    (
+        "wet_air_cbet",
+        "Контбет воздухом на мокром флопе",
+        strategy.WET_AIR_CBET,
+        ("raise",),
+        POSTFLOP,
+    ),
     ("air_cbet", "Контбет воздухом", strategy.AIR_CBET_FLOOR, ("raise",), POSTFLOP),
     ("bluff_cbet", "Блеф-контбет", strategy.BLUFF_CBET, ("raise",), POSTFLOP),
     (
