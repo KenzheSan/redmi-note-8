@@ -130,8 +130,8 @@ class TestSecondBarrelCall(unittest.TestCase):
         self.assertEqual(decide(real)[0], "fold")
 
     def test_a_middle_pair_keeps_the_fold(self):
-        real = spot("Ks Th", "4s Jc Ts 8c", 10000, 63500, 5000, **PAID)
-        self.assertEqual(decide(real)[0], "fold")
+        hand = spot("Ks Th", "4s Jc Ts 8c", 10000, 40000, 5000, **PAID)
+        self.assertEqual(decide(hand)[0], "fold")
 
 
 class TestLastChipsCall(unittest.TestCase):

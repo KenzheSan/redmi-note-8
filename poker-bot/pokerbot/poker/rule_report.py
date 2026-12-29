@@ -274,6 +274,13 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "small_bet_call",
+        "Колл мелкой ставки: оверкарты на флопе, средняя пара на тёрне",
+        facing_bet.SMALL_BET_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
         "last_chips_call",
         "Колл последних фишек соперника одной парой",
         facing_bet.LAST_CHIPS_CALL,

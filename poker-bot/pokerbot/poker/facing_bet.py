@@ -73,6 +73,12 @@ LAST_CHIPS_MIDDLE_MAX_BB = 10
 
 LAST_CHIPS_CALL = " last chips call"
 
+SMALL_BET_CALL_MAX_PRICE = 0.16
+
+SMALL_BET_CALL_MAX_BB = 4
+
+SMALL_BET_CALL = " small bet call"
+
 STATION_RAISE_CALL_MAX_PRICE = 0.15
 
 CHEAP_RAISE_CALL = " cheap raise call"
@@ -1086,7 +1092,7 @@ def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
 
 
 def _proven_debt(call, opponents, ctx):
-    """The upper bound of a lone opponent's bet, or None when a one-pair call may not be widened: a
+    """The upper bound of a lone opponent's bet, or None when a call may not be widened: a
     raise of our chips, a nit, a regular or an unconfirmed player, unread or disputed amounts (agreed
     2026-12-29)."""
     owed = ctx.get("owed_high")
@@ -1609,6 +1615,36 @@ def _facing_draws(hole, board, call, pot, opponents, ctx, terms):
     return None
 
 
+def _small_bet_hand(hole, board, terms):
+    """Two overcards or an ace above the flop, or a middle pair facing a second barrel on the turn."""
+    if terms["street"] == "turn":
+        return terms["second_middle_barrel"]
+    if terms["street"] != "flop" or terms["kind"] != "weak":
+        return False
+    ours = [hand_codes.RV[c[0]] for c in hole]
+    top = max(hand_codes.RV[c[0]] for c in board)
+    return min(ours) > top or max(ours) == hand_codes.RV["A"] > top
+
+
+def small_bet_call(hole, board, call, pot, opponents, ctx, terms):
+    """The reason suffix of a call against a lone opponent's small bet, or None (agreed 2026-12-29).
+
+    The debt's upper bound must cost at most SMALL_BET_CALL_MAX_PRICE and SMALL_BET_CALL_MAX_BB; a range
+    model that saw the bet and gives less than the price plus RANGE_CALL_MARGIN keeps the fold."""
+    debt = _proven_debt(call, opponents, ctx)
+    if debt is None or not _small_bet_hand(hole, board, terms):
+        return None
+    price = debt / (pot + debt)
+    win = range_equity(ctx.get("equity"), hole, board)
+    if (
+        price > SMALL_BET_CALL_MAX_PRICE
+        or debt > SMALL_BET_CALL_MAX_BB * ctx["bb"]
+        or (win is not None and win < price + RANGE_CALL_MARGIN)
+    ):
+        return None
+    return f"{SMALL_BET_CALL} price{price:.0%}"
+
+
 def _facing_cheap_calls(hole, board, call, pot, opponents, ctx, terms):
     """Cheap calls by price, range equity or our own pair card."""
     villain, why, price, affordable = (
@@ -1657,7 +1693,8 @@ def _facing_cheap_calls(hole, board, call, pot, opponents, ctx, terms):
         and not ctx.get("bet_delivered_this_street")
     ):
         return "call", why + f" cheap pair price{price:.1%}", 0
-    return None
+    small_bet = small_bet_call(hole, board, call, pot, opponents, ctx, terms)
+    return None if small_bet is None else ("call", why + small_bet, 0)
 
 
 def range_equity(result, hole, board, *, chip_error=False, finished=()):
