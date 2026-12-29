@@ -295,6 +295,13 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "pair_draw_call",
+        "Колл ставки тёрна парой с дро",
+        facing_bet.PAIR_DRAW_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
         "small_bet_call",
         "Колл мелкой ставки: оверкарты на флопе, средняя пара на тёрне",
         facing_bet.SMALL_BET_CALL,

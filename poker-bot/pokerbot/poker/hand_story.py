@@ -128,6 +128,7 @@ PHRASES = (
     (("river", "overcall", "one-pair", "fold"), "одна пара против ставки и колла"),
     (("second", "barrel", "after", "flop", "call"), "вторая ставка после колла флопа"),
     (("second", "barrel", "call"), "колл второй ставки"),
+    (("pair", "draw", "call"), "колл парой с дро"),
     (("small", "bet", "call"), "колл мелкой ставки"),
     (("last", "chips", "call"), "колл последних фишек соперника"),
     (("over", "unknown-depth", "cap"), "выше предела неизвестной глубины"),

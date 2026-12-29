@@ -79,6 +79,14 @@ SMALL_BET_CALL_MAX_BB = 4
 
 SMALL_BET_CALL = " small bet call"
 
+PAIR_DRAW_CALL_MAX_PRICE = 0.26
+
+PAIR_DRAW_CALL_MAX_BB = 15
+
+PAIR_DRAW_MIN_OUTS = 8
+
+PAIR_DRAW_CALL = " pair draw call"
+
 STATION_RAISE_CALL_MAX_PRICE = 0.15
 
 CHEAP_RAISE_CALL = " cheap raise call"
@@ -884,6 +892,7 @@ def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
         _facing_middle_pair,
         _facing_draws,
         _facing_cheap_calls,
+        _facing_pair_draw,
     ):
         decision = group(hole, board, call, pot, opponents, ctx, terms)
         if decision is not None:
@@ -1695,6 +1704,37 @@ def _facing_cheap_calls(hole, board, call, pot, opponents, ctx, terms):
         return "call", why + f" cheap pair price{price:.1%}", 0
     small_bet = small_bet_call(hole, board, call, pot, opponents, ctx, terms)
     return None if small_bet is None else ("call", why + small_bet, 0)
+
+
+def _high_pair(hole, board):
+    """A pocket pair above the board's second rank, or a hole card paired with one of its two highest."""
+    ranks = sorted({hand_codes.RV[c[0]] for c in board}, reverse=True)[:2]
+    ours = [hand_codes.RV[c[0]] for c in hole]
+    if ours[0] == ours[1]:
+        return ours[0] > ranks[-1]
+    return any(rank in ranks for rank in ours)
+
+
+def _facing_pair_draw(hole, board, call, pot, opponents, ctx, terms):
+    """A high pair with a draw calls a lone opponent's turn bet up to half the pot (agreed 2026-12-29).
+
+    The pair's showdown value and the draw pay together what neither pays alone. The debt's upper bound
+    must cost at most PAIR_DRAW_CALL_MAX_PRICE and PAIR_DRAW_CALL_MAX_BB; outs beaten by a fourth card of
+    a suit do not count, and a range model below the price plus RANGE_CALL_MARGIN keeps the fold."""
+    debt = _proven_debt(call, opponents, ctx)
+    if debt is None or terms["street"] != "turn" or not _high_pair(hole, board):
+        return None
+    if terms["n_outs"] - hand_eval.beaten_outs(hole, board) < PAIR_DRAW_MIN_OUTS:
+        return None
+    price = debt / (pot + debt)
+    win = range_equity(ctx.get("equity"), hole, board)
+    if (
+        price > PAIR_DRAW_CALL_MAX_PRICE
+        or debt > PAIR_DRAW_CALL_MAX_BB * ctx["bb"]
+        or (win is not None and win < price + RANGE_CALL_MARGIN)
+    ):
+        return None
+    return "call", terms["why"] + f"{PAIR_DRAW_CALL} price{price:.0%}", 0
 
 
 def range_equity(result, hole, board, *, chip_error=False, finished=()):
