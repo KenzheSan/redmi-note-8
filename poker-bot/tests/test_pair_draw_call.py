@@ -43,7 +43,6 @@ REAL = (
     KK,
     AJ,
     JJ,
-    spot("Qd 3s", "9s Tc Qs Js", 3000, 8995, 1000, "call", "station", owed_high=3009),
     spot("6c 4c", "6s 3s 5h 9c", 3750, 11150, 500, "call", owed_high=3759),
 )
 

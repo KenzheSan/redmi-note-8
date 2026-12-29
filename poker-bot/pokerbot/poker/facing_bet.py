@@ -85,6 +85,8 @@ PAIR_DRAW_CALL_MAX_BB = 15
 
 PAIR_DRAW_MIN_OUTS = 8
 
+PAIR_DRAW_MAX_HIGHER = 2
+
 PAIR_DRAW_CALL = " pair draw call"
 
 STATION_RAISE_CALL_MAX_PRICE = 0.15
@@ -1100,15 +1102,46 @@ def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
     return "allin", terms["why"] + RIVER_NUTS_RERAISE_ALLIN, stack + ours
 
 
+def _third_player_possible(ctx):
+    """An unknown roster in which some seat is not explained by a fold, a departure or a seating after
+    the deal (agreed 2026-12-29). Without a snapshot nothing is explained."""
+    if not participants_unknown(ctx.get("equity") or {}):
+        return False
+    events = ctx.get("history_events") or ()
+    seats = next(
+        (e.get("seats", {}) for e in reversed(events) if e.get("type") == "snapshot"),
+        None,
+    )
+    if seats is None:
+        return True
+    held = history_events.held_seats(events)
+    explained = {"ME", *ctx["raise_allin_kinds"]}
+    explained |= {seat for seat, rec in seats.items() if rec.get("badge") == "fold"}
+    for event in events:
+        seat, reason = event.get("seat"), event.get("reason")
+        if (
+            (event.get("type") == "action" and event.get("action") == "fold")
+            or (event.get("type") == "gap" and reason == "seat_left")
+            or (
+                event.get("type") == "gap"
+                and reason == "seat_joined"
+                and seat not in held
+            )
+        ):
+            explained.add(seat)
+    return bool((held | seats.keys()) - explained)
+
+
 def _proven_debt(call, opponents, ctx):
     """The upper bound of a lone opponent's bet, or None when a call may not be widened: a
-    raise of our chips, a nit, a regular or an unconfirmed player, unread or disputed amounts (agreed
-    2026-12-29)."""
+    raise of our chips, a nit, a regular or an unconfirmed player, a possible third player, unread or
+    disputed amounts (agreed 2026-12-29)."""
     owed = ctx.get("owed_high")
     if (
         opponents != 1
         or our_chips_raised(ctx)
         or raiser_refused(ctx, opponents)
+        or _third_player_possible(ctx)
         or not limits.valid_amount(ctx.get("bb"), positive=True)
         or not limits.valid_amount(owed, positive=True)
         or ctx.get("amount_conflict")
@@ -1639,9 +1672,12 @@ def small_bet_call(hole, board, call, pot, opponents, ctx, terms):
     """The reason suffix of a call against a lone opponent's small bet, or None (agreed 2026-12-29).
 
     The debt's upper bound must cost at most SMALL_BET_CALL_MAX_PRICE and SMALL_BET_CALL_MAX_BB; a range
-    model that saw the bet and gives less than the price plus RANGE_CALL_MARGIN keeps the fold."""
+    model that saw the bet and gives less than the price plus RANGE_CALL_MARGIN keeps the fold. Never
+    against a maniac (agreed 2026-12-18)."""
     debt = _proven_debt(call, opponents, ctx)
     if debt is None or not _small_bet_hand(hole, board, terms):
+        return None
+    if "maniac" in (ctx.get("villain"), *ctx["raise_allin_kinds"].values()):
         return None
     price = debt / (pot + debt)
     win = range_equity(ctx.get("equity"), hole, board)
@@ -1715,16 +1751,28 @@ def _high_pair(hole, board):
     return any(rank in ranks for rank in ours)
 
 
+def _pair_draw_outs(hole, board):
+    """Straight and flush outs beside a pair, without full houses and beaten straights; 0 for a one-card
+    flush draw with more than PAIR_DRAW_MAX_HIGHER unseen higher cards."""
+    higher = hand_eval.flush_draw_higher(hole, board)
+    one_card = hand_eval.suits_on(board) >= 3
+    if one_card and higher is not None and higher > PAIR_DRAW_MAX_HIGHER:
+        return 0
+    return hand_eval.straight_flush_draw_outs(hole, board) - hand_eval.beaten_outs(
+        hole, board
+    )
+
+
 def _facing_pair_draw(hole, board, call, pot, opponents, ctx, terms):
     """A high pair with a draw calls a lone opponent's turn bet up to half the pot (agreed 2026-12-29).
 
     The pair's showdown value and the draw pay together what neither pays alone. The debt's upper bound
-    must cost at most PAIR_DRAW_CALL_MAX_PRICE and PAIR_DRAW_CALL_MAX_BB; outs beaten by a fourth card of
-    a suit do not count, and a range model below the price plus RANGE_CALL_MARGIN keeps the fold."""
+    must cost at most PAIR_DRAW_CALL_MAX_PRICE and PAIR_DRAW_CALL_MAX_BB, _pair_draw_outs must reach
+    PAIR_DRAW_MIN_OUTS, and a range model below the price plus RANGE_CALL_MARGIN keeps the fold."""
     debt = _proven_debt(call, opponents, ctx)
     if debt is None or terms["street"] != "turn" or not _high_pair(hole, board):
         return None
-    if terms["n_outs"] - hand_eval.beaten_outs(hole, board) < PAIR_DRAW_MIN_OUTS:
+    if _pair_draw_outs(hole, board) < PAIR_DRAW_MIN_OUTS:
         return None
     price = debt / (pot + debt)
     win = range_equity(ctx.get("equity"), hole, board)

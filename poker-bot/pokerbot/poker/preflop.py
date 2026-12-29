@@ -1188,6 +1188,18 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     return _unproven_cheap_reraise(call, pot, bb, ctx, code)[0]
 
 
+def _unread_allin_badge(ctx):
+    """The lone opponent shows the all-in badge on the last snapshot and his bet is unread."""
+    kinds = ctx.get("raise_allin_kinds")
+    snapshots = [
+        e for e in ctx.get("history_events", ()) if e.get("type") == "snapshot"
+    ]
+    if not isinstance(kinds, dict) or len(kinds) != 1 or not snapshots:
+        return False
+    record = snapshots[-1].get("seats", {}).get(next(iter(kinds))) or {}
+    return record.get("badge") == "allin" and not limits.valid_amount(record.get("bet"))
+
+
 def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     """(reason or None, the first refusing gate or None) of unproven_cheap_reraise_call."""
     events = ctx.get("history_events", ())
@@ -1207,6 +1219,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
         and bool(ctx.get("all_in_signal"))
         and ctx.get("opponents") == 1
         and ctx.get("live_behind") == 0
+        and _unread_allin_badge(ctx)
     )
     closed = ctx.get("live_behind") == 0 or _round_closed(ctx, bb)
     behind = widened and not closed and ctx.get("live_behind") is not None

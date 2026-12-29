@@ -1419,7 +1419,7 @@ def decide(
         bound
         and proposal.get("line") == "entry"
         and proposal.get("action") == "call"
-        and baseline[0] == "fold"
+        and (baseline[0] == "fold" or facing_bet.SMALL_BET_CALL in baseline[1])
         and len(board) == 3
         and opponents == 1
         and aggressor
