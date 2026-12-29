@@ -1102,9 +1102,31 @@ def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
     return "allin", terms["why"] + RIVER_NUTS_RERAISE_ALLIN, stack + ours
 
 
+def _left_for_good(record):
+    """The seat is empty on the last snapshot, or its player holds no cards, shows no all-in badge and
+    has chips: a new player. One missed frame of a live opponent also looks like a departure."""
+    if not record or all(
+        record.get(field) is None for field in ("cards", "badge", "bet", "stack")
+    ):
+        return True
+    return (
+        record.get("cards") is False
+        and record.get("badge") != "allin"
+        and limits.valid_amount(record.get("stack"), positive=True)
+    )
+
+
+def _second_opponent_known(ctx):
+    """The range model or the pots name an opponent besides the lone one we count."""
+    money = ctx.get("pots") or {}
+    others = set(money.get("all_in") or ()) - {"ME", *ctx["raise_allin_kinds"]}
+    return bool(others or (ctx.get("equity") or {}).get("roster_conflict"))
+
+
 def _third_player_possible(ctx):
     """An unknown roster in which some seat is not explained by a fold, a departure or a seating after
-    the deal (agreed 2026-12-29). Without a snapshot nothing is explained."""
+    the deal (agreed 2026-12-29). A departure must be _left_for_good. Without a snapshot nothing is
+    explained."""
     if not participants_unknown(ctx.get("equity") or {}):
         return False
     events = ctx.get("history_events") or ()
@@ -1121,7 +1143,11 @@ def _third_player_possible(ctx):
         seat, reason = event.get("seat"), event.get("reason")
         if (
             (event.get("type") == "action" and event.get("action") == "fold")
-            or (event.get("type") == "gap" and reason == "seat_left")
+            or (
+                event.get("type") == "gap"
+                and reason == "seat_left"
+                and _left_for_good(seats.get(seat))
+            )
             or (
                 event.get("type") == "gap"
                 and reason == "seat_joined"
@@ -1141,6 +1167,7 @@ def _proven_debt(call, opponents, ctx):
         opponents != 1
         or our_chips_raised(ctx)
         or raiser_refused(ctx, opponents)
+        or _second_opponent_known(ctx)
         or _third_player_possible(ctx)
         or not limits.valid_amount(ctx.get("bb"), positive=True)
         or not limits.valid_amount(owed, positive=True)
@@ -1181,20 +1208,25 @@ def last_chips_call(hole, board, call, pot, opponents, ctx, terms):
             LAST_CHIPS_MIDDLE_RIVER_MAX_PRICE if river else LAST_CHIPS_MIDDLE_MAX_PRICE
         )
         fits = debt <= LAST_CHIPS_MIDDLE_MAX_BB * bb and price <= highest
-    win = range_equity(ctx.get("equity"), hole, board)
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
     if not fits or (win is not None and win < price + RANGE_CALL_MARGIN):
         return None
     return f"{LAST_CHIPS_CALL} price{price:.0%}"
 
 
-def second_barrel_max_price(call, pot, opponents, ctx, kind):
+def second_barrel_max_price(hole, board, call, pot, opponents, ctx, kind):
     """The highest price top pair pays for a second barrel: SECOND_BARREL_CALL_MAX_PRICE for a proven
-    heads-up bet up to SECOND_BARREL_CALL_MAX_BB, else SECOND_BARREL_MAX_PRICE (agreed 2026-12-29)."""
+    heads-up bet up to SECOND_BARREL_CALL_MAX_BB, else SECOND_BARREL_MAX_PRICE (agreed 2026-12-29). A
+    range model below the price plus RANGE_CALL_MARGIN keeps the lower limit."""
     debt = _proven_debt(call, opponents, ctx) if kind == "pair_top" else None
+    if debt is None:
+        return SECOND_BARREL_MAX_PRICE
+    price = debt / (pot + debt)
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
     if (
-        debt is None
-        or debt > SECOND_BARREL_CALL_MAX_BB * ctx["bb"]
-        or debt / (pot + debt) > SECOND_BARREL_CALL_MAX_PRICE
+        debt > SECOND_BARREL_CALL_MAX_BB * ctx["bb"]
+        or price > SECOND_BARREL_CALL_MAX_PRICE
+        or (win is not None and win < price + RANGE_CALL_MARGIN)
     ):
         return SECOND_BARREL_MAX_PRICE
     return SECOND_BARREL_CALL_MAX_PRICE
@@ -1281,7 +1313,7 @@ def _facing_one_pair_folds(hole, board, call, pot, opponents, ctx, terms):
     kind, villain, why = terms["kind"], terms["villain"], terms["why"]
     price = terms["price"]
     if _dear_second_barrel(hole, board, ctx, terms) and price > second_barrel_max_price(
-        call, pot, opponents, ctx, kind
+        hole, board, call, pot, opponents, ctx, kind
     ):
         return "fold", why + f" second barrel after flop call price{price:.0%}", 0
     if (
@@ -1680,7 +1712,7 @@ def small_bet_call(hole, board, call, pot, opponents, ctx, terms):
     if "maniac" in (ctx.get("villain"), *ctx["raise_allin_kinds"].values()):
         return None
     price = debt / (pot + debt)
-    win = range_equity(ctx.get("equity"), hole, board)
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
     if (
         price > SMALL_BET_CALL_MAX_PRICE
         or debt > SMALL_BET_CALL_MAX_BB * ctx["bb"]
@@ -1775,7 +1807,7 @@ def _facing_pair_draw(hole, board, call, pot, opponents, ctx, terms):
     if _pair_draw_outs(hole, board) < PAIR_DRAW_MIN_OUTS:
         return None
     price = debt / (pot + debt)
-    win = range_equity(ctx.get("equity"), hole, board)
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
     if (
         price > PAIR_DRAW_CALL_MAX_PRICE
         or debt > PAIR_DRAW_CALL_MAX_BB * ctx["bb"]

@@ -7,7 +7,14 @@ from pokerbot.poker import facing_bet, flop_float, preflop
 from tests import test_cheap_reraise_behind_and_allin as reraise
 from tests import test_pair_draw_call as pair_draw
 from tests import test_small_bet_calls as small_bet
+from tests import test_top_pair_small_calls as top_pair
 
+SMALL_CALLS = (
+    (small_bet, small_bet.AJ),
+    (pair_draw, pair_draw.KK),
+    (top_pair, top_pair.AQ),
+    (top_pair, top_pair.JJ),
+)
 UNKNOWN_ROSTER = dict(known=False, reasons=["participants_unknown"])
 
 
@@ -37,6 +44,16 @@ class TestReviewOfSmallCalls(unittest.TestCase):
                     dict(raise_allin_kinds={"TR": "maniac"}),
                 ):
                     self.assertEqual(small_bet.decide(hand, **changes)[0], "fold")
+
+    def test_a_middle_pair_pays_only_the_last_chips_of_a_maniac(self):
+        """The exception to the ban of 2026-12-18: no bets follow an all-in."""
+        hand = top_pair.spot(
+            "Jh Td", "Kc Jd 4s 2h", 6000, 18000, 1000, "maniac", **top_pair.PAID
+        )
+        action, why, _ = top_pair.decide(hand, **top_pair.BADGE)
+        self.assertEqual(action, "call")
+        self.assertIn(facing_bet.LAST_CHIPS_CALL, why)
+        self.assertEqual(top_pair.decide(hand)[0], "fold")
 
     def test_an_unexplained_seat_in_an_unknown_roster_refuses(self):
         cases = {
@@ -113,6 +130,57 @@ class TestReviewOfSmallCalls(unittest.TestCase):
         self.assertTrue(why.startswith(flop_float.VERSION), why)
         refused = small_bet.decide(hand, flop_float=dict(proposal, action=None))
         self.assertIn(facing_bet.SMALL_BET_CALL, refused[1])
+
+    def test_a_returned_seat_that_may_hold_cards_refuses(self):
+        """BL is missed for a frame; only a player without cards, badge and with chips is a new one."""
+        left = dict(type="gap", reason="seat_left", seat="BL")
+        cases = (
+            (dict(cards=False, badge=None, bet=0, stack=40000), "call"),
+            (dict(cards=False, badge="allin", bet=0, stack=0), "fold"),
+            (dict(cards=True, badge=None, bet=0, stack=40000), "fold"),
+            (dict(cards=False, badge=None, bet=0, stack=0), "fold"),
+            (dict(cards=False, badge=None, bet=0, stack=None), "fold"),
+        )
+        for record, expected in cases:
+            for module, hand in ((small_bet, small_bet.AJ), (pair_draw, pair_draw.KK)):
+                with self.subTest(record=record, hole=hand["hole"]):
+                    result = module.decide(
+                        hand,
+                        equity=UNKNOWN_ROSTER,
+                        history_events=roster(left, BL=record),
+                    )
+                    self.assertEqual(result[0], expected, result[1])
+
+    def test_a_second_opponent_known_to_the_model_refuses(self):
+        conflict = dict(missing_from_model=[], only_in_model=["BL"])
+        for module, hand in SMALL_CALLS:
+            with self.subTest(hole=hand["hole"]):
+                self.assertEqual(module.decide(hand)[0], "call")
+                for changes in (
+                    dict(equity=dict(known=False, roster_conflict=conflict)),
+                    dict(pots=dict(known=False, all_in=["BL"])),
+                ):
+                    self.assertEqual(module.decide(hand, **changes)[0], "fold")
+                self.assertEqual(
+                    module.decide(hand, pots=dict(known=False, all_in=["TR"]))[0],
+                    "call",
+                )
+
+    def test_a_low_model_with_a_chip_error_keeps_the_fold(self):
+        for module, hand in SMALL_CALLS:
+            street = {3: "flop", 4: "turn", 5: "river"}[len(hand["board"])]
+            model = dict(
+                known=True,
+                hole=hand["hole"],
+                board=hand["board"],
+                stderr_return=50,
+                eligible_pot_after_call=hand["pot"] + hand["call"],
+                assumptions={"TR": {"actions": [{"street": street, "action": "bet"}]}},
+            )
+            for win, expected in ((0.05, "fold"), (0.8, "call")):
+                with self.subTest(hole=hand["hole"], win=win):
+                    result = module.decide(hand, equity=dict(model, equity=win))
+                    self.assertEqual(result[0], expected, result[1])
 
 
 if __name__ == "__main__":
