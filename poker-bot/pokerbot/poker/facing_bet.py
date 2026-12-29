@@ -89,6 +89,14 @@ PAIR_DRAW_MAX_HIGHER = 2
 
 PAIR_DRAW_CALL = " pair draw call"
 
+CHECKED_RIVER_TOP_POT_SHARE = 1.05
+
+CHECKED_RIVER_SECOND_POT_SHARE = 0.7
+
+CHECKED_RIVER_MAX_BB = 12
+
+CHECKED_RIVER_CALL = " checked river call"
+
 STATION_RAISE_CALL_MAX_PRICE = 0.15
 
 CHEAP_RAISE_CALL = " cheap raise call"
@@ -898,7 +906,13 @@ def respond(hole, board, call, pot, opponents, ctx, assessment, bet):
     ):
         decision = group(hole, board, call, pot, opponents, ctx, terms)
         if decision is not None:
-            return _with_short_depth(decision, terms)
+            break
+    if decision is None or decision[0] == "fold":
+        checked = checked_river_call(hole, board, call, pot, opponents, ctx, terms)
+        if checked is not None:
+            return "call", terms["why"] + checked, 0
+    if decision is not None:
+        return _with_short_depth(decision, terms)
     second = " second barrel after flop call" if terms["second_middle_barrel"] else ""
     return "fold", terms["why"] + second, 0
 
@@ -1815,6 +1829,45 @@ def _facing_pair_draw(hole, board, call, pot, opponents, ctx, terms):
     ):
         return None
     return "call", terms["why"] + f"{PAIR_DRAW_CALL} price{price:.0%}", 0
+
+
+def _top_pair(hole, board):
+    """A hole card paired with the board's highest rank, or a pocket pair above it."""
+    top = max(hand_codes.RV[c[0]] for c in board)
+    ours = [hand_codes.RV[c[0]] for c in hole]
+    return top in ours or (ours[0] == ours[1] and ours[0] > top)
+
+
+def checked_river_call(hole, board, call, pot, opponents, ctx, terms):
+    """The reason suffix of a call on the river after our checks on the turn and the river, or None
+    (agreed 2026-12-29).
+
+    The pool bets worse hands into two checks. Top pair or an overpair pays up to the pot, a second pair
+    up to CHECKED_RIVER_SECOND_POT_SHARE of it, both within CHECKED_RIVER_MAX_BB by the debt's upper
+    bound. Four cards to a flush or a straight and a range model below the price plus
+    RANGE_CALL_MARGIN keep the fold."""
+    debt = _proven_debt(call, opponents, ctx)
+    if (
+        debt is None
+        or terms["street"] != "river"
+        or ctx.get("prev_street_action") != "check"
+        or not ctx.get("checked_this_street")
+        or not hand_eval.own_one_pair(hole, board)
+        or not _high_pair(hole, board)
+        or hand_eval.board_beats_made(hole, board)
+    ):
+        return None
+    top = _top_pair(hole, board)
+    share = CHECKED_RIVER_TOP_POT_SHARE if top else CHECKED_RIVER_SECOND_POT_SHARE
+    price = debt / (pot + debt)
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
+    if (
+        debt > share * terms["before"]
+        or debt > CHECKED_RIVER_MAX_BB * ctx["bb"]
+        or (win is not None and win < price + RANGE_CALL_MARGIN)
+    ):
+        return None
+    return f"{CHECKED_RIVER_CALL} price{price:.0%}"
 
 
 def range_equity(result, hole, board, *, chip_error=False, finished=()):

@@ -199,6 +199,8 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         reason = preflop_fold_rescue(
             hand_codes.hand_code(*hole), call, bb, pos, pot, ctx
         )
+        if reason is None:
+            reason = tilt_call(hand_codes.hand_code(*hole), call, bb, pot, ctx)
         if reason is not None:
             return "call", why + reason, 0
     if (
@@ -264,6 +266,68 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     ):
         return f" vs short allin price{price:.0%}"
     return None
+
+
+TILT_CALL = " vs tilt"
+
+TILT_CALL_MAX_PRICE = 0.47
+
+TILT_CALL_MAX_BB = 50
+
+
+def tilt_call(code, call, bb, pot, ctx):
+    """The reason suffix of a call against the big raise of an opponent on tilt, or None (agreed
+    2026-12-29).
+
+    He alone must hold the top bet, with at most one more opponent still to answer it; nobody may be a
+    nit, a regular or unconfirmed. The debt's upper bound must stay within TILT_CALL_MAX_BB and
+    TILT_CALL_MAX_PRICE and below our stack: the call is never our all-in. A short stack keeps its
+    push/fold and a bet raised after our call keeps its cap."""
+    if (
+        code not in ranges.CALL_VS_TILT
+        or not _tilt_money_proven(call, bb, pot, ctx)
+        or facing_bet.raiser_refused(ctx, ctx.get("opponents"))
+        or ctx["opponents"] > 2
+        or ctx.get("live_behind") not in (0, 1)
+        or _top_bettor(ctx) not in (ctx.get("tilting_seats") or ())
+        or _over_called_cap(code, call, pot, bb, ctx)
+    ):
+        return None
+    debt, depth = ctx["owed_high"], known_depth(ctx)
+    price = debt / (pot + debt)
+    if (
+        debt > TILT_CALL_MAX_BB * bb
+        or price > TILT_CALL_MAX_PRICE
+        or (depth is not None and depth <= ranges.SHORT_BB * bb)
+    ):
+        return None
+    return f"{TILT_CALL} price{price:.0%}"
+
+
+def _tilt_money_proven(call, bb, pot, ctx):
+    """The label lies inside the debt read from the bets, our stack exceeds it, no read conflicts."""
+    low, high = ctx.get("owed_low"), ctx.get("owed_high")
+    own = ctx.get("hero_stack_low")
+    return (
+        all(limits.valid_amount(v, positive=True) for v in (call, bb, pot, high, own))
+        and limits.valid_amount(low)
+        and low <= call <= high < own
+        and not ctx.get("owed_from_label")
+        and not any(
+            ctx.get(name)
+            for name in ("amount_conflict", "hero_stack_conflict", "pot_conflict")
+        )
+    )
+
+
+def _top_bettor(ctx):
+    """The only seat at the highest bet, or None when another one matched it."""
+    owed = ctx.get("owed_by_seat")
+    if not isinstance(owed, dict) or not owed:
+        return None
+    top = max(owed.values())
+    seats = [seat for seat, debt in owed.items() if debt * SAME_BET_TOLERANCE >= top]
+    return seats[0] if len(seats) == 1 else None
 
 
 def cheap_call_price(call, pot, ctx):

@@ -295,6 +295,14 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "checked_river_call",
+        "Колл ставки ривера высокой парой после наших чеков",
+        facing_bet.CHECKED_RIVER_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    ("tilt_call", "Колл против тильтующего", preflop.TILT_CALL, ("call",), PREFLOP),
+    (
         "pair_draw_call",
         "Колл ставки тёрна парой с дро",
         facing_bet.PAIR_DRAW_CALL,

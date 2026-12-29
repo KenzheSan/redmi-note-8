@@ -18,6 +18,7 @@ from pokerbot.poker import (
     players,
     pots,
     ranges,
+    tilt,
 )
 
 UNCLEAR_SEATS_MAX = 3
@@ -1384,6 +1385,15 @@ def seat_kinds(session, info, seats):
         else:
             kinds[seat] = "unconfirmed"
     return kinds
+
+
+def tilting_seats(session, info, seats):
+    """Seats whose confirmed player is on tilt this session (tilt.tilting, agreed 2026-12-29)."""
+    return tuple(
+        seat
+        for seat in seats
+        if tilt.tilting(session.recent_raises, current_identity(session, info, seat))
+    )
 
 
 def shove_kinds(session, info, seats):

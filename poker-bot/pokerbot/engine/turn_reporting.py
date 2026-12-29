@@ -79,6 +79,7 @@ def record(
         pot_floor=ctx.get("pot_floor"),
         amount_conflict=ctx.get("amount_conflict"),
         table_read=ctx["table_read"],
+        tilting_seats=ctx.get("tilting_seats"),
         villain=ctx["villain"],
         villain_info=villain_info,
         dealer=decision.dealer,

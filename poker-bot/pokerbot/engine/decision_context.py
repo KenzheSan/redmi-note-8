@@ -78,6 +78,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     ctx["preflop_kinds"] = (
         None if board else tracking.shove_kinds(session, seat_info, in_hand)
     )
+    ctx["tilting_seats"] = (
+        () if board else tracking.tilting_seats(session, seat_info, in_hand)
+    )
     ctx["matched_raiser"] = (
         _matched_raiser(session, history_hand, board, seat_info, ctx["preflop_kinds"])
         if villain_info.get("seat") is None

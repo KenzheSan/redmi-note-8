@@ -78,6 +78,7 @@ class SessionState:
     pause_rng: Optional[object] = None
     size_rng: Optional[object] = None
     players: dict = field(default_factory=dict)
+    recent_raises: dict = field(default_factory=dict)
     opponent_seats: dict = field(default_factory=dict)
     opponent_visits: dict = field(default_factory=dict)
     finished_history: Optional[object] = None
