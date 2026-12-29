@@ -64,6 +64,20 @@ RULES = (
         PREFLOP,
     ),
     (
+        "unread_allin_call",
+        "Колл олл-ина с непрочитанной ставкой после нашего рейза",
+        preflop.UNREAD_ALLIN_CALL,
+        ("call",),
+        PREFLOP,
+    ),
+    (
+        "reraise_behind_call",
+        "Колл мелкого перерейза, когда за нами ещё игрок",
+        preflop.RERAISE_BEHIND_CALL,
+        ("call",),
+        PREFLOP,
+    ),
+    (
         "light_reraise",
         "Колл лёгкого перерейза нашего открытия",
         " vs light reraise",
