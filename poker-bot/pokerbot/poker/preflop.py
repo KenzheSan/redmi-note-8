@@ -1183,7 +1183,8 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     read depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind, except the strong
     hands (2026-11-22); a nit was folded before. Since 2026-12-29 _strong_reraise_allowed hands also
     call a lone opponent's all-in with an unread bet up to UNREAD_ALLIN_MAX_PRICE, and up to
-    RERAISE_BEHIND_MAX_PRICE with a player still behind."""
+    RERAISE_BEHIND_MAX_PRICE with a player still behind. A possible second raiser on the snapshots,
+    also one who folded an unread bet since, refuses every branch (four_bet.several_raisers)."""
     return _unproven_cheap_reraise(call, pot, bb, ctx, code)[0]
 
 
@@ -1239,6 +1240,12 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
             ),
         ),
         ("pot_shape", lambda: pot_kind is None),
+        (
+            "several_raisers",
+            lambda: four_bet.several_raisers(
+                [e for e in events if e.get("type") == "snapshot"], bb
+            ),
+        ),
         (
             "multiway_not_strong",
             lambda: (
