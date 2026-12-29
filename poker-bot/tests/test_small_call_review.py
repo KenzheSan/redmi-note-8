@@ -55,6 +55,16 @@ class TestReviewOfSmallCalls(unittest.TestCase):
         self.assertIn(facing_bet.LAST_CHIPS_CALL, why)
         self.assertEqual(top_pair.decide(hand)[0], "fold")
 
+    def test_a_middle_pair_pays_a_maniac_only_with_a_draw(self):
+        """The second exception to the ban of 2026-12-18: at least eight outs beside the pair."""
+        hand = top_pair.spot(
+            "Jh 9h", "Kc Jd 4h 2h", 6000, 18000, 1000, "maniac", **top_pair.PAID
+        )
+        action, why, _ = top_pair.decide(hand)
+        self.assertEqual(action, "call")
+        self.assertIn(facing_bet.PAIR_DRAW_CALL, why)
+        self.assertEqual(top_pair.decide(dict(hand, hole=["Js", "9c"]))[0], "fold")
+
     def test_an_unexplained_seat_in_an_unknown_roster_refuses(self):
         cases = {
             "no journal": (),
