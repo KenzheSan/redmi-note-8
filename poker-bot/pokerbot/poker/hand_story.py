@@ -122,6 +122,8 @@ PHRASES = (
     (("river", "low", "full", "house"), "младший фулл-хаус"),
     (("river", "overcall", "one-pair", "fold"), "одна пара против ставки и колла"),
     (("second", "barrel", "after", "flop", "call"), "вторая ставка после колла флопа"),
+    (("second", "barrel", "call"), "колл второй ставки"),
+    (("last", "chips", "call"), "колл последних фишек соперника"),
     (("over", "unknown-depth", "cap"), "выше предела неизвестной глубины"),
     (("bluff", "cut", "by", "depth"), "блеф не помещается в стек"),
     (("third", "call", "on", "the", "street"), "третий колл на улице"),

@@ -267,6 +267,20 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "second_barrel_call",
+        "Колл второй ставки тёрна топ-парой",
+        facing_bet.SECOND_BARREL_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
+        "last_chips_call",
+        "Колл последних фишек соперника одной парой",
+        facing_bet.LAST_CHIPS_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
         "allin_raise_call",
         "Колл олл-ин-рейза топ-парой",
         " allin raise call",

@@ -55,6 +55,24 @@ RANGE_CALL_MARGIN = 0.10
 
 SECOND_BARREL_MAX_PRICE = 0.20
 
+SECOND_BARREL_CALL_MAX_PRICE = 0.26
+
+SECOND_BARREL_CALL_MAX_BB = 15
+
+SECOND_BARREL_CALL = " second barrel call"
+
+LAST_CHIPS_TOP_POT_SHARE = 1.25
+
+LAST_CHIPS_TOP_MAX_BB = 20
+
+LAST_CHIPS_MIDDLE_MAX_PRICE = 0.34
+
+LAST_CHIPS_MIDDLE_RIVER_MAX_PRICE = 0.26
+
+LAST_CHIPS_MIDDLE_MAX_BB = 10
+
+LAST_CHIPS_CALL = " last chips call"
+
 STATION_RAISE_CALL_MAX_PRICE = 0.15
 
 CHEAP_RAISE_CALL = " cheap raise call"
@@ -1067,6 +1085,73 @@ def river_nuts_reraise(hole, board, call, opponents, ctx, terms):
     return "allin", terms["why"] + RIVER_NUTS_RERAISE_ALLIN, stack + ours
 
 
+def _proven_debt(call, opponents, ctx):
+    """The upper bound of a lone opponent's bet, or None when a one-pair call may not be widened: a
+    raise of our chips, a nit, a regular or an unconfirmed player, unread or disputed amounts (agreed
+    2026-12-29)."""
+    owed = ctx.get("owed_high")
+    if (
+        opponents != 1
+        or our_chips_raised(ctx)
+        or raiser_refused(ctx, opponents)
+        or not limits.valid_amount(ctx.get("bb"), positive=True)
+        or not limits.valid_amount(owed, positive=True)
+        or ctx.get("amount_conflict")
+        or ctx.get("hero_stack_conflict")
+        or ctx.get("pot_conflict")
+    ):
+        return None
+    return max(call, owed)
+
+
+def last_chips_call(hole, board, call, pot, opponents, ctx, terms):
+    """The reason suffix of a one-pair call against a lone opponent's last chips, or None (agreed
+    2026-12-29).
+
+    The badge must stand on the top bet and our stack must cover the debt. Top pair and an overpair pay
+    up to LAST_CHIPS_TOP_POT_SHARE of the pot before the bet, a middle pair by the price; a range model
+    that saw the bet and gives less than the price plus RANGE_CALL_MARGIN keeps the old decision."""
+    kind, debt = terms["kind"], _proven_debt(call, opponents, ctx)
+    if (
+        debt is None
+        or kind not in ("pair_top", "pair_mid")
+        or not ctx.get("villain_allin")
+        or ctx.get("allin_badge_max") is not True
+        or not ctx.get("hero_covers")
+        or not _covers_debt(ctx)
+    ):
+        return None
+    price, bb = debt / (pot + debt), ctx["bb"]
+    if kind == "pair_top":
+        fits = (
+            debt <= LAST_CHIPS_TOP_MAX_BB * bb
+            and debt <= terms["before"] * LAST_CHIPS_TOP_POT_SHARE
+        )
+    else:
+        river = terms["street"] == "river"
+        highest = (
+            LAST_CHIPS_MIDDLE_RIVER_MAX_PRICE if river else LAST_CHIPS_MIDDLE_MAX_PRICE
+        )
+        fits = debt <= LAST_CHIPS_MIDDLE_MAX_BB * bb and price <= highest
+    win = range_equity(ctx.get("equity"), hole, board)
+    if not fits or (win is not None and win < price + RANGE_CALL_MARGIN):
+        return None
+    return f"{LAST_CHIPS_CALL} price{price:.0%}"
+
+
+def second_barrel_max_price(call, pot, opponents, ctx, kind):
+    """The highest price top pair pays for a second barrel: SECOND_BARREL_CALL_MAX_PRICE for a proven
+    heads-up bet up to SECOND_BARREL_CALL_MAX_BB, else SECOND_BARREL_MAX_PRICE (agreed 2026-12-29)."""
+    debt = _proven_debt(call, opponents, ctx) if kind == "pair_top" else None
+    if (
+        debt is None
+        or debt > SECOND_BARREL_CALL_MAX_BB * ctx["bb"]
+        or debt / (pot + debt) > SECOND_BARREL_CALL_MAX_PRICE
+    ):
+        return SECOND_BARREL_MAX_PRICE
+    return SECOND_BARREL_CALL_MAX_PRICE
+
+
 def _facing_allin(hole, board, call, pot, opponents, ctx, terms):
     """Calls of an all-in: top pair against a raise of our bet or a covered all-in."""
     kind, villain, why = terms["kind"], terms["villain"], terms["why"]
@@ -1092,6 +1177,9 @@ def _facing_allin(hole, board, call, pot, opponents, ctx, terms):
         )
     ):
         return "call", f"{why} vs allin price{terms['price']:.0%}", 0
+    last_chips = last_chips_call(hole, board, call, pot, opponents, ctx, terms)
+    if last_chips is not None:
+        return "call", why + last_chips, 0
     return None
 
 
@@ -1119,26 +1207,33 @@ def _facing_made_hand_calls(hole, board, call, pot, opponents, ctx, terms):
     return None
 
 
-def _facing_one_pair_folds(hole, board, call, pot, opponents, ctx, terms):
-    """One pair folds to a second barrel, a raise behind our call or a raise of our bet."""
-    kind, villain, why = terms["kind"], terms["villain"], terms["why"]
-    street, price, overpair = terms["street"], terms["price"], terms["overpair"]
+def _dear_second_barrel(hole, board, ctx, terms):
+    """One pair that called the flop faces a turn bet above SECOND_BARREL_MAX_PRICE without a draw."""
     made = hand_eval.best(hole + board)
-    if (
-        street == "turn"
-        and kind in ("pair_top", "pair_scary")
-        and not overpair
+    return (
+        terms["street"] == "turn"
+        and terms["kind"] in ("pair_top", "pair_scary")
+        and not terms["overpair"]
         and made[0] <= 2
         and not (
             made[0] == 2 and set(made[1][:2]) <= {hand_codes.RV[h[0]] for h in hole}
         )
         and hand_eval.straight_flush_draw_outs(hole, board) < SECOND_BARREL_DRAW_OUTS
-        and villain != "maniac"
+        and terms["villain"] != "maniac"
         and not terms["committed"]
         and not ctx.get("villain_allin")
         and ctx.get("prev_street_action") == "call"
         and not ctx.get("bet_delivered_this_street")
-        and price > SECOND_BARREL_MAX_PRICE
+        and terms["price"] > SECOND_BARREL_MAX_PRICE
+    )
+
+
+def _facing_one_pair_folds(hole, board, call, pot, opponents, ctx, terms):
+    """One pair folds to a second barrel, a raise behind our call or a raise of our bet."""
+    kind, villain, why = terms["kind"], terms["villain"], terms["why"]
+    price = terms["price"]
+    if _dear_second_barrel(hole, board, ctx, terms) and price > second_barrel_max_price(
+        call, pot, opponents, ctx, kind
     ):
         return "fold", why + f" second barrel after flop call price{price:.0%}", 0
     if (
@@ -1379,6 +1474,8 @@ def _facing_one_pair_calls_or_raise(hole, board, call, pot, opponents, ctx, term
     decision = _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms)
     if decision is None or decision[0] != "call":
         return decision
+    if _dear_second_barrel(hole, board, ctx, terms):
+        return "call", decision[1] + SECOND_BARREL_CALL, 0
     raised = small_bet_raise(hole, board, call, pot, opponents, ctx, terms)
     return decision if raised is None else raised
 
