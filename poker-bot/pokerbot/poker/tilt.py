@@ -3,7 +3,9 @@
 The statistics of a whole history hide this evening's tilt, so one session keeps the last TILT_HANDS
 hands of every confirmed label; the state wears off by itself and is never saved."""
 
-from pokerbot.poker import history_events, limits
+from collections import Counter
+
+from pokerbot.poker import history_events, limits, players
 
 TILT_HANDS = 15
 
@@ -50,6 +52,29 @@ def _matched_in_frame(event, wagers):
         and other["to"] * SAME_BET_TOLERANCE >= event["to"]
         for other in wagers
     )
+
+
+def preflop_identities(events):
+    """{seat: identity} by the labels read before the flop: at showdown the combination covers the label
+    (review 2026-12-29). A seat with two labels and a label on two seats prove nobody."""
+    seen = {}
+    for event in events:
+        if event.get("type") not in ("hand_start", "snapshot"):
+            continue
+        if event.get("street") != "preflop":
+            continue
+        for seat, rec in (event.get("players") or event.get("seats") or {}).items():
+            identity = players.profile_id((rec or {}).get("label"))
+            if seat != "ME" and identity:
+                seen.setdefault(seat, set()).add(identity)
+    owners = Counter(identity for found in seen.values() for identity in found)
+    return {
+        seat: identity
+        for seat, found in seen.items()
+        if len(found) == 1
+        for identity in found
+        if owners[identity] == 1
+    }
 
 
 def record(recent, events, identities):

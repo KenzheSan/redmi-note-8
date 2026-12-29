@@ -122,6 +122,20 @@ class TestTiltCall(unittest.TestCase):
         )
         self.assert_folds(AQ, live_behind=None)
 
+    def test_a_known_all_in_of_a_third_player_keeps_the_fold(self):
+        """The label prices the whole pot, but a shorter all-in splits it (review 2026-12-29)."""
+        for hand, other in ((AT, "TR"), (AQ, "TR")):
+            with self.subTest(hole=hand["hole"]):
+                self.assert_folds(hand, pots={"all_in": [other]})
+                self.assert_folds(hand, pots={"all_in": ["BL", other]})
+                action, why, _ = decide(
+                    hand,
+                    pots={"all_in": ["BL"]},
+                    all_in_signal=True,
+                    top_bet_allin=True,
+                )
+                self.assertEqual(action, "call", why)
+
     def test_refusals_keep_the_fold(self):
         cases = {
             "nit raiser": dict(raise_allin_kinds={"BL": "nit"}),
@@ -226,11 +240,49 @@ class TestTiltEvidence(unittest.TestCase):
         self.assertEqual(tilt.big_raisers(BIG[:1] + flop), set())
 
 
+def frame(street, **labels):
+    seats = {seat: {"label": label} for seat, label in labels.items()}
+    return {"type": "snapshot", "street": street, "seats": seats}
+
+
+class TestPreflopIdentities(unittest.TestCase):
+    """The label is covered by the combination's name at showdown: 13.11 10:00 nphne55 became RohnBair
+    on the river."""
+
+    def identities(self, *frames, **start):
+        players = {seat: {"label": label} for seat, label in start.items()}
+        opening = {"type": "hand_start", "street": "preflop", "players": players}
+        return tilt.preflop_identities([opening, *frames])
+
+    def test_a_label_misread_after_the_flop_keeps_the_player(self):
+        found = self.identities(
+            frame("preflop", TR="nphne55", ME=None),
+            frame("river", TR="RohnBair", ME=None),
+            frame("river", TR=None, ME=None),
+            TR="nphne55",
+            ME=None,
+        )
+        self.assertEqual(found, {"TR": "label:nphne55"})
+
+    def test_a_label_first_read_before_the_flop_counts(self):
+        found = self.identities(frame("preflop", TR="dev908"), TR=None)
+        self.assertEqual(found, {"TR": "label:dev908"})
+
+    def test_another_label_before_the_flop_proves_nobody(self):
+        found = self.identities(frame("preflop", TR="dev2", BL="dev3"), TR="dev1")
+        self.assertEqual(found, {"BL": "label:dev3"})
+
+    def test_a_shared_label_proves_nobody(self):
+        self.assertEqual(self.identities(TR="dev1", BL="dev1"), {})
+        moved = self.identities(frame("preflop", TR=None, BL="dev1"), TR="dev1")
+        self.assertEqual(moved, {})
+
+
 class TestTiltRuntime(unittest.TestCase):
-    def observe(self, session):
+    def observe(self, session, labels, board=()):
         seat = dict(stack=100000, bet=0, cards=True, bet_step=1, stack_step=1)
         raw = {
-            name: dict(seat, name=None, label=None, badge=None)
+            name: dict(seat, name=None, label=labels.get(name), badge=None)
             for name in "TR ME BL".split()
         }
         with (
@@ -245,7 +297,7 @@ class TestTiltRuntime(unittest.TestCase):
                 SimpleNamespace(),
                 SimpleNamespace(bb=None, dry_run=True),
                 list(session.hand.hole),
-                [],
+                list(board),
                 info=dict(items=[], bb=1000, pot=1500, pot_step=1, buttons=[]),
                 force=True,
             )
@@ -258,13 +310,12 @@ class TestTiltRuntime(unittest.TestCase):
                     os.path.join(folder, "history.jsonl"), session_id="s"
                 ),
             )
-            self.observe(session)
-            finished = session.history.hand
-            finished.events.extend(BIG[1:])
-            finished.profile_ids = {"TR": "label:a", "BL": "label:b"}
+            self.observe(session, {"TR": "a", "BL": "b"})
+            session.history.hand.events.extend(BIG[1:])
+            self.observe(session, {"TR": "fullhouse"}, ["2c", "7d", "Th"])
             self.assertEqual(session.recent_raises, {})
             session.hand.history_id = 2
-            self.observe(session)
+            self.observe(session, {})
         self.assertEqual(
             session.recent_raises, {"label:a": (True,), "label:b": (False,)}
         )

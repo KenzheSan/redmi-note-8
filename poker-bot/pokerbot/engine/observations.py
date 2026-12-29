@@ -207,7 +207,9 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         tilt.record(
             session.recent_raises,
             finished.events,
-            opponent_responses.dealt_identities(finished.events, finished.profile_ids),
+            opponent_responses.dealt_identities(
+                finished.events, tilt.preflop_identities(finished.events)
+            ),
         )
         if args.dry_run:
             game_log.dry_run_hand(session)

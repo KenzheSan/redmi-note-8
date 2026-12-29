@@ -282,14 +282,17 @@ def tilt_call(code, call, bb, pot, ctx):
     He alone must hold the top bet, with at most one more opponent still to answer it; nobody may be a
     nit, a regular or unconfirmed. The debt's upper bound must stay within TILT_CALL_MAX_BB and
     TILT_CALL_MAX_PRICE and below our stack: the call is never our all-in. A short stack keeps its
-    push/fold and a bet raised after our call keeps its cap."""
+    push/fold and a bet raised after our call keeps its cap. A third player known to be all-in splits
+    the pot the label prices, so he keeps the fold (review 2026-12-29)."""
+    raiser = _top_bettor(ctx)
     if (
         code not in ranges.CALL_VS_TILT
         or not _tilt_money_proven(call, bb, pot, ctx)
         or facing_bet.raiser_refused(ctx, ctx.get("opponents"))
         or ctx["opponents"] > 2
         or ctx.get("live_behind") not in (0, 1)
-        or _top_bettor(ctx) not in (ctx.get("tilting_seats") or ())
+        or raiser not in (ctx.get("tilting_seats") or ())
+        or set((ctx.get("pots") or {}).get("all_in") or ()) - {"ME", raiser}
         or _over_called_cap(code, call, pot, bb, ctx)
     ):
         return None
