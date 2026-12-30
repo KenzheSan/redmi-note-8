@@ -316,6 +316,7 @@ def execute(
             session.hand.aggressor = True
             session.hand.reraised_preflop |= preflop.is_reraise(why)
     elif aggressive:
+        actions.remember_raise_before(session)
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
             session.hand.raise_called_before = session.hand.called_preflop_to

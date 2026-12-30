@@ -21,27 +21,44 @@ SAME_BET_TOLERANCE = 1.01
 def big_raisers(events):
     """Opponents' seats that raised preflop to at least TILT_RAISE_BB, RAISE_STEP times every bet before.
 
-    A smaller step may be a rounded call. Equal contributions of one frame do not show who raised."""
+    A smaller step may be a rounded call. Equal contributions of one frame do not show who raised. A bet
+    first read already standing has no action of its own (859f169a35eb:19, 03cb4a2c16cb:13): the
+    snapshots raise the price too, and a call is never a raise."""
     bb = next((e.get("bb") for e in events if e.get("type") == "hand_start"), None)
     if not limits.valid_amount(bb, positive=True):
         return set()
+    ordered = [
+        e for e in history_events.ordered_wagers(events) if e.get("street") == "preflop"
+    ]
     wagers = [
         e
-        for e in history_events.ordered_wagers(events)
-        if e.get("type") == "action"
-        and e.get("street") == "preflop"
-        and limits.valid_amount(e.get("to"), positive=True)
+        for e in ordered
+        if e.get("type") == "action" and limits.valid_amount(e.get("to"), positive=True)
     ]
     found, top = set(), 0
-    for event in wagers:
+    for event in ordered:
+        if event.get("type") == "snapshot":
+            top = max(top, _standing_bet(event))
+            continue
+        if event.get("type") != "action" or not limits.valid_amount(
+            event.get("to"), positive=True
+        ):
+            continue
         if (
             event["seat"] != "ME"
+            and event.get("action") != "call"
             and event["to"] >= max(TILT_RAISE_BB * bb, RAISE_STEP * top)
             and not _matched_in_frame(event, wagers)
         ):
             found.add(event["seat"])
         top = max(top, event["to"])
     return found
+
+
+def _standing_bet(snapshot):
+    """The highest bet read on the frame."""
+    bets = [(rec or {}).get("bet") for rec in (snapshot.get("seats") or {}).values()]
+    return max((bet for bet in bets if limits.valid_amount(bet)), default=0)
 
 
 def _matched_in_frame(event, wagers):

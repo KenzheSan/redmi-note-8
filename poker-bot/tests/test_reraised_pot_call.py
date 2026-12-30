@@ -137,11 +137,22 @@ class TestReraisedPotCall(unittest.TestCase):
                 self.assertEqual(action, "call")
                 self.assertNotIn(facing_bet.RERAISED_POT_CALL, why)
 
-    def test_a_regular_and_an_unconfirmed_player_are_called(self):
-        for kind in ("reg", "unconfirmed"):
-            with self.subTest(kind=kind):
-                kinds = {"BR": kind, "BL": None}
-                self.assertEqual(decide(AJ, raise_allin_kinds=kinds)[0], "call")
+    def test_a_regular_is_called(self):
+        kinds = {"BR": "reg", "BL": None}
+        self.assertEqual(decide(AJ, raise_allin_kinds=kinds)[0], "call")
+
+    def test_an_unconfirmed_bettor_may_be_a_nit(self):
+        kinds = {"BR": "unconfirmed", "BL": None}
+        self.assertEqual(decide(AJ, raise_allin_kinds=kinds, bettors=["BL"])[0], "call")
+        for bettors in (["BR"], ["BL", "BR"], None):
+            with self.subTest(bettors=bettors):
+                self.assert_folds(AJ, raise_allin_kinds=kinds, bettors=bettors)
+
+    def test_an_unclear_roster_keeps_the_fold(self):
+        known = model(AJ, 0.32)
+        self.assert_folds(AJ, equity=dict(known, roster_conflict={"x": 1}))
+        self.assert_folds(AJ, equity=dict(known, reasons=["participants_unknown"]))
+        self.assert_folds(AJ, pots={"all_in": ["TL"]})
 
     def test_without_our_reraise_the_fold_stays(self):
         for hand in REAL:

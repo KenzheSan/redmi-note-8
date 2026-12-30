@@ -227,6 +227,36 @@ class TestTiltEvidence(unittest.TestCase):
         ours = hand(("ME", 20000, "raise"), ("BL", 20000, "contribution"))
         self.assertEqual(tilt.big_raisers(ours), set())
 
+    def test_a_raise_first_read_as_a_standing_bet_is_not_the_callers(self):
+        def bets(number, **seats):
+            seats = {seat: {"bet": bet} for seat, bet in seats.items()}
+            return dict(type="snapshot", street="preflop", frame=number, seats=seats)
+
+        def act(number, seat, action, to):
+            return dict(
+                type="action",
+                street="preflop",
+                frame=number,
+                seat=seat,
+                action=action,
+                to=to,
+            )
+
+        real = [
+            {"type": "hand_start", "bb": 1000},
+            act(4, "TL", "contribution", 1000),
+            bets(4, TL=1000, TR=1000, BR=17500),
+            act(7, "TR", "call", 17500),
+            bets(7, TL=1000, TR=17500, BR=17500),
+        ]
+        self.assertEqual(tilt.big_raisers(real), set())
+        unread = [dict(e, action="contribution") if e.get("seat") else e for e in real]
+        self.assertEqual(tilt.big_raisers(unread), set())
+        reraise = real[:3] + [act(7, "TR", "raise", 40000)]
+        self.assertEqual(tilt.big_raisers(reraise), {"TR"})
+        nobody = [real[0], act(7, "TR", "call", 17500)]
+        self.assertEqual(tilt.big_raisers(nobody), set())
+
     def test_two_equal_bets_of_one_frame_prove_no_raiser(self):
         events = hand(("TR", 20000, "contribution"), ("BL", 20000, "contribution"))
         for event in events[1:]:

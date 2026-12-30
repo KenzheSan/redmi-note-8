@@ -1913,13 +1913,19 @@ def _reraised_pot_max_price(hole, board, debt, bb):
     return RERAISED_POT_RIVER_MAX_PRICE
 
 
+def _bettor_unconfirmed(kinds, bettors):
+    """A bettor whose label is unread may be a nit; without the bettors every opponent is one."""
+    return any(kinds.get(seat) == "unconfirmed" for seat in bettors or kinds)
+
+
 def raised_pot_call(hole, board, call, pot, opponents, ctx, terms):
     """The reason suffix of a cheap call after our preflop raise, or None (agreed 2026-12-30).
 
     Against any number of opponents, a maniac and a regular included. On the flop and the turn the debt's
     upper bound must cost no more than _next_card_chance: the call pays without seeing the river. On the
-    river, only after our own 3-bet or 4-bet, it buys a cheap showdown. A nit, a raise of our chips and disputed amounts keep the fold, as does
-    a range model below the price, before the river plus RANGE_CALL_MARGIN."""
+    river, only after our own 3-bet or 4-bet, it buys a cheap showdown. A nit, an unconfirmed bettor, an
+    unclear roster, a raise of our chips and disputed amounts keep the fold, as does a range model below
+    the price, before the river plus RANGE_CALL_MARGIN."""
     kinds = ctx.get("raise_allin_kinds")
     owed = ctx.get("owed_high")
     reraised = ctx.get("reraised_preflop") is True
@@ -1931,6 +1937,9 @@ def raised_pot_call(hole, board, call, pot, opponents, ctx, terms):
         or not isinstance(kinds, dict)
         or len(kinds) != opponents
         or "nit" in (ctx.get("villain"), *kinds.values())
+        or _bettor_unconfirmed(kinds, ctx.get("bettors"))
+        or _second_opponent_known(ctx)
+        or _third_player_possible(ctx)
         or not limits.valid_amount(ctx.get("bb"), positive=True)
         or not limits.valid_amount(owed, positive=True)
         or ctx.get("amount_conflict")

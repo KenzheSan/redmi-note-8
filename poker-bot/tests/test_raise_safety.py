@@ -1,6 +1,7 @@
 """A raise is a bounded command tied to one hand, never an arbitrary open panel."""
 
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock
 
@@ -13,6 +14,7 @@ from pokerbot.adapters.vision import table as table_vision
 from pokerbot.engine import actions, loop, observations, turn_execution
 from pokerbot.engine.state import HandState, SessionState
 from pokerbot.engine.turn_policies import TurnDecision
+from pokerbot.poker import strategy
 from tests.raise_fixtures import patch_raise_frame
 from tests.test_parsing import REAL_PANEL, TABLE_HEADER
 
@@ -67,6 +69,57 @@ class TestRaiseSafety(unittest.TestCase):
                 )
                 self.assertEqual(self.session.hand.aggressor, previous)
                 self.assertIsNone(self.session.hand.raise_aggressor_before)
+
+    def cancelled(self, why, board, call):
+        """The hand after a raise reported as sent whose panel was then cancelled."""
+        session = SessionState()
+        with (
+            mock.patch.object(
+                turn_execution.actions, "do_raise", return_value="raised via pot=42000"
+            ),
+            mock.patch.object(table_vision, "panel_open", return_value=True),
+            mock.patch.object(
+                actions, "tap_at", return_value=SimpleNamespace(returncode=0)
+            ),
+            mock.patch.object(turn_execution.time, "sleep"),
+            mock.patch.object(logger, "log"),
+            mock.patch.object(logger, "safe_log"),
+        ):
+            turn_execution.execute(
+                session,
+                SimpleNamespace(dry_run=False),
+                (),
+                ["Js", "Th"],
+                board,
+                {"pot": 60000, "call": call},
+                TurnDecision("raise", why, 42000),
+                button="right",
+                final="raise",
+                call=call,
+                bb=5000,
+                eff=None,
+                raise_checks_freshness=False,
+                float_applied=False,
+            )
+            sent = replace(session.hand)
+            actions.handle_open_panel(session, SimpleNamespace(), LABELLED_PANEL)
+        return sent, session.hand
+
+    def test_cancel_forgets_a_three_bet_that_was_not_made(self):
+        sent, hand = self.cancelled("JTs CO 3bet", [], 15000)
+        self.assertTrue(sent.reraised_preflop)
+        self.assertFalse(hand.reraised_preflop)
+        self.assertFalse(hand.aggressor)
+
+    def test_cancel_forgets_a_flop_bet_that_was_not_made(self):
+        board = ["Td", "Kh", "4s"]
+        why = "pair_mid flop dry vs2" + strategy.SECOND_PAIR_BET
+        sent, hand = self.cancelled(why, board, 0)
+        self.assertEqual(sent.second_pair_board, tuple(board))
+        self.assertEqual(sent.bet_delivered_board, tuple(board))
+        self.assertIsNone(hand.second_pair_board)
+        self.assertIsNone(hand.bet_delivered_board)
+        self.assertEqual(hand.raised_board, tuple(board))
 
     def test_cancel_after_a_reported_raise_restores_the_preflop_call(self):
         for result in ("raised via pot=42000", "raise input unconfirmed; waiting"):

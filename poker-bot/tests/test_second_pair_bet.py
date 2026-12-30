@@ -80,6 +80,7 @@ class TestSecondPairBet(unittest.TestCase):
             dict(live_opponents=None),
             dict(live_opponents={"BR": None}),
             dict(pots={"all_in": ["BR"]}),
+            dict(all_in_signal=True),
             dict(raised_this_street=True),
         ):
             with self.subTest(changes=changes):

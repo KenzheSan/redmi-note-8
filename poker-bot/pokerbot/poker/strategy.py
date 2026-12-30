@@ -757,7 +757,7 @@ def _wet_air_cbet(hole, board, pot, kind, why, ctx):
 
 
 def second_pair_opponents(opponents, ctx):
-    """Every opponent is confirmed, still has chips and is neither a regular nor a nit: the players a
+    """Every opponent is confirmed, shows no sign of an all-in and is neither a regular nor a nit: the players a
     second pair bets into (agreed 2026-12-30)."""
     kinds = ctx.get("live_opponents")
     return (
@@ -765,6 +765,7 @@ def second_pair_opponents(opponents, ctx):
         and len(kinds) == opponents
         and not any(kind in ("reg", "nit", "unconfirmed") for kind in kinds.values())
         and not (ctx.get("pots") or {}).get("all_in")
+        and not ctx.get("all_in_signal")
     )
 
 
