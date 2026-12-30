@@ -82,6 +82,42 @@ class TestHiddenThreeBet(unittest.TestCase):
         self.assertEqual(action_name, "call", why)
         self.assertIn("cheap unproven reraise", why)
 
+    def our_unread_bet(self, *, after_our_raise=True):
+        """The button calls our 3 BB on a frame where our own bet is unread, then the BB makes it 7 BB."""
+        unread = frame(
+            BTN=(3000, 80000, None), BB=(1000, 79000, None), ME=(None, 77000, None)
+        )
+        first = frame(BTN=(0, 83000, None), BB=(1000, 79000, None), ME=(0, 80000, None))
+        start = [first, opened(3000), action("ME", "raise", 3000)]
+        start = start + [unread] if after_our_raise else [first, unread] + start[1:]
+        return start + [
+            action("BTN", "call", 3000),
+            action("BB", "raise", 7000),
+            frame(BTN=(3000, 80000, None), BB=(7000, 73000, None), ME=HERO),
+        ]
+
+    def test_our_unread_bet_does_not_make_the_caller_a_raiser(self):
+        kinds = {"BB": None, "BTN": None}
+        for hole in ("As Qh", "9s 9h"):
+            with self.subTest(hole=hole):
+                action_name, why, _ = decide(
+                    hole, self.our_unread_bet(), pot=18000, raise_allin_kinds=kinds
+                )
+                self.assertEqual(action_name, "call", why)
+                self.assertIn("cheap unproven reraise", why)
+
+    def test_a_raise_seen_before_ours_still_counts(self):
+        ctx = dict(
+            shown_call=7000,
+            live_behind=0,
+            eff_low=73000,
+            history_events=self.our_unread_bet(after_our_raise=False),
+        )
+        self.assertEqual(
+            preflop._unproven_cheap_reraise(4000, 18000, BB, ctx, "AQo"),
+            (None, "several_raisers"),
+        )
+
     def test_the_refusing_gate_is_named(self):
         ctx = dict(
             shown_call=7000, live_behind=0, eff_low=73000, history_events=events(None)

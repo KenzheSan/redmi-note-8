@@ -71,6 +71,10 @@ LAST_CHIPS_FLOP_MAX_PRICE = 0.43
 
 LAST_CHIPS_FLOP_KICKER = hand_codes.RV["J"]
 
+LAST_CHIPS_PAIR_DRAW_MAX_BB = 20
+
+LAST_CHIPS_PAIR_DRAW_MAX_PRICE = 0.36
+
 LAST_CHIPS_MIDDLE_MAX_PRICE = 0.34
 
 LAST_CHIPS_MIDDLE_RIVER_MAX_PRICE = 0.26
@@ -1255,13 +1259,30 @@ def _last_chips_fit(debt, price, bb, terms):
 
 def _flop_last_chips_fit(hole, board, debt, price, bb, terms):
     """On the flop an overpair and top pair with a LAST_CHIPS_FLOP_KICKER or better pay more: against
-    146 shown shoves of 20-60 big blinds they won 75% and 69% (agreed 2026-12-30)."""
+    146 shown shoves of 20-60 big blinds they won 75% and 69% (agreed 2026-12-30). A lower pair with a
+    flush draw has its own limits."""
+    if terms["street"] != "flop":
+        return False
+    if terms["kind"] == "draw":
+        return (
+            debt <= LAST_CHIPS_PAIR_DRAW_MAX_BB * bb
+            and price <= LAST_CHIPS_PAIR_DRAW_MAX_PRICE
+            and _pair_with_flush_draw(hole, board)
+        )
     return (
-        terms["street"] == "flop"
-        and terms["kind"] == "pair_top"
+        terms["kind"] == "pair_top"
         and debt <= LAST_CHIPS_FLOP_MAX_BB * bb
         and price <= LAST_CHIPS_FLOP_MAX_PRICE
         and _strong_top_pair(hole, board, LAST_CHIPS_FLOP_KICKER)
+    )
+
+
+def _pair_with_flush_draw(hole, board):
+    """A hole card paired with the board and both hole cards in a four-card flush draw."""
+    return (
+        hand_eval.own_pair_card(hole, board)
+        and hand_eval.suits_on(board) == 2
+        and hand_eval.flush_draw_higher(hole, board) is not None
     )
 
 
@@ -1673,7 +1694,8 @@ def _facing_one_pair_calls(hole, board, call, pot, opponents, ctx, terms):
 
 
 def _facing_middle_pair(hole, board, call, pot, opponents, ctx, terms):
-    """Middle pair calls within its pot share; against a maniac it catches river bluffs."""
+    """Middle pair calls within its pot share; against a maniac it catches river bluffs. A raise of our
+    second-pair flop bet is called only at the price of cheap_raise_call (agreed 2026-12-30)."""
     kind, street, why = terms["kind"], terms["street"], terms["why"]
     before, draw_affordable = terms["before"], terms["draw_affordable"]
     pair_mid_share = (
@@ -1686,9 +1708,12 @@ def _facing_middle_pair(hole, board, call, pot, opponents, ctx, terms):
         and call <= before * pair_mid_share
         and draw_affordable
         and not terms["second_middle_barrel"]
-        and not (ctx.get("second_pair_bet") and our_chips_raised(ctx))
     ):
-        return "call", why, 0
+        if not (ctx.get("second_pair_bet") and our_chips_raised(ctx)):
+            return "call", why, 0
+        cheap = cheap_raise_call(hole, board, call, pot, terms["villain"], ctx)
+        if cheap is not None and _pair_affordable(ctx["owed_high"], terms):
+            return "call", why + CHEAP_RAISE_CALL + f" price{cheap:.1%}", 0
     if (
         kind == "pair_mid"
         and street == "river"

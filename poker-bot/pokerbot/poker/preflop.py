@@ -1272,6 +1272,42 @@ def _unread_allin_badge(ctx):
     return record.get("badge") == "allin" and not limits.valid_amount(record.get("bet"))
 
 
+def _snapshots_with_our_raise(events):
+    """The snapshots; after our raise a frame with our bet unread takes it from the next frame that
+    reads it, else a caller of the raise looks like its author (backlog 94, 2026-12-30). A frame before
+    our raise stays as read: a bet seen there is an opponent's own raise."""
+    snapshots, waiting, raised = [], [], False
+    for event in events:
+        if event.get("type") != "snapshot":
+            raised = raised or _our_raise(event)
+            continue
+        ours = (event.get("seats") or {}).get("ME") or {}
+        snapshots.append(event)
+        if limits.valid_amount(ours.get("bet")):
+            for index in waiting:
+                snapshots[index] = _with_our_bet(snapshots[index], ours)
+            waiting = []
+        elif raised:
+            waiting.append(len(snapshots) - 1)
+    return snapshots
+
+
+def _our_raise(event):
+    """Our raise as a sent input or as a journal action."""
+    sent = event.get("type") == "input_sent"
+    acted = event.get("type") == "action" and event.get("seat") == "ME"
+    return (sent or acted) and event.get("action") in ("raise", "allin")
+
+
+def _with_our_bet(snapshot, read):
+    """The snapshot with our bet and its rounding step from another frame."""
+    seats = snapshot.get("seats") or {}
+    ours = dict(
+        seats.get("ME") or {}, bet=read["bet"], bet_step=read.get("bet_step", 1)
+    )
+    return dict(snapshot, seats=dict(seats, ME=ours))
+
+
 def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     """(reason or None, the first refusing gate or None) of unproven_cheap_reraise_call."""
     events = ctx.get("history_events", ())
@@ -1327,9 +1363,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
         ("pot_shape", lambda: pot_kind is None),
         (
             "several_raisers",
-            lambda: four_bet.several_raisers(
-                [e for e in events if e.get("type") == "snapshot"], bb
-            ),
+            lambda: four_bet.several_raisers(_snapshots_with_our_raise(events), bb),
         ),
         (
             "multiway_not_strong",

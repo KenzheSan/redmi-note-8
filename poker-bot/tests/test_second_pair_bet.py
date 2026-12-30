@@ -3,7 +3,7 @@ such flop into two opponents, and heads-up on two cards of a suit. HEADS_UP hand
 
 import unittest
 
-from pokerbot.poker import hand_story, rule_report, strategy, value_fallback
+from pokerbot.poker import facing_bet, hand_story, rule_report, strategy, value_fallback
 
 HEADS_UP = (
     ("Ah Jd", "3c Jc Qs", "station"),
@@ -94,24 +94,49 @@ class TestSecondPairBet(unittest.TestCase):
         action, _, size = free(*MULTIWAY[0], (None, None), eff=15000)
         self.assertEqual((action, size), ("raise", 7500))
 
-    def raised(self, mark):
+    def raised(self, mark, call=12000, **changes):
         ctx = dict(
             bb=1000,
             eff_low=100000,
             hero_stack_low=90000,
             hero_bet_low=10000,
-            shown_call=22000,
+            shown_call=10000 + call,
+            owed_low=call - 50,
+            owed_high=call + 99,
+            bettors=["BR"],
             bet_delivered_this_street=True,
             second_pair_bet=mark,
             live_opponents={"BR": None},
             raise_allin_kinds={"BR": None},
         )
+        ctx.update(changes)
         hole, board = "Js Th".split(), "Td Kh 4s".split()
-        return strategy.postflop(hole, board, 12000, 52000, True, 1, ctx)
+        return strategy.postflop(hole, board, call, 52000, True, 1, ctx)
 
     def test_a_raise_of_the_bet_is_folded(self):
         self.assertEqual(self.raised(False)[0], "call")
         self.assertEqual(self.raised(True)[0], "fold")
+
+    def test_a_cheap_raise_of_the_bet_is_called(self):
+        badge = dict(villain_allin=True, allin_badge_max=True, all_in_signal=True)
+        for changes in ({}, badge):
+            with self.subTest(changes=changes):
+                action, why, _ = self.raised(True, 3000, **changes)
+                self.assertEqual(action, "call")
+                self.assertIn(facing_bet.CHEAP_RAISE_CALL, why)
+                self.assertEqual(self.raised(True, 7000, **changes)[0], "fold")
+
+    def test_a_cheap_raise_keeps_the_fold_without_a_proof(self):
+        for changes in (
+            dict(raise_allin_kinds={"BR": "nit"}),
+            dict(raise_allin_kinds={"BR": "reg"}),
+            dict(raise_allin_kinds={}),
+            dict(owed_high=None),
+            dict(hero_bet_low=None),
+            dict(amount_conflict=True),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.raised(True, 3000, **changes)[0], "fold")
 
     def test_the_refused_window_still_bets_a_second_pair(self):
         rule = free("Ah 9h", "Kh 9s 3d", (None,))

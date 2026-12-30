@@ -345,6 +345,64 @@ class TestFlopLastChipsCall(unittest.TestCase):
                 self.assertEqual(decide(hand, equity=self.model(hand, 0.7))[0], "call")
 
 
+JT_DRAW = spot("Jd Td", "Tc Qd 5d", 26700, 57150, 2000, "station", True, **BADGE)
+
+
+class TestFlopPairDrawLastChips(unittest.TestCase):
+    """A pair with a flush draw pays a flop shove up to 20 big blinds at a price up to 36% (agreed
+    2026-12-30): 9e6bbd7cbb75:117 folded it while a bare pair called."""
+
+    def assert_folds(self, hand, opponents=1, **changes):
+        self.assertEqual(decide(hand, opponents, **changes)[0], "fold")
+
+    def test_the_real_shove_is_called(self):
+        action, why, _ = decide(JT_DRAW)
+        self.assertEqual(action, "call")
+        self.assertIn(LAST, why)
+
+    def test_the_draw_does_not_play_worse_than_the_bare_pair(self):
+        for hole in ("Ah Jh", "Ah Js"):
+            with self.subTest(hole=hole):
+                hand = spot(hole, "Kh Jc 2h", 6000, 12000, 1000, None, True, **BADGE)
+                self.assertEqual(decide(hand)[0], "call")
+
+    def test_limits(self):
+        self.assert_folds(dict(JT_DRAW, bb=1300))
+        self.assert_folds(dict(JT_DRAW, pot=47000))
+        self.assert_folds(dict(JT_DRAW, hole=["8d", "3d"]))
+        self.assert_folds(dict(JT_DRAW, hole=["Jh", "Td"], pot=50000))
+
+    def test_the_turn_keeps_the_fold(self):
+        self.assert_folds(dict(JT_DRAW, board=["Tc", "Qd", "5d", "2s"]))
+
+    def test_refusals_keep_the_fold(self):
+        cases = {
+            "nit": dict(raise_allin_kinds={"TR": "nit"}),
+            "regular": dict(raise_allin_kinds={"TR": "reg"}),
+            "unconfirmed": dict(raise_allin_kinds={"TR": "unconfirmed"}),
+            "no all-in": dict(villain_allin=False, allin_badge_max=False),
+            "we do not cover": dict(hero_covers=False),
+            "debt unread": dict(owed_high=None),
+            "amount conflict": dict(amount_conflict=True),
+            "a raise of our bet": dict(hero_bet_low=2000),
+        }
+        for name, changes in cases.items():
+            with self.subTest(case=name):
+                self.assert_folds(JT_DRAW, **changes)
+        self.assert_folds(JT_DRAW, 2, raise_allin_kinds={"TR": None, "BL": None})
+
+    def test_the_range_model_below_the_price_keeps_the_fold(self):
+        model = dict(
+            known=True,
+            hole=JT_DRAW["hole"],
+            board=JT_DRAW["board"],
+            stderr_equity=0.007,
+            assumptions={"TR": {"actions": [{"street": "flop", "action": "bet"}]}},
+        )
+        self.assert_folds(JT_DRAW, equity=dict(model, equity=0.36))
+        self.assertEqual(decide(JT_DRAW, equity=dict(model, equity=0.6))[0], "call")
+
+
 class TestReports(unittest.TestCase):
     def test_both_reasons_are_reported(self):
         markers = {row[2] for row in rule_report.RULES}
