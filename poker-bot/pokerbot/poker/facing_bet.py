@@ -1914,8 +1914,10 @@ def _reraised_pot_max_price(hole, board, debt, bb):
 
 
 def _bettor_unconfirmed(kinds, bettors):
-    """A bettor whose label is unread may be a nit; without the bettors every opponent is one."""
-    return any(kinds.get(seat) == "unconfirmed" for seat in bettors or kinds)
+    """A bettor whose label or cards are unread may be a nit; without the bettors every opponent is one."""
+    return any(
+        kinds.get(seat, "unconfirmed") == "unconfirmed" for seat in bettors or kinds
+    )
 
 
 def raised_pot_call(hole, board, call, pot, opponents, ctx, terms):

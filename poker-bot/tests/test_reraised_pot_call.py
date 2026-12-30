@@ -148,6 +148,13 @@ class TestReraisedPotCall(unittest.TestCase):
             with self.subTest(bettors=bettors):
                 self.assert_folds(AJ, raise_allin_kinds=kinds, bettors=bettors)
 
+    def test_a_bettor_without_a_kind_may_be_a_nit(self):
+        kinds = {"BR": "station", "BL": None}
+        self.assertEqual(decide(AJ, raise_allin_kinds=kinds, bettors=["BR"])[0], "call")
+        for bettors in (["TL"], ["BR", "TL"]):
+            with self.subTest(bettors=bettors):
+                self.assert_folds(AJ, raise_allin_kinds=kinds, bettors=bettors)
+
     def test_an_unclear_roster_keeps_the_fold(self):
         known = model(AJ, 0.32)
         self.assert_folds(AJ, equity=dict(known, roster_conflict={"x": 1}))
