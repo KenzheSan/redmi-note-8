@@ -58,6 +58,7 @@ def record(
         eff_low=session.hand.depth_low,
         limped_preflop=ctx["limped_preflop"],
         small_pair_limp=ctx["small_pair_limp"],
+        reraised_preflop=ctx.get("reraised_preflop"),
         stack_bound=ctx["stack_bound"],
         raise_allin_proof=ctx["raise_allin_proof"],
         depth_upper=ctx.get("depth_upper"),

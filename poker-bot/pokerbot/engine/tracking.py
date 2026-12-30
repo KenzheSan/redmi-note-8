@@ -77,6 +77,7 @@ def track_hand(
         session.hand.preflop_limp = False
         session.hand.small_pair_limp = False
         session.hand.called_preflop_to = None
+        session.hand.reraised_preflop = False
         session.hand.flop_float = None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()
@@ -104,6 +105,7 @@ def track_hand(
         session.hand.bet_delivered_board = None
         session.hand.flop_air_cbet_board = None
         session.hand.multiway_draw_board = None
+        session.hand.second_pair_board = None
         session.hand.size_cancel_board = None
         session.hand.shown = {}
         session.pre_sig = None

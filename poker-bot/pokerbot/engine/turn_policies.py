@@ -474,6 +474,7 @@ def decide(
             attempted=ctx["raised_this_street"],
             checked=session.hand.street_actions.get(len(board)) == "check",
             all_in=decision_context.all_in_signal(history_hand, seat_info, in_hand),
+            second_pair=strategy.second_pair_opponents(len(in_hand), ctx),
         )
         if value_policy["action"] == "raise":
             action, raise_to = "raise", value_policy["amount"]

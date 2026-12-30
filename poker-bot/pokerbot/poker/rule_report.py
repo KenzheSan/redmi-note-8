@@ -310,6 +310,27 @@ RULES = (
         POSTFLOP,
     ),
     (
+        "reraised_pot_call",
+        "Дешёвый колл оверкартами после нашего 3-бета или 4-бета",
+        facing_bet.RERAISED_POT_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
+        "raised_pot_call",
+        "Дешёвый колл оверкартами после нашего рейза",
+        facing_bet.RAISED_POT_CALL,
+        ("call",),
+        POSTFLOP,
+    ),
+    (
+        "second_pair_bet",
+        "Ставка второй парой на спокойном флопе",
+        strategy.SECOND_PAIR_BET,
+        ("raise", "allin"),
+        POSTFLOP,
+    ),
+    (
         "small_bet_call",
         "Колл мелкой ставки: оверкарты на флопе, средняя пара на тёрне",
         facing_bet.SMALL_BET_CALL,

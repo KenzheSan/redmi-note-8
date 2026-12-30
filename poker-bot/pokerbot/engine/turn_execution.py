@@ -314,6 +314,7 @@ def execute(
             session.hand.capped_pair_bet_board = tuple(board)
         if aggressive and not board:
             session.hand.aggressor = True
+            session.hand.reraised_preflop |= preflop.is_reraise(why)
     elif aggressive:
         if not board:
             session.hand.raise_aggressor_before = session.hand.aggressor
@@ -405,6 +406,7 @@ def execute(
         if not board and result.startswith("raised"):
             planned = decision.base_amount or raise_to
             session.hand.aggressor = True
+            session.hand.reraised_preflop |= preflop.is_reraise(why)
             session.hand.open_to = (
                 planned
                 if call <= (bb or 0) and strategy.sized_open(why, planned, bb)
@@ -446,6 +448,9 @@ def execute(
             )
             session.hand.multiway_draw_board = (
                 tuple(board) if call == 0 and strategy.MULTIWAY_DRAW in why else None
+            )
+            session.hand.second_pair_board = (
+                tuple(board) if call == 0 and strategy.SECOND_PAIR_BET in why else None
             )
     if session.history is not None:
         session.action_ready_at = time.monotonic() + 2.5

@@ -50,8 +50,10 @@ class HandState:
     bet_delivered_board: Optional[Tuple[str, ...]] = None
     flop_air_cbet_board: Optional[Tuple[str, ...]] = None
     multiway_draw_board: Optional[Tuple[str, ...]] = None
+    second_pair_board: Optional[Tuple[str, ...]] = None
     size_cancel_board: Optional[Tuple[str, ...]] = None
     open_to: Optional[int] = None
+    reraised_preflop: bool = False
     open_varied: Optional[Tuple[int, int]] = None
     called_to: Optional[Tuple[Tuple[str, ...], int, int]] = None
     called_preflop_to: Optional[Tuple[int, int]] = None

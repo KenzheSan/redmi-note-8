@@ -11,7 +11,7 @@
 
 88. [ ] **Проверить в игре правила ветки `feat/top-pair-last-chips`** (п. 76, 77, 79–86, 92). После ревью и сессии: верно ли
    прочитаны суммы, олл-ин и тип соперника, чем закончились раздачи. Искать `second barrel call`, `last chips call`,
-   `small bet call`, `vs unread allin`, `vs small reraise behind`, `pair draw call`,
+   `small bet call`, `reraised pot call`, `raised pot call`, `second pair value`, `vs unread allin`, `vs small reraise behind`, `pair draw call`,
    `wet board air`, `checked river call`, `vs tilt`. Разборы — `reports/2026-12-29-*.md`.
    `wet board air` — блеф с недоказанной выгодой: решить, оставлять ли, после 20+ раздач.
 

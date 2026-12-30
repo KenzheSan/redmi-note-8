@@ -143,6 +143,13 @@ TURN_SCARE_REFUSED = " turn scare refused"
 RIVER_BLUFF_POT_SHARE = 0.5
 MULTIWAY_DRAW = " multiway draw bet"
 MULTIWAY_DRAW_POT_SHARE = 2 / 3
+FLOAT_FIRST_CALLS = (
+    facing_bet.SMALL_BET_CALL,
+    facing_bet.RAISED_POT_CALL,
+    facing_bet.RERAISED_POT_CALL,
+)
+SECOND_PAIR_BET = " second pair value"
+SECOND_PAIR_BET_POT_SHARE = 0.5
 CHECK_TO_RAISER = " check to raiser"
 SHORT_STACK_COMMIT = SPR_COMMIT + " short stack"
 SHORT_STACK_POT_SHARE = 3
@@ -749,6 +756,34 @@ def _wet_air_cbet(hole, board, pot, kind, why, ctx):
     return _air_cbet(why, int(pot * WET_AIR_CBET_POT_SHARE), WET_AIR_CBET, ctx)
 
 
+def second_pair_opponents(opponents, ctx):
+    """Every opponent is confirmed, still has chips and is neither a regular nor a nit: the players a
+    second pair bets into (agreed 2026-12-30)."""
+    kinds = ctx.get("live_opponents")
+    return (
+        isinstance(kinds, dict)
+        and len(kinds) == opponents
+        and not any(kind in ("reg", "nit", "unconfirmed") for kind in kinds.values())
+        and not (ctx.get("pots") or {}).get("all_in")
+    )
+
+
+def _second_pair_bet(board, kind, tex, aggressor, opponents, ctx):
+    """A second pair bets a calm flop into two opponents, or one on a flop texture() calls wet (agreed
+    2026-12-30). A dry flop heads-up keeps its own c-bet. Never on three cards of a suit or of a
+    straight."""
+    return (
+        aggressor
+        and len(board) == 3
+        and kind == "pair_mid"
+        and (opponents == 2 or (opponents == 1 and tex == "wet"))
+        and hand_eval.suits_on(board) < 3
+        and not hand_eval.straighty(board, 3)
+        and second_pair_opponents(opponents, ctx)
+        and not ctx.get("raised_this_street")
+    )
+
+
 def _heads_up_flop_cbet(
     hole, board, pot, kind, tex, n_outs, why, ctx, *, bet, one_pair_size
 ):
@@ -1233,6 +1268,9 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
         and villain == "station"
     ):
         return bet(why + " thin value", one_pair_size(int(pot / 3)))
+    if _second_pair_bet(board, kind, tex, aggressor, opponents, ctx):
+        size = one_pair_size(int(pot * SECOND_PAIR_BET_POT_SHARE))
+        return bet(why + SECOND_PAIR_BET, size)
     if aggressor and street == "flop" and opponents == 1:
         cbet = _heads_up_flop_cbet(
             hole,
@@ -1419,7 +1457,7 @@ def decide(
         bound
         and proposal.get("line") == "entry"
         and proposal.get("action") == "call"
-        and (baseline[0] == "fold" or facing_bet.SMALL_BET_CALL in baseline[1])
+        and (baseline[0] == "fold" or any(m in baseline[1] for m in FLOAT_FIRST_CALLS))
         and len(board) == 3
         and opponents == 1
         and aggressor

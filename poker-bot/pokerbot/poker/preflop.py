@@ -131,6 +131,11 @@ def varied_open_to(
     return grown
 
 
+def is_reraise(why):
+    """Our raise with this reason was a 3-bet or a 4-bet (facing_bet.raised_pot_call)."""
+    return "3bet" in why or "4bet" in why
+
+
 def open_scale(facing, call, bb, open_to=None, varied=None, ctx=None):
     """How much bigger our loose-table open was than 3bb, to keep the 3-bet answer unchanged.
 

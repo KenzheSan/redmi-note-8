@@ -14,7 +14,18 @@ VALUE_KINDS = ("strong", "pair_top")
 
 
 def evaluate(
-    rule, *, board, call, opponents, pot_low, depths, bb, attempted, checked, all_in
+    rule,
+    *,
+    board,
+    call,
+    opponents,
+    pot_low,
+    depths,
+    bb,
+    attempted,
+    checked,
+    all_in,
+    second_pair=False,
 ):
     """Restore the strategy's own value bet at a bounded size, or explain the refusal.
 
@@ -24,6 +35,7 @@ def evaluate(
     stack proven on the frame (agreed 2026-11-28), and a shorter opponent's "Max" preset may
     still cover a target at least its size (agreed 2026-10-26). `all_in` is an explicit
     sign only (badge, tracker, hint, side pots); an unread stack is the case this line handles.
+    `second_pair` (strategy.second_pair_opponents) also restores the flop c-bet of a second pair.
     """
     action, why, amount = rule
     result = {
@@ -36,9 +48,10 @@ def evaluate(
     }
     reasons = result["reasons"]
     words = why.split() if isinstance(why, str) else []
-    if action != "raise" or not words or words[0] not in VALUE_KINDS:
+    second_pair = second_pair and words[:2] == ["pair_mid", "flop"] and "c-bet" in words
+    if action != "raise" or not (second_pair or words[:1] and words[0] in VALUE_KINDS):
         reasons.append("not_value")
-    elif "value" not in words:
+    elif "value" not in words and not second_pair:
         reasons.append("not_value")
     if not isinstance(board, list) or len(board) not in (3, 4):
         reasons.append("street_outside")
