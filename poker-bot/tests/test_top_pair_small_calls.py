@@ -63,6 +63,7 @@ KK = spot(
     **BADGE,
 )
 JJ = spot("Jd Jc", "Kd Kh 2c", 9010, 22350, 1000, **BADGE)
+KT = spot("Kc Ts", "Ks 9h 4d", 18300, 34150, 1000, "station", True, **BADGE)
 QQ = spot("Qd Qc", "7c Kd Jc", 18600, 40750, 2000, None, True, **BADGE)
 AJ = spot(
     "Ad Jd",
@@ -76,6 +77,39 @@ AJ = spot(
     **BADGE,
 )
 USER = spot("Ah Js", "Kd Jc 2s", 6000, 12000, 1000, None, True, **BADGE)
+
+
+def proof(hole, board, top, **changes):
+    return dict(
+        dict(
+            known=True,
+            hole=hole.split(),
+            board=board.split(),
+            opponents=["TR"],
+            behind={"TR": 149},
+            bystanders=[],
+            needs_bystanders=False,
+            hero_bet=[0, 0],
+            top_bet=[top - 50, top + 99],
+        ),
+        **changes,
+    )
+
+
+AK_FLOP = spot("Ad Kh", "Ah Js 7c", 21200, 34250, 500, None, True, **BADGE)
+KK_FLOP = spot("Kd Kc", "5s 6h 4d", 86000, 117500, 2000, "station", True, **BADGE)
+JJ_PROOF = proof("Jd Jc", "8s 2d 4s", 62000)
+JJ_FLOP = spot(
+    "Jd Jc",
+    "8s 2d 4s",
+    62000,
+    112500,
+    2000,
+    "station",
+    True,
+    eff_low=59946,
+    raise_allin_proof=JJ_PROOF,
+)
 
 
 class TestSecondBarrelCall(unittest.TestCase):
@@ -149,10 +183,10 @@ class TestLastChipsCall(unittest.TestCase):
 
     def test_size_limits(self):
         cases = {
-            "overpair above 1.25 pot": spot(
-                "Ks Kc", "Js 9h 4d", 18300, 32300, 1000, "station", True, **BADGE
+            "ten kicker above 1.25 pot": spot(
+                "Kc Ts", "Ks 9h 4d", 18300, 32300, 1000, "station", True, **BADGE
             ),
-            "overpair above 20 big blinds": dict(KK, bb=900),
+            "ten kicker above 20 big blinds": dict(KT, bb=900),
             "middle pair above 10 big blinds": dict(QQ, bb=1800),
             "middle pair above a third": spot(
                 "Ah Js", "Kd Jc 2s", 6000, 11000, 1000, None, True, **BADGE
@@ -219,6 +253,96 @@ class TestLastChipsCall(unittest.TestCase):
         )
         self.assertEqual(decide(QQ, equity=model)[0], "fold")
         self.assertEqual(decide(QQ, equity=dict(model, equity=0.7))[0], "call")
+
+
+class TestFlopLastChipsCall(unittest.TestCase):
+    """An overpair and top pair with a jack kicker or better pay a flop shove up to 50 big blinds at a
+    price up to 43% (agreed 2026-12-30)."""
+
+    def model(self, hand, equity):
+        return dict(
+            known=True,
+            hole=hand["hole"],
+            board=hand["board"],
+            equity=equity,
+            stderr_equity=0.007,
+            assumptions={"TR": {"actions": [{"street": "flop", "action": "bet"}]}},
+        )
+
+    def assert_folds(self, hand, opponents=1, **changes):
+        self.assertEqual(decide(hand, opponents, **changes)[0], "fold")
+
+    def test_real_flop_shoves_are_called(self):
+        for hand in (AK_FLOP, KK_FLOP, JJ_FLOP):
+            with self.subTest(hole=hand["hole"]):
+                action, why, _ = decide(hand)
+                self.assertEqual(action, "call")
+                self.assertIn(LAST, why)
+
+    def test_limits(self):
+        self.assert_folds(dict(AK_FLOP, bb=420))
+        self.assert_folds(dict(KK_FLOP, pot=112000))
+        self.assert_folds(KK_FLOP, owed_high=101000)
+
+    def test_the_kicker_is_a_jack_or_better(self):
+        for kicker, action in (("Js", "call"), ("Ts", "fold")):
+            hand = spot(
+                "Kc " + kicker, "Ks 8h 4d", 40000, 64000, 1000, None, True, **BADGE
+            )
+            with self.subTest(kicker=kicker):
+                self.assertEqual(decide(hand)[0], action)
+
+    def test_an_overpair_on_a_paired_board_is_called(self):
+        hand = spot("As Ah", "3h 3s Jd", 35000, 60000, 1000, None, True, **BADGE)
+        self.assertEqual(decide(hand)[0], "call")
+
+    def test_the_turn_and_the_river_keep_the_fold(self):
+        for board in ("5s 6h 4d Jc", "5s 6h 4d Jc 2h"):
+            with self.subTest(board=board):
+                hand = spot(
+                    "Kd Kc", board, 86000, 117500, 2000, "station", True, **BADGE
+                )
+                self.assert_folds(hand)
+
+    def test_without_a_badge_only_a_proof_of_this_frame_counts(self):
+        cases = {
+            "no proof": None,
+            "other cards": dict(JJ_PROOF, hole=["Jd", "Js"]),
+            "other board": dict(JJ_PROOF, board=["8s", "2d", "5s"]),
+            "another opponent": dict(JJ_PROOF, opponents=["TR", "BL"]),
+            "all-in before the street": dict(JJ_PROOF, needs_bystanders=True),
+        }
+        for name, changed in cases.items():
+            with self.subTest(case=name):
+                self.assert_folds(JJ_FLOP, raise_allin_proof=changed)
+
+    def test_refusals_keep_the_fold(self):
+        cases = {
+            "nit": dict(villain="nit"),
+            "regular seat": dict(raise_allin_kinds={"TR": "reg"}),
+            "unconfirmed seat": dict(raise_allin_kinds={"TR": "unconfirmed"}),
+            "we do not cover": dict(hero_covers=False),
+            "our stack is below the debt": dict(hero_stack_low=9000),
+            "debt unread": dict(owed_high=None),
+            "amount conflict": dict(amount_conflict=True),
+            "stack conflict": dict(hero_stack_conflict=True),
+            "pot conflict": dict(pot_conflict=True),
+            "a raise of our bet": dict(hero_bet_low=2000),
+        }
+        for hand in (AK_FLOP, KK_FLOP, JJ_FLOP):
+            for name, changes in cases.items():
+                with self.subTest(case=name, hole=hand["hole"]):
+                    self.assert_folds(hand, **changes)
+
+    def test_multiway_keeps_the_fold(self):
+        kinds = {"TR": None, "BL": None}
+        self.assert_folds(AK_FLOP, 2, raise_allin_kinds=kinds)
+
+    def test_the_range_model_below_the_price_keeps_the_fold(self):
+        for hand in (AK_FLOP, KK_FLOP, JJ_FLOP):
+            with self.subTest(hole=hand["hole"]):
+                self.assert_folds(hand, equity=self.model(hand, 0.44))
+                self.assertEqual(decide(hand, equity=self.model(hand, 0.7))[0], "call")
 
 
 class TestReports(unittest.TestCase):

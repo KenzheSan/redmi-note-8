@@ -65,6 +65,12 @@ LAST_CHIPS_TOP_POT_SHARE = 1.25
 
 LAST_CHIPS_TOP_MAX_BB = 20
 
+LAST_CHIPS_FLOP_MAX_BB = 50
+
+LAST_CHIPS_FLOP_MAX_PRICE = 0.43
+
+LAST_CHIPS_FLOP_KICKER = hand_codes.RV["J"]
+
 LAST_CHIPS_MIDDLE_MAX_PRICE = 0.34
 
 LAST_CHIPS_MIDDLE_RIVER_MAX_PRICE = 0.26
@@ -1206,37 +1212,57 @@ def _proven_debt(call, opponents, ctx):
 
 def last_chips_call(hole, board, call, pot, opponents, ctx, terms):
     """The reason suffix of a one-pair call against a lone opponent's last chips, or None (agreed
-    2026-12-29).
+    2026-12-29, the flop limits 2026-12-30).
 
-    The badge must stand on the top bet and our stack must cover the debt. Top pair and an overpair pay
-    up to LAST_CHIPS_TOP_POT_SHARE of the pot before the bet, a middle pair by the price; a range model
-    that saw the bet and gives less than the price plus RANGE_CALL_MARGIN keeps the old decision."""
-    kind, debt = terms["kind"], _proven_debt(call, opponents, ctx)
-    if (
-        debt is None
-        or kind not in ("pair_top", "pair_mid")
-        or not ctx.get("villain_allin")
-        or ctx.get("allin_badge_max") is not True
-        or not ctx.get("hero_covers")
-        or not _covers_debt(ctx)
+    Our stack must cover the debt, and the badge must stand on the top bet; on the flop a proof that he
+    has less than a big blind behind (allin_proven) is enough. A range model that saw the bet and gives
+    less than the price plus RANGE_CALL_MARGIN keeps the old decision."""
+    debt = _proven_debt(call, opponents, ctx)
+    if debt is None or not ctx.get("hero_covers") or not _covers_debt(ctx):
+        return None
+    price = debt / (pot + debt)
+    badge = bool(ctx.get("villain_allin")) and ctx.get("allin_badge_max") is True
+    if not (badge and _last_chips_fit(debt, price, ctx["bb"], terms)) and not (
+        (badge or allin_proven(ctx, hole, board, opponents))
+        and _flop_last_chips_fit(hole, board, debt, price, ctx["bb"], terms)
     ):
         return None
-    price, bb = debt / (pot + debt), ctx["bb"]
-    if kind == "pair_top":
-        fits = (
+    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
+    if win is not None and win < price + RANGE_CALL_MARGIN:
+        return None
+    return f"{LAST_CHIPS_CALL} price{price:.0%}"
+
+
+def _last_chips_fit(debt, price, bb, terms):
+    """Top pair and an overpair pay up to LAST_CHIPS_TOP_POT_SHARE of the pot before the bet, a middle
+    pair by the price."""
+    if terms["kind"] == "pair_top":
+        return (
             debt <= LAST_CHIPS_TOP_MAX_BB * bb
             and debt <= terms["before"] * LAST_CHIPS_TOP_POT_SHARE
         )
-    else:
-        river = terms["street"] == "river"
-        highest = (
-            LAST_CHIPS_MIDDLE_RIVER_MAX_PRICE if river else LAST_CHIPS_MIDDLE_MAX_PRICE
-        )
-        fits = debt <= LAST_CHIPS_MIDDLE_MAX_BB * bb and price <= highest
-    win = range_equity(ctx.get("equity"), hole, board, chip_error=True)
-    if not fits or (win is not None and win < price + RANGE_CALL_MARGIN):
-        return None
-    return f"{LAST_CHIPS_CALL} price{price:.0%}"
+    highest = (
+        LAST_CHIPS_MIDDLE_RIVER_MAX_PRICE
+        if terms["street"] == "river"
+        else LAST_CHIPS_MIDDLE_MAX_PRICE
+    )
+    return (
+        terms["kind"] == "pair_mid"
+        and debt <= LAST_CHIPS_MIDDLE_MAX_BB * bb
+        and price <= highest
+    )
+
+
+def _flop_last_chips_fit(hole, board, debt, price, bb, terms):
+    """On the flop an overpair and top pair with a LAST_CHIPS_FLOP_KICKER or better pay more: against
+    146 shown shoves of 20-60 big blinds they won 75% and 69% (agreed 2026-12-30)."""
+    return (
+        terms["street"] == "flop"
+        and terms["kind"] == "pair_top"
+        and debt <= LAST_CHIPS_FLOP_MAX_BB * bb
+        and price <= LAST_CHIPS_FLOP_MAX_PRICE
+        and _strong_top_pair(hole, board, LAST_CHIPS_FLOP_KICKER)
+    )
 
 
 def second_barrel_max_price(hole, board, call, pot, opponents, ctx, kind):
@@ -1482,7 +1508,7 @@ def small_bet_raise(hole, board, call, pot, opponents, ctx, terms):
     if (
         street is None
         or terms["kind"] != "pair_top"
-        or not _small_bet_raise_hand(hole, board, _small_bet_kicker(street))
+        or not _strong_top_pair(hole, board, _small_bet_kicker(street))
         or hand_eval.paired(board)
         or not 1 <= opponents <= SMALL_BET_RAISE_MAX_OPPONENTS
         or terms["villain"] in ("nit", "reg")
@@ -1595,7 +1621,7 @@ def small_bet_raise_limit(hole, board, call, pot, ctx):
     if not limits.valid_amount(ctx.get("eff"), positive=True):
         own = ctx.get("hero_stack_low")
         caps.append(limits.one_pair_depth_limit(ctx.get("bb"), own) or 0)
-    if not _small_bet_raise_hand(hole, board, SMALL_BET_RAISE_KICKER):
+    if not _strong_top_pair(hole, board, SMALL_BET_RAISE_KICKER):
         shown = ctx.get("shown_call")
         to = shown if limits.valid_amount(shown, positive=True) else call
         caps.append(_depth_limit(call, pot, max(to, call), ctx))
@@ -1607,7 +1633,7 @@ def _small_bet_kicker(street):
     return SMALL_BET_RAISE_FLOP_KICKER if street == "flop" else SMALL_BET_RAISE_KICKER
 
 
-def _small_bet_raise_hand(hole, board, lowest_kicker):
+def _strong_top_pair(hole, board, lowest_kicker):
     """An overpair, or one pair of the board's top rank with at least the given kicker."""
     if not hand_eval.own_one_pair(hole, board):
         return False
