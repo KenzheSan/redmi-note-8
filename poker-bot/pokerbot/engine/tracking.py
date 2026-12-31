@@ -18,6 +18,7 @@ from pokerbot.poker import (
     players,
     pots,
     ranges,
+    tilt,
 )
 
 UNCLEAR_SEATS_MAX = 3
@@ -76,6 +77,7 @@ def track_hand(
         session.hand.preflop_limp = False
         session.hand.small_pair_limp = False
         session.hand.called_preflop_to = None
+        session.hand.reraised_preflop = False
         session.hand.flop_float = None
         session.hand.prev_dealer = session.hand.dealer
         session.hand.seen_at = time.monotonic()
@@ -96,6 +98,7 @@ def track_hand(
             _observe_dealer(session, dealer, token)
         session.hand.history_id = session.hand.history_id + 1
         session.hand.raise_aggressor_before = None
+        session.hand.raise_flags_before = None
         session.hand.raise_panel_pending = False
         session.hand.raise_watch = None
         session.hand.raised_board = None
@@ -103,6 +106,7 @@ def track_hand(
         session.hand.bet_delivered_board = None
         session.hand.flop_air_cbet_board = None
         session.hand.multiway_draw_board = None
+        session.hand.second_pair_board = None
         session.hand.size_cancel_board = None
         session.hand.shown = {}
         session.pre_sig = None
@@ -1384,6 +1388,15 @@ def seat_kinds(session, info, seats):
         else:
             kinds[seat] = "unconfirmed"
     return kinds
+
+
+def tilting_seats(session, info, seats):
+    """Seats whose confirmed player is on tilt this session (tilt.tilting, agreed 2026-12-29)."""
+    return tuple(
+        seat
+        for seat in seats
+        if tilt.tilting(session.recent_raises, current_identity(session, info, seat))
+    )
 
 
 def shove_kinds(session, info, seats):

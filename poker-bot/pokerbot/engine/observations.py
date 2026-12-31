@@ -16,6 +16,7 @@ from pokerbot.poker import (
     opponent_responses,
     opponent_samples,
     players,
+    tilt,
 )
 from pokerbot.settings import HISTORY_INTERVAL
 
@@ -203,6 +204,13 @@ def observe_history(session, s, args, hole, board, info=None, force=False):
         raise_watch.check(session, s, board, raw)
     if finished is not None:
         session.finished_history = finished
+        tilt.record(
+            session.recent_raises,
+            finished.events,
+            opponent_responses.dealt_identities(
+                finished.events, tilt.preflop_identities(finished.events)
+            ),
+        )
         if args.dry_run:
             game_log.dry_run_hand(session)
     if finished is not None and not args.dry_run:

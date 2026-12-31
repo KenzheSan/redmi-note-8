@@ -2,6 +2,7 @@
 
 from pokerbot.poker import (
     amounts,
+    facing_bet,
     four_bet,
     hand_codes,
     limits,
@@ -130,6 +131,11 @@ def varied_open_to(
     return grown
 
 
+def is_reraise(why):
+    """Our raise with this reason was a 3-bet or a 4-bet (facing_bet.raised_pot_call)."""
+    return "3bet" in why or "4bet" in why
+
+
 def open_scale(facing, call, bb, open_to=None, varied=None, ctx=None):
     """How much bigger our loose-table open was than 3bb, to keep the 3-bet answer unchanged.
 
@@ -198,6 +204,8 @@ def preflop(hole, call, bb, pos=None, size=5, pot=0, ctx=None):
         reason = preflop_fold_rescue(
             hand_codes.hand_code(*hole), call, bb, pos, pot, ctx
         )
+        if reason is None:
+            reason = tilt_call(hand_codes.hand_code(*hole), call, bb, pot, ctx)
         if reason is not None:
             return "call", why + reason, 0
     if (
@@ -263,6 +271,71 @@ def preflop_fold_rescue(code, call, bb, pos, pot, ctx):
     ):
         return f" vs short allin price{price:.0%}"
     return None
+
+
+TILT_CALL = " vs tilt"
+
+TILT_CALL_MAX_PRICE = 0.47
+
+TILT_CALL_MAX_BB = 50
+
+
+def tilt_call(code, call, bb, pot, ctx):
+    """The reason suffix of a call against the big raise of an opponent on tilt, or None (agreed
+    2026-12-29).
+
+    He alone must hold the top bet, with at most one more opponent still to answer it; nobody may be a
+    nit, a regular or unconfirmed. The debt's upper bound must stay within TILT_CALL_MAX_BB and
+    TILT_CALL_MAX_PRICE and below our stack: the call is never our all-in. A short stack keeps its
+    push/fold and a bet raised after our call keeps its cap. A third player known to be all-in splits
+    the pot the label prices, so he keeps the fold (review 2026-12-29)."""
+    raiser = _top_bettor(ctx)
+    if (
+        code not in ranges.CALL_VS_TILT
+        or not _tilt_money_proven(call, bb, pot, ctx)
+        or facing_bet.raiser_refused(ctx, ctx.get("opponents"))
+        or ctx["opponents"] > 2
+        or ctx.get("live_behind") not in (0, 1)
+        or raiser not in (ctx.get("tilting_seats") or ())
+        or set((ctx.get("pots") or {}).get("all_in") or ()) - {"ME", raiser}
+        or _over_called_cap(code, call, pot, bb, ctx)
+    ):
+        return None
+    debt, depth = ctx["owed_high"], known_depth(ctx)
+    price = debt / (pot + debt)
+    if (
+        debt > TILT_CALL_MAX_BB * bb
+        or price > TILT_CALL_MAX_PRICE
+        or (depth is not None and depth <= ranges.SHORT_BB * bb)
+    ):
+        return None
+    return f"{TILT_CALL} price{price:.0%}"
+
+
+def _tilt_money_proven(call, bb, pot, ctx):
+    """The label lies inside the debt read from the bets, our stack exceeds it, no read conflicts."""
+    low, high = ctx.get("owed_low"), ctx.get("owed_high")
+    own = ctx.get("hero_stack_low")
+    return (
+        all(limits.valid_amount(v, positive=True) for v in (call, bb, pot, high, own))
+        and limits.valid_amount(low)
+        and low <= call <= high < own
+        and not ctx.get("owed_from_label")
+        and not any(
+            ctx.get(name)
+            for name in ("amount_conflict", "hero_stack_conflict", "pot_conflict")
+        )
+    )
+
+
+def _top_bettor(ctx):
+    """The only seat at the highest bet, or None when another one matched it."""
+    owed = ctx.get("owed_by_seat")
+    if not isinstance(owed, dict) or not owed:
+        return None
+    top = max(owed.values())
+    seats = [seat for seat, debt in owed.items() if debt * SAME_BET_TOLERANCE >= top]
+    return seats[0] if len(seats) == 1 else None
 
 
 def cheap_call_price(call, pot, ctx):
@@ -1146,6 +1219,28 @@ UNPROVEN_RERAISE_MAX_BB = 10
 
 UNPROVEN_RERAISE_MAX_MULTIPLE = 3.5
 
+RERAISE_BEHIND_MAX_PRICE = 0.20
+
+RERAISE_BEHIND_CALL = " vs small reraise behind"
+
+UNREAD_ALLIN_MAX_PRICE = 0.30
+
+UNREAD_ALLIN_CALL = " vs unread allin"
+
+SAME_BET_TOLERANCE = 1.01
+
+
+def _strong_reraise_allowed(code, call, ctx):
+    """A strong hand may call past an unread all-in or a player behind (agreed 2026-12-29): everyone in
+    the hand is known and none is a nit or a regular, and our stack covers the call."""
+    own = ctx.get("hero_stack_low")
+    return (
+        code in ranges.VS_CHEAP_RERAISE_STRONG
+        and not facing_bet.raiser_refused(ctx, ctx.get("opponents"))
+        and limits.valid_amount(own, positive=True)
+        and own > call
+    )
+
 
 def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     """' vs cheap unproven reraise price..' for any hand we raised, else None: price up to
@@ -1158,8 +1253,59 @@ def unproven_cheap_reraise_call(call, pot, bb, ctx, code=None):
     (_unproven_reraise_pot; with another caller in the pot only VS_CHEAP_RERAISE_STRONG hands,
     agreed 2026-11-18), a money conflict or a stale frame refuses as in the proven branch, and a
     read depth must still keep VS_CHEAP_RERAISE_DEPTH_CALLS such calls behind, except the strong
-    hands (2026-11-22); a nit was folded before."""
+    hands (2026-11-22); a nit was folded before. Since 2026-12-29 _strong_reraise_allowed hands also
+    call a lone opponent's all-in with an unread bet up to UNREAD_ALLIN_MAX_PRICE, and up to
+    RERAISE_BEHIND_MAX_PRICE with a player still behind. A possible second raiser on the snapshots,
+    also one who folded an unread bet since, refuses every branch (four_bet.several_raisers)."""
     return _unproven_cheap_reraise(call, pot, bb, ctx, code)[0]
+
+
+def _unread_allin_badge(ctx):
+    """The lone opponent shows the all-in badge on the last snapshot and his bet is unread."""
+    kinds = ctx.get("raise_allin_kinds")
+    snapshots = [
+        e for e in ctx.get("history_events", ()) if e.get("type") == "snapshot"
+    ]
+    if not isinstance(kinds, dict) or len(kinds) != 1 or not snapshots:
+        return False
+    record = snapshots[-1].get("seats", {}).get(next(iter(kinds))) or {}
+    return record.get("badge") == "allin" and not limits.valid_amount(record.get("bet"))
+
+
+def _snapshots_with_our_raise(events):
+    """The snapshots; after our raise a frame with our bet unread takes it from the next frame that
+    reads it, else a caller of the raise looks like its author (backlog 94, 2026-12-30). A frame before
+    our raise stays as read: a bet seen there is an opponent's own raise."""
+    snapshots, waiting, raised = [], [], False
+    for event in events:
+        if event.get("type") != "snapshot":
+            raised = raised or _our_raise(event)
+            continue
+        ours = (event.get("seats") or {}).get("ME") or {}
+        snapshots.append(event)
+        if limits.valid_amount(ours.get("bet")):
+            for index in waiting:
+                snapshots[index] = _with_our_bet(snapshots[index], ours)
+            waiting = []
+        elif raised:
+            waiting.append(len(snapshots) - 1)
+    return snapshots
+
+
+def _our_raise(event):
+    """Our raise as a sent input or as a journal action."""
+    sent = event.get("type") == "input_sent"
+    acted = event.get("type") == "action" and event.get("seat") == "ME"
+    return (sent or acted) and event.get("action") in ("raise", "allin")
+
+
+def _with_our_bet(snapshot, read):
+    """The snapshot with our bet and its rounding step from another frame."""
+    seats = snapshot.get("seats") or {}
+    ours = dict(
+        seats.get("ME") or {}, bet=read["bet"], bet_step=read.get("bet_step", 1)
+    )
+    return dict(snapshot, seats=dict(seats, ME=ours))
 
 
 def _unproven_cheap_reraise(call, pot, bb, ctx, code):
@@ -1175,9 +1321,19 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     )
     if pot_kind == "heads-up" and _opponents_matching(events, hero_bet) != 1:
         pot_kind = "multiway"
+    widened = _strong_reraise_allowed(code, call, ctx)
+    unread_allin = (
+        widened
+        and bool(ctx.get("all_in_signal"))
+        and ctx.get("opponents") == 1
+        and ctx.get("live_behind") == 0
+        and _unread_allin_badge(ctx)
+    )
+    closed = ctx.get("live_behind") == 0 or _round_closed(ctx, bb)
+    behind = widened and not closed and ctx.get("live_behind") is not None
     gates = (
         ("villain_allin", lambda: ctx.get("villain_allin")),
-        ("all_in_signal", lambda: ctx.get("all_in_signal")),
+        ("all_in_signal", lambda: ctx.get("all_in_signal") and not unread_allin),
         (
             "amounts",
             lambda: (
@@ -1195,10 +1351,7 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
             lambda: shown > UNPROVEN_RERAISE_MAX_MULTIPLE * hero_bet,
         ),
         ("journal_proves", lambda: _journal_decides(ctx, call, bb, code)),
-        (
-            "live_behind",
-            lambda: ctx.get("live_behind") != 0 and not _round_closed(ctx, bb),
-        ),
+        ("live_behind", lambda: not closed and not behind),
         ("stale_frame", lambda: not ctx.get("four_bet_current", True)),
         (
             "money_conflict",
@@ -1208,6 +1361,10 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
             ),
         ),
         ("pot_shape", lambda: pot_kind is None),
+        (
+            "several_raisers",
+            lambda: four_bet.several_raisers(_snapshots_with_our_raise(events), bb),
+        ),
         (
             "multiway_not_strong",
             lambda: (
@@ -1233,9 +1390,14 @@ def _unproven_cheap_reraise(call, pot, bb, ctx, code):
     ):
         return None, "depth_calls"
     price = call / (pot + call)
-    if price > UNPROVEN_RERAISE_MAX_PRICE:
+    highest, reason = UNPROVEN_RERAISE_MAX_PRICE, " vs cheap unproven reraise"
+    if unread_allin:
+        highest, reason = UNREAD_ALLIN_MAX_PRICE, UNREAD_ALLIN_CALL
+    elif behind:
+        highest, reason = RERAISE_BEHIND_MAX_PRICE, RERAISE_BEHIND_CALL
+    if price > highest:
         return None, "price"
-    return f" vs cheap unproven reraise price{price:.0%}", None
+    return f"{reason} price{price:.0%}", None
 
 
 def _journal_decides(ctx, call, bb, code=None):
@@ -1290,12 +1452,13 @@ def _unproven_reraise_pot(events, bb, hero_bet):
     it proves an earlier raise too), no later input or call of ours (the next raise would be at
     least a 4-bet; a contribution of ours above the blind before it, above our raise after it, or
     our current bet above our raise is such a call) and after it at most one raising seat (a recorded second raise is a 4-bet);
-    else None. A contribution above the highest known total counts as that seat's raise.
+    else None. A contribution above the highest known total counts as that seat's raise;
+    a rounded label within SAME_BET_TOLERANCE of our bet matches it (2026-12-29: 3 000 against 2 995).
     Multiway: another opponent called after our raise, by a call or by a contribution reaching our
     bet but not above the known total (or unread). Raises the journal missed are bounded by the shown size; our
     blind and partial contributions, folds and gaps are allowed (review 2026-11-18)."""
     ours, inputs, actions, raisers, callers = False, 0, 0, set(), set()
-    level, our_to = hero_bet, None
+    level, our_to = hero_bet * SAME_BET_TOLERANCE, None
     for event in events:
         if event.get("street") not in (None, "preflop"):
             break
@@ -1316,7 +1479,7 @@ def _unproven_reraise_pot(events, bb, hero_bet):
                 if (
                     limits.valid_amount(to)
                     and limits.valid_amount(limit)
-                    and to > limit * 1.01
+                    and to > limit * SAME_BET_TOLERANCE
                 ):
                     return None
                 continue
@@ -1342,7 +1505,8 @@ def _unproven_reraise_pot(events, bb, hero_bet):
             return None
         ours = True
     if not ours or (
-        limits.valid_amount(our_to, positive=True) and hero_bet > our_to * 1.01
+        limits.valid_amount(our_to, positive=True)
+        and hero_bet > our_to * SAME_BET_TOLERANCE
     ):
         return None
     return "multiway" if callers - raisers else "heads-up"

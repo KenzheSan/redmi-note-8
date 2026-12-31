@@ -41,6 +41,7 @@ class HandState:
     prev_hole: Optional[Tuple[str, ...]] = None
     raise_aggressor_before: Optional[bool] = None
     raise_called_before: Optional[Tuple[int, int]] = None
+    raise_flags_before: Optional[dict] = None
     raise_panel_pending: bool = False
     raise_watch: Optional[dict] = None
     street_actions: dict = field(default_factory=dict)
@@ -50,8 +51,10 @@ class HandState:
     bet_delivered_board: Optional[Tuple[str, ...]] = None
     flop_air_cbet_board: Optional[Tuple[str, ...]] = None
     multiway_draw_board: Optional[Tuple[str, ...]] = None
+    second_pair_board: Optional[Tuple[str, ...]] = None
     size_cancel_board: Optional[Tuple[str, ...]] = None
     open_to: Optional[int] = None
+    reraised_preflop: bool = False
     open_varied: Optional[Tuple[int, int]] = None
     called_to: Optional[Tuple[Tuple[str, ...], int, int]] = None
     called_preflop_to: Optional[Tuple[int, int]] = None
@@ -78,6 +81,7 @@ class SessionState:
     pause_rng: Optional[object] = None
     size_rng: Optional[object] = None
     players: dict = field(default_factory=dict)
+    recent_raises: dict = field(default_factory=dict)
     opponent_seats: dict = field(default_factory=dict)
     opponent_visits: dict = field(default_factory=dict)
     finished_history: Optional[object] = None

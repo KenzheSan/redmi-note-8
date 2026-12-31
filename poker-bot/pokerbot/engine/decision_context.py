@@ -29,6 +29,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
         ),
         "opponent_seats": tuple(in_hand),
         "small_pair_limp": hand.small_pair_limp,
+        "reraised_preflop": hand.reraised_preflop,
+        "raised_preflop": bool(board) and hand.aggressor,
+        "second_pair_bet": len(board) == 3 and hand.second_pair_board == tuple(board),
         "villain": tracking.villain_kind(session, board, seat_info, in_hand),
         "raised_this_street": bool(board) and hand.raised_board == tuple(board),
         "checked_this_street": hand.street_actions.get(len(board)) == "check",
@@ -77,6 +80,9 @@ def build(session, frame, board, info, *, history_hand, seat_info, in_hand, eff,
     )
     ctx["preflop_kinds"] = (
         None if board else tracking.shove_kinds(session, seat_info, in_hand)
+    )
+    ctx["tilting_seats"] = (
+        () if board else tracking.tilting_seats(session, seat_info, in_hand)
     )
     ctx["matched_raiser"] = (
         _matched_raiser(session, history_hand, board, seat_info, ctx["preflop_kinds"])

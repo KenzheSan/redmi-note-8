@@ -131,6 +131,26 @@ def tap(session, name, action=None):
     return tap_at(session, *layout.BUTTONS[name], action=action or name, button=name)
 
 
+RAISE_FLAGS = (
+    "reraised_preflop",
+    "bet_delivered_board",
+    "flop_air_cbet_board",
+    "multiway_draw_board",
+    "second_pair_board",
+)
+
+
+def remember_raise_before(session):
+    """Keep what a raise is about to record: cancel_raise_panel restores it, as the raise was not made."""
+    hand = session.hand
+    hand.raise_flags_before = {name: getattr(hand, name) for name in RAISE_FLAGS}
+
+
+def forget_raise_before(session):
+    session.hand.raise_aggressor_before = None
+    session.hand.raise_flags_before = None
+
+
 def cancel_raise_panel(
     session, s: image.Screen, reason: str = "command rejected", *, presets=None
 ) -> str:
@@ -148,7 +168,9 @@ def cancel_raise_panel(
     if session.hand.raise_aggressor_before is not None:
         session.hand.aggressor = session.hand.raise_aggressor_before
         session.hand.called_preflop_to = session.hand.raise_called_before
-        session.hand.raise_aggressor_before = None
+    for name, value in (session.hand.raise_flags_before or {}).items():
+        setattr(session.hand, name, value)
+    forget_raise_before(session)
     session.hand.raise_panel_pending = False
     session.panel_status = "cancelled"
     return f"panel {reason}; cancelled"
@@ -803,7 +825,7 @@ def _raise_fallback_input(session, button, action):
             "redirected raise input unconfirmed; stopping without retry"
         )
     session.hand.raise_panel_pending = False
-    session.hand.raise_aggressor_before = None
+    forget_raise_before(session)
     return (
         "raised via direct allin"
         if action == "allin"
@@ -1110,7 +1132,7 @@ def handle_open_panel(session, s: image.Screen, info=None) -> bool:
     )
     if session.hand.raise_panel_pending and not partial_panel and ordinary_controls:
         session.hand.raise_panel_pending = False
-        session.hand.raise_aggressor_before = None
+        forget_raise_before(session)
     if white_hint or presets or session.hand.raise_panel_pending:
         if session.panel_status != "unconfirmed":
             timings.call(session, "png", image.png_from, s)
@@ -1125,12 +1147,12 @@ def handle_open_panel(session, s: image.Screen, info=None) -> bool:
         normal = table.button_state(info) in ("active", "pre")
         if normal and not partial_panel and not session.hand.raise_panel_pending:
             session.hand.raise_panel_pending = False
-            session.hand.raise_aggressor_before = None
+            forget_raise_before(session)
             return False
         return partial_panel or session.hand.raise_panel_pending
     session.panel_status = None
     session.hand.raise_panel_pending = False
-    session.hand.raise_aggressor_before = None
+    forget_raise_before(session)
     return False
 
 

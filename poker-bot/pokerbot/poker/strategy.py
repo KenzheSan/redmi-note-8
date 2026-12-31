@@ -20,6 +20,10 @@ CBET_AIR_MIN_RANK = hand_codes.RV["Q"]
 BLUFF_POT_SHARE = 0.75
 DRY_BOARD_BET_SHARE = 2 / 3
 AIR_CBET_FLOOR = " size floor"
+
+WET_AIR_CBET = " wet board air"
+
+WET_AIR_CBET_POT_SHARE = 2 / 3
 AIR_CBET_UNKNOWN_REASONS = preflop.UNKNOWN_REASONS
 RIVER_HU_VALUE_SHARE = 0.5
 RIVER_LOOSE_VALUE_SHARE = 1.25
@@ -139,6 +143,13 @@ TURN_SCARE_REFUSED = " turn scare refused"
 RIVER_BLUFF_POT_SHARE = 0.5
 MULTIWAY_DRAW = " multiway draw bet"
 MULTIWAY_DRAW_POT_SHARE = 2 / 3
+FLOAT_FIRST_CALLS = (
+    facing_bet.SMALL_BET_CALL,
+    facing_bet.RAISED_POT_CALL,
+    facing_bet.RERAISED_POT_CALL,
+)
+SECOND_PAIR_BET = " second pair value"
+SECOND_PAIR_BET_POT_SHARE = 0.5
 CHECK_TO_RAISER = " check to raiser"
 SHORT_STACK_COMMIT = SPR_COMMIT + " short stack"
 SHORT_STACK_POT_SHARE = 3
@@ -711,6 +722,69 @@ def bounded_bluff(why, size, marker, refusal, eff, bb, ctx):
     return "raise", why + marker, min(size, limit)
 
 
+def _confirmed_unknown(ctx):
+    """A confirmed player without a class yet: no station, maniac, nit or regular, no unread label."""
+    return (
+        ctx.get("villain") is None
+        and ctx.get("villain_reason") in AIR_CBET_UNKNOWN_REASONS
+    )
+
+
+def _air_cbet(why, size, marker, ctx):
+    """An air c-bet of the full size, or a check when it does not fit under the bluff limit."""
+    eff, bb = ctx.get("eff"), ctx.get("bb")
+    limit = limits.bluff_limit(eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low"))
+    if limit and not limits.fits_unknown_depth(size, limit):
+        return "check", why + " bluff cut by depth", 0
+    marker = BLUFF_CBET + AIR_CBET_FLOOR + marker
+    return bounded_bluff(why, size, marker, " bluff", eff, bb, ctx)
+
+
+def _wet_air_cbet(hole, board, pot, kind, why, ctx):
+    """Air on a wet flop with a queen or higher bets WET_AIR_CBET_POT_SHARE against a confirmed unknown
+    player, else None (agreed 2026-12-29: 33 of 60 such bets folded, 42% needed)."""
+    if (
+        kind != "weak"
+        or max(hand_codes.RV[c[0]] for c in board) < CBET_AIR_MIN_RANK
+        or hand_eval.own_pair_card(hole, board)
+        or (ctx.get("pots") or {}).get("all_in")
+        or not _confirmed_unknown(ctx)
+    ):
+        return None
+    if ctx.get("raised_this_street"):
+        return "check", why + " bluff after attempt", 0
+    return _air_cbet(why, int(pot * WET_AIR_CBET_POT_SHARE), WET_AIR_CBET, ctx)
+
+
+def second_pair_opponents(opponents, ctx):
+    """Every opponent is confirmed, shows no sign of an all-in and is neither a regular nor a nit: the players a
+    second pair bets into (agreed 2026-12-30)."""
+    kinds = ctx.get("live_opponents")
+    return (
+        isinstance(kinds, dict)
+        and len(kinds) == opponents
+        and not any(kind in ("reg", "nit", "unconfirmed") for kind in kinds.values())
+        and not (ctx.get("pots") or {}).get("all_in")
+        and not ctx.get("all_in_signal")
+    )
+
+
+def _second_pair_bet(board, kind, tex, aggressor, opponents, ctx):
+    """A second pair bets a calm flop into two opponents, or one on a flop texture() calls wet (agreed
+    2026-12-30). A dry flop heads-up keeps its own c-bet. Never on three cards of a suit or of a
+    straight."""
+    return (
+        aggressor
+        and len(board) == 3
+        and kind == "pair_mid"
+        and (opponents == 2 or (opponents == 1 and tex == "wet"))
+        and hand_eval.suits_on(board) < 3
+        and not hand_eval.straighty(board, 3)
+        and second_pair_opponents(opponents, ctx)
+        and not ctx.get("raised_this_street")
+    )
+
+
 def _heads_up_flop_cbet(
     hole, board, pot, kind, tex, n_outs, why, ctx, *, bet, one_pair_size
 ):
@@ -735,29 +809,20 @@ def _heads_up_flop_cbet(
             and not (ctx.get("pots") or {}).get("all_in")
             and (
                 (villain == "station" and not ctx.get("villain_aggressive_preflop"))
-                or (
-                    villain is None
-                    and ctx.get("villain_reason") in AIR_CBET_UNKNOWN_REASONS
-                )
+                or _confirmed_unknown(ctx)
             )
         )
         if board_path or air_cbet:
             if ctx.get("raised_this_street"):
                 return "check", why + " bluff after attempt", 0
             size = int(pot * hu_bet_share(board))
-            eff, bb = ctx.get("eff"), ctx.get("bb")
-            marker = BLUFF_CBET
             if air_cbet:
-                limit = limits.bluff_limit(
-                    eff, ctx.get("eff_low"), bb, ctx.get("hero_stack_low")
-                )
-                if limit and not limits.fits_unknown_depth(size, limit):
-                    return "check", why + " bluff cut by depth", 0
-                marker += AIR_CBET_FLOOR
-            return bounded_bluff(why, size, marker, " bluff", eff, bb, ctx)
+                return _air_cbet(why, size, "", ctx)
+            eff, bb = ctx.get("eff"), ctx.get("bb")
+            return bounded_bluff(why, size, BLUFF_CBET, " bluff", eff, bb, ctx)
 
     if not has_something:
-        return None
+        return _wet_air_cbet(hole, board, pot, kind, why, ctx) if tex == "wet" else None
     size = int(pot * 2 / 3)
     if hand_eval.own_one_pair(hole, board):
         size = one_pair_size(size)
@@ -1204,6 +1269,9 @@ def _postflop_free(hole, board, pot, aggressor, opponents, ctx, assessment, bet)
         and villain == "station"
     ):
         return bet(why + " thin value", one_pair_size(int(pot / 3)))
+    if _second_pair_bet(board, kind, tex, aggressor, opponents, ctx):
+        size = one_pair_size(int(pot * SECOND_PAIR_BET_POT_SHARE))
+        return bet(why + SECOND_PAIR_BET, size)
     if aggressor and street == "flop" and opponents == 1:
         cbet = _heads_up_flop_cbet(
             hole,
@@ -1390,7 +1458,7 @@ def decide(
         bound
         and proposal.get("line") == "entry"
         and proposal.get("action") == "call"
-        and baseline[0] == "fold"
+        and (baseline[0] == "fold" or any(m in baseline[1] for m in FLOAT_FIRST_CALLS))
         and len(board) == 3
         and opponents == 1
         and aggressor
